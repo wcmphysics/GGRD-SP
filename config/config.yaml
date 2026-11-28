@@ -94,7 +94,7 @@ splitting:
   train_ratio: 0.5
   val_ratio: 0.2
 standardization:
-  enabled: false
+  enabled: true
   eps: 1.0e-06
 training:
   region_configs: {}
