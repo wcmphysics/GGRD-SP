@@ -166,6 +166,99 @@ class TestVisualizationDispatcher(unittest.TestCase):
         self.assertIn("gp_die_flux_timeline", rendered)
         mock_gp_timeline.assert_called_once_with(gp_bundle, gp_flux_cfg)
 
+    def test_random_split_measurement_excludes_unpaired(self) -> None:
+        """Verify random split selector only picks train/val/test sessions."""
+        from visualization.dispatcher import _select_random_split_measurement_id
+
+        df_meta = pd.DataFrame(
+            [
+                {"measurement_id": "M_NONE", "die": 0, "region": "Hf4f", "split": "none"},
+                {"measurement_id": "M_TRAIN", "die": 0, "region": "Hf4f", "split": "train"},
+                {"measurement_id": "M_TEST", "die": 0, "region": "Hf4f", "split": "test"},
+            ]
+        )
+        rng = np.random.default_rng(0)
+        for _ in range(10):
+            chosen = _select_random_split_measurement_id(
+                df_meta, die=0, region="Hf4f", rng=rng
+            )
+            self.assertIn(chosen, {"M_TRAIN", "M_TEST"})
+
+    @patch("visualization.dispatcher.plot_denoise_comparison")
+    @patch("visualization.dispatcher.plot_gp_hyperparameter_convergence")
+    @patch("visualization.dispatcher.plot_spectral_noise_analysis")
+    @patch("visualization.dispatcher.plot_shirley_background")
+    def test_single_sample_plots_pick_valid_split_measurement(
+        self,
+        mock_shirley,
+        mock_noise,
+        mock_gp_conv,
+        mock_denoise_comp,
+    ) -> None:
+        """Verify single-sample plots select valid split measurement IDs."""
+        df_meta = pd.DataFrame(
+            [
+                {
+                    "measurement_id": "M_UNPAIRED",
+                    "die": 0,
+                    "region": "Hf4f",
+                    "split": "none",
+                    "spectrum_index": 0,
+                    "noise_analysis_index": 0,
+                },
+                {
+                    "measurement_id": "M_VAL",
+                    "die": 0,
+                    "region": "Hf4f",
+                    "split": "val",
+                    "spectrum_index": 1,
+                    "noise_analysis_index": 1,
+                },
+            ]
+        )
+        ary = np.ones((2, 10))
+        data = {
+            "df_meta": df_meta,
+            "ary_intensity": ary,
+            "ary_energy": np.tile(np.linspace(13, 23, 10), (2, 1)),
+            "data_original": (ary, ary, df_meta),
+            "noise_analysis": (ary, ary * 0.1),
+        }
+        enabled = {
+            "shirley_background",
+            "spectral_noise_analysis",
+            "gp_hyperparameter_convergence",
+            "denoise_comparison",
+        }
+        cfg = {
+            "show_plots": True,
+            "die": 0,
+            "plots": {k: k in enabled for k in DEFAULT_PLOT_TOGGLES},
+            "noise_plot_config": {"example": {"region": "Hf4f"}},
+            "denoise_comparison_config": {
+                "enabled": True,
+                "spectrum": {"die": 0, "region": "Hf4f"},
+            },
+        }
+        rendered = dispatch_visualizations(data, config=cfg)
+        self.assertEqual(set(rendered), enabled)
+        self.assertEqual(
+            mock_shirley.call_args.kwargs["plot_config"]["measurement_id"],
+            "M_VAL",
+        )
+        self.assertEqual(
+            mock_gp_conv.call_args.kwargs["plot_config"]["measurement_id"],
+            "M_VAL",
+        )
+        self.assertEqual(
+            mock_noise.call_args.args[1]["example"]["measurement_id"],
+            "M_VAL",
+        )
+        self.assertEqual(
+            mock_denoise_comp.call_args.args[1]["spectrum"]["measurement_id"],
+            "M_VAL",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

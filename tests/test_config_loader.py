@@ -88,7 +88,6 @@ class TestConfigLoader(unittest.TestCase):
                 "use_film": True,
                 "unified_model": False,
                 "example_region": "Ti2p",
-                "sample_measurement_id": "Meas_01",
             },
             "data_generation": {
                 "materials": {"TiAlC": {"regions": ["Ti2p", "O1s"]}},
@@ -210,6 +209,9 @@ class TestConfigLoader(unittest.TestCase):
         self.assertEqual(
             resolved["denoise"]["quantification"]["material"], "HfO2"
         )
+        self.assertNotIn("sample_measurement_id", resolved["global"])
+        self.assertNotIn("sample_measurement_id", resolved["visualization"])
+        self.assertNotIn("measurement_id", resolved["noise_plot"]["example"])
 
     def test_denoise_method_snr_and_confidence_not_overwritten(self) -> None:
         """Verify per-method snr_definition/confidence_z survive resolution."""
