@@ -8,6 +8,7 @@ from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 
 from visualization.plot_evaluation import (
     plot_prediction_comparison,
@@ -61,6 +62,38 @@ DEFAULT_PLOT_TOGGLES: dict[str, bool] = {
     "gp_die_flux_kernel_contributions": False,
     "denoise_comparison": False,
 }
+
+
+VALID_SPLITS: frozenset[str] = frozenset({"train", "val", "test"})
+
+
+def _select_random_split_measurement_id(
+    df_meta: pd.DataFrame | None,
+    *,
+    die: int | None = None,
+    region: str | None = None,
+    require_noise_analysis: bool = False,
+    rng: np.random.Generator | None = None,
+) -> str | None:
+    """Pick a random valid measurement_id from train/val/test splits."""
+    if df_meta is None or df_meta.empty or "measurement_id" not in df_meta:
+        return None
+    sub = df_meta
+    if "split" in sub.columns:
+        sub = sub[sub["split"].isin(VALID_SPLITS)]
+    if die is not None and "die" in sub.columns:
+        sub = sub[sub["die"] == die]
+    if region is not None and "region" in sub.columns:
+        sub = sub[sub["region"] == region]
+    if require_noise_analysis:
+        if "noise_analysis_index" not in sub.columns:
+            return None
+        sub = sub[sub["noise_analysis_index"].notna()]
+    candidates = sub["measurement_id"].dropna().astype(str).unique()
+    if len(candidates) == 0:
+        return None
+    generator = rng if rng is not None else np.random.default_rng()
+    return str(generator.choice(candidates))
 
 
 def _render_pairing_and_flux_plots(
@@ -227,12 +260,14 @@ def _render_tool_and_shirley_plots(
     example_region = str(
         cfg.get("example_region", global_defaults.example_region)
     )
-    sample_measurement_id = cfg.get("sample_measurement_id")
     die = int(cfg.get("die", 0))
 
     df_meta = pipeline_data.get("df_meta")
     ary_intensity = pipeline_data.get("ary_intensity")
     ary_energy = pipeline_data.get("ary_energy")
+    selected_measurement_id = _select_random_split_measurement_id(
+        df_meta, die=die
+    )
 
     if (
         plot_toggles.get("tool_comparison")
@@ -257,18 +292,36 @@ def _render_tool_and_shirley_plots(
         and ary_intensity is not None
         and ary_energy is not None
         and df_meta is not None
-        and sample_measurement_id is not None
+        and selected_measurement_id is not None
     ):
         plot_shirley_background(
             ary_energy,
             ary_intensity,
             df_meta,
             plot_config={
-                "measurement_id": sample_measurement_id,
+                "measurement_id": selected_measurement_id,
                 "die": die,
             },
         )
         rendered.append("shirley_background")
+
+
+def _resolve_noise_plot_config(
+    cfg: dict[str, Any], df_meta: pd.DataFrame
+) -> dict[str, Any]:
+    """Ensure noise_plot_config example has a valid split measurement_id."""
+    noise_plot_cfg = dict(cfg.get("noise_plot_config") or {})
+    example = noise_plot_cfg.get("example")
+    if isinstance(example, dict) and example.get("measurement_id") is None:
+        meas_id = _select_random_split_measurement_id(
+            df_meta,
+            die=example.get("die"),
+            region=example.get("region"),
+            require_noise_analysis=True,
+        )
+        if meas_id is not None:
+            noise_plot_cfg["example"] = {**example, "measurement_id": meas_id}
+    return noise_plot_cfg
 
 
 def _render_noise_and_convergence_plots(
@@ -278,7 +331,6 @@ def _render_noise_and_convergence_plots(
     rendered: list[str],
 ) -> None:
     """Render noise analysis and GP hyperparameter convergence plots."""
-    sample_measurement_id = cfg.get("sample_measurement_id")
     die = int(cfg.get("die", 0))
     df_meta = pipeline_data.get("df_meta")
     ary_intensity = pipeline_data.get("ary_intensity")
@@ -294,7 +346,7 @@ def _render_noise_and_convergence_plots(
             and df_meta is not None
         ):
             sig, noise = noise_tuple
-            noise_plot_cfg = cfg.get("noise_plot_config") or {}
+            noise_plot_cfg = _resolve_noise_plot_config(cfg, df_meta)
             plot_spectral_noise_analysis(
                 (ary_intensity, ary_energy, df_meta, sig, noise),
                 noise_plot_cfg,
@@ -302,15 +354,23 @@ def _render_noise_and_convergence_plots(
             rendered.append("spectral_noise_analysis")
 
     if plot_toggles.get("gp_hyperparameter_convergence") and data_orig:
-        plot_gp_hyperparameter_convergence(
-            data_orig,
-            plot_config={
-                "measurement_id": sample_measurement_id,
-                "die": die,
-                "save_path": "gp_hyperparameter_convergence.png",
-            },
-        )
-        rendered.append("gp_hyperparameter_convergence")
+        if hasattr(data_orig, "df_meta"):
+            orig_meta = data_orig.df_meta
+        elif isinstance(data_orig, tuple) and len(data_orig) == 3:
+            orig_meta = data_orig[2]
+        else:
+            orig_meta = df_meta
+        meas_id = _select_random_split_measurement_id(orig_meta, die=die)
+        if meas_id is not None:
+            plot_gp_hyperparameter_convergence(
+                data_orig,
+                plot_config={
+                    "measurement_id": meas_id,
+                    "die": die,
+                    "save_path": "gp_hyperparameter_convergence.png",
+                },
+            )
+            rendered.append("gp_hyperparameter_convergence")
 
 
 def _build_sliding_window_plot_config(
@@ -414,6 +474,21 @@ def _render_denoise_spectra_and_mae_plots(
         rendered.append("denoise_atomic_percentage_mae")
 
 
+def _resolve_denoise_comparison_config(
+    denoise_comp_cfg: dict[str, Any], df_meta: pd.DataFrame
+) -> dict[str, Any]:
+    """Resolve missing spectrum.measurement_id from a valid split session."""
+    resolved = dict(denoise_comp_cfg)
+    spec = resolved.get("spectrum")
+    if isinstance(spec, dict) and spec.get("measurement_id") is None:
+        meas_id = _select_random_split_measurement_id(
+            df_meta, die=spec.get("die"), region=spec.get("region")
+        )
+        if meas_id is not None:
+            resolved["spectrum"] = {**spec, "measurement_id": meas_id}
+    return resolved
+
+
 def _render_denoise_comparison_sweep_plot(
     plot_toggles: dict[str, bool],
     pipeline_data: dict[str, Any],
@@ -449,8 +524,11 @@ def _render_denoise_comparison_sweep_plot(
         and ary_energy is not None
         and df_meta is not None
     ):
+        resolved_comp_cfg = _resolve_denoise_comparison_config(
+            denoise_comp_cfg, df_meta
+        )
         plot_denoise_comparison(
-            (ary_intensity, ary_energy, df_meta), denoise_comp_cfg
+            (ary_intensity, ary_energy, df_meta), resolved_comp_cfg
         )
         rendered.append("denoise_comparison")
 
@@ -580,7 +658,6 @@ def dispatch_visualizations(
         - 'source_tool' (str): source tool identifier.
         - 'target_tool' (str): target tool identifier.
         - 'example_region' (str): region for diagnostic single-region plots.
-        - 'sample_measurement_id' (str): measurement ID for single-sample plots.
         - 'die' (int): die index (default 0).
         - 'session_splits' (dict | list): split session mapping.
         - 'use_sliding_window' (bool): whether sliding window is active.

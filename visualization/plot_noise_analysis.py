@@ -107,12 +107,18 @@ def _plot_example_spectrum(data: tuple[Any, ...], example: dict[str, Any]) -> Fi
     """Plot one spectrum with its GP mean and confidence band."""
     ary_intensity, ary_energy, df, ary_signal, ary_noise = data
     row = df
+    if example.get("measurement_id") is None and "split" in row.columns:
+        row = row[row["split"].isin(("train", "val", "test"))]
     for key in ("measurement_id", "die", "region"):
         if example.get(key) is not None:
             row = row[row[key] == example[key]]
     if row.empty:
         raise ValueError(f"No analysed spectrum matches example selection {example}.")
-    row = row.iloc[0]
+    if example.get("measurement_id") is None and len(row) > 1:
+        chosen_idx = int(np.random.default_rng().integers(0, len(row)))
+        row = row.iloc[chosen_idx]
+    else:
+        row = row.iloc[0]
     pos, idx = int(row["noise_analysis_index"]), int(row["spectrum_index"])
     energy, mean, half = ary_energy[idx], ary_signal[pos], ary_noise[pos]
     fig, ax = plt.subplots(figsize=(8, 5))

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 import pywt
 
 from denoise.savgol import denoise_spectrum_savgol
@@ -109,12 +110,39 @@ def _plot_wavelet(energy: np.ndarray, raw: np.ndarray, config: list, path: Path)
     plt.close(figure)
 
 
+def _resolve_comparison_selector(
+    metadata: pd.DataFrame, selector: dict
+) -> dict:
+    """Fill missing measurement_id with a random train/val/test measurement."""
+    if selector.get("measurement_id") is not None:
+        return selector
+    if "measurement_id" not in metadata.columns:
+        raise ValueError(
+            "Metadata is missing required 'measurement_id' column for "
+            f"denoise comparison selector {selector}."
+        )
+    sub = metadata
+    if "split" in sub.columns:
+        sub = sub[sub["split"].isin(("train", "val", "test"))]
+    for key in ("die", "region"):
+        if selector.get(key) is not None and key in sub.columns:
+            sub = sub[sub[key] == selector[key]]
+    candidates = sub["measurement_id"].dropna().astype(str).unique()
+    if len(candidates) == 0:
+        raise ValueError(
+            f"No split spectrum matches denoise comparison selector {selector}."
+        )
+    chosen = str(np.random.default_rng().choice(candidates))
+    return {**selector, "measurement_id": chosen}
+
+
 def plot_denoise_comparison(data: tuple, config: dict) -> None:
     """Save separate figures comparing three denoising methods."""
-    energy, raw = _select_spectrum(data, config["spectrum"])
+    selector = _resolve_comparison_selector(data[2], config["spectrum"])
+    energy, raw = _select_spectrum(data, selector)
     output = Path(config["output_directory"])
     output.mkdir(parents=True, exist_ok=True)
-    plot_fourier_comparison(data, {"spectrum": config["spectrum"],
+    plot_fourier_comparison(data, {"spectrum": selector,
                                   "filters": config["fourier"],
                                   "output_path": str(output / "fourier_comparison.png")})
     _plot_savgol(energy, raw, config["savgol"], output / "savgol_comparison.png")
