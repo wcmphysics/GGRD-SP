@@ -43,94 +43,113 @@ def _extract_code_name(
     return code
 
 
-def _validate_split_code_list(raw_codes: Any, split_name: str) -> list[str]:
-    """Validate and normalize one split's list of code names."""
-    if raw_codes is None:
-        raw_codes = []
-    if not isinstance(raw_codes, (list, tuple, set)):
+def _validate_split_group_list(
+    raw_items: Any,
+    split_name: str,
+    field_name: str,
+    item_label: str,
+) -> list[str]:
+    """Validate and normalize one split's list of group names."""
+    if raw_items is None:
+        raw_items = []
+    if not isinstance(raw_items, (list, tuple, set)):
         raise ValueError(
-            f"code_name_assignment['{split_name}'] must be a list of strings, "
-            f"got {type(raw_codes).__name__}."
+            f"{field_name}['{split_name}'] must be a list of strings, "
+            f"got {type(raw_items).__name__}."
         )
     cleaned: list[str] = []
     seen: set[str] = set()
-    for raw_code in raw_codes:
-        code = str(raw_code).strip()
-        if not code:
+    for raw_item in raw_items:
+        item = str(raw_item).strip()
+        if not item:
             raise ValueError(
-                f"code_name_assignment['{split_name}'] contains an empty code name."
+                f"{field_name}['{split_name}'] contains an empty {item_label}."
             )
-        if code in seen:
+        if item in seen:
             raise ValueError(
-                f"Duplicate code name '{code}' in code_name_assignment['{split_name}']."
+                f"Duplicate {item_label} '{item}' in {field_name}['{split_name}']."
             )
-        seen.add(code)
-        cleaned.append(code)
+        seen.add(item)
+        cleaned.append(item)
     return cleaned
 
 
-def _invert_code_name_assignment(code_cfg: Any) -> dict[str, list[str]]:
-    """Validate code_name_assignment and map codes to eligible splits."""
-    if not isinstance(code_cfg, dict):
+def _invert_group_assignment(
+    group_cfg: Any,
+    method_name: str,
+    field_name: str,
+    item_label: str,
+) -> dict[str, list[str]]:
+    """Validate group assignment dict and map each group to eligible splits."""
+    # Validate top-level dict structure and split key names.
+    if not isinstance(group_cfg, dict):
         raise ValueError(
-            "method='code_name' requires 'code_name_assignment' dict with "
+            f"method='{method_name}' requires '{field_name}' dict with "
             "'train', 'val', and/or 'test' keys."
         )
-    unknown_keys = set(code_cfg.keys()) - set(_VALID_SPLIT_NAMES)
+    unknown_keys = set(group_cfg.keys()) - set(_VALID_SPLIT_NAMES)
     if unknown_keys:
         raise ValueError(
-            f"Unknown split keys in code_name_assignment: {sorted(unknown_keys)}. "
+            f"Unknown split keys in {field_name}: {sorted(unknown_keys)}. "
             f"Expected subset of {_VALID_SPLIT_NAMES}."
         )
 
-    code_to_splits: dict[str, list[str]] = {}
+    # Invert split -> group lists into group -> eligible splits.
+    group_to_splits: dict[str, list[str]] = {}
     has_eval = False
     for split_name in _VALID_SPLIT_NAMES:
-        codes = _validate_split_code_list(code_cfg.get(split_name, []), split_name)
-        if split_name in ("val", "test") and codes:
-            has_eval = True
-        for code in codes:
-            code_to_splits.setdefault(code, []).append(split_name)
-
-    if not code_to_splits:
-        raise ValueError(
-            "method='code_name' requires at least one code name in 'code_name_assignment'."
+        items = _validate_split_group_list(
+            group_cfg.get(split_name, []), split_name, field_name, item_label
         )
-    if not code_cfg.get("train"):
+        if split_name in ("val", "test") and items:
+            has_eval = True
+        for item in items:
+            group_to_splits.setdefault(item, []).append(split_name)
+
+    # Ensure both training and at least one evaluation split are populated.
+    if not group_to_splits:
         raise ValueError(
-            "method='code_name' requires at least one code name in 'train'."
+            f"method='{method_name}' requires at least one {item_label} in '{field_name}'."
+        )
+    if not group_cfg.get("train"):
+        raise ValueError(
+            f"method='{method_name}' requires at least one {item_label} in 'train'."
         )
     if not has_eval:
         raise ValueError(
-            "method='code_name' requires at least one code name in 'val' or 'test'."
+            f"method='{method_name}' requires at least one {item_label} in 'val' or 'test'."
         )
-    return code_to_splits
+    return group_to_splits
 
 
-def _partition_code_group(
-    code_name: str,
+def _partition_session_group(
+    group_name: str,
     sessions: list[str],
     eligible_splits: list[str],
     ratio_map: dict[str, float],
     rng: np.random.Generator,
+    item_label: str = "code name",
 ) -> dict[str, set[str]]:
-    """Partition sessions of one code name across its eligible splits."""
+    """Partition sessions of one group across its eligible splits."""
+    # Single-split groups receive 100% of their sessions directly.
     if len(eligible_splits) == 1:
         return {eligible_splits[0]: set(sessions)}
 
+    # Validate positive active ratios and minimum session count.
     active_ratios = [ratio_map[s] for s in eligible_splits]
     if any(r <= 0.0 for r in active_ratios):
         raise ValueError(
-            f"Code name '{code_name}' is assigned to splits {eligible_splits}, "
-            f"so each must have a positive ratio; got {ratio_map}."
+            f"{item_label.capitalize()} '{group_name}' is assigned to splits "
+            f"{eligible_splits}, so each must have a positive ratio; got {ratio_map}."
         )
     n_sessions = len(sessions)
     if n_sessions < len(eligible_splits):
         raise ValueError(
-            f"Code name '{code_name}' has {n_sessions} paired session(s), "
-            f"need >= {len(eligible_splits)} for splits {eligible_splits}."
+            f"{item_label.capitalize()} '{group_name}' has {n_sessions} paired "
+            f"session(s), need >= {len(eligible_splits)} for splits {eligible_splits}."
         )
 
+    # Shuffle and slice sessions using renormalized ratios for 2- or 3-way splits.
     shuffled = [str(s) for s in rng.permutation(sessions)]
     total = sum(active_ratios)
     if len(eligible_splits) == 2:
@@ -148,12 +167,18 @@ def _partition_code_group(
     }
 
 
-def _execute_code_name_split(
-    source_sessions: np.ndarray,
+def _execute_grouped_split(
+    grouped: dict[str, list[str]],
     cfg: dict[str, Any],
+    method_name: str,
+    field_name: str,
+    item_label: str,
 ) -> tuple[set[str], set[str], set[str]]:
-    """Partition paired source sessions by measurement_id code name."""
-    code_to_splits = _invert_code_name_assignment(cfg.get("code_name_assignment"))
+    """Validate group assignment coverage and partition grouped sessions."""
+    # Validate assignment structure and non-negative split ratios.
+    group_to_splits = _invert_group_assignment(
+        cfg.get(field_name), method_name, field_name, item_label
+    )
     ratio_map = {
         "train": float(cfg.get("train_ratio", 0.5)),
         "val": float(cfg.get("val_ratio", 0.2)),
@@ -162,41 +187,122 @@ def _execute_code_name_split(
     if any(r < 0.0 for r in ratio_map.values()):
         raise ValueError(f"Split ratios must be non-negative: {ratio_map}")
 
-    code_level = str(cfg.get("code_name_level", "material_recipe"))
-    grouped: dict[str, list[str]] = {}
-    for session_id in sorted(str(s) for s in source_sessions):
-        code = _extract_code_name(session_id, level=code_level)
-        grouped.setdefault(code, []).append(session_id)
-
-    configured_codes = set(code_to_splits.keys())
-    data_codes = set(grouped.keys())
-    unknown_codes = sorted(configured_codes - data_codes)
-    if unknown_codes:
+    # Enforce strict bidirectional coverage between config and paired data.
+    configured_groups = set(group_to_splits.keys())
+    data_groups = set(grouped.keys())
+    unknown_groups = sorted(configured_groups - data_groups)
+    if unknown_groups:
         raise ValueError(
-            f"code_name_assignment references unknown code name(s) {unknown_codes} "
-            f"not found in paired measurements. Available: {sorted(data_codes)}."
+            f"{field_name} references unknown {item_label}(s) {unknown_groups} "
+            f"not found in paired measurements. Available: {sorted(data_groups)}."
         )
-    unassigned_codes = sorted(data_codes - configured_codes)
-    if unassigned_codes:
+    unassigned_groups = sorted(data_groups - configured_groups)
+    if unassigned_groups:
         raise ValueError(
-            f"Paired measurements contain unassigned code name(s): {unassigned_codes}. "
-            "All paired code names must be assigned in code_name_assignment."
+            f"Paired measurements contain unassigned {item_label}(s): "
+            f"{unassigned_groups}. All paired {item_label}s must be assigned "
+            f"in {field_name}."
         )
 
+    # Partition each group across its assigned splits with shared RNG.
     rng = np.random.default_rng(cfg.get("seed"))
     split_sets: dict[str, set[str]] = {"train": set(), "val": set(), "test": set()}
-    for code_name in sorted(grouped.keys()):
-        partitioned = _partition_code_group(
-            code_name,
-            grouped[code_name],
-            code_to_splits[code_name],
+    for group_name in sorted(grouped.keys()):
+        partitioned = _partition_session_group(
+            group_name,
+            grouped[group_name],
+            group_to_splits[group_name],
             ratio_map,
             rng,
+            item_label=item_label,
         )
         for split_name, sess_set in partitioned.items():
             split_sets[split_name].update(sess_set)
 
     return split_sets["train"], split_sets["val"], split_sets["test"]
+
+
+def _execute_code_name_split(
+    source_sessions: np.ndarray,
+    cfg: dict[str, Any],
+) -> tuple[set[str], set[str], set[str]]:
+    """Partition paired source sessions by measurement_id code name."""
+    code_level = str(cfg.get("code_name_level", "material_recipe"))
+    grouped: dict[str, list[str]] = {}
+    for session_id in sorted(str(s) for s in source_sessions):
+        code = _extract_code_name(session_id, level=code_level)
+        grouped.setdefault(code, []).append(session_id)
+    return _execute_grouped_split(
+        grouped, cfg, "code_name", "code_name_assignment", "code name"
+    )
+
+
+def _filter_paired_source_rows(
+    df_meta: pd.DataFrame, cfg: dict[str, Any]
+) -> pd.DataFrame:
+    """Return paired source rows matching optional source/target tool filters."""
+    source_tool = cfg.get("source_tool")
+    target_tool = cfg.get("target_tool")
+    condition = df_meta["target_measurement_id"].notna()
+    if source_tool is not None:
+        condition = condition & (df_meta["tool"] == str(source_tool))
+    if target_tool is not None:
+        condition = condition & (df_meta["target_tool"] == str(target_tool))
+    return df_meta[condition]
+
+
+def _group_sessions_by_material(
+    df_meta: pd.DataFrame,
+    source_sessions: np.ndarray,
+    cfg: dict[str, Any],
+) -> dict[str, list[str]]:
+    """Group paired source measurement IDs by their df_meta 'material' value."""
+    # Verify the material column exists and isolate paired source rows.
+    if "material" not in df_meta.columns:
+        raise ValueError(
+            "method='material' requires a 'material' column in df_meta, "
+            f"got columns {sorted(df_meta.columns.tolist())}."
+        )
+    paired_df = _filter_paired_source_rows(df_meta, cfg)
+    session_set = {str(s) for s in source_sessions}
+    src_mask = paired_df["measurement_id"].astype(str).isin(session_set)
+    src_df = paired_df.loc[src_mask, ["measurement_id", "material"]].copy()
+    src_df["measurement_id"] = src_df["measurement_id"].astype(str)
+
+    # Validate each paired session maps to exactly one non-empty material.
+    grouped: dict[str, list[str]] = {}
+    for session_id, group_df in src_df.groupby("measurement_id", sort=True):
+        if group_df["material"].isna().any():
+            raise ValueError(
+                f"Paired session '{session_id}' contains missing (NaN) material "
+                "values in df_meta; expected a non-empty material string."
+            )
+        cleaned = [str(m).strip() for m in group_df["material"].unique()]
+        if any(not m for m in cleaned):
+            raise ValueError(
+                f"Paired session '{session_id}' contains an empty material value "
+                "in df_meta; expected a non-empty material string."
+            )
+        unique_mats = sorted(set(cleaned))
+        if len(unique_mats) != 1:
+            raise ValueError(
+                f"Paired session '{session_id}' has multiple materials "
+                f"{unique_mats}; expected exactly one material per session."
+            )
+        grouped.setdefault(unique_mats[0], []).append(str(session_id))
+    return grouped
+
+
+def _execute_material_split(
+    df_meta: pd.DataFrame,
+    source_sessions: np.ndarray,
+    cfg: dict[str, Any],
+) -> tuple[set[str], set[str], set[str]]:
+    """Partition paired source sessions by df_meta 'material' column."""
+    grouped = _group_sessions_by_material(df_meta, source_sessions, cfg)
+    return _execute_grouped_split(
+        grouped, cfg, "material", "material_assignment", "material name"
+    )
 
 
 def _execute_direct_split(
@@ -311,13 +417,7 @@ def _build_session_mapping(
     """Filter paired measurements and return mapping and sorted source IDs."""
     source_tool = cfg.get("source_tool")
     target_tool = cfg.get("target_tool")
-    condition = df_meta["target_measurement_id"].notna()
-    if source_tool is not None:
-        condition = condition & (df_meta["tool"] == str(source_tool))
-    if target_tool is not None:
-        condition = condition & (df_meta["target_tool"] == str(target_tool))
-
-    paired_df = df_meta[condition]
+    paired_df = _filter_paired_source_rows(df_meta, cfg)
     if paired_df.empty:
         raise ValueError(
             f"No paired measurements found in df_meta for {source_tool=}, {target_tool=}."
@@ -351,8 +451,10 @@ def _populate_split_column(
 def _resolve_session_split_sets(
     source_sessions: np.ndarray,
     cfg: dict[str, Any],
+    df_meta: pd.DataFrame | None = None,
 ) -> dict[str, set[str]]:
     """Determine train, val, and test session sets from config."""
+    # Dispatch to explicit, grouped, or random session splitting strategy.
     method = str(cfg.get("method", "random")).lower()
     if method in ("direct", "direct_assignment"):
         train_s, val_s, test_s = _execute_direct_split(
@@ -361,6 +463,14 @@ def _resolve_session_split_sets(
     elif method == "code_name":
         train_s, val_s, test_s = _execute_code_name_split(
             source_sessions, cfg
+        )
+    elif method == "material":
+        if df_meta is None:
+            raise ValueError(
+                "method='material' requires df_meta to read the 'material' column."
+            )
+        train_s, val_s, test_s = _execute_material_split(
+            df_meta, source_sessions, cfg
         )
     elif method == "random":
         ratios = (
@@ -373,7 +483,8 @@ def _resolve_session_split_sets(
         )
     else:
         raise ValueError(
-            f"Unknown splitting method '{method}'. Choose 'random', 'direct', or 'code_name'."
+            f"Unknown splitting method '{method}'. Choose 'random', 'direct', "
+            "'code_name', or 'material'."
         )
     return {"train": train_s, "val": val_s, "test": test_s}
 
@@ -393,7 +504,7 @@ def split_measurement_sessions(
         Metadata DataFrame with 'measurement_id' and 'target_measurement_id'.
     config : dict[str, Any] | None, optional
         Configuration dictionary:
-        - 'method': 'random' (default), 'direct', or 'code_name'.
+        - 'method': 'random' (default), 'direct', 'code_name', or 'material'.
         - 'train_ratio': fraction for training split (default 0.5).
         - 'val_ratio': fraction for validation split (default 0.2).
         - 'test_ratio': fraction for held-out test split (default 0.3).
@@ -402,6 +513,7 @@ def split_measurement_sessions(
         - 'target_tool': optional target tool filter string.
         - 'direct_assignment': dict of 'train', 'val', 'test' session ID lists.
         - 'code_name_assignment': dict of 'train', 'val', 'test' code lists.
+        - 'material_assignment': dict of 'train', 'val', 'test' material lists.
 
     Returns
     -------
@@ -414,6 +526,8 @@ def split_measurement_sessions(
     cfg = config or {}
     df_meta = df_meta.copy()
     mapping, source_sessions = _build_session_mapping(df_meta, cfg)
-    session_splits = _resolve_session_split_sets(source_sessions, cfg)
+    session_splits = _resolve_session_split_sets(
+        source_sessions, cfg, df_meta=df_meta
+    )
     _populate_split_column(df_meta, session_splits, mapping)
     return df_meta, mapping, session_splits
