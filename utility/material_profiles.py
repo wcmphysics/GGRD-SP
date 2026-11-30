@@ -196,6 +196,57 @@ BUILTIN_MATERIAL_PROFILES: dict[str, dict[str, dict[str, Any]]] = {
             ],
         },
     },
+    "HfO2_E": {
+        "Hf4f": {
+            "baseline": 22.0,
+            "peaks": [
+                # Reduced bulk HfO2 4f7/2 and 4f5/2 (~1.7 eV split, 4:3 ratio)
+                {"center": 17.0, "amplitude": 210.0, "fwhm": 1.1, "eta": 0.3},
+                {"center": 18.7, "amplitude": 157.5, "fwhm": 1.1, "eta": 0.3},
+                # Stronger interfacial Hf-O-Si / sub-oxide shoulder (4:3 ratio)
+                {"center": 17.8, "amplitude": 112.0, "fwhm": 1.3, "eta": 0.3},
+                {"center": 19.5, "amplitude": 84.0, "fwhm": 1.3, "eta": 0.3},
+            ],
+        },
+        "O1s": {
+            "baseline": 22.0,
+            "peaks": [
+                # Lattice oxide (reduced relative to bulk HfO2)
+                {"center": 530.2, "amplitude": 220.0, "fwhm": 1.3, "eta": 0.3},
+                # Stronger interfacial Hf-O-Si / SiO2
+                {"center": 531.9, "amplitude": 120.0, "fwhm": 1.5, "eta": 0.3},
+                # Air-exposed surface -OH
+                {"center": 532.8, "amplitude": 60.0, "fwhm": 1.5, "eta": 0.3},
+            ],
+        },
+        "Si2p": {
+            "baseline": 15.0,
+            "peaks": [
+                # Si substrate bulk Si0 2p3/2 and 2p1/2
+                {"center": 99.3, "amplitude": 120.0, "fwhm": 0.9, "eta": 0.25},
+                {"center": 99.9, "amplitude": 60.0, "fwhm": 0.9, "eta": 0.25},
+                # Stronger interfacial HfSiOx / SiO2
+                {"center": 102.9, "amplitude": 95.0, "fwhm": 1.5, "eta": 0.3},
+            ],
+        },
+        "C1s": {
+            "baseline": 16.0,
+            "peaks": [
+                # Adventitious C-C / C-H only
+                {"center": 284.8, "amplitude": 190.0, "fwhm": 1.4, "eta": 0.3},
+                # Surface C-O
+                {"center": 286.5, "amplitude": 45.0, "fwhm": 1.5, "eta": 0.3},
+            ],
+        },
+        "Cl2p": {
+            "baseline": 12.0,
+            "peaks": [
+                # Residual HfCl4 precursor Cl 2p3/2 and 2p1/2
+                {"center": 198.6, "amplitude": 50.0, "fwhm": 1.3, "eta": 0.3},
+                {"center": 200.2, "amplitude": 25.0, "fwhm": 1.3, "eta": 0.3},
+            ],
+        },
+    },
 }
 
 
@@ -218,6 +269,13 @@ BUILTIN_MATERIAL_STRENGTHS: dict[str, dict[str, float]] = {
         "Cl2p": 0.8,
     },
     "HfO2": {
+        "Hf4f": 9.0,
+        "O1s": 10.0,
+        "Si2p": 3.0,
+        "C1s": 3.0,
+        "Cl2p": 0.7,
+    },
+    "HfO2_E": {
         "Hf4f": 9.0,
         "O1s": 10.0,
         "Si2p": 3.0,
