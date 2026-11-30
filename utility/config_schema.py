@@ -417,6 +417,7 @@ class DatasetConfig(BaseModel):
     target_tool: str | None = None
     use_sliding_window: bool | None = None
     regions: list[str] | None = None
+    unified_model: bool | None = None
     model_config = ConfigDict(extra="allow")
 
 
@@ -764,7 +765,7 @@ class MetricsReportConfig(BaseModel):
 class QuantificationConfig(BaseModel):
     """Shirley background subtraction and atomic percentage calculation."""
 
-    material: str = "all"
+    material: str | None = None
     measurement_id: str | None = None
     rsf_table: dict[str, float] | None = None
     default_endpoint_strategy: str = "minima"
@@ -815,10 +816,16 @@ class PipelineConfig(BaseModel):
         into input dict.
         """
         if isinstance(data, dict):
-            from utility.config_loader import merge_dedicated_model_config, merge_stage_configs
+            cleaned = dict(data)
+            if not cleaned.pop("_stage_configs_merged", False):
+                from utility.config_loader import (
+                    merge_dedicated_model_config,
+                    merge_stage_configs,
+                )
 
-            merge_stage_configs(data)
-            merge_dedicated_model_config(data)
+                merge_stage_configs(cleaned)
+                merge_dedicated_model_config(cleaned)
+            return cleaned
         return data
 
     @model_validator(mode="after")
@@ -843,9 +850,14 @@ class PipelineConfig(BaseModel):
         path = Path(file_path)
         with open(path, "r", encoding="utf-8") as f:
             raw = yaml.safe_load(f)
-        from utility.config_loader import merge_dedicated_model_config
+        from utility.config_loader import (
+            merge_dedicated_model_config,
+            merge_stage_configs,
+        )
 
+        merge_stage_configs(raw, path.parent)
         merge_dedicated_model_config(raw, path.parent)
+        raw["_stage_configs_merged"] = True
         return cls.model_validate(raw)
 
     def to_dict(self) -> dict[str, Any]:

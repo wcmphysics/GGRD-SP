@@ -152,19 +152,18 @@ def merge_dedicated_model_config(
     _merge_subdict_defaults(
         raw_config, "bayesian_opt", model_raw.get("bayesian_opt")
     )
-    # Merge film defaults from config.yaml if available, then apply model overrides.
-    if not raw_config.get("film"):
-        config_yaml_candidates = [
-            Path(config_dir) / "config.yaml" if config_dir else None,
-            Path("config") / "config.yaml",
-        ]
-        base_yaml_path = next(
-            (p for p in config_yaml_candidates if p and p.is_file()), None
-        )
-        if base_yaml_path is not None:
-            base_cfg = load_yaml(base_yaml_path)
-            _merge_subdict_defaults(raw_config, "film", base_cfg.get("film"))
+    # Merge model film defaults first, then fall back to config.yaml defaults.
     _merge_subdict_defaults(raw_config, "film", model_raw.get("film"))
+    config_yaml_candidates = [
+        Path(config_dir) / "config.yaml" if config_dir else None,
+        Path("config") / "config.yaml",
+    ]
+    base_yaml_path = next(
+        (p for p in config_yaml_candidates if p and p.is_file()), None
+    )
+    if base_yaml_path is not None:
+        base_cfg = load_yaml(base_yaml_path)
+        _merge_subdict_defaults(raw_config, "film", base_cfg.get("film"))
 
 
 def load_material_elements(
@@ -338,7 +337,9 @@ def _inject_preprocessing_and_denoise_settings(
 
     denoise_cfg = resolved.setdefault("denoise", {})
     if isinstance(denoise_cfg, dict):
-        _set_if_none(denoise_cfg, "regions", ["Cl2p", "Ti2p"])
+        from utility.config_schema import DenoiseConfig
+
+        _set_if_none(denoise_cfg, "regions", list(DenoiseConfig().regions))
 
     noise_plot = resolved.setdefault("noise_plot", {})
     if isinstance(noise_plot, dict):
@@ -426,7 +427,7 @@ def _inject_evaluation_settings(
     quant = resolved.setdefault("quantification", {})
     denoise_cfg = resolved.get("denoise", {})
     if isinstance(quant, dict):
-        quant.setdefault("material", material)
+        _set_if_none(quant, "material", material)
         rsf_tbl = quant.get("rsf_table")
         if rsf_tbl and isinstance(denoise_cfg, dict):
             denoise_cfg.setdefault("rsf_table", rsf_tbl)
@@ -566,12 +567,19 @@ def resolve_pipeline_config(
         merge_stage_configs(resolved, config_dir)
         merge_dedicated_model_config(resolved, config_dir)
 
+    from utility.config_schema import GlobalConfig
+
+    global_defaults = GlobalConfig()
     global_cfg = resolved.get("global", {})
-    source_tool = str(global_cfg.get("source_tool", "J4"))
-    target_tool = str(global_cfg.get("target_tool", "J5"))
+    source_tool = str(global_cfg.get("source_tool", global_defaults.source_tool))
+    target_tool = str(global_cfg.get("target_tool", global_defaults.target_tool))
     material, regions = _resolve_material_and_regions(resolved, global_cfg)
-    model_type = str(global_cfg.get("model_type", "resnet")).lower()
-    use_sliding_window = bool(global_cfg.get("use_sliding_window", False))
+    model_type = str(
+        global_cfg.get("model_type", global_defaults.model_type)
+    ).lower()
+    use_sliding_window = bool(
+        global_cfg.get("use_sliding_window", global_defaults.use_sliding_window)
+    )
 
     if use_sliding_window and model_type in NO_SLIDING_WINDOW_MODEL_TYPES:
         raise ValueError(
@@ -588,12 +596,18 @@ def resolve_pipeline_config(
         "regions": regions,
         "model_type": model_type,
         "use_sliding_window": use_sliding_window,
-        "unified_model": bool(global_cfg.get("unified_model", True)),
-        "apply_denoise": bool(global_cfg.get("apply_denoise", False)),
-        "example_region": str(global_cfg.get("example_region", "Ti2p")),
+        "unified_model": bool(
+            global_cfg.get("unified_model", global_defaults.unified_model)
+        ),
+        "apply_denoise": bool(
+            global_cfg.get("apply_denoise", global_defaults.apply_denoise)
+        ),
+        "example_region": str(
+            global_cfg.get("example_region", global_defaults.example_region)
+        ),
         "sample_measurement_id": str(
             global_cfg.get(
-                "sample_measurement_id", "TiAlC-RCP_NMG_A-M-J4-00000"
+                "sample_measurement_id", global_defaults.sample_measurement_id
             )
         ),
     }
@@ -608,7 +622,7 @@ def resolve_pipeline_config(
         model_type,
         context["unified_model"],
         regions,
-        bool(global_cfg.get("use_film", False)),
+        bool(global_cfg.get("use_film", global_defaults.use_film)),
     )
     _inject_evaluation_settings(resolved, material)
     _resolve_materials_and_vocab(resolved)
@@ -647,4 +661,5 @@ def load_config(
 
         validated = PipelineConfig.model_validate(raw)
         raw = validated.to_dict()
+        raw["_stage_configs_merged"] = True
     return resolve_pipeline_config(raw, config_dir=config_dir)
