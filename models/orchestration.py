@@ -345,6 +345,18 @@ def _run_regional_bo(
     return bo_result, dataset_train, window_size_points, stride_points, input_sequence_length
 
 
+def _merge_film_into_train_config(
+    region_train_config: dict[str, Any],
+    film_cfg: dict[str, Any],
+    region_use_film: bool,
+) -> None:
+    """Merge FiLM config keys into training config, honoring energy_scale_ev."""
+    for k, v in film_cfg.items():
+        region_train_config.setdefault(k, v)
+    if region_use_film and "energy_scale_ev" in film_cfg:
+        region_train_config["energy_scale_ev"] = film_cfg["energy_scale_ev"]
+
+
 def _train_single_region_pipeline(
     region: str,
     bundle: dict[str, Any],
@@ -407,8 +419,9 @@ def _train_single_region_pipeline(
         window_size_points if is_sw else full_spectrum_length
     )
 
-    for k, v in film_cfg.items():
-        region_train_config.setdefault(k, v)
+    _merge_film_into_train_config(
+        region_train_config, film_cfg, region_use_film
+    )
     region_train_config.update(
         {
             "model_type": region_model_type,

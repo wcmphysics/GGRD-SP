@@ -172,10 +172,15 @@ def run_ax_search(
     if not search_params:
         raise ValueError("run_ax_search requires 'parameters' list to be specified.")
 
-    num_trials = int(cfg.get("num_trials", 10))
-    epochs_per_trial = int(cfg.get("epochs_per_trial", 20))
+    from utility.config_schema import BayesianOptConfig
+
+    bo_defaults = BayesianOptConfig()
+    num_trials = int(cfg.get("num_trials", bo_defaults.num_trials))
+    epochs_per_trial = int(
+        cfg.get("epochs_per_trial", bo_defaults.epochs_per_trial)
+    )
     seed = cfg.get("seed", 42)
-    verbose = bool(cfg.get("verbose", False))
+    verbose = bool(cfg.get("verbose", bo_defaults.verbose))
     if not verbose:
         logging.getLogger("ax").setLevel(logging.WARNING)
 
@@ -205,6 +210,10 @@ def run_ax_search(
     base_train_cfg = {
         k: v for k, v in cfg.items() if k not in excluded_keys
     }
+    raw_patience = cfg.get("early_stopping_patience")
+    trial_patience = (
+        epochs_per_trial if raw_patience is None else int(raw_patience)
+    )
     trials_data: list[dict[str, Any]] = []
     for trial_idx in range(num_trials):
         if seed is not None:
@@ -214,7 +223,7 @@ def run_ax_search(
             **base_train_cfg,
             **params,
             "epochs": epochs_per_trial,
-            "early_stopping_patience": epochs_per_trial,
+            "early_stopping_patience": trial_patience,
             "verbose": False,
         }
         try:
@@ -324,7 +333,10 @@ def _resolve_model_arch_specs(
     for key, specs in _MODEL_ARCH_SPECS.items():
         if key in model_type:
             return specs
-    return _MODEL_ARCH_SPECS["resnet"]
+    raise ValueError(
+        f"Unsupported model_type={model_type!r} for Bayesian optimization. "
+        f"Expected one of {sorted(_MODEL_ARCH_SPECS.keys())}."
+    )
 
 
 def _build_architecture_parameters(

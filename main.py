@@ -42,7 +42,10 @@ def main() -> None:
     # GLOBAL SETUP & CONFIGURATIONS (Loaded and resolved from YAML)
     # =========================================================================
     config = utility.load_config("config/config.yaml")
-    show_plots = "--no-plots" not in sys.argv and "--headless" not in sys.argv
+    cli_allows_plots = "--no-plots" not in sys.argv and "--headless" not in sys.argv
+    show_plots = cli_allows_plots and bool(
+        config["visualization"]["show_plots"]
+    )
 
     if hasattr(torch.sparse, "check_sparse_tensor_invariants"):
         torch.sparse.check_sparse_tensor_invariants.enable()
@@ -328,6 +331,7 @@ def main() -> None:
             **config["visualization"],
             "show_plots": show_plots,
             "session_splits": session_splits,
+            "dataset_config": config.get("dataset"),
             "gp_flux_config": config.get("gp_flux"),
             "denoise_comparison_config": config.get("denoise", {}).get(
                 "denoise_comparison"
