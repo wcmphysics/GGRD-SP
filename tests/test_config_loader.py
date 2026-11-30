@@ -202,6 +202,81 @@ class TestConfigLoader(unittest.TestCase):
         self.assertEqual(resolved["pairing"]["source_tool"], "K1")
         self.assertEqual(resolved["pairing"]["target_tool"], "K4")
         self.assertEqual(resolved["pairing"]["material"], "HfO2")
+        self.assertEqual(resolved["quantification"]["material"], "HfO2")
+        self.assertEqual(
+            resolved["metrics_report"]["quantification_config"]["material"],
+            "HfO2",
+        )
+        self.assertEqual(
+            resolved["denoise"]["quantification"]["material"], "HfO2"
+        )
+
+    def test_denoise_method_snr_and_confidence_not_overwritten(self) -> None:
+        """Verify per-method snr_definition/confidence_z survive resolution."""
+        from denoise.orchestration import (
+            _resolve_denoise_config,
+            _resolve_region_denoise_spec,
+        )
+
+        cfg = _resolve_denoise_config(
+            {
+                "method": "savgol",
+                "savgol": {
+                    "window_length": 11,
+                    "polynomial_order": 3,
+                    "snr_definition": "std",
+                    "confidence_z": 2.58,
+                },
+            }
+        )
+        _, method_cfg = _resolve_region_denoise_spec("Ti2p", cfg)
+        self.assertEqual(method_cfg["snr_definition"], "std")
+        self.assertAlmostEqual(method_cfg["confidence_z"], 2.58)
+
+    def test_bayesian_opt_unknown_model_type_raises(self) -> None:
+        """Verify unknown model_type raises instead of silently falling back."""
+        from models.bayesian_opt import _resolve_model_arch_specs
+
+        with self.assertRaises(ValueError):
+            _resolve_model_arch_specs("nonexistent_arch")
+
+    def test_dispatcher_denoise_comparison_enabled_not_shadowed(self) -> None:
+        """Verify denoise_comparison.enabled triggers when plots omits key."""
+        from unittest.mock import patch
+        import numpy as np
+        import pandas as pd
+        from visualization.dispatcher import dispatch_visualizations
+
+        df_meta = pd.DataFrame(
+            [{"measurement_id": "M1", "die": 0, "region": "Ti2p", "spectrum_index": 0}]
+        )
+        data = {
+            "df_meta": df_meta,
+            "ary_intensity": np.ones((1, 10)),
+            "ary_energy": np.linspace(450, 460, 10).reshape(1, 10),
+        }
+        disabled_keys = (
+            "pairing_timeline",
+            "spectral_noise_analysis",
+            "gp_hyperparameter_convergence",
+            "training_history",
+            "prediction_comparison",
+            "regional_spectrum_distribution",
+            "atomic_percentage_distributions",
+            "atomic_percentage_mae",
+            "sliding_window_slices",
+            "denoise_spectrum_comparison",
+            "denoise_atomic_percentage_mae",
+        )
+        cfg = {
+            "show_plots": True,
+            "plots": {k: False for k in disabled_keys},
+            "denoise_comparison_config": {"enabled": True},
+        }
+        with patch("visualization.dispatcher.plot_denoise_comparison") as mock_plot:
+            rendered = dispatch_visualizations(data, config=cfg)
+        self.assertIn("denoise_comparison", rendered)
+        mock_plot.assert_called_once()
 
 
 if __name__ == "__main__":
