@@ -37,6 +37,7 @@ from visualization.plot_timeline import (
     plot_normalized_max_intensity_vs_time,
     plot_pairing_timeline,
 )
+from utility.config_schema import GlobalConfig
 from visualization.plot_training import plot_training_history
 
 DEFAULT_PLOT_TOGGLES: dict[str, bool] = {
@@ -69,8 +70,9 @@ def _render_pairing_and_flux_plots(
     rendered: list[str],
 ) -> None:
     """Render pairing timeline and flux/intensity over time."""
-    source_tool = str(cfg.get("source_tool", "J4"))
-    target_tool = str(cfg.get("target_tool", "J5"))
+    global_defaults = GlobalConfig()
+    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
+    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
     df_meta = pipeline_data.get("df_meta")
     ary_intensity = pipeline_data.get("ary_intensity")
     ary_energy = pipeline_data.get("ary_energy")
@@ -110,7 +112,9 @@ def _render_intensity_vs_time_plots(
     rendered: list[str],
 ) -> None:
     """Render raw and normalized maximum intensity timelines."""
-    example_region = str(cfg.get("example_region", "Al2p"))
+    example_region = str(
+        cfg.get("example_region", GlobalConfig().example_region)
+    )
     die = int(cfg.get("die", 0))
     df_meta = pipeline_data.get("df_meta")
     ary_intensity = pipeline_data.get("ary_intensity")
@@ -173,18 +177,26 @@ def _render_gp_flux_timelines(
         "gp_die_flux_bundle"
     )
     gp_flux_cfg = cfg.get("gp_flux_config") or cfg.get("gp_flux") or {}
-    gp_plots = gp_flux_cfg.get("plots", {})
+    gp_plots = gp_flux_cfg.get("plot") or {}
+    explicit_plots = cfg.get("plots") or {}
 
-    should_plot_flux_timeline = plot_toggles.get(
-        "gp_die_flux_timeline", gp_plots.get("gp_die_flux_timeline", False)
+    should_plot_flux_timeline = explicit_plots.get(
+        "gp_die_flux_timeline",
+        gp_plots.get(
+            "gp_die_flux_timeline",
+            plot_toggles.get("gp_die_flux_timeline", False),
+        ),
     )
     if should_plot_flux_timeline and gp_bundle:
         plot_gp_die_flux_timeline(gp_bundle, gp_flux_cfg)
         rendered.append("gp_die_flux_timeline")
 
-    should_plot_kernel = plot_toggles.get(
+    should_plot_kernel = explicit_plots.get(
         "gp_die_flux_kernel_contributions",
-        gp_plots.get("gp_die_flux_kernel_contributions", False),
+        gp_plots.get(
+            "gp_die_flux_kernel_contributions",
+            plot_toggles.get("gp_die_flux_kernel_contributions", False),
+        ),
     )
     if should_plot_kernel and gp_bundle:
         plot_gp_flux_kernel_contributions(gp_bundle, gp_flux_cfg)
@@ -209,9 +221,12 @@ def _render_tool_and_shirley_plots(
     rendered: list[str],
 ) -> None:
     """Render tool comparison and Shirley background diagnostic plots."""
-    source_tool = str(cfg.get("source_tool", "J4"))
-    target_tool = str(cfg.get("target_tool", "J5"))
-    example_region = str(cfg.get("example_region", "Al2p"))
+    global_defaults = GlobalConfig()
+    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
+    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
+    example_region = str(
+        cfg.get("example_region", global_defaults.example_region)
+    )
     sample_measurement_id = cfg.get("sample_measurement_id")
     die = int(cfg.get("die", 0))
 
@@ -298,6 +313,29 @@ def _render_noise_and_convergence_plots(
         rendered.append("gp_hyperparameter_convergence")
 
 
+def _build_sliding_window_plot_config(
+    ds_cfg: dict[str, Any], example_region: str
+) -> dict[str, Any]:
+    """Build sliding window plot config from dataset configuration."""
+    sw_plot_cfg: dict[str, Any] = {"region": example_region}
+    if ds_cfg.get("unified_model"):
+        if "unified_window_size_ev" in ds_cfg:
+            sw_plot_cfg["window_size_ev"] = ds_cfg["unified_window_size_ev"]
+        if "unified_window_stride_ev" in ds_cfg:
+            sw_plot_cfg["sliding_stride_ev"] = ds_cfg[
+                "unified_window_stride_ev"
+            ]
+        return sw_plot_cfg
+
+    reg_cfg = (ds_cfg.get("region_configs") or {}).get(example_region) or {}
+    for key in ("window_size_ev", "sliding_stride_ev"):
+        if key in reg_cfg:
+            sw_plot_cfg[key] = reg_cfg[key]
+        elif key in ds_cfg:
+            sw_plot_cfg[key] = ds_cfg[key]
+    return sw_plot_cfg
+
+
 def _render_sliding_window_plots(
     plot_toggles: dict[str, bool],
     pipeline_data: dict[str, Any],
@@ -305,8 +343,11 @@ def _render_sliding_window_plots(
     rendered: list[str],
 ) -> None:
     """Render sliding window decomposition slices plot."""
-    source_tool = str(cfg.get("source_tool", "J4"))
-    example_region = str(cfg.get("example_region", "Al2p"))
+    global_defaults = GlobalConfig()
+    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
+    example_region = str(
+        cfg.get("example_region", global_defaults.example_region)
+    )
     use_sw = bool(cfg.get("use_sliding_window", False))
     df_meta = pipeline_data.get("df_meta")
     ary_intensity = pipeline_data.get("ary_intensity")
@@ -325,10 +366,13 @@ def _render_sliding_window_plots(
         ]
         if not ex_row.empty:
             spec_idx = int(ex_row.iloc[0]["spectrum_index"])
+            sw_plot_cfg = _build_sliding_window_plot_config(
+                cfg.get("dataset_config") or {}, example_region
+            )
             plot_sliding_window_slices(
                 ary_intensity[spec_idx],
                 ary_energy[spec_idx],
-                plot_config={"region": example_region},
+                plot_config=sw_plot_cfg,
             )
             rendered.append("sliding_window_slices")
 
@@ -380,9 +424,19 @@ def _render_denoise_comparison_sweep_plot(
     denoise_comp_cfg = cfg.get("denoise_comparison_config") or cfg.get(
         "denoise_comparison"
     )
-    should_plot_denoise_comp = plot_toggles.get(
-        "denoise_comparison",
-        bool((denoise_comp_cfg or {}).get("enabled", False)),
+    explicit_plots = cfg.get("plots") or {}
+    fallback_enabled = (
+        denoise_comp_cfg.get("enabled")
+        if isinstance(denoise_comp_cfg, dict)
+        else None
+    )
+    should_plot_denoise_comp = bool(
+        explicit_plots.get(
+            "denoise_comparison",
+            fallback_enabled
+            if fallback_enabled is not None
+            else plot_toggles.get("denoise_comparison", False),
+        )
     )
     df_meta = pipeline_data.get("df_meta")
     ary_intensity = pipeline_data.get("ary_intensity")

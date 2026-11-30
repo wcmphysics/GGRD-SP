@@ -113,9 +113,12 @@ def plot_pairing_timeline(
         If no measurement sessions exist for source or target tool.
     """
     _check_meta(df_meta, {"tool", "measurement_id", "time"})
+    from utility.config_schema import GlobalConfig
+
+    global_defaults = GlobalConfig()
     cfg, df = plot_config or {}, df_meta.copy()
-    src_tool = cfg.get("source_tool", "J4")
-    tgt_tool = cfg.get("target_tool", "J5")
+    src_tool = cfg.get("source_tool", global_defaults.source_tool)
+    tgt_tool = cfg.get("target_tool", global_defaults.target_tool)
     for col in ("time", "target_time"):
         if col in df.columns:
             df[col] = pd.to_datetime(df[col])

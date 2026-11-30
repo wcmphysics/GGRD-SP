@@ -146,10 +146,18 @@ def plot_tool_comparison(
         If df_meta is empty, fewer than 2 tools given, or no spectra match.
     """
     _check_meta(df_meta, {"region", "die", "tool", "spectrum_index"})
+    from utility.config_schema import GlobalConfig
+
+    global_defaults = GlobalConfig()
     cfg = compare_config or {}
-    region = cfg.get("region", "Al2p")
+    region = cfg.get("region", global_defaults.example_region)
     die = int(cfg.get("die", 0))
-    tools = list(cfg.get("tools", ("J4", "J5")))
+    tools = list(
+        cfg.get(
+            "tools",
+            (global_defaults.source_tool, global_defaults.target_tool),
+        )
+    )
     if len(tools) < 2:
         raise ValueError(
             f"At least 2 tools required for comparison, got {len(tools)}: {tools}"
