@@ -218,9 +218,9 @@ class PairingConfig(BaseModel):
 
     time_threshold_hours: float = Field(12.0, gt=0.0)
     method: Literal["optimal", "greedy"] = "optimal"
-    source_tool: str = "J4"
-    target_tool: str = "J5"
-    material: str = "all"
+    source_tool: str | None = None
+    target_tool: str | None = None
+    material: str | None = None
     match_t7_code: bool = True
     match_recipe: bool = True
     model_config = ConfigDict(extra="allow")

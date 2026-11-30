@@ -112,14 +112,15 @@ class TestResolveSubconfig(unittest.TestCase):
 
     def test_resolve_default(self) -> None:
         cfg = resolve_subconfig(PairingConfig)
-        self.assertEqual(cfg["source_tool"], "J4")
-        self.assertEqual(cfg["target_tool"], "J5")
+        self.assertIsNone(cfg["source_tool"])
+        self.assertIsNone(cfg["target_tool"])
+        self.assertIsNone(cfg["material"])
         self.assertEqual(cfg["method"], "optimal")
 
     def test_resolve_with_partial_override(self) -> None:
         cfg = resolve_subconfig(PairingConfig, {"time_threshold_hours": 6.0})
         self.assertEqual(cfg["time_threshold_hours"], 6.0)
-        self.assertEqual(cfg["source_tool"], "J4")
+        self.assertIsNone(cfg["source_tool"])
 
     def test_resolve_with_keyword_override(self) -> None:
         cfg = resolve_subconfig(

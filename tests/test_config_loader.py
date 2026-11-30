@@ -180,6 +180,29 @@ class TestConfigLoader(unittest.TestCase):
         self.assertEqual(resolved["quantification"]["material"], "PMG")
         self.assertEqual(resolved["training"]["train_config"]["l2_weight"], 5e-5)
 
+    def test_load_config_propagates_nondefault_global_to_pairing(self) -> None:
+        """Verify load_config propagates global tools/material to pairing."""
+        import tempfile
+        import yaml
+
+        raw = load_yaml("config/config.yaml")
+        raw["global"]["source_tool"] = "K1"
+        raw["global"]["target_tool"] = "K4"
+        raw["global"]["material"] = "HfO2"
+        raw.setdefault("pairing", {}).pop("source_tool", None)
+        raw["pairing"].pop("target_tool", None)
+        raw["pairing"].pop("material", None)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cfg_path = Path(tmp_dir) / "config.yaml"
+            with open(cfg_path, "w", encoding="utf-8") as fh:
+                yaml.safe_dump(raw, fh)
+            resolved = load_config(cfg_path)
+
+        self.assertEqual(resolved["pairing"]["source_tool"], "K1")
+        self.assertEqual(resolved["pairing"]["target_tool"], "K4")
+        self.assertEqual(resolved["pairing"]["material"], "HfO2")
+
 
 if __name__ == "__main__":
     unittest.main()
