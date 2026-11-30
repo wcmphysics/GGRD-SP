@@ -400,5 +400,262 @@ class TestCodeNameSplitting(unittest.TestCase):
         self.assertEqual(len(splits_r["test"]), 4)
 
 
+def _build_material_meta(material_counts: dict[str, int]) -> pd.DataFrame:
+    """Build paired and unpaired metadata with arbitrary IDs and materials."""
+    records: list[dict[str, object]] = []
+    seq = 0
+    for mat, count in material_counts.items():
+        for _ in range(count):
+            meas_src = f"RUN_K1_{seq:05d}"
+            meas_tgt = f"RUN_K4_{seq:05d}"
+            seq += 1
+            for die in range(2):
+                for reg in ("Hf4f", "O1s"):
+                    records.append(
+                        {
+                            "spectrum_index": len(records),
+                            "measurement_id": meas_src,
+                            "material": mat,
+                            "tool": "K1",
+                            "die": die,
+                            "region": reg,
+                            "target_measurement_id": meas_tgt,
+                            "target_tool": "K4",
+                        }
+                    )
+                    records.append(
+                        {
+                            "spectrum_index": len(records),
+                            "measurement_id": meas_tgt,
+                            "material": mat,
+                            "tool": "K4",
+                            "die": die,
+                            "region": reg,
+                            "target_measurement_id": None,
+                            "target_tool": None,
+                        }
+                    )
+    records.append(
+        {
+            "spectrum_index": len(records),
+            "measurement_id": "RUN_K1_UNPAIRED",
+            "material": next(iter(material_counts)),
+            "tool": "K1",
+            "die": 0,
+            "region": "Hf4f",
+            "target_measurement_id": None,
+            "target_tool": None,
+        }
+    )
+    return pd.DataFrame(records)
+
+
+class TestMaterialSplitting(unittest.TestCase):
+    """Test suite for method='material' session splitting."""
+
+    def test_hfo2_train_val_and_hfo2_e_test(self) -> None:
+        """Verify HfO2 splits across train/val and HfO2_E maps only to test."""
+        df_meta = _build_material_meta({"HfO2": 5, "HfO2_E": 3})
+        cfg = {
+            "method": "material",
+            "source_tool": "K1",
+            "target_tool": "K4",
+            "train_ratio": 0.6,
+            "val_ratio": 0.2,
+            "test_ratio": 0.0,
+            "seed": 42,
+            "material_assignment": {
+                "train": ["HfO2"],
+                "val": ["HfO2"],
+                "test": ["HfO2_E"],
+            },
+        }
+        df_split, _, splits = split_measurement_sessions(df_meta, cfg)
+
+        self.assertEqual(len(splits["train"]), 4)
+        self.assertEqual(len(splits["val"]), 1)
+        self.assertEqual(len(splits["test"]), 3)
+
+        # Verify material isolation across train/val vs test.
+        src_paired = df_split[
+            (df_split["tool"] == "K1") & (df_split["target_measurement_id"].notna())
+        ]
+        self.assertEqual(
+            set(src_paired.loc[src_paired["split"] == "train", "material"]),
+            {"HfO2"},
+        )
+        self.assertEqual(
+            set(src_paired.loc[src_paired["split"] == "val", "material"]),
+            {"HfO2"},
+        )
+        self.assertEqual(
+            set(src_paired.loc[src_paired["split"] == "test", "material"]),
+            {"HfO2_E"},
+        )
+
+        # Target sessions inherit source split; unpaired remains 'none'.
+        tgt_test = df_split[(df_split["tool"] == "K4") & (df_split["material"] == "HfO2_E")]
+        self.assertTrue((tgt_test["split"] == "test").all())
+        unpaired = df_split[df_split["measurement_id"] == "RUN_K1_UNPAIRED"]
+        self.assertTrue((unpaired["split"] == "none").all())
+
+    def test_stratified_multi_material_and_reproducibility(self) -> None:
+        """Verify multi-material stratification, 3-way split, and seed."""
+        df_meta = _build_material_meta({"HfO2": 6, "TiN": 4, "HfO2_E": 3})
+        cfg = {
+            "method": "material",
+            "source_tool": "K1",
+            "target_tool": "K4",
+            "train_ratio": 0.5,
+            "val_ratio": 0.25,
+            "test_ratio": 0.25,
+            "seed": 99,
+            "material_assignment": {
+                "train": ["HfO2", "TiN"],
+                "val": ["HfO2", "TiN"],
+                "test": ["HfO2", "HfO2_E"],
+            },
+        }
+        df_a, _, splits_a = split_measurement_sessions(df_meta, cfg)
+        _, _, splits_b = split_measurement_sessions(df_meta, cfg)
+        self.assertEqual(splits_a, splits_b)
+
+        src = df_a[(df_a["tool"] == "K1") & (df_a["target_measurement_id"].notna())]
+        for split_name in ("train", "val", "test"):
+            self.assertIn(
+                "HfO2", set(src.loc[src["split"] == split_name, "material"])
+            )
+        self.assertNotIn(
+            "TiN", set(src.loc[src["split"] == "test", "material"])
+        )
+        self.assertEqual(
+            set(src.loc[src["material"] == "HfO2_E", "split"]), {"test"}
+        )
+
+    def test_material_error_cases(self) -> None:
+        """Verify ValueError on missing column, bad values, or bad configs."""
+        df_meta = _build_material_meta({"HfO2": 3, "HfO2_E": 2})
+
+        # Missing 'material' column in df_meta.
+        df_no_mat = df_meta.drop(columns=["material"])
+        with self.assertRaisesRegex(ValueError, "'material' column"):
+            split_measurement_sessions(
+                df_no_mat,
+                {
+                    "method": "material",
+                    "source_tool": "K1",
+                    "target_tool": "K4",
+                    "material_assignment": {"train": ["HfO2"], "test": ["HfO2_E"]},
+                },
+            )
+
+        # Unassigned material in paired data (HfO2_E omitted).
+        with self.assertRaisesRegex(ValueError, "unassigned material name"):
+            split_measurement_sessions(
+                df_meta,
+                {
+                    "method": "material",
+                    "source_tool": "K1",
+                    "target_tool": "K4",
+                    "material_assignment": {"train": ["HfO2"], "val": ["HfO2"]},
+                },
+            )
+
+        # Unknown material in config (TiN not present).
+        with self.assertRaisesRegex(ValueError, "unknown material name"):
+            split_measurement_sessions(
+                df_meta,
+                {
+                    "method": "material",
+                    "source_tool": "K1",
+                    "target_tool": "K4",
+                    "material_assignment": {
+                        "train": ["HfO2"],
+                        "test": ["HfO2_E", "TiN"],
+                    },
+                },
+            )
+
+        # Null material in a paired session.
+        df_nan = df_meta.copy()
+        df_nan.loc[0, "material"] = None
+        with self.assertRaisesRegex(ValueError, "missing \\(NaN\\) material"):
+            split_measurement_sessions(
+                df_nan,
+                {
+                    "method": "material",
+                    "source_tool": "K1",
+                    "target_tool": "K4",
+                    "material_assignment": {"train": ["HfO2"], "test": ["HfO2_E"]},
+                },
+            )
+
+        # Empty/whitespace-only material in a paired session.
+        df_blank = df_meta.copy()
+        df_blank.loc[0, "material"] = "   "
+        with self.assertRaisesRegex(ValueError, "empty material value"):
+            split_measurement_sessions(
+                df_blank,
+                {
+                    "method": "material",
+                    "source_tool": "K1",
+                    "target_tool": "K4",
+                    "material_assignment": {"train": ["HfO2"], "test": ["HfO2_E"]},
+                },
+            )
+
+        # Conflicting materials within a single session.
+        df_conflict = df_meta.copy()
+        first_src = df_conflict.loc[0, "measurement_id"]
+        first_rows = df_conflict.index[df_conflict["measurement_id"] == first_src]
+        df_conflict.loc[first_rows[1], "material"] = "TiN"
+        with self.assertRaisesRegex(ValueError, "multiple materials"):
+            split_measurement_sessions(
+                df_conflict,
+                {
+                    "method": "material",
+                    "source_tool": "K1",
+                    "target_tool": "K4",
+                    "material_assignment": {"train": ["HfO2"], "test": ["HfO2_E"]},
+                },
+            )
+
+        # Insufficient sessions for multi-split material.
+        df_small = _build_material_meta({"HfO2": 1, "HfO2_E": 2})
+        with self.assertRaisesRegex(ValueError, "need >= 2"):
+            split_measurement_sessions(
+                df_small,
+                {
+                    "method": "material",
+                    "source_tool": "K1",
+                    "target_tool": "K4",
+                    "material_assignment": {
+                        "train": ["HfO2"],
+                        "val": ["HfO2"],
+                        "test": ["HfO2_E"],
+                    },
+                },
+            )
+
+        # Zero ratio on active multi-split material.
+        with self.assertRaisesRegex(ValueError, "positive ratio"):
+            split_measurement_sessions(
+                df_meta,
+                {
+                    "method": "material",
+                    "source_tool": "K1",
+                    "target_tool": "K4",
+                    "train_ratio": 0.7,
+                    "val_ratio": 0.0,
+                    "test_ratio": 0.3,
+                    "material_assignment": {
+                        "train": ["HfO2"],
+                        "val": ["HfO2"],
+                        "test": ["HfO2_E"],
+                    },
+                },
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

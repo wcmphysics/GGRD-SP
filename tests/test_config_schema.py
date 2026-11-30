@@ -168,6 +168,62 @@ class TestConfigSchema(unittest.TestCase):
                 code_name_assignment={"train": ["PMGA"]},
             )
 
+    def test_material_assignment_validation(self) -> None:
+        """Verify SplittingConfig validates material_assignment and ratios."""
+        sc = SplittingConfig(
+            method="material",
+            train_ratio=0.7,
+            val_ratio=0.3,
+            test_ratio=0.0,
+            material_assignment={
+                "train": ["HfO2"],
+                "val": ["HfO2"],
+                "test": ["HfO2_E"],
+            },
+        )
+        self.assertEqual(sc.method, "material")
+        self.assertEqual(sc.material_assignment["test"], ["HfO2_E"])
+
+        with self.assertRaisesRegex(ValidationError, "requires 'material_assignment'"):
+            SplittingConfig(method="material")
+
+        with self.assertRaisesRegex(ValidationError, "at least one material name"):
+            SplittingConfig(
+                method="material",
+                material_assignment={"train": [], "val": [], "test": []},
+            )
+
+        with self.assertRaisesRegex(ValidationError, "Duplicate material name"):
+            SplittingConfig(
+                method="material",
+                material_assignment={"train": ["HfO2", "HfO2"], "test": ["HfO2_E"]},
+            )
+
+        with self.assertRaisesRegex(ValidationError, "assigned to multiple splits"):
+            SplittingConfig(
+                method="material",
+                train_ratio=0.7,
+                val_ratio=0.0,
+                test_ratio=0.3,
+                material_assignment={
+                    "train": ["HfO2"],
+                    "val": ["HfO2"],
+                    "test": ["HfO2_E"],
+                },
+            )
+
+        with self.assertRaisesRegex(ValidationError, "in 'train'"):
+            SplittingConfig(
+                method="material",
+                material_assignment={"val": ["HfO2"], "test": ["HfO2_E"]},
+            )
+
+        with self.assertRaisesRegex(ValidationError, "in 'val' or 'test'"):
+            SplittingConfig(
+                method="material",
+                material_assignment={"train": ["HfO2"]},
+            )
+
     def test_unsupported_random_split_ratios_rejected(self) -> None:
         """Require training data and at least one evaluation partition."""
         for train, val, test in ((1.0, 0.0, 0.0), (0.0, 0.5, 0.5), (0.0, 1.0, 0.0)):
