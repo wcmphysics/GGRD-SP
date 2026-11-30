@@ -314,9 +314,10 @@ def calculate_atomic_percentages(
                 f"RSF for region '{region}' must be positive, got {rsf}"
             )
 
+        mat_val = getattr(row, "material", None)
         rec: dict[str, Any] = {
             "measurement_id": str(row.measurement_id),
-            "material": str(getattr(row, "material", "NMG")),
+            "material": "" if mat_val is None else str(mat_val),
             "die": int(row.die),
             "region": region,
             "scaled_area": max(0.0, net_area) / rsf,

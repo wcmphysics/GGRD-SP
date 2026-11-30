@@ -235,11 +235,19 @@ class DeepLabV3(BaseSpectralModel1D):
         max_allowed_k = validate_common_model_config(cfg, self.n_points)
 
 
+        from utility.config_schema import TrainConfig
+
+        defaults = TrainConfig()
         backbone_channels = validate_positive_int(
-            cfg.get("deeplabv3_backbone_channel", 32), "deeplabv3_backbone_channel"
+            cfg.get(
+                "deeplabv3_backbone_channel",
+                defaults.deeplabv3_backbone_channel,
+            ),
+            "deeplabv3_backbone_channel",
         )
         aspp_channels = validate_positive_int(
-            cfg.get("deeplabv3_aspp_channel", 32), "deeplabv3_aspp_channel"
+            cfg.get("deeplabv3_aspp_channel", defaults.deeplabv3_aspp_channel),
+            "deeplabv3_aspp_channel",
         )
         kernel_size = validate_odd_kernel_size(
             cfg.get("kernel_size", 3), max_allowed=max_allowed_k
@@ -247,9 +255,11 @@ class DeepLabV3(BaseSpectralModel1D):
 
         multi_grid = tuple(cfg.get("multi_grid", (1, 2, 4)))
         aspp_rates = tuple(cfg.get("aspp_rates", (2, 4, 6)))
-        dropout = float(cfg.get("dropout", 0.1))
-        use_batch_norm = bool(cfg.get("use_batch_norm", True))
-        padding_mode = str(cfg.get("padding_mode", "reflect"))
+        dropout = float(cfg.get("dropout", defaults.dropout))
+        use_batch_norm = bool(
+            cfg.get("use_batch_norm", defaults.use_batch_norm)
+        )
+        padding_mode = str(cfg.get("padding_mode", defaults.padding_mode))
         self.residual = bool(cfg.get("residual", True))
 
         shared_kwargs = {

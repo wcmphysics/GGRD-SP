@@ -522,9 +522,19 @@ def _validate_training_hyperparameters(
         if int_key in cfg:
             validate_positive_int(cfg[int_key], int_key)
 
-    learning_rate = float(cfg.get("learning_rate", 1e-3))
-    l2_weight = float(cfg.get("l2_weight", 1e-4))
-    relative_learning_rate = float(cfg.get("relative_learning_rate", 0.1))
+    from utility.config_schema import CostConfig, FiLMConfig, TrainConfig
+
+    train_defaults = TrainConfig()
+    cost_defaults = CostConfig()
+    film_defaults = FiLMConfig()
+
+    learning_rate = float(
+        cfg.get("learning_rate", train_defaults.learning_rate)
+    )
+    l2_weight = float(cfg.get("l2_weight", cost_defaults.l2_weight))
+    relative_learning_rate = float(
+        cfg.get("relative_learning_rate", film_defaults.relative_learning_rate)
+    )
     if relative_learning_rate <= 0.0:
         raise ValueError(
             "relative_learning_rate must be strictly positive, "
@@ -532,12 +542,23 @@ def _validate_training_hyperparameters(
         )
 
     # Extract and bounds-check learning rate scheduler hyperparameters.
-    use_lr_sched = bool(cfg.get("use_learning_rate_scheduler", True))
+    use_lr_sched = bool(
+        cfg.get(
+            "use_learning_rate_scheduler",
+            train_defaults.use_learning_rate_scheduler,
+        )
+    )
     learning_rate_reduce_factor = float(
-        cfg.get("learning_rate_reduce_factor", 0.9)
+        cfg.get(
+            "learning_rate_reduce_factor",
+            train_defaults.learning_rate_reduce_factor,
+        )
     )
     learning_rate_scheduler_patience = int(
-        cfg.get("learning_rate_scheduler_patience", 10)
+        cfg.get(
+            "learning_rate_scheduler_patience",
+            train_defaults.learning_rate_scheduler_patience,
+        )
     )
     min_learning_rate = float(
         cfg.get("min_learning_rate", learning_rate / 10000.0)
@@ -911,7 +932,11 @@ def _init_training_config(
             f"for model_type={model_type!r}. Multi-field-of-view architectures "
             "process full regional spectra directly. Please set 'use_sliding_window: false'."
         )
-    epochs = validate_positive_int(cfg.get("epochs", 50), "epochs")
+    from utility.config_schema import TrainConfig
+
+    epochs = validate_positive_int(
+        cfg.get("epochs", TrainConfig().epochs), "epochs"
+    )
     lr_params = _validate_training_hyperparameters(cfg, epochs)
     device = torch.device(cfg.get("device") or "cpu")
     if device.type != "cpu":
@@ -923,7 +948,9 @@ def _build_training_model(
     cfg: dict[str, Any], seq_len: int, device: torch.device
 ) -> nn.Module:
     """Instantiate or retrieve target model and move to computation device."""
-    model_type = str(cfg.get("model_type", "resnet")).lower()
+    from utility.config_schema import GlobalConfig
+
+    model_type = str(cfg.get("model_type", GlobalConfig().model_type)).lower()
     model = cfg.get("model") or instantiate_model(
         model_type, seq_len=seq_len, config=cfg
     )
@@ -941,20 +968,25 @@ def _prepare_training_execution(
     seq_len: int,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build execution configuration and metadata dictionaries."""
+    from utility.config_schema import GlobalConfig, TrainConfig
+
+    train_defaults = TrainConfig()
     exec_cfg = {
-        "epochs": cfg.get("epochs", 50),
+        "epochs": cfg.get("epochs", train_defaults.epochs),
         "use_sw": use_sw,
         "has_val": has_val,
         "patience": lr_params["patience"],
         "device": device,
-        "verbose": bool(cfg.get("verbose", False)),
+        "verbose": bool(cfg.get("verbose", train_defaults.verbose)),
         "w_size": w_size,
         "s_step": s_step,
     }
     exec_meta = {
-        "epochs": cfg.get("epochs", 50),
-        "batch_size": cfg.get("batch_size", 16),
-        "model_type": str(cfg.get("model_type", "resnet")).lower(),
+        "epochs": cfg.get("epochs", train_defaults.epochs),
+        "batch_size": cfg.get("batch_size", train_defaults.batch_size),
+        "model_type": str(
+            cfg.get("model_type", GlobalConfig().model_type)
+        ).lower(),
         "use_sw": use_sw,
         "w_size": w_size,
         "s_step": s_step,

@@ -54,15 +54,20 @@ class SpectralLoss(nn.Module):
         config: dict[str, Any] | None = None,
     ) -> None:
         super().__init__()
+        from utility.config_schema import CostConfig
+
+        defaults = CostConfig()
         cfg = config or {}
-        self.w_mse = float(cfg.get("w_mse", 1.0))
-        self.w_shape = float(cfg.get("w_shape", 0.0))
-        self.w_gradient = float(cfg.get("w_gradient", 0.0))
-        self.l2_weight = float(cfg.get("l2_weight", 0.0))
+        self.w_mse = float(cfg.get("w_mse", defaults.w_mse))
+        self.w_shape = float(cfg.get("w_shape", defaults.w_shape))
+        self.w_gradient = float(cfg.get("w_gradient", defaults.w_gradient))
+        self.l2_weight = float(cfg.get("l2_weight", defaults.l2_weight))
         self.eps = float(cfg.get("eps", 1e-4))
         self.region_weights = dict(cfg.get("region_weights") or {})
         self.normalized_by_target_max = bool(
-            cfg.get("normalized_by_target_max", True)
+            cfg.get(
+                "normalized_by_target_max", defaults.normalized_by_target_max
+            )
         )
 
     def _normalize_pair(

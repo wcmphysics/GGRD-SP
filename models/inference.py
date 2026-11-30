@@ -323,7 +323,7 @@ def assemble_prediction_metadata(
     for idx, r in enumerate(source_df.itertuples()):
         row_dict: dict[str, Any] = {
             "spectrum_index": idx,
-            "material": getattr(r, "material", "NMG"),
+            "material": getattr(r, "material", None),
             "tool": target_tool,
             "target_tool": target_tool,
             "measurement_id": format_predicted_measurement_id(
@@ -456,7 +456,9 @@ def _predict_sliding_window_region(
     m_dev = next((p.device for p in m_obj.parameters()), device)
     sw_cfg = {"window_size": w_size, "stride": s_step, "device": m_dev}
     energy_arr = cfg.get("ary_energy")
-    target_tool = str(cfg.get("target_tool", "H1"))
+    from utility.config_schema import GlobalConfig
+
+    target_tool = str(cfg.get("target_tool", GlobalConfig().target_tool))
 
     if len(region_x) == 0:
         return np.zeros((0, 0), dtype=np.float32)
@@ -513,12 +515,14 @@ def _predict_full_spectrum_region(
     """Predict target spectra for a region without sliding window."""
     # Resolve target tool identity and batch processing parameters.
     config_dict = cfg or {}
+    from utility.config_schema import GlobalConfig
+
     target_tool = str(
         config_dict.get(
             "target_tool",
             group["target_tool"].iloc[0]
             if "target_tool" in group.columns and not group.empty
-            else "H1",
+            else GlobalConfig().target_tool,
         )
     )
 
@@ -671,8 +675,11 @@ def predict_spectra(
     """
     ary_intensity, ary_energy, df_meta = _extract_prediction_inputs(data)
     cfg = dict(config or {})
-    source_tool = str(cfg.get("source_tool", "J4"))
-    target_tool = str(cfg.get("target_tool", "H1"))
+    from utility.config_schema import GlobalConfig
+
+    global_defaults = GlobalConfig()
+    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
+    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
     cfg.setdefault("target_tool", target_tool)
     batch_size = int(cfg.get("batch_size", 64))
     device = torch.device(cfg.get("device") or "cpu")
