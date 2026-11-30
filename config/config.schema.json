@@ -174,8 +174,16 @@
       "description": "Identify a spectrum for the denoising comparison.",
       "properties": {
         "measurement_id": {
-          "title": "Measurement Id",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Measurement Id"
         },
         "die": {
           "title": "Die",
@@ -187,7 +195,6 @@
         }
       },
       "required": [
-        "measurement_id",
         "die",
         "region"
       ],
@@ -504,6 +511,18 @@
           ],
           "default": null,
           "title": "Regions"
+        },
+        "unified_model": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unified Model"
         }
       },
       "title": "DatasetConfig",
@@ -1226,11 +1245,6 @@
           "default": "Ti2p",
           "title": "Example Region",
           "type": "string"
-        },
-        "sample_measurement_id": {
-          "default": "TiAlC-RCP_NMG_A-M-J4-00000",
-          "title": "Sample Measurement Id",
-          "type": "string"
         }
       },
       "title": "GlobalConfig",
@@ -1504,19 +1518,40 @@
           "type": "string"
         },
         "source_tool": {
-          "default": "J4",
-          "title": "Source Tool",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Tool"
         },
         "target_tool": {
-          "default": "J5",
-          "title": "Target Tool",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Tool"
         },
         "material": {
-          "default": "all",
-          "title": "Material",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material"
         },
         "match_t7_code": {
           "default": true,
@@ -1550,9 +1585,16 @@
       "description": "Shirley background subtraction and atomic percentage calculation.",
       "properties": {
         "material": {
-          "default": "all",
-          "title": "Material",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material"
         },
         "measurement_id": {
           "anyOf": [

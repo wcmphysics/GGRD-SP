@@ -26,7 +26,6 @@ class GlobalConfig(BaseModel):
     source_tool: str = "J4"
     target_tool: str = "J5"
     example_region: str = "Ti2p"
-    sample_measurement_id: str = "TiAlC-RCP_NMG_A-M-J4-00000"
     model_config = ConfigDict(extra="allow")
 
     @model_validator(mode="after")
@@ -526,7 +525,7 @@ class FourierComparisonFilterConfig(BaseModel):
 class ComparisonSpectrumConfig(BaseModel):
     """Identify a spectrum for the denoising comparison."""
 
-    measurement_id: str
+    measurement_id: str | None = None
     die: int
     region: str
 

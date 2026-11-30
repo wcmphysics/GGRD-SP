@@ -206,7 +206,7 @@ Plots should go here and controlled by the dispatcher with one boolean toggle pe
 ### 6. Configuration
 - **Single source of truth:** these shared settings are defined once under `global:` in `config/config.yaml` and passed to the stages via `resolve_pipeline_config`:
   - `material`, `model_type`, `use_sliding_window`, `use_film`, `apply_denoise`, `unified_model`
-  - `source_tool`, `target_tool`, `example_region`, `sample_measurement_id`
+  - `source_tool`, `target_tool`, `example_region`
 - **Validation:**
   - Pydantic (`utility/config_schema.py`) validates the config when it's loaded.
   - Missing required keys raise an exception that names the missing keys.

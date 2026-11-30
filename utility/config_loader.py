@@ -309,7 +309,6 @@ DECLARATIVE_GLOBAL_INJECTIONS: list[tuple[str, str, str]] = [
     ("visualization", "source_tool", "source_tool"),
     ("visualization", "target_tool", "target_tool"),
     ("visualization", "example_region", "example_region"),
-    ("visualization", "sample_measurement_id", "sample_measurement_id"),
     ("visualization", "use_sliding_window", "use_sliding_window"),
 ]
 
@@ -328,7 +327,6 @@ def _inject_declarative_defaults(
 def _inject_preprocessing_and_denoise_settings(
     resolved: dict[str, Any],
     example_region: str,
-    sample_meas_id: str,
 ) -> None:
     """Inject noise analysis and noise plotting defaults."""
     noise_analysis = resolved.setdefault("noise_analysis", {})
@@ -346,7 +344,6 @@ def _inject_preprocessing_and_denoise_settings(
         noise_plot.setdefault(
             "example",
             {
-                "measurement_id": sample_meas_id,
                 "region": example_region,
             },
         )
@@ -605,17 +602,11 @@ def resolve_pipeline_config(
         "example_region": str(
             global_cfg.get("example_region", global_defaults.example_region)
         ),
-        "sample_measurement_id": str(
-            global_cfg.get(
-                "sample_measurement_id", global_defaults.sample_measurement_id
-            )
-        ),
     }
     _inject_declarative_defaults(resolved, context)
     _inject_preprocessing_and_denoise_settings(
         resolved,
         context["example_region"],
-        context["sample_measurement_id"],
     )
     _inject_model_and_training_settings(
         resolved,
