@@ -140,8 +140,8 @@ def _analyse_chunk_by_method(
         return denoise_batch_gp(energies, intensities, metas, cfg)
     sub_cfg = dict(cfg.get(method, {}))
     sub_cfg.pop("_resolved", None)
-    sub_cfg["snr_definition"] = cfg["snr_definition"]
-    sub_cfg["confidence_z"] = cfg["confidence_z"]
+    sub_cfg.setdefault("snr_definition", cfg["snr_definition"])
+    sub_cfg.setdefault("confidence_z", cfg["confidence_z"])
     if method == "savgol":
         return denoise_batch_savgol(energies, intensities, metas, sub_cfg)
     if method == "wavelet":
@@ -286,17 +286,21 @@ def get_default_denoise_config() -> dict[str, Any]:
         - 'gp': Default Gaussian Process parameters.
         - 'region_configs': Optional per-region override dictionary.
     """
+    from utility.config_schema import DenoiseConfig, GlobalConfig
+
+    global_defaults = GlobalConfig()
+    denoise_defaults = DenoiseConfig()
     return {
-        "apply_denoise": False,
-        "method": "savgol",
-        "regions": ["Cl2p", "Ti2p"],
-        "apply_to": "both",
-        "source_tool": "J4",
-        "target_tool": "J5",
-        "material": "all",
+        "apply_denoise": global_defaults.apply_denoise,
+        "method": denoise_defaults.method,
+        "regions": list(denoise_defaults.regions),
+        "apply_to": denoise_defaults.apply_to,
+        "source_tool": global_defaults.source_tool,
+        "target_tool": global_defaults.target_tool,
+        "material": global_defaults.material,
         "rsf_table": dict(DEFAULT_SCOFIELD_RSF),
-        "snr_definition": "range",
-        "confidence_z": 1.96,
+        "snr_definition": denoise_defaults.savgol.snr_definition,
+        "confidence_z": denoise_defaults.savgol.confidence_z,
         "savgol": get_default_savgol_config(),
         "wavelet": get_default_wavelet_config(),
         "fourier": get_default_fourier_config(),
@@ -347,13 +351,17 @@ def _resolve_denoise_config(config: dict[str, Any] | None) -> dict[str, Any]:
         ("fourier", _resolve_fourier_config),
         ("gp", _resolve_gp_config),
     ):
-        if sub_name in user_cfg:
-            sub_val = user_cfg.pop(sub_name)
-            if not isinstance(sub_val, dict):
-                raise ValueError(
-                    f"'{sub_name}' config must be a dict, got {sub_val!r}."
-                )
-            cfg[sub_name] = resolver(sub_val)
+        sub_val = user_cfg.pop(sub_name, None)
+        if sub_val is not None and not isinstance(sub_val, dict):
+            raise ValueError(
+                f"'{sub_name}' config must be a dict, got {sub_val!r}."
+            )
+        merged_sub = dict(sub_val) if sub_val is not None else {}
+        for shared_key in ("snr_definition", "confidence_z"):
+            if shared_key in user_cfg and shared_key not in merged_sub:
+                merged_sub[shared_key] = user_cfg[shared_key]
+        if merged_sub:
+            cfg[sub_name] = resolver(merged_sub)
 
     region_configs = user_cfg.pop("region_configs", None)
     if region_configs is not None:
@@ -416,8 +424,8 @@ def _resolve_region_denoise_spec(
         else:
             base_method_cfg.update(reg_override[method])
 
-    base_method_cfg["snr_definition"] = cfg["snr_definition"]
-    base_method_cfg["confidence_z"] = cfg["confidence_z"]
+    base_method_cfg.setdefault("snr_definition", cfg["snr_definition"])
+    base_method_cfg.setdefault("confidence_z", cfg["confidence_z"])
     resolvers = {
         "savgol": _resolve_savgol_config,
         "wavelet": _resolve_wavelet_config,
@@ -562,9 +570,12 @@ def compare_denoised_atomic_percentages(
         )
     ary_non_denoised, ary_denoised = intensity_pair
     cfg = dict(config or {})
-    apply_to = str(cfg.get("apply_to", "both")).lower()
-    source_tool = str(cfg.get("source_tool", "J4"))
-    target_tool = str(cfg.get("target_tool", "J5"))
+    from utility.config_schema import DenoiseConfig, GlobalConfig
+
+    global_defaults = GlobalConfig()
+    apply_to = str(cfg.get("apply_to", DenoiseConfig().apply_to)).lower()
+    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
+    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
     if apply_to == "source":
         allowed_tools = {source_tool}
     elif apply_to == "target":
@@ -581,7 +592,7 @@ def compare_denoised_atomic_percentages(
         )
 
     quant_cfg: dict[str, Any] = {
-        "material": cfg.get("material", "all"),
+        "material": cfg.get("material", global_defaults.material),
         "rsf_table": cfg.get("rsf_table") or dict(DEFAULT_SCOFIELD_RSF),
     }
     if isinstance(cfg.get("quantification"), dict):

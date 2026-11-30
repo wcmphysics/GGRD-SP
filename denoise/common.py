@@ -221,8 +221,11 @@ def _select_denoise_rows(
             f"Invalid apply_to={apply_to!r}; choose one of {_VALID_APPLY_TO}."
         )
 
-    source_tool = str(cfg.get("source_tool", "J4"))
-    target_tool = str(cfg.get("target_tool", "J5"))
+    from utility.config_schema import GlobalConfig
+
+    global_defaults = GlobalConfig()
+    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
+    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
     if apply_to == "source":
         allowed_tools = {source_tool}
     elif apply_to == "target":
