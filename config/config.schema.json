@@ -1697,7 +1697,8 @@
           "enum": [
             "random",
             "direct",
-            "code_name"
+            "code_name",
+            "material"
           ],
           "title": "Method",
           "type": "string"
@@ -1811,6 +1812,31 @@
           ],
           "default": null,
           "title": "Code Name Assignment"
+        },
+        "material_assignment": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "propertyNames": {
+                "enum": [
+                  "train",
+                  "val",
+                  "test"
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material Assignment"
         }
       },
       "title": "SplittingConfig",
