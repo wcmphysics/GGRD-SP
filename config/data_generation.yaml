@@ -1,76 +1,36 @@
 # Configuration for multi-material, recipe-driven pseudo-measurement generation
 data_generation:
   materials:
-    TiAlC:
-      regions: ["Al2p", "Ti2p", "C1s", "O1s", "Si2p", "Cl2p"]
-    TiN:
-      regions: ["Ti2p", "N1s", "O1s", "Si2p", "Cl2p"]
     HfO2:
-      regions: ["Hf4f", "O1s", "C1s", "Si2p"]
+      regions: ["Hf4f", "O1s", "Si2p"]
+    HfO2_E:
+      regions: ["Hf4f", "O1s", "Si2p"]
   recipes:
-    RCP_NMG_A:
-      Al2p: [70.0, 78.0]
-      Ti2p: [452.0, 470.0]
-      C1s: [280.0, 292.0]
-      O1s: [526.0, 536.0]
-      Cl2p: [196.0, 206.0]
-      Si2p: [96.5, 107.5]
-    RCP_NMG_B:
-      Ti2p: [450.0, 468.0]
-      O1s: [527.0, 537.0]
-      Si2p: [97.0, 107.0]
-    RCP_PMG_A:
-      Ti2p: [452.0, 470.0]
-      N1s: [394.0, 404.0]
-      O1s: [526.0, 536.0]
-      Cl2p: [196.0, 206.0]
-      Si2p: [96.5, 107.5]
-    RCP_PMG_B:
-      Ti2p: [451.0, 469.0]
-      N1s: [395.0, 405.0]
-      O1s: [527.0, 537.0]
-      C1s: [280.0, 292.0]
-      Al2p: [70.0, 78.0]
-      Si2p: [97.0, 107.0]
     RCP_HK_A:
       Hf4f: [13.0, 23.0]
-      C1s: [280.0, 292.0]
       Si2p: [97.0, 107.0]
-      Ti2p: [452.0, 470.0]
+      O1s: [526.0, 536.0]
   material_recipes:
-    TiAlC:
-      RCP_NMG_A:
-        J4: 20
-        J5: 22
-      RCP_NMG_B:
-        J4: 24
-        J5: 22
-      RCP_PMG_A:
-        J4: 18
-        J5: 20
-    TiN:
-      RCP_PMG_A:
-        J4: 24
-        J5: 26
-      RCP_PMG_B:
-        J4: 28
-        J5: 26
     HfO2:
       RCP_HK_A:
-        J4: 30
-        J5: 28
+        K1: 30
+        K4: 28
+    HfO2_E:
+      RCP_HK_A:
+        K1: 16
+        K4: 14
   n_points: 100
   measurements_per_t7_code: 8
-  interval_hours_range: [4.0, 14.0]
+  interval_hours_range: [4.0, 8.0]
   die_variation_std: 0.03
   noise_relative_std: 0.015
   background_relative_strength: 0.5
   seed: null
   tool_offsets:
-    J4:
+    K1:
       shift_ev: 0.0
       scale: 10000.0
-    J5:
+    K4:
       shift_ev: 1.1
       scale: 14000.0
   shirley_background:
