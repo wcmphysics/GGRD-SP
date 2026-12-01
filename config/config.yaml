@@ -28,12 +28,11 @@ film:
   relative_learning_rate: 0.1
 global:
   apply_denoise: false
-  example_region: Ti2p
+  example_region: Hf4f
   material: all
   model_type: resnet
-  sample_measurement_id: TiAlC-RCP_NMG_A-M-J4-00000
-  source_tool: J4
-  target_tool: J5
+  source_tool: K1
+  target_tool: K4
   unified_model: true
   use_film: false
   use_sliding_window: false

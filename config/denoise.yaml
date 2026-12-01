@@ -2,15 +2,14 @@
 denoise:
   method: "savgol"
   regions:
-    - "Cl2p"
-    - "Ti2p"
+    - "Hf4f"
+    - "O1s"
   apply_to: "both"
   denoise_comparison:
     enabled: true
     spectrum:
-      measurement_id: "NMG_M_J4_00000"
       die: 0
-      region: "Cl2p"
+      region: "Si2p"
     output_directory: "tmp"
     fourier:
       - {filter_type: "butterworth", cutoff_ratio: 0.10, filter_order: 2}
