@@ -1,6 +1,7 @@
 """Common plotting infrastructure, canvas management, and style utilities."""
 
 import colorsys
+from pathlib import Path
 from typing import Any
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
@@ -91,10 +92,14 @@ def _finish_fig(
     cfg: dict[str, Any],
     title: str | None = None,
 ) -> None:
-    """Apply figure suptitle, tight layout, and optional show."""
+    """Apply figure suptitle, tight layout, optional save, and optional show."""
     if t := (title if title is not None else cfg.get("title")):
         fig.suptitle(t, fontsize=12, fontweight="bold")
     fig.tight_layout()
+    if cfg.get("save_path"):
+        out_path = Path(str(cfg["save_path"]))
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(str(out_path), dpi=int(cfg.get("dpi") or 150))
     if cfg.get("show"):
         plt.show()
 

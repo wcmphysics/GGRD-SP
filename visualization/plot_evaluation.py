@@ -19,11 +19,25 @@ __all__ = [
 ]
 
 
+def _collect_split_candidates(
+    meta_orig: pd.DataFrame,
+    session_splits: dict[str, list[str]] | None,
+    target_split: str,
+) -> list[str]:
+    """Collect candidate source measurement IDs for a given split."""
+    cands = [str(c) for c in (session_splits or {}).get(target_split, [])]
+    if not cands and "split" in meta_orig:
+        mask = meta_orig["split"].astype(str).str.lower() == target_split
+        cands = list(meta_orig[mask]["measurement_id"].astype(str))
+    return cands
+
+
 def _resolve_target_session_id(
     meta_orig: pd.DataFrame,
     meta_pred: pd.DataFrame,
     session_splits: dict[str, list[str]] | None = None,
     requested_id: str | None = None,
+    split: str | None = None,
 ) -> str:
     """Resolve the source measurement session ID for comparison plot."""
     if requested_id is not None:
@@ -31,29 +45,23 @@ def _resolve_target_session_id(
     p_ids = set(
         meta_pred.get("source_measurement_id", []).dropna().astype(str)
     )
-    cands = (
-        [str(c) for c in (session_splits or {}).get("test", [])]
-        or (
-            list(
-                meta_orig[
-                    meta_orig["split"].astype(str).str.lower() == "test"
-                ]["measurement_id"].astype(str)
-            )
-            if "split" in meta_orig
-            else []
-        )
-        or (
-            list(
+    target_split = str(split).lower() if split is not None else "test"
+    cands = _collect_split_candidates(meta_orig, session_splits, target_split)
+    if split is None and not cands:
+        if "target_measurement_id" in meta_orig:
+            cands = list(
                 meta_orig.dropna(subset=["target_measurement_id"])[
                     "measurement_id"
                 ].astype(str)
             )
-            if "target_measurement_id" in meta_orig
-            else []
-        )
-    )
-    meas_id = next((c for c in (cands or list(p_ids)) if c in p_ids), None)
+        else:
+            cands = list(p_ids)
+    meas_id = next((c for c in cands if c in p_ids), None)
     if not meas_id:
+        if split is not None:
+            raise ValueError(
+                f"No paired source measurements found for split='{target_split}'."
+            )
         raise ValueError("No paired source measurements found in df_meta_orig.")
     return str(meas_id)
 
@@ -259,6 +267,7 @@ def _resolve_comparison_session_data(
         meta_pred,
         cfg.get("session_splits"),
         cfg.get("measurement_id"),
+        cfg.get("split"),
     )
     src_rows = meta_orig[
         (meta_orig["measurement_id"] == meas_id) & (meta_orig["die"] == die)
@@ -334,8 +343,9 @@ def _finish_comparison_figure(
     """Apply supertitle and finish figure configuration."""
     if not is_single:
         meas_id, die = info["meas_id"], info["die"]
+        split_tag = f"[{cfg['split']}] " if cfg.get("split") else ""
         default_title = (
-            f"Spectral Transfer Comparison | Session: {meas_id} (Die {die})"
+            f"Spectral Transfer Comparison | {split_tag}Session: {meas_id} (Die {die})"
         )
         fig.suptitle(cfg.get("title", default_title), fontsize=13)
     _finish_fig(fig, cfg)
@@ -366,6 +376,7 @@ def plot_prediction_comparison(
     config : dict[str, Any] | None, optional
         Dictionary bundling options:
         - 'measurement_id' (str | None): Source measurement session ID.
+        - 'split' (str | None): Split ('train', 'val', 'test') to sample from.
         - 'region' (str | None): Specific spectral region. If None, plots all
           available regions in a subplot grid.
         - 'die' (int): Target wafer die index (default 0).
@@ -374,6 +385,7 @@ def plot_prediction_comparison(
         - 'invert_x' (bool): Invert binding energy axis (default True).
         - 'figsize' (tuple[float, float]): Figure size.
         - 'title' (str | None): Custom plot title.
+        - 'save_path' (str | None): Optional file path to save the figure.
         - 'show' (bool): Whether to invoke plt.show() (default False).
 
     Returns
