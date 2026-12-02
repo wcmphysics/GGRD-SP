@@ -168,60 +168,70 @@ class TestConfigSchema(unittest.TestCase):
                 code_name_assignment={"train": ["PMGA"]},
             )
 
-    def test_material_assignment_validation(self) -> None:
-        """Verify SplittingConfig validates material_assignment and ratios."""
+    def test_material_splits_validation(self) -> None:
+        """Verify SplittingConfig validates per-material split ratios."""
         sc = SplittingConfig(
             method="material",
-            train_ratio=0.7,
-            val_ratio=0.3,
-            test_ratio=0.0,
-            material_assignment={
-                "train": ["HfO2"],
-                "val": ["HfO2"],
-                "test": ["HfO2_E"],
+            material_splits={
+                "PMG": {"train": 0.7, "val": 0.3},
+                "PMG_E": {"test": 1.0},
             },
         )
         self.assertEqual(sc.method, "material")
-        self.assertEqual(sc.material_assignment["test"], ["HfO2_E"])
+        self.assertAlmostEqual(sc.material_splits["PMG"].train, 0.7)
+        self.assertAlmostEqual(sc.material_splits["PMG"].val, 0.3)
+        self.assertAlmostEqual(sc.material_splits["PMG"].test, 0.0)
+        self.assertAlmostEqual(sc.material_splits["PMG_E"].test, 1.0)
 
-        with self.assertRaisesRegex(ValidationError, "requires 'material_assignment'"):
+        with self.assertRaisesRegex(ValidationError, "requires non-empty 'material_splits'"):
             SplittingConfig(method="material")
 
-        with self.assertRaisesRegex(ValidationError, "at least one material name"):
+        with self.assertRaisesRegex(ValidationError, "requires non-empty 'material_splits'"):
+            SplittingConfig(method="material", material_splits={})
+
+        with self.assertRaisesRegex(ValidationError, "must sum to 1.0"):
             SplittingConfig(
                 method="material",
-                material_assignment={"train": [], "val": [], "test": []},
+                material_splits={
+                    "PMG": {"train": 0.5, "val": 0.2},
+                    "PMG_E": {"test": 1.0},
+                },
+            )
+
+        with self.assertRaises(ValidationError):
+            SplittingConfig(
+                method="material",
+                material_splits={
+                    "PMG": {"train": 0.7, "valid": 0.3},
+                    "PMG_E": {"test": 1.0},
+                },
+            )
+
+        with self.assertRaisesRegex(ValidationError, "empty material name"):
+            SplittingConfig(
+                method="material",
+                material_splits={"  ": {"train": 1.0}, "PMG_E": {"test": 1.0}},
             )
 
         with self.assertRaisesRegex(ValidationError, "Duplicate material name"):
             SplittingConfig(
                 method="material",
-                material_assignment={"train": ["HfO2", "HfO2"], "test": ["HfO2_E"]},
-            )
-
-        with self.assertRaisesRegex(ValidationError, "assigned to multiple splits"):
-            SplittingConfig(
-                method="material",
-                train_ratio=0.7,
-                val_ratio=0.0,
-                test_ratio=0.3,
-                material_assignment={
-                    "train": ["HfO2"],
-                    "val": ["HfO2"],
-                    "test": ["HfO2_E"],
+                material_splits={
+                    "PMG": {"train": 1.0},
+                    " PMG ": {"test": 1.0},
                 },
             )
 
-        with self.assertRaisesRegex(ValidationError, "in 'train'"):
+        with self.assertRaisesRegex(ValidationError, "train > 0.0"):
             SplittingConfig(
                 method="material",
-                material_assignment={"val": ["HfO2"], "test": ["HfO2_E"]},
+                material_splits={"PMG": {"val": 0.5, "test": 0.5}},
             )
 
-        with self.assertRaisesRegex(ValidationError, "in 'val' or 'test'"):
+        with self.assertRaisesRegex(ValidationError, "val > 0.0 or test > 0.0"):
             SplittingConfig(
                 method="material",
-                material_assignment={"train": ["HfO2"]},
+                material_splits={"PMG": {"train": 1.0}},
             )
 
     def test_unsupported_random_split_ratios_rejected(self) -> None:

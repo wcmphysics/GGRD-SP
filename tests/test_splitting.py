@@ -453,27 +453,23 @@ def _build_material_meta(material_counts: dict[str, int]) -> pd.DataFrame:
 class TestMaterialSplitting(unittest.TestCase):
     """Test suite for method='material' session splitting."""
 
-    def test_hfo2_train_val_and_hfo2_e_test(self) -> None:
-        """Verify HfO2 splits across train/val and HfO2_E maps only to test."""
-        df_meta = _build_material_meta({"HfO2": 5, "HfO2_E": 3})
+    def test_pmg_train_val_and_pmg_e_test(self) -> None:
+        """Verify per-material ratios split PMG (train/val) and PMG_E (test)."""
+        df_meta = _build_material_meta({"PMG": 10, "PMG_E": 3})
         cfg = {
             "method": "material",
             "source_tool": "K1",
             "target_tool": "K4",
-            "train_ratio": 0.6,
-            "val_ratio": 0.2,
-            "test_ratio": 0.0,
             "seed": 42,
-            "material_assignment": {
-                "train": ["HfO2"],
-                "val": ["HfO2"],
-                "test": ["HfO2_E"],
+            "material_splits": {
+                "PMG": {"train": 0.7, "val": 0.3},
+                "PMG_E": {"test": 1.0},
             },
         }
         df_split, _, splits = split_measurement_sessions(df_meta, cfg)
 
-        self.assertEqual(len(splits["train"]), 4)
-        self.assertEqual(len(splits["val"]), 1)
+        self.assertEqual(len(splits["train"]), 7)
+        self.assertEqual(len(splits["val"]), 3)
         self.assertEqual(len(splits["test"]), 3)
 
         # Verify material isolation across train/val vs test.
@@ -482,38 +478,39 @@ class TestMaterialSplitting(unittest.TestCase):
         ]
         self.assertEqual(
             set(src_paired.loc[src_paired["split"] == "train", "material"]),
-            {"HfO2"},
+            {"PMG"},
         )
         self.assertEqual(
             set(src_paired.loc[src_paired["split"] == "val", "material"]),
-            {"HfO2"},
+            {"PMG"},
         )
         self.assertEqual(
             set(src_paired.loc[src_paired["split"] == "test", "material"]),
-            {"HfO2_E"},
+            {"PMG_E"},
         )
 
         # Target sessions inherit source split; unpaired remains 'none'.
-        tgt_test = df_split[(df_split["tool"] == "K4") & (df_split["material"] == "HfO2_E")]
+        tgt_test = df_split[(df_split["tool"] == "K4") & (df_split["material"] == "PMG_E")]
         self.assertTrue((tgt_test["split"] == "test").all())
         unpaired = df_split[df_split["measurement_id"] == "RUN_K1_UNPAIRED"]
         self.assertTrue((unpaired["split"] == "none").all())
 
-    def test_stratified_multi_material_and_reproducibility(self) -> None:
-        """Verify multi-material stratification, 3-way split, and seed."""
-        df_meta = _build_material_meta({"HfO2": 6, "TiN": 4, "HfO2_E": 3})
+    def test_independent_multi_material_ratios_and_reproducibility(self) -> None:
+        """Verify independent material ratios, ignored global ratios, and seed."""
+        df_meta = _build_material_meta({"PMG": 10, "TiN": 8, "PMG_E": 3})
         cfg = {
             "method": "material",
             "source_tool": "K1",
             "target_tool": "K4",
-            "train_ratio": 0.5,
-            "val_ratio": 0.25,
-            "test_ratio": 0.25,
+            # Global ratios should be ignored in material mode.
+            "train_ratio": 0.1,
+            "val_ratio": 0.1,
+            "test_ratio": 0.8,
             "seed": 99,
-            "material_assignment": {
-                "train": ["HfO2", "TiN"],
-                "val": ["HfO2", "TiN"],
-                "test": ["HfO2", "HfO2_E"],
+            "material_splits": {
+                "PMG": {"train": 0.8, "val": 0.2},
+                "TiN": {"train": 0.5, "val": 0.25, "test": 0.25},
+                "PMG_E": {"test": 1.0},
             },
         }
         df_a, _, splits_a = split_measurement_sessions(df_meta, cfg)
@@ -521,20 +518,19 @@ class TestMaterialSplitting(unittest.TestCase):
         self.assertEqual(splits_a, splits_b)
 
         src = df_a[(df_a["tool"] == "K1") & (df_a["target_measurement_id"].notna())]
-        for split_name in ("train", "val", "test"):
-            self.assertIn(
-                "HfO2", set(src.loc[src["split"] == split_name, "material"])
-            )
-        self.assertNotIn(
-            "TiN", set(src.loc[src["split"] == "test", "material"])
-        )
+        pmg_counts = src[src["material"] == "PMG"].groupby("split")["measurement_id"].nunique()
+        self.assertEqual(pmg_counts.to_dict(), {"train": 8, "val": 2})
+
+        tin_counts = src[src["material"] == "TiN"].groupby("split")["measurement_id"].nunique()
+        self.assertEqual(tin_counts.to_dict(), {"train": 4, "val": 2, "test": 2})
+
         self.assertEqual(
-            set(src.loc[src["material"] == "HfO2_E", "split"]), {"test"}
+            set(src.loc[src["material"] == "PMG_E", "split"]), {"test"}
         )
 
     def test_material_error_cases(self) -> None:
         """Verify ValueError on missing column, bad values, or bad configs."""
-        df_meta = _build_material_meta({"HfO2": 3, "HfO2_E": 2})
+        df_meta = _build_material_meta({"PMG": 3, "PMG_E": 2})
 
         # Missing 'material' column in df_meta.
         df_no_mat = df_meta.drop(columns=["material"])
@@ -545,11 +541,11 @@ class TestMaterialSplitting(unittest.TestCase):
                     "method": "material",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_assignment": {"train": ["HfO2"], "test": ["HfO2_E"]},
+                    "material_splits": {"PMG": {"train": 1.0}, "PMG_E": {"test": 1.0}},
                 },
             )
 
-        # Unassigned material in paired data (HfO2_E omitted).
+        # Unassigned material in paired data (PMG_E omitted).
         with self.assertRaisesRegex(ValueError, "unassigned material name"):
             split_measurement_sessions(
                 df_meta,
@@ -557,7 +553,7 @@ class TestMaterialSplitting(unittest.TestCase):
                     "method": "material",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_assignment": {"train": ["HfO2"], "val": ["HfO2"]},
+                    "material_splits": {"PMG": {"train": 0.7, "val": 0.3}},
                 },
             )
 
@@ -569,9 +565,10 @@ class TestMaterialSplitting(unittest.TestCase):
                     "method": "material",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_assignment": {
-                        "train": ["HfO2"],
-                        "test": ["HfO2_E", "TiN"],
+                    "material_splits": {
+                        "PMG": {"train": 1.0},
+                        "PMG_E": {"test": 1.0},
+                        "TiN": {"test": 1.0},
                     },
                 },
             )
@@ -586,7 +583,7 @@ class TestMaterialSplitting(unittest.TestCase):
                     "method": "material",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_assignment": {"train": ["HfO2"], "test": ["HfO2_E"]},
+                    "material_splits": {"PMG": {"train": 1.0}, "PMG_E": {"test": 1.0}},
                 },
             )
 
@@ -600,7 +597,7 @@ class TestMaterialSplitting(unittest.TestCase):
                     "method": "material",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_assignment": {"train": ["HfO2"], "test": ["HfO2_E"]},
+                    "material_splits": {"PMG": {"train": 1.0}, "PMG_E": {"test": 1.0}},
                 },
             )
 
@@ -616,12 +613,12 @@ class TestMaterialSplitting(unittest.TestCase):
                     "method": "material",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_assignment": {"train": ["HfO2"], "test": ["HfO2_E"]},
+                    "material_splits": {"PMG": {"train": 1.0}, "PMG_E": {"test": 1.0}},
                 },
             )
 
         # Insufficient sessions for multi-split material.
-        df_small = _build_material_meta({"HfO2": 1, "HfO2_E": 2})
+        df_small = _build_material_meta({"PMG": 1, "PMG_E": 2})
         with self.assertRaisesRegex(ValueError, "need >= 2"):
             split_measurement_sessions(
                 df_small,
@@ -629,29 +626,39 @@ class TestMaterialSplitting(unittest.TestCase):
                     "method": "material",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_assignment": {
-                        "train": ["HfO2"],
-                        "val": ["HfO2"],
-                        "test": ["HfO2_E"],
+                    "material_splits": {
+                        "PMG": {"train": 0.7, "val": 0.3},
+                        "PMG_E": {"test": 1.0},
                     },
                 },
             )
 
-        # Zero ratio on active multi-split material.
-        with self.assertRaisesRegex(ValueError, "positive ratio"):
+        # Material ratios not summing to 1.0.
+        with self.assertRaisesRegex(ValueError, "must sum to 1.0"):
             split_measurement_sessions(
                 df_meta,
                 {
                     "method": "material",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "train_ratio": 0.7,
-                    "val_ratio": 0.0,
-                    "test_ratio": 0.3,
-                    "material_assignment": {
-                        "train": ["HfO2"],
-                        "val": ["HfO2"],
-                        "test": ["HfO2_E"],
+                    "material_splits": {
+                        "PMG": {"train": 0.6, "val": 0.2},
+                        "PMG_E": {"test": 1.0},
+                    },
+                },
+            )
+
+        # Unknown split key in material_splits entry.
+        with self.assertRaisesRegex(ValueError, "Unknown split key"):
+            split_measurement_sessions(
+                df_meta,
+                {
+                    "method": "material",
+                    "source_tool": "K1",
+                    "target_tool": "K4",
+                    "material_splits": {
+                        "PMG": {"train": 0.7, "valid": 0.3},
+                        "PMG_E": {"test": 1.0},
                     },
                 },
             )
