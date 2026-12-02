@@ -293,6 +293,73 @@ def _group_sessions_by_material(
     return grouped
 
 
+def _parse_material_ratio_entry(mat_name: str, entry: Any) -> dict[str, float]:
+    """Validate and normalize one material's train/val/test ratio dict."""
+    if not isinstance(entry, dict):
+        raise ValueError(
+            f"material_splits['{mat_name}'] must be a dict of split ratios, "
+            f"got {type(entry).__name__}."
+        )
+    unknown = sorted(set(entry.keys()) - set(_VALID_SPLIT_NAMES))
+    if unknown:
+        raise ValueError(
+            f"Unknown split key(s) {unknown} in material_splits['{mat_name}']; "
+            f"expected subset of {_VALID_SPLIT_NAMES}."
+        )
+    ratios: dict[str, float] = {}
+    for split_name in _VALID_SPLIT_NAMES:
+        val = entry.get(split_name, 0.0)
+        if (
+            isinstance(val, bool)
+            or not isinstance(val, (int, float))
+            or not np.isfinite(val)
+            or float(val) < 0.0
+            or float(val) > 1.0
+        ):
+            raise ValueError(
+                f"material_splits['{mat_name}']['{split_name}'] must be a "
+                f"finite float in [0.0, 1.0], got {val!r}."
+            )
+        ratios[split_name] = float(val)
+    total = sum(ratios.values())
+    if abs(total - 1.0) > 1e-4:
+        raise ValueError(
+            f"material_splits['{mat_name}'] ratios must sum to 1.0, got "
+            f"{total:.4f} ({ratios})."
+        )
+    return ratios
+
+
+def _validate_material_splits(raw_splits: Any) -> dict[str, dict[str, float]]:
+    """Validate material_splits and return normalized per-material ratios."""
+    if not isinstance(raw_splits, dict) or not raw_splits:
+        raise ValueError(
+            "method='material' requires a non-empty 'material_splits' dict."
+        )
+    validated: dict[str, dict[str, float]] = {}
+    for raw_mat, entry in raw_splits.items():
+        mat = str(raw_mat).strip()
+        if not mat:
+            raise ValueError("material_splits contains an empty material name.")
+        if mat in validated:
+            raise ValueError(
+                f"Duplicate material name '{mat}' in material_splits."
+            )
+        validated[mat] = _parse_material_ratio_entry(mat, entry)
+
+    if not any(r["train"] > 0.0 for r in validated.values()):
+        raise ValueError(
+            "method='material' requires at least one material with train > 0.0 "
+            "in 'material_splits'."
+        )
+    if not any(r["val"] > 0.0 or r["test"] > 0.0 for r in validated.values()):
+        raise ValueError(
+            "method='material' requires at least one material with "
+            "val > 0.0 or test > 0.0 in 'material_splits'."
+        )
+    return validated
+
+
 def _execute_material_split(
     df_meta: pd.DataFrame,
     source_sessions: np.ndarray,
@@ -300,9 +367,44 @@ def _execute_material_split(
 ) -> tuple[set[str], set[str], set[str]]:
     """Partition paired source sessions by df_meta 'material' column."""
     grouped = _group_sessions_by_material(df_meta, source_sessions, cfg)
-    return _execute_grouped_split(
-        grouped, cfg, "material", "material_assignment", "material name"
-    )
+    material_ratios = _validate_material_splits(cfg.get("material_splits"))
+
+    # Enforce strict bidirectional coverage between config and paired data.
+    configured_mats = set(material_ratios.keys())
+    data_mats = set(grouped.keys())
+    unknown_mats = sorted(configured_mats - data_mats)
+    if unknown_mats:
+        raise ValueError(
+            f"material_splits references unknown material name(s) "
+            f"{unknown_mats} not found in paired measurements. "
+            f"Available: {sorted(data_mats)}."
+        )
+    unassigned_mats = sorted(data_mats - configured_mats)
+    if unassigned_mats:
+        raise ValueError(
+            f"Paired measurements contain unassigned material name(s): "
+            f"{unassigned_mats}. All paired material names must be "
+            f"configured in material_splits."
+        )
+
+    # Partition each material independently using its own explicit ratios.
+    rng = np.random.default_rng(cfg.get("seed"))
+    split_sets: dict[str, set[str]] = {"train": set(), "val": set(), "test": set()}
+    for mat in sorted(grouped.keys()):
+        ratios = material_ratios[mat]
+        eligible = [s for s in _VALID_SPLIT_NAMES if ratios[s] > 0.0]
+        partitioned = _partition_session_group(
+            mat,
+            grouped[mat],
+            eligible,
+            ratios,
+            rng,
+            item_label="material name",
+        )
+        for split_name, sess_set in partitioned.items():
+            split_sets[split_name].update(sess_set)
+
+    return split_sets["train"], split_sets["val"], split_sets["test"]
 
 
 def _execute_direct_split(
@@ -513,7 +615,8 @@ def split_measurement_sessions(
         - 'target_tool': optional target tool filter string.
         - 'direct_assignment': dict of 'train', 'val', 'test' session ID lists.
         - 'code_name_assignment': dict of 'train', 'val', 'test' code lists.
-        - 'material_assignment': dict of 'train', 'val', 'test' material lists.
+        - 'material_splits': dict mapping material name to
+          {'train', 'val', 'test'} ratios summing to 1.0.
 
     Returns
     -------
