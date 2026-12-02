@@ -1,5 +1,12 @@
 """Neural network models and training pipelines for spectral transfer."""
 
+from models.aspp_transformer import (
+    ASPPBranches1D,
+    ASPPWithTransformer1D,
+    CrossFOVTransformerFusion1D,
+    PreNormTransformerBlock,
+    SinusoidalPositionalEncoding1D,
+)
 from models.bayesian_opt import (
     optimize_model_hyperparameters,
     run_ax_search,
@@ -75,6 +82,11 @@ __all__ = [
     "ResidualUNet1D",
     "ConventionalUNet1D",
     "DeepLabV3",
+    "ASPPWithTransformer1D",
+    "ASPPBranches1D",
+    "CrossFOVTransformerFusion1D",
+    "PreNormTransformerBlock",
+    "SinusoidalPositionalEncoding1D",
     "InceptionTime1D",
     "InceptionModule1D",
     "InceptionResidualBlock1D",
