@@ -68,6 +68,9 @@ normalization:
   eps: 1.0e-06
   normalization_mode: by_mean_intensity_single_die
 pairing:
+  material_time_threshold_hours:
+    NMG: 12.0
+    NMG_E: 12.0
   method: optimal
   time_threshold_hours: 12.0
 prediction:

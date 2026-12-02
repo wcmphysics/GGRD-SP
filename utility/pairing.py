@@ -77,6 +77,24 @@ def _validate_pairing_config(config: dict[str, Any]) -> None:
             f"time_threshold_hours must be a positive float, got {threshold}"
         )
 
+    mat_thresholds = config.get("material_time_threshold_hours")
+    if mat_thresholds is not None:
+        if not isinstance(mat_thresholds, dict):
+            raise ValueError(
+                "material_time_threshold_hours must be a dictionary mapping "
+                f"material names to positive floats, got {type(mat_thresholds).__name__}"
+            )
+        for mat_name, mat_thresh in mat_thresholds.items():
+            if not str(mat_name).strip():
+                raise ValueError(
+                    "material_time_threshold_hours keys must be non-empty strings."
+                )
+            if mat_thresh is None or mat_thresh <= 0:
+                raise ValueError(
+                    f"material_time_threshold_hours[{mat_name!r}] must be a "
+                    f"positive float, got {mat_thresh}"
+                )
+
     method = config.get("method", "optimal")
     if method not in ("optimal", "greedy"):
         raise ValueError(
@@ -227,6 +245,17 @@ def _split_by_column(
     return pools
 
 
+def _resolve_material_threshold(
+    material: str | None,
+    default_threshold: float,
+    material_thresholds: dict[str, float] | None,
+) -> float:
+    """Return per-material threshold if configured, else default threshold."""
+    if material is not None and material_thresholds and material in material_thresholds:
+        return float(material_thresholds[material])
+    return default_threshold
+
+
 def _find_all_session_pairs(
     result_df: pd.DataFrame,
     source_tool: str,
@@ -236,11 +265,15 @@ def _find_all_session_pairs(
     materials: list[str | None],
     has_t7: bool,
     has_recipe: bool = False,
+    material_thresholds: dict[str, float] | None = None,
 ) -> dict[str, tuple[str, float]]:
     """Find 1-to-1 pairs across material, recipe, and t7 partitions."""
     all_session_pairs: dict[str, tuple[str, float]] = {}
 
     for mat in materials:
+        mat_threshold = _resolve_material_threshold(
+            mat, threshold_hours, material_thresholds
+        )
         df_mat = (
             result_df[result_df["material"] == mat]
             if mat is not None
@@ -257,7 +290,7 @@ def _find_all_session_pairs(
                     src_sessions_df, tgt_sessions_df
                 )
                 all_session_pairs.update(
-                    matcher(src_ids, tgt_ids, cost_matrix, threshold_hours)
+                    matcher(src_ids, tgt_ids, cost_matrix, mat_threshold)
                 )
 
     return all_session_pairs
@@ -270,6 +303,7 @@ def _assemble_paired_columns(
     target_tool: str,
     threshold_hours: float,
     has_t7: bool,
+    material_thresholds: dict[str, float] | None = None,
 ) -> pd.DataFrame:
     """Populate and append paired target columns to the result DataFrame.
 
@@ -327,10 +361,13 @@ def _assemble_paired_columns(
 
     src_mask = result_df["tool"] == source_tool
     if src_mask.any() and not all_session_pairs:
+        thresh_desc = f"{threshold_hours} hours"
+        if material_thresholds:
+            thresh_desc += f" (overrides: {material_thresholds})"
         warnings.warn(
             f"No session pairs could be formed between source tool "
             f"'{source_tool}' and target tool '{target_tool}' within time "
-            f"threshold of {threshold_hours} hours. All target metadata "
+            f"threshold of {thresh_desc}. All target metadata "
             "columns will remain null."
         )
 
@@ -483,6 +520,10 @@ def pair_source_target_spectra(
     source_tool = cfg["source_tool"]
     target_tool = cfg["target_tool"]
     threshold_hours = float(cfg["time_threshold_hours"])
+    material_thresholds = {
+        str(k): float(v)
+        for k, v in (cfg.get("material_time_threshold_hours") or {}).items()
+    }
 
     has_recipe = "recipe" in result_df.columns and bool(
         cfg.get("match_recipe", True)
@@ -496,6 +537,7 @@ def pair_source_target_spectra(
         materials,
         has_t7,
         has_recipe=has_recipe,
+        material_thresholds=material_thresholds,
     )
     return _assemble_paired_columns(
         result_df,
@@ -504,4 +546,5 @@ def pair_source_target_spectra(
         target_tool,
         threshold_hours,
         has_t7,
+        material_thresholds=material_thresholds,
     )
