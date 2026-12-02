@@ -1284,6 +1284,35 @@
       "title": "MaterialGenerationSpec",
       "type": "object"
     },
+    "MaterialSplitRatios": {
+      "additionalProperties": false,
+      "description": "Per-material train/val/test split ratios summing to 1.0.",
+      "properties": {
+        "train": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Train",
+          "type": "number"
+        },
+        "val": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Val",
+          "type": "number"
+        },
+        "test": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Test",
+          "type": "number"
+        }
+      },
+      "title": "MaterialSplitRatios",
+      "type": "object"
+    },
     "MetricsReportConfig": {
       "additionalProperties": true,
       "description": "Quantitative performance reporting configuration.",
@@ -1813,21 +1842,11 @@
           "default": null,
           "title": "Code Name Assignment"
         },
-        "material_assignment": {
+        "material_splits": {
           "anyOf": [
             {
               "additionalProperties": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "propertyNames": {
-                "enum": [
-                  "train",
-                  "val",
-                  "test"
-                ]
+                "$ref": "#/$defs/MaterialSplitRatios"
               },
               "type": "object"
             },
@@ -1836,7 +1855,7 @@
             }
           ],
           "default": null,
-          "title": "Material Assignment"
+          "title": "Material Splits"
         }
       },
       "title": "SplittingConfig",

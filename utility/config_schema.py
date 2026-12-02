@@ -248,6 +248,26 @@ class StandardizationConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+class MaterialSplitRatios(BaseModel):
+    """Per-material train/val/test split ratios summing to 1.0."""
+
+    train: float = Field(0.0, ge=0.0, le=1.0)
+    val: float = Field(0.0, ge=0.0, le=1.0)
+    test: float = Field(0.0, ge=0.0, le=1.0)
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def validate_sum_to_one(self) -> Self:
+        """Ensure per-material split ratios are finite and sum to 1.0."""
+        total = self.train + self.val + self.test
+        if abs(total - 1.0) > 1e-4:
+            raise ValueError(
+                f"Material split ratios must sum to 1.0, got {total:.4f} "
+                f"(train={self.train}, val={self.val}, test={self.test})."
+            )
+        return self
+
+
 class SplittingConfig(BaseModel):
     """Session-level train-val-test partitioning parameters."""
 
@@ -261,7 +281,7 @@ class SplittingConfig(BaseModel):
     direct_assignment: dict[str, list[str]] | None = None
     code_name_level: Literal["material_recipe", "material", "recipe"] = "material_recipe"
     code_name_assignment: dict[Literal["train", "val", "test"], list[str]] | None = None
-    material_assignment: dict[Literal["train", "val", "test"], list[str]] | None = None
+    material_splits: dict[str, MaterialSplitRatios] | None = None
     model_config = ConfigDict(extra="allow")
 
     def _collect_group_splits(
@@ -338,6 +358,42 @@ class SplittingConfig(BaseModel):
             )
         self._validate_multi_split_ratios(group_to_splits, item_label)
 
+    def _validate_material_splits(self) -> None:
+        """Validate per-material split ratios and aggregate train/eval coverage."""
+        if not self.material_splits:
+            raise ValueError(
+                "method='material' requires non-empty 'material_splits' mapping."
+            )
+        seen: set[str] = set()
+        has_train = False
+        has_eval = False
+        for raw_mat, ratios in self.material_splits.items():
+            mat = raw_mat.strip()
+            if not mat:
+                raise ValueError(
+                    "material_splits contains an empty material name."
+                )
+            if mat in seen:
+                raise ValueError(
+                    f"Duplicate material name '{mat}' in material_splits."
+                )
+            seen.add(mat)
+            if ratios.train > 0.0:
+                has_train = True
+            if ratios.val > 0.0 or ratios.test > 0.0:
+                has_eval = True
+
+        if not has_train:
+            raise ValueError(
+                "method='material' requires at least one material with train > 0.0 "
+                "in 'material_splits'."
+            )
+        if not has_eval:
+            raise ValueError(
+                "method='material' requires at least one material with "
+                "val > 0.0 or test > 0.0 in 'material_splits'."
+            )
+
     @model_validator(mode="after")
     def validate_ratios_sum_to_one(self) -> Self:
         """Verify partition ratios sum to 1.0 or assignment mapping is set."""
@@ -368,12 +424,7 @@ class SplittingConfig(BaseModel):
                 "code name",
             )
         elif self.method == "material":
-            self._validate_group_assignment_config(
-                self.material_assignment,
-                "material",
-                "material_assignment",
-                "material name",
-            )
+            self._validate_material_splits()
         return self
 
 
@@ -973,6 +1024,7 @@ __all__ = [
     "GlobalConfig",
     "GPFluxConfig",
     "MaterialGenerationSpec",
+    "MaterialSplitRatios",
     "MetricsReportConfig",
     "NO_SLIDING_WINDOW_MODEL_TYPES",
     "NoiseAnalysisConfig",
