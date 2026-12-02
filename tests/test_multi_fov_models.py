@@ -308,7 +308,7 @@ class TestDedicatedModelConfigFiles(unittest.TestCase):
     """Test suite for dedicated per-model YAML configs under config/."""
 
     def test_all_model_yaml_files_exist_and_parse(self) -> None:
-        """Verify all 6 dedicated model config YAMLs exist and parse cleanly."""
+        """Verify all dedicated model config YAMLs exist and parse cleanly."""
         expected_yamls = [
             "resnet.yaml",
             "unet.yaml",
@@ -316,6 +316,7 @@ class TestDedicatedModelConfigFiles(unittest.TestCase):
             "inception_time.yaml",
             "tcn.yaml",
             "fpn.yaml",
+            "aspp_with_transformer.yaml",
         ]
         for yml_name in expected_yamls:
             cfg = load_yaml(f"config/{yml_name}")
