@@ -264,6 +264,7 @@ class TestConfigLoader(unittest.TestCase):
             "training_history",
             "prediction_comparison",
             "regional_spectrum_distribution",
+            "split_spectrum_distribution",
             "atomic_percentage_distributions",
             "atomic_percentage_mae",
             "sliding_window_slices",
