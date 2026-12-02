@@ -28,11 +28,11 @@ film:
   relative_learning_rate: 0.1
 global:
   apply_denoise: false
-  example_region: Hf4f
+  example_region: Ti2p
   material: all
   model_type: resnet
-  source_tool: K1
-  target_tool: K4
+  source_tool: K4
+  target_tool: J5
   unified_model: true
   use_film: false
   use_sliding_window: false
@@ -66,7 +66,7 @@ noise_plot:
   - example_spectrum
 normalization:
   eps: 1.0e-06
-  normalization_mode: by_total_flux_single_die
+  normalization_mode: by_mean_intensity_single_die
 pairing:
   method: optimal
   time_threshold_hours: 12.0
@@ -89,11 +89,11 @@ quantification:
 splitting:
   material_assignment:
     test:
-    - HfO2_E
+    - PMG_E
     train:
-    - HfO2
+    - PMG
     val:
-    - HfO2
+    - PMG
   method: material
   seed: null
   test_ratio: 0.3

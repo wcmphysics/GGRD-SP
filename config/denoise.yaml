@@ -2,8 +2,7 @@
 denoise:
   method: "savgol"
   regions:
-    - "Hf4f"
-    - "O1s"
+    - "Cl2p"
   apply_to: "both"
   denoise_comparison:
     enabled: true
