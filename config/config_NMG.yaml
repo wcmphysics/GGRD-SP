@@ -1,0 +1,120 @@
+bayesian_opt: {}
+cost:
+  l2_weight: 1.0e-06
+  normalized_by_target_max: true
+  w_gradient: 0.0
+  w_mse: 1.0
+  w_shape: 0.0
+dataset:
+  region_configs:
+    Al2p:
+      sliding_stride_ev: 2.0
+      window_size_ev: 6.0
+  sliding_stride_ev: 2.0
+  unified_window_size_ev: 6.0
+  unified_window_stride_ev: 2.0
+  window_size_ev: 6.0
+film:
+  encode_die: true
+  encode_elements: true
+  encode_energy: true
+  encode_flux: true
+  encode_region: true
+  encode_relative_intensity: true
+  encode_time: true
+  encode_tool: true
+  energy_scale_ev: 1000.0
+  hidden_dim: 32
+  relative_learning_rate: 0.1
+global:
+  apply_denoise: false
+  example_region: Ti2p
+  material: all
+  model_type: resnet
+  source_tool: K4
+  target_tool: J5
+  unified_model: true
+  use_film: false
+  use_sliding_window: false
+metrics_report:
+  metrics:
+  - peak_error_percentage
+  - chebyshev_error_peak_normalized_percentage
+  splits:
+  - train
+  - test
+noise_analysis:
+  batch_size: 64
+  confidence_type: observation
+  dies:
+  - 0
+  kernel:
+    initial_lengthscale_ev: 1.0
+    type: matern52
+  method: gp
+  noise_model: homoscedastic
+  splits: null
+  training:
+    learning_rate: 0.2
+    num_iterations: 50
+  unpaired_split: train
+noise_plot:
+  plots:
+  - noise_vs_time
+  - snr_by_region
+  - noise_heatmap
+  - example_spectrum
+normalization:
+  eps: 1.0e-06
+  normalization_mode: by_mean_intensity_single_die
+pairing:
+  method: optimal
+  time_threshold_hours: 12.0
+prediction:
+  clamp_non_negative: true
+quantification:
+  default_endpoint_average_ev: 1.0
+  default_endpoint_strategy: minima
+  max_iter: 50
+  rsf_table:
+    Al2p: 0.537
+    C1s: 1.0
+    Cl2p: 2.285
+    Hf4f: 2.639
+    N1s: 1.8
+    O1s: 2.93
+    Si2p: 0.817
+    Ti2p: 7.91
+  tol: 1.0e-05
+splitting:
+  material_splits:
+    NMG:
+      train: 0.7
+      val: 0.3
+    NMG_E:
+      test: 1.0
+  method: material
+  seed: null
+standardization:
+  enabled: true
+  eps: 1.0e-06
+training: {}
+visualization:
+  plots:
+    atomic_percentage_distributions: false
+    atomic_percentage_mae: true
+    denoise_atomic_percentage_mae: false
+    denoise_spectrum_comparison: false
+    flux_and_averaged_intensity: false
+    gp_die_flux_kernel_contributions: true
+    gp_die_flux_timeline: true
+    gp_hyperparameter_convergence: false
+    max_intensity: false
+    normalized_max_intensity: false
+    pairing_timeline: false
+    prediction_comparison: true
+    regional_spectrum_distribution: false
+    shirley_background: false
+    sliding_window_slices: true
+    spectral_noise_analysis: false
+    tool_comparison: false

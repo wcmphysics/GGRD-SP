@@ -1,0 +1,116 @@
+# Configuration for multi-material, recipe-driven pseudo-measurement generation (NMG / NMG_E)
+data_generation:
+  materials:
+    NMG:
+      regions: ["Ti2p", "Al2p", "C1s", "O1s", "Cl2p"]
+      relative_strengths:
+        Ti2p: 8.5
+        Al2p: 3.0
+        C1s: 5.5
+        O1s: 4.5
+        Cl2p: 0.8
+      region_profiles:
+        Ti2p:
+          baseline: 24.0
+          peaks:
+            - {center: 454.9, amplitude: 250.0, fwhm: 1.2, eta: 0.35}
+            - {center: 460.8, amplitude: 125.0, fwhm: 1.7, eta: 0.35}
+            - {center: 456.6, amplitude: 100.0, fwhm: 1.5, eta: 0.4}
+            - {center: 462.3, amplitude: 50.0, fwhm: 1.9, eta: 0.4}
+            - {center: 458.5, amplitude: 85.0, fwhm: 1.4, eta: 0.35}
+            - {center: 464.2, amplitude: 42.5, fwhm: 2.0, eta: 0.35}
+        Al2p:
+          baseline: 14.0
+          peaks:
+            - {center: 72.6, amplitude: 110.0, fwhm: 1.0, eta: 0.3}
+            - {center: 74.6, amplitude: 65.0, fwhm: 1.4, eta: 0.35}
+        C1s:
+          baseline: 18.0
+          peaks:
+            - {center: 281.8, amplitude: 190.0, fwhm: 1.1, eta: 0.3}
+            - {center: 284.8, amplitude: 130.0, fwhm: 1.3, eta: 0.3}
+            - {center: 286.5, amplitude: 45.0, fwhm: 1.5, eta: 0.3}
+        O1s:
+          baseline: 20.0
+          peaks:
+            - {center: 530.1, amplitude: 150.0, fwhm: 1.3, eta: 0.3}
+            - {center: 531.6, amplitude: 95.0, fwhm: 1.5, eta: 0.3}
+            - {center: 532.6, amplitude: 60.0, fwhm: 1.6, eta: 0.3}
+        Cl2p:
+          baseline: 12.0
+          peaks:
+            - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+            - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+    NMG_E:
+      regions: ["Ti2p", "Al2p", "C1s", "O1s", "Cl2p"]
+      relative_strengths:
+        Ti2p: 7.0
+        Al2p: 6.5
+        C1s: 5.0
+        O1s: 5.5
+        Cl2p: 0.8
+      region_profiles:
+        Ti2p:
+          baseline: 24.0
+          peaks:
+            - {center: 454.9, amplitude: 200.0, fwhm: 1.2, eta: 0.35}
+            - {center: 460.8, amplitude: 100.0, fwhm: 1.7, eta: 0.35}
+            - {center: 456.6, amplitude: 115.0, fwhm: 1.5, eta: 0.4}
+            - {center: 462.3, amplitude: 57.5, fwhm: 1.9, eta: 0.4}
+            - {center: 458.5, amplitude: 105.0, fwhm: 1.4, eta: 0.35}
+            - {center: 464.2, amplitude: 52.5, fwhm: 2.0, eta: 0.35}
+        Al2p:
+          baseline: 14.0
+          peaks:
+            - {center: 72.6, amplitude: 230.0, fwhm: 1.0, eta: 0.3}
+            - {center: 74.6, amplitude: 135.0, fwhm: 1.4, eta: 0.35}
+        C1s:
+          baseline: 18.0
+          peaks:
+            - {center: 281.8, amplitude: 160.0, fwhm: 1.1, eta: 0.3}
+            - {center: 284.8, amplitude: 135.0, fwhm: 1.3, eta: 0.3}
+            - {center: 286.5, amplitude: 50.0, fwhm: 1.5, eta: 0.3}
+        O1s:
+          baseline: 20.0
+          peaks:
+            - {center: 530.1, amplitude: 175.0, fwhm: 1.3, eta: 0.3}
+            - {center: 531.6, amplitude: 130.0, fwhm: 1.5, eta: 0.3}
+            - {center: 532.6, amplitude: 75.0, fwhm: 1.6, eta: 0.3}
+        Cl2p:
+          baseline: 12.0
+          peaks:
+            - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+            - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+  recipes:
+    NMG_RCP:
+      Ti2p: [452.0, 470.0]
+      Al2p: [69.0, 79.0]
+      C1s: [279.0, 291.0]
+      O1s: [526.0, 536.0]
+      Cl2p: [196.0, 206.0]
+  material_recipes:
+    NMG:
+      NMG_RCP:
+        K4: 30
+        J5: 28
+    NMG_E:
+      NMG_RCP:
+        K4: 16
+        J5: 14
+  n_points: 100
+  measurements_per_t7_code: 8
+  interval_hours_range: [4.0, 8.0]
+  die_variation_std: 0.03
+  noise_relative_std: 0.015
+  background_relative_strength: 0.5
+  seed: null
+  tool_offsets:
+    K4:
+      shift_ev: 1.1
+      scale: 14000.0
+    J5:
+      shift_ev: 0.2
+      scale: 11000.0
+  shirley_background:
+    enabled: true
+    step_ratio: 0.10
