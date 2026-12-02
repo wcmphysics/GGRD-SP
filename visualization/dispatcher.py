@@ -571,21 +571,43 @@ def _render_evaluation_plots(
     data_pred = pipeline_data.get("data_predicted")
     training_results = pipeline_data.get("training_results") or {}
 
+    # Render training loss history curves when available.
     if plot_toggles.get("training_history") and "histories" in training_results:
         plot_training_history(training_results["histories"])
         rendered.append("training_history")
 
+    # Render one source/target/predicted comparison figure per available split.
     if (
         plot_toggles.get("prediction_comparison")
         and data_orig is not None
         and data_pred is not None
     ):
-        plot_prediction_comparison(
-            data_orig,
-            data_pred,
-            config={"session_splits": session_splits, "die": die},
-        )
-        rendered.append("prediction_comparison")
+        output_dir = str(cfg.get("output_directory", "output"))
+        plotted_any = False
+        for split_name in ("train", "val", "test"):
+            try:
+                plot_prediction_comparison(
+                    data_orig,
+                    data_pred,
+                    config={
+                        "session_splits": session_splits,
+                        "die": die,
+                        "split": split_name,
+                        "save_path": (
+                            f"{output_dir}/prediction_comparison_"
+                            f"{split_name}.png"
+                        ),
+                    },
+                )
+                plotted_any = True
+            except ValueError as exc:
+                if "No paired source measurements found for split=" in str(exc):
+                    continue
+                raise
+        if plotted_any:
+            rendered.append("prediction_comparison")
+
+    # Render test-split regional spectrum distribution summary.
 
     if (
         plot_toggles.get("regional_spectrum_distribution")

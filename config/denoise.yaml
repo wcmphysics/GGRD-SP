@@ -9,7 +9,7 @@ denoise:
     spectrum:
       die: 0
       region: "Si2p"
-    output_directory: "tmp"
+    output_directory: "output"
     fourier:
       - {filter_type: "butterworth", cutoff_ratio: 0.10, filter_order: 2}
       - {filter_type: "butterworth", cutoff_ratio: 0.15, filter_order: 4}
