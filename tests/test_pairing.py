@@ -153,6 +153,47 @@ class TestPairing(unittest.TestCase):
         with self.assertRaises(KeyError):
             pair_source_target_spectra(self.meta_df.drop(columns=["tool"]), config=self.pairing_cfg)
 
+    def test_per_material_time_threshold_hours(self) -> None:
+        """Verify material_time_threshold_hours overrides global threshold per material."""
+        t0 = pd.Timestamp("2026-01-01 00:00:00")
+        df_multi = pd.DataFrame([
+            {"spectrum_index": 0, "material": "NMG", "tool": "J4", "measurement_id": "A_S", "time": t0, "die": 0, "region": "Ti2p"},
+            {"spectrum_index": 1, "material": "NMG", "tool": "J5", "measurement_id": "A_T", "time": t0 + timedelta(hours=10), "die": 0, "region": "Ti2p"},
+            {"spectrum_index": 2, "material": "NMG_E", "tool": "J4", "measurement_id": "B_S", "time": t0, "die": 0, "region": "Ti2p"},
+            {"spectrum_index": 3, "material": "NMG_E", "tool": "J5", "measurement_id": "B_T", "time": t0 + timedelta(hours=10), "die": 0, "region": "Ti2p"},
+            {"spectrum_index": 4, "material": "PMG", "tool": "J4", "measurement_id": "C_S", "time": t0, "die": 0, "region": "Ti2p"},
+            {"spectrum_index": 5, "material": "PMG", "tool": "J5", "measurement_id": "C_T", "time": t0 + timedelta(hours=10), "die": 0, "region": "Ti2p"},
+        ])
+        cfg = {
+            **self.pairing_cfg,
+            "time_threshold_hours": 12.0,
+            "material_time_threshold_hours": {"NMG": 6.0, "NMG_E": 15.0},
+        }
+        paired = pair_source_target_spectra(df_multi, config=cfg)
+        a_row = paired[paired["measurement_id"] == "A_S"].iloc[0]
+        b_row = paired[paired["measurement_id"] == "B_S"].iloc[0]
+        c_row = paired[paired["measurement_id"] == "C_S"].iloc[0]
+
+        self.assertTrue(pd.isna(a_row["target_measurement_id"]))
+        self.assertEqual(b_row["target_measurement_id"], "B_T")
+        self.assertEqual(c_row["target_measurement_id"], "C_T")
+
+    def test_per_material_threshold_validation(self) -> None:
+        """Verify invalid per-material thresholds raise ValueError / ValidationError."""
+        from pydantic import ValidationError
+        from utility.config_schema import PairingConfig
+
+        with self.assertRaises(ValueError):
+            pair_source_target_spectra(
+                self.meta_df,
+                config={
+                    **self.pairing_cfg,
+                    "material_time_threshold_hours": {"NMG": 0.0},
+                },
+            )
+        with self.assertRaises(ValidationError):
+            PairingConfig(material_time_threshold_hours={"NMG": -2.0})
+
 
 class TestPairingVisualization(unittest.TestCase):
     """Test suite for timeline visualization and label staggering."""
