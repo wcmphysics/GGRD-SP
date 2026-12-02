@@ -14,6 +14,9 @@ from visualization.plot_evaluation import (
     plot_prediction_comparison,
     plot_regional_spectrum_distribution,
 )
+from visualization.plot_split_distribution import (
+    plot_split_spectrum_distribution,
+)
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_gp_flux_components import plot_gp_flux_kernel_contributions
 from visualization.plot_noise_analysis import (
@@ -53,6 +56,7 @@ DEFAULT_PLOT_TOGGLES: dict[str, bool] = {
     "training_history": True,
     "prediction_comparison": True,
     "regional_spectrum_distribution": True,
+    "split_spectrum_distribution": True,
     "atomic_percentage_distributions": True,
     "atomic_percentage_mae": True,
     "sliding_window_slices": True,
@@ -608,6 +612,7 @@ def _render_evaluation_plots(
             rendered.append("prediction_comparison")
 
     # Render test-split regional spectrum distribution summary.
+    output_dir = str(cfg.get("output_directory", "output"))
 
     if (
         plot_toggles.get("regional_spectrum_distribution")
@@ -619,10 +624,23 @@ def _render_evaluation_plots(
             data_pred,
             config={
                 "split": "test",
-                "save_path": "regional_spectrum_distribution.png",
+                "save_path": f"{output_dir}/regional_spectrum_distribution.png",
             },
         )
         rendered.append("regional_spectrum_distribution")
+
+    # Render train/val/test split comparison of regional spectra.
+    if (
+        plot_toggles.get("split_spectrum_distribution")
+        and data_orig is not None
+    ):
+        plot_split_spectrum_distribution(
+            data_orig,
+            config={
+                "save_path": f"{output_dir}/split_spectrum_distribution.png",
+            },
+        )
+        rendered.append("split_spectrum_distribution")
 
 
 def _render_quantification_plots(

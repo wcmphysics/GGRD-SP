@@ -1,6 +1,7 @@
 """Model prediction evaluation, spectral transfer comparison,
 and distribution plots."""
 
+from pathlib import Path
 from typing import Any
 import matplotlib.pyplot as plt
 import numpy as np
@@ -657,7 +658,9 @@ def _finish_distribution_figure(
     if dpi <= 0:
         raise ValueError(f"dpi must be a positive integer, got {dpi}")
     if cfg.get("save_path"):
-        fig.savefig(str(cfg["save_path"]), dpi=dpi)
+        save_path = Path(str(cfg["save_path"]))
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(save_path, dpi=dpi)
     if cfg.get("show"):
         plt.show()
 

@@ -117,6 +117,7 @@ visualization:
     shirley_background: false
     sliding_window_slices: true
     spectral_noise_analysis: false
+    split_spectrum_distribution: true
     tool_comparison: false
     training_history: true
   show_plots: true
