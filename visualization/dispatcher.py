@@ -115,11 +115,13 @@ def _render_pairing_and_flux_plots(
     ary_energy = pipeline_data.get("ary_energy")
 
     if plot_toggles.get("pairing_timeline") and df_meta is not None:
+        output_dir = str(cfg.get("output_directory", "output"))
         plot_pairing_timeline(
             df_meta,
             plot_config={
                 "source_tool": source_tool,
                 "target_tool": target_tool,
+                "save_path": f"{output_dir}/pairing_timeline.png",
             },
         )
         rendered.append("pairing_timeline")

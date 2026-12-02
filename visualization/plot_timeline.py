@@ -1,6 +1,7 @@
 """Timeline plotting module for measurement sessions, intensity drift,
 and GP flux."""
 
+from pathlib import Path
 from typing import Any
 import matplotlib.pyplot as plt
 import numpy as np
@@ -74,36 +75,198 @@ def _calculate_staggered_levels(
     return assigned
 
 
+def _build_pairing_events(
+    src_df: pd.DataFrame,
+    tgt_df: pd.DataFrame,
+) -> tuple[list[dict[str, Any]], int]:
+    """Build chronologically sorted paired and unpaired session events."""
+    has_tgt_cols = {"target_measurement_id", "target_time"}.issubset(src_df.columns)
+    paired_rows = (
+        src_df.dropna(subset=["target_measurement_id", "target_time"])
+        if has_tgt_cols
+        else pd.DataFrame()
+    )
+    paired_src = set(paired_rows.get("measurement_id", pd.Series(dtype=str)).astype(str))
+    paired_tgt = set(
+        paired_rows.get("target_measurement_id", pd.Series(dtype=str)).astype(str)
+    )
+
+    events: list[dict[str, Any]] = []
+    for _, row in paired_rows.iterrows():
+        src_id = str(row["measurement_id"])
+        tgt_id = str(row["target_measurement_id"])
+        diff_h = row.get("time_diff_hours")
+        diff_str = f" ({diff_h:.1f}h)" if pd.notna(diff_h) else ""
+        events.append(
+            {
+                "kind": "paired",
+                "sort_time": pd.Timestamp(row["time"]),
+                "src_time": pd.Timestamp(row["time"]),
+                "tgt_time": pd.Timestamp(row["target_time"]),
+                "label": f"{src_id} \u2194 {tgt_id}{diff_str}",
+            }
+        )
+
+    for _, row in src_df[~src_df["measurement_id"].astype(str).isin(paired_src)].iterrows():
+        src_id = str(row["measurement_id"])
+        events.append(
+            {
+                "kind": "unpaired_src",
+                "sort_time": pd.Timestamp(row["time"]),
+                "src_time": pd.Timestamp(row["time"]),
+                "label": f"{src_id} \u2194 (unpaired)",
+            }
+        )
+
+    for _, row in tgt_df[~tgt_df["measurement_id"].astype(str).isin(paired_tgt)].iterrows():
+        tgt_id = str(row["measurement_id"])
+        events.append(
+            {
+                "kind": "unpaired_tgt",
+                "sort_time": pd.Timestamp(row["time"]),
+                "tgt_time": pd.Timestamp(row["time"]),
+                "label": f"(unpaired) \u2194 {tgt_id}",
+            }
+        )
+
+    events.sort(key=lambda ev: ev["sort_time"])
+    return events, len(paired_rows)
+
+
+def _render_pairing_panel(
+    ax: plt.Axes,
+    material_name: str,
+    src_df: pd.DataFrame,
+    tgt_df: pd.DataFrame,
+    src_tool: str,
+    tgt_tool: str,
+    label_fontsize: int,
+) -> None:
+    """Render one material's chronological dumbbell pairing panel."""
+    events, n_paired = _build_pairing_events(src_df, tgt_df)
+    n_events = len(events)
+    used_labels: set[str] = set()
+
+    def _lbl(name: str) -> str | None:
+        if name in used_labels:
+            return None
+        used_labels.add(name)
+        return name
+
+    # Place earliest session at the top row (n_events - 1) down to 0.
+    y_positions: list[int] = []
+    y_labels: list[str] = []
+    for idx, ev in enumerate(events):
+        y = n_events - 1 - idx
+        y_positions.append(y)
+        y_labels.append(ev["label"])
+        kind = ev["kind"]
+        if kind == "paired":
+            ax.plot(
+                [ev["src_time"], ev["tgt_time"]],
+                [y, y],
+                color="tab:purple",
+                alpha=0.75,
+                lw=1.8,
+                zorder=2,
+            )
+            ax.scatter(
+                ev["src_time"], y, color="tab:blue", marker="o", s=55, zorder=3,
+                label=_lbl(f"{src_tool} (Paired)"),
+            )
+            ax.scatter(
+                ev["tgt_time"], y, color="tab:green", marker="D", s=48, zorder=3,
+                label=_lbl(f"{tgt_tool} (Paired)"),
+            )
+        elif kind == "unpaired_src":
+            ax.scatter(
+                ev["src_time"], y, facecolors="none", edgecolors="tab:blue",
+                marker="o", s=55, lw=1.6, zorder=3,
+                label=_lbl(f"{src_tool} (Unpaired)"),
+            )
+        else:
+            ax.scatter(
+                ev["tgt_time"], y, facecolors="none", edgecolors="tab:green",
+                marker="D", s=48, lw=1.6, zorder=3,
+                label=_lbl(f"{tgt_tool} (Unpaired)"),
+            )
+
+    ax.set_yticks(y_positions, y_labels)
+    ax.tick_params(axis="y", labelsize=label_fontsize)
+    ax.set_ylim(-0.7, max(n_events - 0.3, 0.3))
+    ax.grid(True, linestyle=":", alpha=0.5)
+    ax.legend(loc="upper right", fontsize="x-small", framealpha=0.9)
+    ax.set_title(
+        f"{material_name} | {src_tool} -> {tgt_tool} "
+        f"(Paired: {n_paired}/{len(src_df)} src, {n_paired}/{len(tgt_df)} tgt)",
+        fontsize=10,
+    )
+
+
+def _group_sessions_by_material(
+    df: pd.DataFrame,
+    src_tool: str,
+    tgt_tool: str,
+) -> list[tuple[str, pd.DataFrame, pd.DataFrame]]:
+    """Group deduplicated source and target sessions by material."""
+    if "material" not in df.columns or df["material"].dropna().empty:
+        src_df = (
+            df[df["tool"] == src_tool]
+            .drop_duplicates("measurement_id")
+            .sort_values("time")
+        )
+        tgt_df = (
+            df[df["tool"] == tgt_tool]
+            .drop_duplicates("measurement_id")
+            .sort_values("time")
+        )
+        return [("All Materials", src_df, tgt_df)]
+
+    groups: list[tuple[str, pd.DataFrame, pd.DataFrame]] = []
+    for mat in sorted(df["material"].dropna().astype(str).unique()):
+        mat_df = df[df["material"].astype(str) == mat]
+        src_df = (
+            mat_df[mat_df["tool"] == src_tool]
+            .drop_duplicates("measurement_id")
+            .sort_values("time")
+        )
+        tgt_df = (
+            mat_df[mat_df["tool"] == tgt_tool]
+            .drop_duplicates("measurement_id")
+            .sort_values("time")
+        )
+        if not src_df.empty or not tgt_df.empty:
+            groups.append((mat, src_df, tgt_df))
+    return groups
+
+
 def plot_pairing_timeline(
     df_meta: pd.DataFrame,
     plot_config: dict[str, Any] | None = None,
-) -> tuple[plt.Figure, plt.Axes]:
-    """Plot timeline of measurement sessions and connect 1-to-1 paired sessions.
+) -> tuple[plt.Figure, Any]:
+    """Plot per-material chronological dumbbell timeline of 1-to-1 pairings.
 
     Parameters
     ----------
     df_meta : pd.DataFrame
-        Metadata DataFrame with pairing columns ('target_tool',
-        'target_measurement_id', 'target_time', 'time_diff_hours').
+        Metadata DataFrame with pairing columns ('tool', 'measurement_id',
+        'time', and optionally 'material', 'target_measurement_id',
+        'target_time', 'time_diff_hours').
     plot_config : dict[str, Any] | None, optional
         Dictionary bundling plotting options:
-        - 'source_tool' (str): Name of the source tool (default 'J4').
-        - 'target_tool' (str): Name of the target tool (default 'J5').
-        - 'annotate_measurements' (bool): Label points with measurement_id
-          (default True).
-        - 'label_fontsize' (int): Font size for labels (default 8).
-        - 'stagger_levels' (int): Vertical levels for collision avoidance
-          (default 3).
-        - 'leader_lines' (bool): Draw leader lines for offset labels
-          (default True).
-        - 'title' (str | None): Custom title for the plot.
-        - 'ax' (plt.Axes | None): Existing matplotlib Axes.
+        - 'source_tool' (str): Name of the source tool.
+        - 'target_tool' (str): Name of the target tool.
+        - 'label_fontsize' (int): Font size for y-axis ID labels (default 8).
+        - 'title' (str | None): Custom super title for the figure.
+        - 'save_path' (str | None): Optional path to save the figure.
+        - 'dpi' (int): Save resolution in DPI (default 300).
+        - 'ax' (plt.Axes | None): Existing matplotlib Axes (single-panel only).
         - 'show' (bool): Whether to invoke plt.show() (default False).
 
     Returns
     -------
-    tuple[plt.Figure, plt.Axes]
-        The matplotlib Figure and Axes objects.
+    tuple[plt.Figure, Any]
+        The matplotlib Figure and Axes (single Axes or 1-D array of Axes).
 
     Raises
     ------
@@ -122,142 +285,53 @@ def plot_pairing_timeline(
     for col in ("time", "target_time"):
         if col in df.columns:
             df[col] = pd.to_datetime(df[col])
-    src_df = (
-        df[df["tool"] == src_tool]
-        .drop_duplicates("measurement_id")
-        .sort_values("time")
-    )
-    tgt_df = (
-        df[df["tool"] == tgt_tool]
-        .drop_duplicates("measurement_id")
-        .sort_values("time")
-    )
-    if src_df.empty and tgt_df.empty:
+
+    groups = _group_sessions_by_material(df, src_tool, tgt_tool)
+    if not groups or all(s.empty and t.empty for _, s, t in groups):
         raise ValueError(
             f"No measurements found for tools '{src_tool}' or '{tgt_tool}'."
         )
-    fig, ax = _prepare_canvas(cfg.get("ax"), figsize=(10, 4.5))
-    all_times = pd.concat([src_df["time"], tgt_df["time"]]).dropna()
-    if not all_times.empty:
-        ax.hlines(
-            [1.0, 0.0],
-            all_times.min(),
-            all_times.max(),
-            colors="gray",
-            linestyles=":",
-            alpha=0.5,
-        )
-    s_tgt = (
-        src_df.dropna(subset=["target_measurement_id", "target_time"])
-        if {"target_measurement_id", "target_time"}.issubset(src_df.columns)
-        else pd.DataFrame()
-    )
-    paired_src = set(s_tgt.get("measurement_id", []).astype(str))
-    paired_tgt = set(s_tgt.get("target_measurement_id", []).astype(str))
-    for _, r in s_tgt.iterrows():
-        ax.plot(
-            [r["time"], r["target_time"]],
-            [1.0, 0.0],
-            color="tab:purple",
-            alpha=0.7,
-            lw=1.5,
-        )
-        diff_h = r.get("time_diff_hours")
-        ax.annotate(
-            f"{diff_h:.1f}h" if pd.notna(diff_h) else "",
-            (r["time"] + (r["target_time"] - r["time"]) / 2, 0.5),
-            textcoords="offset points",
-            xytext=(0, 4),
-            ha="center",
-            fontsize=8,
-            color="darkmagenta",
-        )
-    for sub, y_pos, t_name, p_ids, col in [
-        (src_df, 1.0, src_tool, paired_src, "tab:blue"),
-        (tgt_df, 0.0, tgt_tool, paired_tgt, "tab:green"),
-    ]:
-        p = sub[sub["measurement_id"].isin(p_ids)]
-        up = sub[~sub["measurement_id"].isin(p_ids)]
-        if not p.empty:
-            ax.scatter(
-                p["time"],
-                [y_pos] * len(p),
-                color=col,
-                s=70,
-                zorder=3,
-                label=f"{t_name} (Paired)",
-            )
-        if not up.empty:
-            ax.scatter(
-                up["time"],
-                [y_pos] * len(up),
-                facecolors="none",
-                edgecolors=col,
-                s=70,
-                lw=1.8,
-                zorder=3,
-                label=f"{t_name} (Unpaired)",
-            )
-    if bool(cfg.get("annotate_measurements", True)):
-        stagger = max(1, int(cfg.get("stagger_levels", 3)))
-        lead = bool(cfg.get("leader_lines", True))
-        sz = int(cfg.get("label_fontsize", 8))
-        for s_df, y_pos, is_src, col in [
-            (src_df, 1.0, True, "tab:blue"),
-            (tgt_df, 0.0, False, "tab:green"),
-        ]:
-            if not s_df.empty:
-                times = [pd.Timestamp(t) for t in s_df["time"]]
-                staggered = _calculate_staggered_levels(
-                    times, max_levels=stagger
-                )
-                for t, m_id, lvl in zip(
-                    times, s_df["measurement_id"].astype(str), staggered
-                ):
-                    off_y = (
-                        (10.0 + lvl * 14.0) if is_src else (-12.0 - lvl * 14.0)
-                    )
-                    arr = (
-                        {
-                            "arrowstyle": "-",
-                            "color": "gray",
-                            "alpha": 0.5,
-                            "linewidth": 0.8,
-                        }
-                        if (lead and lvl > 0)
-                        else None
-                    )
-                    ax.annotate(
-                        m_id,
-                        xy=(t, y_pos),
-                        xytext=(0, off_y),
-                        textcoords="offset points",
-                        ha="center",
-                        va="bottom" if is_src else "top",
-                        fontsize=sz,
-                        color=col,
-                        arrowprops=arr,
-                        clip_on=False,
-                    )
-        ax.set_ylim(-0.25 - (stagger - 1) * 0.10, 1.25 + (stagger - 1) * 0.10)
+
+    label_fontsize = int(cfg.get("label_fontsize", 8))
+    event_counts = [max(len(_build_pairing_events(s, t)[0]), 1) for _, s, t in groups]
+    n_panels = len(groups)
+
+    if cfg.get("ax") is not None and n_panels == 1:
+        ax_arg = cfg["ax"]
+        fig = ax_arg.figure
+        axes = [ax_arg]
     else:
-        ax.set_ylim(-0.3, 1.3)
-    ax.set_yticks([0.0, 1.0], [f"Target ({tgt_tool})", f"Source ({src_tool})"])
-    ax.legend(loc="upper right", fontsize="small", framealpha=0.9)
-    d_title = (
-        f"1-to-1 Measurement Pairing Timeline ({src_tool} -> {tgt_tool}) | "
-        f"Paired: {len(paired_src)}/{len(src_df)}"
+        fig_h = max(3.5, 0.28 * sum(event_counts) + 1.4 * n_panels)
+        fig, axes_arr = plt.subplots(
+            n_panels,
+            1,
+            figsize=(12.0, fig_h),
+            sharex=True,
+            gridspec_kw={"height_ratios": event_counts},
+            squeeze=False,
+        )
+        axes = list(axes_arr[:, 0])
+
+    for ax, (mat_name, src_df, tgt_df) in zip(axes, groups):
+        _render_pairing_panel(
+            ax, mat_name, src_df, tgt_df, src_tool, tgt_tool, label_fontsize
+        )
+
+    axes[-1].set_xlabel("Measurement Time", fontsize=9)
+    fig_title = cfg.get("title") or (
+        f"1-to-1 Measurement Pairing Timeline ({src_tool} -> {tgt_tool})"
     )
-    _finalize_plot(
-        ax,
-        cfg,
-        fig=fig,
-        title=cfg.get("title") or d_title,
-        xlabel="Measurement Time",
-        invert_x=False,
-        grid_alpha=0.5,
-    )
-    return fig, ax
+    fig.suptitle(fig_title, fontsize=11, fontweight="bold")
+    fig.tight_layout(rect=[0.0, 0.0, 1.0, 0.96])
+
+    if cfg.get("save_path"):
+        save_path = Path(str(cfg["save_path"]))
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(save_path, dpi=int(cfg.get("dpi", 300)), bbox_inches="tight")
+    if cfg.get("show"):
+        plt.show()
+
+    return fig, (axes[0] if n_panels == 1 else np.asarray(axes))
 
 
 def _render_intensity_time_series(
