@@ -187,22 +187,57 @@ class TestPairingVisualization(unittest.TestCase):
         plt.close("all")
 
     def test_plot_pairing_timeline_and_staggering(self) -> None:
-        """Verify timeline plot renders valid axes, labels, and handles string dates."""
+        """Verify dumbbell timeline renders per-event y-ticks and string dates."""
         fig, ax = plot_pairing_timeline(
             self.paired_df,
-            plot_config={"show": False, "annotate_measurements": True, "stagger_levels": 2},
+            plot_config={"show": False, "source_tool": "J4", "target_tool": "J5"},
         )
         self.assertIsNotNone(fig)
-        self.assertEqual(len(ax.get_yticklabels()), 2)
+        self.assertGreaterEqual(len(ax.get_yticklabels()), 3)
+        self.assertIn("TiAlC", ax.get_title())
 
         # String target time compatibility
         df_str = self.paired_df.copy()
         df_str["target_time"] = df_str["target_time"].astype(str)
-        fig_str, _ = plot_pairing_timeline(df_str, plot_config={"show": False})
+        fig_str, _ = plot_pairing_timeline(
+            df_str, plot_config={"show": False, "source_tool": "J4", "target_tool": "J5"}
+        )
         self.assertIsNotNone(fig_str)
 
         with self.assertRaises(KeyError):
             plot_pairing_timeline(pd.DataFrame({"dummy": [1, 2]}))
+
+    def test_plot_pairing_timeline_multi_material_and_save(self) -> None:
+        """Verify multi-material panel separation and output file saving."""
+        import tempfile
+        from pathlib import Path
+
+        df_a = self.paired_df.copy()
+        df_a["material"] = "NMG"
+        df_b = self.paired_df.copy()
+        df_b["material"] = "NMG_E"
+        df_b["measurement_id"] = df_b["measurement_id"].astype(str) + "_E"
+        df_b["target_measurement_id"] = df_b["target_measurement_id"].apply(
+            lambda v: f"{v}_E" if pd.notna(v) else v
+        )
+        df_multi = pd.concat([df_a, df_b], ignore_index=True)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = Path(tmpdir) / "output" / "pairing_timeline.png"
+            fig, axes = plot_pairing_timeline(
+                df_multi,
+                plot_config={
+                    "show": False,
+                    "source_tool": "J4",
+                    "target_tool": "J5",
+                    "save_path": str(out_path),
+                },
+            )
+            self.assertIsNotNone(fig)
+            self.assertEqual(len(axes), 2)
+            self.assertIn("NMG", axes[0].get_title())
+            self.assertIn("NMG_E", axes[1].get_title())
+            self.assertTrue(out_path.is_file())
 
 
 if __name__ == "__main__":
