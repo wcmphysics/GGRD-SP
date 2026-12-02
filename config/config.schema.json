@@ -1537,6 +1537,13 @@
           "title": "Time Threshold Hours",
           "type": "number"
         },
+        "material_time_threshold_hours": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Material Time Threshold Hours",
+          "type": "object"
+        },
         "method": {
           "default": "optimal",
           "enum": [

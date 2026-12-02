@@ -216,6 +216,7 @@ class PairingConfig(BaseModel):
     """Source-to-target temporal bipartite matching parameters."""
 
     time_threshold_hours: float = Field(12.0, gt=0.0)
+    material_time_threshold_hours: dict[str, float] = Field(default_factory=dict)
     method: Literal["optimal", "greedy"] = "optimal"
     source_tool: str | None = None
     target_tool: str | None = None
@@ -223,6 +224,24 @@ class PairingConfig(BaseModel):
     match_t7_code: bool = True
     match_recipe: bool = True
     model_config = ConfigDict(extra="allow")
+
+    @field_validator("material_time_threshold_hours")
+    @classmethod
+    def validate_material_time_thresholds(
+        cls, val: dict[str, float]
+    ) -> dict[str, float]:
+        """Ensure per-material pairing thresholds are positive floats."""
+        for mat, thresh in val.items():
+            if not str(mat).strip():
+                raise ValueError(
+                    "material_time_threshold_hours keys must be non-empty strings."
+                )
+            if thresh <= 0.0:
+                raise ValueError(
+                    f"material_time_threshold_hours[{mat!r}] must be > 0.0, "
+                    f"got {thresh}."
+                )
+        return val
 
 
 class NormalizationConfig(BaseModel):
