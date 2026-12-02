@@ -65,10 +65,11 @@ MODEL_CONFIG_MAP: dict[str, str] = {
     "inception_time": "inception_time.yaml",
     "tcn": "tcn.yaml",
     "fpn": "fpn.yaml",
+    "aspp_with_transformer": "aspp_with_transformer.yaml",
 }
 
 NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
-    {"inception_time", "tcn", "fpn"}
+    {"inception_time", "tcn", "fpn", "aspp_with_transformer"}
 )
 
 

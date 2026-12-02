@@ -1,0 +1,45 @@
+# Dedicated network structure and training setup for ASPPWithTransformer1D
+train_config:
+  epochs: 50
+  batch_size: 16
+  learning_rate: 0.001
+  early_stopping_patience: 20
+  use_learning_rate_scheduler: true
+  learning_rate_reduce_factor: 0.9
+  learning_rate_scheduler_patience: 10
+  min_learning_rate: 0.00001
+  deeplabv3_backbone_channel: 32
+  deeplabv3_aspp_channel: 32
+  kernel_size: 3
+  multi_grid: [1, 2, 4]
+  aspp_rates: [2, 4, 6]
+  fov_transformer_layers: 1
+  energy_transformer_layers: 2
+  transformer_heads: 4
+  transformer_feedforward_multiplier: 2
+  transformer_dropout: 0.1
+  use_batch_norm: true
+  dropout: 0.1
+  residual: true
+  padding_mode: "reflect"
+  energy_scale_ev: 1000.0
+  verbose: true
+
+region_configs: {}
+
+bayesian_opt:
+  use_bayesian_opt: false
+  num_trials: 10
+  epochs_per_trial: 15
+  early_stopping_patience: 5
+  seed: 42
+  verbose: false
+  learning_rate_bounds: [0.0001, 0.01]
+  l2_bounds: [0.000001, 0.01]
+  batch_sizes: [8, 16]
+  kernel_sizes: [3, 5]
+  deeplabv3_backbone_channels: [16, 32, 64]
+  deeplabv3_aspp_channels: [16, 32, 64]
+  energy_transformer_layer_choices: [1, 2]
+
+film: {}

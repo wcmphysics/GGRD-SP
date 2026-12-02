@@ -144,6 +144,13 @@
           },
           "title": "Fpn Pyramid Channels",
           "type": "array"
+        },
+        "energy_transformer_layer_choices": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Energy Transformer Layer Choices",
+          "type": "array"
         }
       },
       "title": "BayesianOptConfig",
@@ -2105,6 +2112,37 @@
           "exclusiveMinimum": 0,
           "title": "Fpn Pyramid Channel",
           "type": "integer"
+        },
+        "fov_transformer_layers": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "title": "Fov Transformer Layers",
+          "type": "integer"
+        },
+        "energy_transformer_layers": {
+          "default": 2,
+          "exclusiveMinimum": 0,
+          "title": "Energy Transformer Layers",
+          "type": "integer"
+        },
+        "transformer_heads": {
+          "default": 4,
+          "exclusiveMinimum": 0,
+          "title": "Transformer Heads",
+          "type": "integer"
+        },
+        "transformer_feedforward_multiplier": {
+          "default": 2,
+          "exclusiveMinimum": 0,
+          "title": "Transformer Feedforward Multiplier",
+          "type": "integer"
+        },
+        "transformer_dropout": {
+          "default": 0.1,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Transformer Dropout",
+          "type": "number"
         }
       },
       "title": "TrainConfig",

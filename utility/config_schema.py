@@ -733,7 +733,7 @@ class FiLMConfig(BaseModel):
 
 
 NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
-    {"inception_time", "tcn", "fpn"}
+    {"inception_time", "tcn", "fpn", "aspp_with_transformer"}
 )
 
 
@@ -768,6 +768,9 @@ class BayesianOptConfig(BaseModel):
     fpn_base_channels: list[int] = Field(default_factory=lambda: [8, 16, 32])
     fpn_pyramid_channels: list[int] = Field(
         default_factory=lambda: [16, 32, 64]
+    )
+    energy_transformer_layer_choices: list[int] = Field(
+        default_factory=lambda: [1, 2]
     )
     model_config = ConfigDict(extra="allow")
 
@@ -817,6 +820,11 @@ class TrainConfig(BaseModel):
     dilations: list[int] = Field(default_factory=lambda: [1, 2, 4, 8, 16])
     fpn_base_channel: int = Field(16, gt=0)
     fpn_pyramid_channel: int = Field(32, gt=0)
+    fov_transformer_layers: int = Field(1, gt=0)
+    energy_transformer_layers: int = Field(2, gt=0)
+    transformer_heads: int = Field(4, gt=0)
+    transformer_feedforward_multiplier: int = Field(2, gt=0)
+    transformer_dropout: float = Field(0.1, ge=0.0, le=1.0)
     model_config = ConfigDict(extra="allow")
 
     @field_validator("kernel_size")

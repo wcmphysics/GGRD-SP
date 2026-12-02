@@ -50,6 +50,10 @@ _POSITIVE_INT_CONFIG_KEYS = (
     "tcn_channel",
     "fpn_base_channel",
     "fpn_pyramid_channel",
+    "fov_transformer_layers",
+    "energy_transformer_layers",
+    "transformer_heads",
+    "transformer_feedforward_multiplier",
 )
 
 

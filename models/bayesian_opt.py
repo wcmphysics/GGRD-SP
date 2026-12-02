@@ -28,6 +28,7 @@ _SEARCH_SPACE_KEYS = (
     "tcn_channels",
     "fpn_base_channels",
     "fpn_pyramid_channels",
+    "energy_transformer_layer_choices",
     "learning_rate_bounds",
     "l2_bounds",
 )
@@ -307,6 +308,16 @@ _MODEL_ARCH_SPECS: dict[str, list[tuple[str, str, list[int]]]] = {
         ("deeplabv3_backbone_channel", "deeplabv3_backbone_channels", [16, 32, 64]),
         ("deeplabv3_aspp_channel", "deeplabv3_aspp_channels", [16, 32, 64]),
     ],
+    "aspp_with_transformer": [
+        ("kernel_size", "kernel_sizes", [3, 5]),
+        ("deeplabv3_backbone_channel", "deeplabv3_backbone_channels", [16, 32, 64]),
+        ("deeplabv3_aspp_channel", "deeplabv3_aspp_channels", [16, 32, 64]),
+        (
+            "energy_transformer_layers",
+            "energy_transformer_layer_choices",
+            [1, 2],
+        ),
+    ],
     "residual_unet": [
         ("residual_unet_channel", "residual_unet_channels", [16, 32]),
         ("depth", "depths", [2, 3]),
@@ -368,6 +379,12 @@ def _build_architecture_parameters(
     for ch_key in (*_CHANNEL_SEARCH_KEYS, "depths", "num_blocks"):
         if ch_key in cfg:
             _choice(ch_key[:-1], cfg[ch_key], min_val=1)
+    if "energy_transformer_layer_choices" in cfg:
+        _choice(
+            "energy_transformer_layers",
+            cfg["energy_transformer_layer_choices"],
+            min_val=1,
+        )
 
     # Configure architecture specifications per model family.
     arch_specs = _resolve_model_arch_specs(model_type)
@@ -428,6 +445,29 @@ def _validate_search_space_keys(cfg: dict[str, Any]) -> None:
             )
 
 
+def _validate_transformer_head_divisibility(
+    model_type: str,
+    resolved_arch: dict[str, list[int]],
+    cfg: dict[str, Any],
+) -> None:
+    """Ensure candidate ASPP channels are divisible by transformer_heads."""
+    if model_type != "aspp_with_transformer":
+        return
+    aspp_candidates = resolved_arch.get("deeplabv3_aspp_channel", [])
+    raw_heads = cfg.get("transformer_heads", 4)
+    if isinstance(raw_heads, bool) or not isinstance(raw_heads, int) or raw_heads < 1:
+        raise ValueError(
+            f"transformer_heads must be a positive integer, got {raw_heads!r}."
+        )
+    invalid = [ch for ch in aspp_candidates if ch % raw_heads != 0]
+    if invalid:
+        raise ValueError(
+            f"All deeplabv3_aspp_channels must be divisible by "
+            f"transformer_heads ({raw_heads}), got incompatible values "
+            f"{invalid}."
+        )
+
+
 def _build_search_parameters(
     model_type: str,
     cfg: dict[str, Any],
@@ -443,6 +483,7 @@ def _build_search_parameters(
     _validate_architecture_constraints(
         resolved_arch, window_spec, full_len, use_sw
     )
+    _validate_transformer_head_divisibility(model_type, resolved_arch, cfg)
     parameters.extend([
         _range("learning_rate", cfg.get("learning_rate_bounds", (1e-4, 1e-2))),
         _range("l2_weight", cfg.get("l2_bounds", (1e-6, 1e-2))),
