@@ -1,24 +1,104 @@
 # Configuration for multi-material, recipe-driven pseudo-measurement generation
 data_generation:
   materials:
-    HfO2:
-      regions: ["Hf4f", "O1s", "Si2p"]
-    HfO2_E:
-      regions: ["Hf4f", "O1s", "Si2p"]
+    PMG:
+      regions: ["Ti2p", "N1s", "O1s", "Cl2p", "Si2p"]
+      relative_strengths:
+        Ti2p: 8.5
+        N1s: 6.5
+        O1s: 5.5
+        Cl2p: 0.8
+        Si2p: 2.0
+      region_profiles:
+        Ti2p:
+          baseline: 24.0
+          peaks:
+            - {center: 455.2, amplitude: 260.0, fwhm: 1.2, eta: 0.35}
+            - {center: 461.1, amplitude: 130.0, fwhm: 1.7, eta: 0.35}
+            - {center: 456.9, amplitude: 110.0, fwhm: 1.5, eta: 0.4}
+            - {center: 462.6, amplitude: 55.0, fwhm: 1.9, eta: 0.4}
+            - {center: 458.5, amplitude: 95.0, fwhm: 1.4, eta: 0.35}
+            - {center: 464.2, amplitude: 47.5, fwhm: 2.0, eta: 0.35}
+        N1s:
+          baseline: 18.0
+          peaks:
+            - {center: 396.2, amplitude: 75.0, fwhm: 1.2, eta: 0.3}
+            - {center: 397.2, amplitude: 240.0, fwhm: 1.1, eta: 0.3}
+            - {center: 399.5, amplitude: 35.0, fwhm: 1.5, eta: 0.3}
+        O1s:
+          baseline: 20.0
+          peaks:
+            - {center: 530.1, amplitude: 175.0, fwhm: 1.3, eta: 0.3}
+            - {center: 531.4, amplitude: 95.0, fwhm: 1.5, eta: 0.3}
+            - {center: 532.6, amplitude: 70.0, fwhm: 1.6, eta: 0.3}
+        Cl2p:
+          baseline: 12.0
+          peaks:
+            - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+            - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+        Si2p:
+          baseline: 14.0
+          peaks:
+            - {center: 99.3, amplitude: 100.0, fwhm: 0.9, eta: 0.25}
+            - {center: 99.9, amplitude: 50.0, fwhm: 0.9, eta: 0.25}
+            - {center: 102.8, amplitude: 50.0, fwhm: 1.5, eta: 0.3}
+    PMG_E:
+      regions: ["Ti2p", "N1s", "O1s", "Cl2p", "Si2p"]
+      relative_strengths:
+        Ti2p: 8.5
+        N1s: 5.5
+        O1s: 7.0
+        Cl2p: 0.8
+        Si2p: 2.0
+      region_profiles:
+        Ti2p:
+          baseline: 24.0
+          peaks:
+            - {center: 455.2, amplitude: 190.0, fwhm: 1.2, eta: 0.35}
+            - {center: 461.1, amplitude: 95.0, fwhm: 1.7, eta: 0.35}
+            - {center: 456.9, amplitude: 140.0, fwhm: 1.5, eta: 0.4}
+            - {center: 462.6, amplitude: 70.0, fwhm: 1.9, eta: 0.4}
+            - {center: 458.5, amplitude: 165.0, fwhm: 1.4, eta: 0.35}
+            - {center: 464.2, amplitude: 82.5, fwhm: 2.0, eta: 0.35}
+        N1s:
+          baseline: 18.0
+          peaks:
+            - {center: 396.2, amplitude: 110.0, fwhm: 1.2, eta: 0.3}
+            - {center: 397.2, amplitude: 180.0, fwhm: 1.1, eta: 0.3}
+            - {center: 399.5, amplitude: 50.0, fwhm: 1.5, eta: 0.3}
+        O1s:
+          baseline: 20.0
+          peaks:
+            - {center: 530.1, amplitude: 240.0, fwhm: 1.3, eta: 0.3}
+            - {center: 531.4, amplitude: 130.0, fwhm: 1.5, eta: 0.3}
+            - {center: 532.6, amplitude: 85.0, fwhm: 1.6, eta: 0.3}
+        Cl2p:
+          baseline: 12.0
+          peaks:
+            - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+            - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+        Si2p:
+          baseline: 14.0
+          peaks:
+            - {center: 99.3, amplitude: 90.0, fwhm: 0.9, eta: 0.25}
+            - {center: 99.9, amplitude: 45.0, fwhm: 0.9, eta: 0.25}
+            - {center: 102.8, amplitude: 75.0, fwhm: 1.5, eta: 0.3}
   recipes:
-    RCP_HK_A:
-      Hf4f: [13.0, 23.0]
-      Si2p: [97.0, 107.0]
+    TiN_RCP:
+      Ti2p: [452.0, 470.0]
+      N1s: [394.0, 404.0]
       O1s: [526.0, 536.0]
+      Cl2p: [196.0, 206.0]
+      Si2p: [97.0, 107.0]
   material_recipes:
-    HfO2:
-      RCP_HK_A:
-        K1: 30
-        K4: 28
-    HfO2_E:
-      RCP_HK_A:
-        K1: 16
-        K4: 14
+    PMG:
+      TiN_RCP:
+        K4: 30
+        J5: 28
+    PMG_E:
+      TiN_RCP:
+        K4: 16
+        J5: 14
   n_points: 100
   measurements_per_t7_code: 8
   interval_hours_range: [4.0, 8.0]
@@ -27,12 +107,12 @@ data_generation:
   background_relative_strength: 0.5
   seed: null
   tool_offsets:
-    K1:
-      shift_ev: 0.0
-      scale: 10000.0
     K4:
       shift_ev: 1.1
       scale: 14000.0
+    J5:
+      shift_ev: 0.2
+      scale: 11000.0
   shirley_background:
     enabled: true
     step_ratio: 0.10
