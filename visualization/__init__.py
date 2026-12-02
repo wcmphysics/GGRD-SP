@@ -8,6 +8,9 @@ from visualization.plot_evaluation import (
     plot_prediction_comparison,
     plot_regional_spectrum_distribution,
 )
+from visualization.plot_split_distribution import (
+    plot_split_spectrum_distribution,
+)
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_fourier_comparison import plot_fourier_comparison
 from visualization.plot_gp_flux_components import plot_gp_flux_kernel_contributions
@@ -58,6 +61,7 @@ __all__ = [
     "plot_regional_spectrum_distribution",
     "plot_shirley_background",
     "plot_sliding_window_slices",
+    "plot_split_spectrum_distribution",
     "plot_tool_comparison",
     "plot_training_history",
 ]
