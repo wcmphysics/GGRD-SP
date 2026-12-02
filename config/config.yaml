@@ -98,10 +98,7 @@ splitting:
 standardization:
   enabled: true
   eps: 1.0e-06
-training:
-  region_configs: {}
-  train_config:
-    epochs: 100
+training: {}
 visualization:
   plots:
     atomic_percentage_distributions: false
