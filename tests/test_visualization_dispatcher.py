@@ -259,6 +259,32 @@ class TestVisualizationDispatcher(unittest.TestCase):
             "M_VAL",
         )
 
+    @patch("visualization.dispatcher.plot_prediction_comparison")
+    def test_prediction_comparison_dispatches_all_splits_to_output(
+        self, mock_pred_comp: unittest.mock.MagicMock
+    ) -> None:
+        """Verify prediction_comparison saves train, val, and test plots."""
+        cfg = {
+            "show_plots": True,
+            "die": 0,
+            "plots": {
+                k: (k == "prediction_comparison") for k in DEFAULT_PLOT_TOGGLES
+            },
+        }
+        rendered = dispatch_visualizations(self.pipeline_data, config=cfg)
+        self.assertEqual(rendered, ["prediction_comparison"])
+        self.assertEqual(mock_pred_comp.call_count, 3)
+        calls = [c.kwargs["config"] for c in mock_pred_comp.call_args_list]
+        self.assertEqual([c["split"] for c in calls], ["train", "val", "test"])
+        self.assertEqual(
+            [c["save_path"] for c in calls],
+            [
+                "output/prediction_comparison_train.png",
+                "output/prediction_comparison_val.png",
+                "output/prediction_comparison_test.png",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

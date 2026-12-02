@@ -202,6 +202,36 @@ class TestModelPerformanceObservation(unittest.TestCase):
                 self.ary_intensity, self.meta_df, plot_config={"normalization_mode": "invalid_mode"}
             )
 
+    def test_prediction_comparison_split_and_save_path(self) -> None:
+        """Verify split selection and save_path export for prediction_comparison."""
+        import tempfile
+        from pathlib import Path
+
+        data_orig = (self.ary_intensity, self.ary_energy, self.meta_df)
+        data_pred = self.pipeline_res["predictions"]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for split_name in ("train", "val", "test"):
+                out_file = Path(tmpdir) / "output" / f"pred_{split_name}.png"
+                fig, _ = plot_prediction_comparison(
+                    data_original=data_orig,
+                    data_predicted=data_pred,
+                    config={
+                        "split": split_name,
+                        "save_path": str(out_file),
+                        "show": False,
+                    },
+                )
+                self.assertTrue(out_file.exists())
+                self.assertGreater(out_file.stat().st_size, 0)
+                plt.close(fig)
+
+            with self.assertRaisesRegex(ValueError, "split='nonexistent'"):
+                plot_prediction_comparison(
+                    data_original=data_orig,
+                    data_predicted=data_pred,
+                    config={"split": "nonexistent", "show": False},
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
