@@ -87,18 +87,14 @@ quantification:
     Ti2p: 7.91
   tol: 1.0e-05
 splitting:
-  material_assignment:
-    test:
-    - PMG_E
-    train:
-    - PMG
-    val:
-    - PMG
+  material_splits:
+    PMG:
+      train: 0.7
+      val: 0.3
+    PMG_E:
+      test: 1.0
   method: material
   seed: null
-  test_ratio: 0.3
-  train_ratio: 0.5
-  val_ratio: 0.2
 standardization:
   enabled: true
   eps: 1.0e-06
