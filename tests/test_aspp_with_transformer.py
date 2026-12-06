@@ -10,8 +10,12 @@ from models.aspp_transformer import (
     ASPPBranches1D,
     ASPPWithTransformer1D,
     CrossFOVTransformerFusion1D,
+    MacroEnergyPositionalEncoding1D,
     PreNormTransformerBlock,
+    RotaryPositionEmbedding1D,
+    RotarySelfAttention1D,
     SinusoidalPositionalEncoding1D,
+    _build_energy_stem_input,
 )
 from models.bayesian_opt import optimize_model_hyperparameters
 from models.dataset import SpectrumPairDataset
@@ -63,6 +67,17 @@ def _make_film_config_and_cond(
     return cfg, cond
 
 
+def _make_energy(
+    batch_size: int,
+    seq_len: int,
+    low_ev: float = 452.0,
+    high_ev: float = 470.0,
+) -> torch.Tensor:
+    """Create a (batch_size, 1, seq_len) binding-energy tensor in eV."""
+    grid = torch.linspace(low_ev, high_ev, steps=seq_len, dtype=torch.float32)
+    return grid.view(1, 1, seq_len).expand(batch_size, 1, seq_len).clone()
+
+
 class TestASPPWithTransformerArchitecture(unittest.TestCase):
     """Architecture, gradient, FiLM, and validation tests."""
 
@@ -102,9 +117,13 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
                         },
                     )
                     x = torch.randn(batch_size, 1, seq_len)
-                    y = model(x)
+                    energy = _make_energy(batch_size, seq_len)
+                    y = model(x, energy=energy)
                     self.assertEqual(y.shape, (batch_size, 1, seq_len))
                     self.assertFalse(torch.isnan(y).any())
+                    # Verify 2D (B, L) energy input is also accepted.
+                    y_2d = model(x, energy=energy.squeeze(1))
+                    self.assertEqual(y_2d.shape, (batch_size, 1, seq_len))
 
     def test_all_trainable_parameters_receive_gradients(self) -> None:
         """Verify zero dead parameters in unconditioned and FiLM modes."""
@@ -127,7 +146,8 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
 
                 model = ASPPWithTransformer1D(n_points=24, config=cfg)
                 x = torch.randn(2, 1, 24)
-                y = model(x, cond=cond)
+                energy = _make_energy(2, 24)
+                y = model(x, cond=cond, energy=energy)
                 loss = torch.mean((y - x) ** 2)
                 loss.backward()
 
@@ -179,9 +199,10 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
         model = ASPPWithTransformer1D(n_points=30, config=cfg)
         model.eval()
         x = torch.randn(2, 1, 30)
+        energy = _make_energy(2, 30)
         with torch.no_grad():
-            y_no_cond = model(x, cond=None)
-            y_with_cond = model(x, cond=cond)
+            y_no_cond = model(x, cond=None, energy=energy)
+            y_with_cond = model(x, cond=cond, energy=energy)
         self.assertTrue(torch.allclose(y_no_cond, y_with_cond, atol=1e-6))
 
     def test_sinusoidal_positional_encoding_handles_arbitrary_length(self) -> None:
@@ -210,6 +231,11 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
             model.energy_layers[0].ffn[0].weight.add_(1.0)
         self.assertGreater(model.get_l2_regularization().item(), mid_l2)
 
+        mid_l2_attn = model.get_l2_regularization().item()
+        with torch.no_grad():
+            model.energy_layers[0].attn.qkv_proj.weight.add_(1.0)
+        self.assertGreater(model.get_l2_regularization().item(), mid_l2_attn)
+
         mid_l2_2 = model.get_l2_regularization().item()
         with torch.no_grad():
             model.fov_fusion.layers[0].attn.in_proj_weight.add_(1.0)
@@ -227,6 +253,161 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
         self.assertAlmostEqual(
             model.get_l2_regularization().item(), excluded_ref, places=6
         )
+
+    def test_rope_exact_shift_invariance_and_step_sensitivity(self) -> None:
+        """Verify 1D RoPE attention is invariant to constant eV shift."""
+        torch.manual_seed(13)
+        attn = RotarySelfAttention1D(
+            d_model=8,
+            num_heads=2,
+            dropout=0.0,
+            wavelength_bounds_ev=(0.2, 50.0),
+        )
+        attn.eval()
+        tokens = torch.randn(2, 20, 8)
+        e_base = torch.linspace(452.0, 468.0, 20).unsqueeze(0).expand(2, 20)
+        e_shifted = e_base + 2.5
+        e_stretched = e_base * 2.0
+
+        with torch.no_grad():
+            out_base = attn(tokens, e_base)
+            out_shifted = attn(tokens, e_shifted)
+            out_stretched = attn(tokens, e_stretched)
+
+        self.assertTrue(torch.allclose(out_base, out_shifted, atol=1e-5))
+        self.assertFalse(torch.allclose(out_base, out_stretched, atol=1e-4))
+
+    def test_region_disambiguation_without_film(self) -> None:
+        """Verify energy-aware modes distinguish regions without FiLM."""
+        x = torch.randn(1, 1, 24)
+        e_hf = _make_energy(1, 24, 14.0, 22.0)
+        e_ti = _make_energy(1, 24, 452.0, 468.0)
+        e_o = _make_energy(1, 24, 528.0, 538.0)
+
+        modes = (
+            (False, "rope_and_macro", True),
+            (True, "grid", True),
+            (True, "rope_and_macro", True),
+            (False, "grid", False),
+        )
+        for use_ch, pos_mode, expect_distinct in modes:
+            with self.subTest(use_energy_input_channels=use_ch, mode=pos_mode):
+                torch.manual_seed(29)
+                model = ASPPWithTransformer1D(
+                    n_points=24,
+                    config={
+                        "deeplabv3_backbone_channel": 8,
+                        "deeplabv3_aspp_channel": 8,
+                        "transformer_heads": 2,
+                        "use_energy_input_channels": use_ch,
+                        "energy_pos_encoding_mode": pos_mode,
+                        "dropout": 0.0,
+                        "transformer_dropout": 0.0,
+                    },
+                )
+                model.eval()
+                with torch.no_grad():
+                    y_hf = model(x, energy=e_hf)
+                    y_ti = model(x, energy=e_ti)
+                    y_o = model(x, energy=e_o)
+                if expect_distinct:
+                    self.assertFalse(torch.allclose(y_hf, y_ti, atol=1e-5))
+                    self.assertFalse(torch.allclose(y_ti, y_o, atol=1e-5))
+                else:
+                    self.assertTrue(torch.allclose(y_hf, y_ti, atol=1e-6))
+                    self.assertTrue(torch.allclose(y_ti, y_o, atol=1e-6))
+
+    def test_energy_stem_input_channels_and_single_point(self) -> None:
+        """Verify 3-channel stem [x, E/scale, dE] and L=1 edge case."""
+        x = torch.ones(2, 1, 5)
+        e = torch.linspace(100.0, 100.4, 5).unsqueeze(0).expand(2, 5)
+        stem = _build_energy_stem_input(x, e, energy_scale_ev=1000.0)
+        self.assertEqual(stem.shape, (2, 3, 5))
+        self.assertTrue(torch.allclose(stem[:, 0], x[:, 0]))
+        self.assertTrue(torch.allclose(stem[:, 1], e / 1000.0, atol=1e-6))
+        self.assertTrue(
+            torch.allclose(stem[:, 2], torch.full((2, 5), 0.1), atol=1e-5)
+        )
+
+        # Single-point sequence must produce zero step size without error.
+        stem_1 = _build_energy_stem_input(
+            torch.ones(2, 1, 1), torch.full((2, 1), 458.0), 1000.0
+        )
+        self.assertEqual(stem_1.shape, (2, 3, 1))
+        self.assertTrue(torch.allclose(stem_1[:, 2], torch.zeros(2, 1)))
+
+        # Macro PE must handle odd and even d_model cleanly.
+        for d_model in (7, 8):
+            macro = MacroEnergyPositionalEncoding1D(d_model=d_model)
+            out = macro(e)
+            self.assertEqual(out.shape, (2, 5, d_model))
+            self.assertTrue(torch.isfinite(out).all())
+
+    def test_energy_validation_guards(self) -> None:
+        """Verify strict energy, RoPE head_dim, and wavelength guards."""
+        model = ASPPWithTransformer1D(
+            n_points=16,
+            config={
+                "deeplabv3_backbone_channel": 8,
+                "deeplabv3_aspp_channel": 8,
+                "transformer_heads": 2,
+            },
+        )
+        x = torch.randn(2, 1, 16)
+        with self.assertRaisesRegex(ValueError, "requires binding-energy"):
+            model(x)
+        with self.assertRaisesRegex(ValueError, "must have shape"):
+            model(x, energy=torch.randn(2, 2, 16))
+        with self.assertRaisesRegex(ValueError, "must have shape"):
+            model(x, energy=torch.randn(2, 15))
+        bad_e = _make_energy(2, 16)
+        bad_e[0, 0, 3] = float("nan")
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            model(x, energy=bad_e)
+
+        # Legacy grid mode without energy channels allows energy=None.
+        legacy_model = ASPPWithTransformer1D(
+            n_points=16,
+            config={
+                "deeplabv3_backbone_channel": 8,
+                "deeplabv3_aspp_channel": 8,
+                "transformer_heads": 2,
+                "use_energy_input_channels": False,
+                "energy_pos_encoding_mode": "grid",
+            },
+        )
+        self.assertEqual(legacy_model(x).shape, (2, 1, 16))
+
+        # RoPE requires even per-head dimension (6 // 2 = 3 -> ValueError).
+        with self.assertRaisesRegex(ValueError, "even per-head dimension"):
+            ASPPWithTransformer1D(
+                16,
+                config={
+                    "deeplabv3_aspp_channel": 6,
+                    "transformer_heads": 2,
+                    "energy_pos_encoding_mode": "rope_and_macro",
+                },
+            )
+        with self.assertRaisesRegex(ValueError, "even head_dim"):
+            RotaryPositionEmbedding1D(head_dim=3)
+        with self.assertRaises(ValueError):
+            ASPPWithTransformer1D(
+                16, config={"energy_pos_encoding_mode": "invalid_mode"}
+            )
+        with self.assertRaises(ValueError):
+            ASPPWithTransformer1D(
+                16, config={"rope_wavelength_bounds_ev": [50.0, 0.2]}
+            )
+        with self.assertRaises(ValueError):
+            ASPPWithTransformer1D(
+                16, config={"macro_wavelength_bounds_ev": [-1.0, 100.0]}
+            )
+        for bad_scale in (0.0, -10.0, float("nan"), True):
+            with self.subTest(energy_scale_ev=bad_scale):
+                with self.assertRaisesRegex(ValueError, "energy_scale_ev"):
+                    ASPPWithTransformer1D(
+                        16, config={"energy_scale_ev": bad_scale}
+                    )
 
     def test_validation_guards(self) -> None:
         """Verify divisibility, sliding window, dropout, and type guards."""
@@ -271,7 +452,7 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
             },
         )
         self.assertIsInstance(model, ASPPWithTransformer1D)
-        out = model(torch.randn(2, 1, 32))
+        out = model(torch.randn(2, 1, 32), energy=_make_energy(2, 32))
         self.assertEqual(out.shape, (2, 1, 32))
 
 
@@ -286,6 +467,18 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
             raw_yaml["train_config"]["energy_transformer_layers"], 2
         )
         self.assertEqual(raw_yaml["train_config"]["transformer_heads"], 4)
+        self.assertTrue(raw_yaml["train_config"]["use_energy_input_channels"])
+        self.assertEqual(
+            raw_yaml["train_config"]["energy_pos_encoding_mode"],
+            "rope_and_macro",
+        )
+        self.assertEqual(
+            raw_yaml["train_config"]["rope_wavelength_bounds_ev"], [0.2, 50.0]
+        )
+        self.assertEqual(
+            raw_yaml["train_config"]["macro_wavelength_bounds_ev"],
+            [50.0, 4000.0],
+        )
 
         raw = {"global": {"model_type": "aspp_with_transformer"}}
         merge_dedicated_model_config(raw, "config")
@@ -300,7 +493,17 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
         rng = np.random.default_rng(42)
         x_synth = rng.uniform(10.0, 50.0, size=(6, 32)).astype(np.float32)
         y_synth = (x_synth * 1.05).astype(np.float32)
-        dataset = SpectrumPairDataset(x_synth, y_synth)
+        ary_energy = np.vstack(
+            [
+                np.tile(
+                    np.linspace(14.0, 22.0, 32, dtype=np.float32), (3, 1)
+                ),
+                np.tile(
+                    np.linspace(452.0, 470.0, 32, dtype=np.float32), (3, 1)
+                ),
+            ]
+        )
+        dataset = SpectrumPairDataset(x_synth, y_synth, energy=ary_energy)
 
         train_res = train_model_region(
             train_dataset=dataset,
@@ -322,10 +525,7 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
         self.assertIsInstance(train_res["model"], ASPPWithTransformer1D)
         self.assertLess(train_res["best_val_loss"], float("inf"))
 
-        # Verify full-spectrum inference via predict_spectra.
-        ary_energy = np.tile(
-            np.linspace(452.0, 470.0, 32, dtype=np.float32), (6, 1)
-        )
+        # Verify unified multi-region inference via predict_spectra.
         df_meta = pd.DataFrame(
             {
                 "spectrum_index": list(range(6)),
@@ -334,20 +534,21 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
                 "target_tool": ["J5"] * 6,
                 "measurement_id": [f"PMG-M-K4-{i}" for i in range(6)],
                 "die": [0] * 6,
-                "region": ["Ti2p"] * 6,
+                "region": ["Hf4f"] * 3 + ["Ti2p"] * 3,
                 "split": ["test"] * 6,
             }
         )
         pred_i, pred_e, pred_df = predict_spectra(
-            models={"Ti2p": train_res["model"]},
+            models={"all": train_res["model"]},
             data=(x_synth, ary_energy, df_meta),
             config={"source_tool": "K4", "target_tool": "J5"},
         )
         self.assertEqual(pred_i.shape, (6, 32))
         self.assertEqual(pred_e.shape, (6, 32))
         self.assertEqual(len(pred_df), 6)
+        self.assertTrue(np.isfinite(pred_i).all())
 
-        # Verify Ax BO divisibility guard and 2-trial execution.
+        # Verify Ax BO divisibility, RoPE odd-head guard, and 2-trial execution.
         with self.assertRaisesRegex(ValueError, "divisible by transformer_heads"):
             optimize_model_hyperparameters(
                 dataset,
@@ -360,6 +561,20 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
                     "deeplabv3_backbone_channels": [8],
                     "deeplabv3_aspp_channels": [10],
                     "transformer_heads": 4,
+                },
+            )
+        with self.assertRaisesRegex(ValueError, "even per-head dimension"):
+            optimize_model_hyperparameters(
+                dataset,
+                dataset,
+                config={
+                    "model_type": "aspp_with_transformer",
+                    "num_trials": 1,
+                    "epochs_per_trial": 1,
+                    "kernel_sizes": [3],
+                    "deeplabv3_backbone_channels": [8],
+                    "deeplabv3_aspp_channels": [6],
+                    "transformer_heads": 2,
                 },
             )
 
