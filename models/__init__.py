@@ -4,7 +4,10 @@ from models.aspp_transformer import (
     ASPPBranches1D,
     ASPPWithTransformer1D,
     CrossFOVTransformerFusion1D,
+    MacroEnergyPositionalEncoding1D,
     PreNormTransformerBlock,
+    RotaryPositionEmbedding1D,
+    RotarySelfAttention1D,
     SinusoidalPositionalEncoding1D,
 )
 from models.bayesian_opt import (
@@ -85,7 +88,10 @@ __all__ = [
     "ASPPWithTransformer1D",
     "ASPPBranches1D",
     "CrossFOVTransformerFusion1D",
+    "MacroEnergyPositionalEncoding1D",
     "PreNormTransformerBlock",
+    "RotaryPositionEmbedding1D",
+    "RotarySelfAttention1D",
     "SinusoidalPositionalEncoding1D",
     "InceptionTime1D",
     "InceptionModule1D",

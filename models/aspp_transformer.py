@@ -2,16 +2,18 @@
 
 Extends 1D DeepLabV3 principles for cross-tool XPS spectral transfer by
 replacing static 1x1 multi-FOV projection with a factorized Pre-LayerNorm
-Transformer:
-1. Multi-Grid 1D ResNet backbone with reflection padding.
+Transformer and physical binding-energy awareness:
+1. Optional 3-channel coordinate stem [intensity, E_B / scale, dE_B] into a
+   Multi-Grid 1D ResNet backbone with reflection padding.
 2. Uncollapsed 5-branch 1D ASPP feature extractor (1x1, 3 atrous rates,
    and global average pooling).
 3. Cross-FOV Transformer with learnable FOV scale embeddings and
    zero-initialized softmax attention pooling per binding-energy point.
 4. Optional pre-Transformer FiLM metadata conditioning so cross-energy
    self-attention incorporates region, tool, die, flux, and energy bounds.
-5. Energy-axis Transformer with continuous 1D sinusoidal positional
-   encoding and global residual shortcut y = x + Delta(x).
+5. Energy-axis Transformer with 1D physical-eV RoPE + coarse macro-energy
+   positional encoding (or legacy [0, 100] sinusoidal grid) and global
+   residual shortcut y = x + Delta(x).
 """
 
 import math
@@ -19,6 +21,7 @@ from typing import Any
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from models.deeplabv3 import ResNet1DBackbone
 from models.film import FiLMGenerator
@@ -93,6 +96,259 @@ def _compute_transformer_block_l2(blocks: nn.ModuleList) -> torch.Tensor:
     return reg
 
 
+def _validate_wavelength_bounds(val: Any, name: str) -> tuple[float, float]:
+    """Validate a 2-element wavelength bound sequence (0 < min_ev < max_ev)."""
+    if not isinstance(val, (list, tuple)) or len(val) != 2:
+        raise ValueError(
+            f"{name} must be a 2-element sequence [min_ev, max_ev], got {val!r}."
+        )
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in val):
+        raise ValueError(
+            f"{name} elements must be finite positive floats, got {val!r}."
+        )
+    low, high = float(val[0]), float(val[1])
+    if not (math.isfinite(low) and math.isfinite(high)) or low <= 0.0 or low >= high:
+        raise ValueError(
+            f"{name} must satisfy 0 < min_ev < max_ev with finite values, "
+            f"got {val!r}."
+        )
+    return (low, high)
+
+
+def _validate_and_format_energy(
+    energy: torch.Tensor | None,
+    x: torch.Tensor,
+    active_desc: str,
+) -> torch.Tensor:
+    """Validate binding-energy tensor and return 2D tensor of shape (B, L)."""
+    if energy is None:
+        raise ValueError(
+            f"ASPPWithTransformer1D requires binding-energy tensor 'energy' "
+            f"when {active_desc}, got None. Expected shape "
+            f"({x.shape[0]}, {x.shape[-1]}) or ({x.shape[0]}, 1, {x.shape[-1]})."
+        )
+    if not isinstance(energy, torch.Tensor):
+        raise TypeError(
+            f"energy must be a torch.Tensor, got {type(energy).__name__}."
+        )
+    b_size, _, seq_len = x.shape
+    if energy.dim() == 2 and energy.shape == (b_size, seq_len):
+        e_2d = energy
+    elif energy.dim() == 3 and energy.shape == (b_size, 1, seq_len):
+        e_2d = energy.squeeze(1)
+    else:
+        raise ValueError(
+            f"energy must have shape ({b_size}, {seq_len}) or "
+            f"({b_size}, 1, {seq_len}), got {tuple(energy.shape)}."
+        )
+    e_2d = e_2d.to(device=x.device, dtype=x.dtype)
+    if not torch.isfinite(e_2d).all():
+        raise ValueError("energy tensor contains non-finite (NaN/Inf) values.")
+    return e_2d
+
+
+def _validate_positive_finite_float(val: Any, name: str) -> float:
+    """Validate that a value is a finite positive float (not bool)."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(
+            f"{name} must be a finite positive float, got {val!r}."
+        )
+    num = float(val)
+    if not math.isfinite(num) or num <= 0.0:
+        raise ValueError(
+            f"{name} must be a finite positive float, got {val!r}."
+        )
+    return num
+
+
+def _validate_finite_float(val: Any, name: str) -> float:
+    """Validate that a value is a finite float (not bool)."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{name} must be a finite float, got {val!r}.")
+    num = float(val)
+    if not math.isfinite(num):
+        raise ValueError(f"{name} must be a finite float, got {val!r}.")
+    return num
+
+
+def _build_energy_stem_input(
+    x: torch.Tensor,
+    energy_2d: torch.Tensor,
+    energy_scale_ev: float,
+) -> torch.Tensor:
+    """Concatenate [intensity, E_B / energy_scale_ev, dE_B] into (B, 3, L)."""
+    scale = _validate_positive_finite_float(energy_scale_ev, "energy_scale_ev")
+    scaled_e = (energy_2d / scale).unsqueeze(1)
+    if energy_2d.shape[-1] <= 1:
+        step_e = torch.zeros_like(x)
+    else:
+        step_e = torch.gradient(energy_2d, dim=-1)[0].unsqueeze(1)
+    return torch.cat([x, scaled_e, step_e], dim=1)
+
+
+def _compute_log_spaced_inv_freq(
+    num_pairs: int,
+    wavelength_bounds_ev: tuple[float, float],
+) -> torch.Tensor:
+    """Compute angular frequencies 2*pi / lambda over log-spaced bounds."""
+    min_w, max_w = wavelength_bounds_ev
+    if num_pairs == 1:
+        wavelengths = torch.tensor([min_w], dtype=torch.float32)
+    else:
+        log_w = torch.linspace(
+            math.log(min_w), math.log(max_w), steps=num_pairs, dtype=torch.float32
+        )
+        wavelengths = torch.exp(log_w)
+    return (2.0 * math.pi) / wavelengths
+
+
+def _apply_rotary_pos_emb(
+    tensor: torch.Tensor,
+    cos: torch.Tensor,
+    sin: torch.Tensor,
+) -> torch.Tensor:
+    """Apply 1D pairwise rotary rotation to tensor of shape (B, H, L, D_h)."""
+    even = tensor[..., 0::2]
+    odd = tensor[..., 1::2]
+    rot_even = even * cos - odd * sin
+    rot_odd = even * sin + odd * cos
+    return torch.stack((rot_even, rot_odd), dim=-1).flatten(-2)
+
+
+class RotaryPositionEmbedding1D(nn.Module):
+    """1D physical binding-energy Rotary Position Embedding (RoPE).
+
+    Rotates query and key head pairs by angular frequencies spanning
+    wavelength_bounds_ev so attention logits depend strictly on physical
+    energy differences (E_j - E_i) in eV.
+    """
+
+    def __init__(
+        self,
+        head_dim: int,
+        wavelength_bounds_ev: tuple[float, float] = (0.2, 50.0),
+    ) -> None:
+        super().__init__()
+        head_dim = validate_positive_int(head_dim, "head_dim")
+        if head_dim % 2 != 0:
+            raise ValueError(
+                f"RotaryPositionEmbedding1D requires an even head_dim, "
+                f"got {head_dim}."
+            )
+        bounds = _validate_wavelength_bounds(
+            wavelength_bounds_ev, "rope_wavelength_bounds_ev"
+        )
+        self.head_dim = head_dim
+        self.wavelength_bounds_ev = bounds
+        inv_freq = _compute_log_spaced_inv_freq(head_dim // 2, bounds)
+        self.register_buffer("inv_freq", inv_freq, persistent=False)
+
+    def forward(
+        self, energy_2d: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return (cos, sin) rotation tensors of shape (B, 1, L, D_h // 2)."""
+        inv_freq = self.inv_freq.to(
+            device=energy_2d.device, dtype=energy_2d.dtype
+        )
+        # Center per scan to prevent float32 phase loss at high binding energy.
+        rel_energy = energy_2d - energy_2d.mean(dim=-1, keepdim=True)
+        angles = rel_energy.unsqueeze(-1) * inv_freq
+        cos = torch.cos(angles).unsqueeze(1)
+        sin = torch.sin(angles).unsqueeze(1)
+        return cos, sin
+
+
+class RotarySelfAttention1D(nn.Module):
+    """Multi-head self-attention with 1D physical binding-energy RoPE on Q/K."""
+
+    def __init__(
+        self,
+        d_model: int,
+        num_heads: int,
+        dropout: float = 0.1,
+        wavelength_bounds_ev: tuple[float, float] = (0.2, 50.0),
+    ) -> None:
+        super().__init__()
+        d_model = validate_positive_int(d_model, "d_model")
+        num_heads = validate_positive_int(num_heads, "num_heads")
+        dropout = _validate_dropout(dropout, "dropout")
+        if d_model % num_heads != 0:
+            raise ValueError(
+                f"d_model ({d_model}) must be divisible by num_heads "
+                f"({num_heads})."
+            )
+        head_dim = d_model // num_heads
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.head_dim = head_dim
+        self.dropout = dropout
+        self.qkv_proj = nn.Linear(d_model, 3 * d_model)
+        self.out_proj = nn.Linear(d_model, d_model)
+        self.rope = RotaryPositionEmbedding1D(head_dim, wavelength_bounds_ev)
+
+    def forward(
+        self, x: torch.Tensor, energy_2d: torch.Tensor
+    ) -> torch.Tensor:
+        """Apply RoPE-modulated multi-head self-attention to (B, L, d_model)."""
+        b_size, seq_len, _ = x.shape
+        qkv = self.qkv_proj(x).view(
+            b_size, seq_len, 3, self.num_heads, self.head_dim
+        )
+        qkv = qkv.permute(2, 0, 3, 1, 4)
+        q, k, v = qkv[0], qkv[1], qkv[2]
+        cos, sin = self.rope(energy_2d)
+        q = _apply_rotary_pos_emb(q, cos, sin)
+        k = _apply_rotary_pos_emb(k, cos, sin)
+        attn_p = self.dropout if self.training else 0.0
+        out = F.scaled_dot_product_attention(q, k, v, dropout_p=attn_p)
+        out = out.transpose(1, 2).contiguous().view(b_size, seq_len, self.d_model)
+        return self.out_proj(out)
+
+
+class MacroEnergyPositionalEncoding1D(nn.Module):
+    """Coarse sinusoidal positional encoding of absolute binding energy in eV.
+
+    Uses long wavelengths (default 50..4000 eV) to distinguish core-level
+    regions and smooth kinetic-energy regimes while staying insensitive to
+    small chemical or charging shifts.
+    """
+
+    def __init__(
+        self,
+        d_model: int,
+        initial_scale: float = 0.1,
+        wavelength_bounds_ev: tuple[float, float] = (50.0, 4000.0),
+    ) -> None:
+        super().__init__()
+        self.d_model = validate_positive_int(d_model, "d_model")
+        bounds = _validate_wavelength_bounds(
+            wavelength_bounds_ev, "macro_wavelength_bounds_ev"
+        )
+        self.wavelength_bounds_ev = bounds
+        scale_val = _validate_finite_float(initial_scale, "initial_scale")
+        self.pos_scale = nn.Parameter(torch.tensor(scale_val))
+        num_pairs = (self.d_model + 1) // 2
+        inv_freq = _compute_log_spaced_inv_freq(num_pairs, bounds)
+        self.register_buffer("inv_freq", inv_freq, persistent=False)
+
+    def forward(self, energy_2d: torch.Tensor) -> torch.Tensor:
+        """Return scaled macro-energy encodings of shape (B, L, d_model)."""
+        inv_freq = self.inv_freq.to(
+            device=energy_2d.device, dtype=energy_2d.dtype
+        )
+        angles = energy_2d.unsqueeze(-1) * inv_freq
+        pe = torch.zeros(
+            (*energy_2d.shape, self.d_model),
+            device=energy_2d.device,
+            dtype=energy_2d.dtype,
+        )
+        pe[..., 0::2] = torch.sin(angles)
+        cos_cols = self.d_model // 2
+        if cos_cols > 0:
+            pe[..., 1::2] = torch.cos(angles[..., :cos_cols])
+        return self.pos_scale.to(dtype=energy_2d.dtype) * pe
+
+
 class PreNormTransformerBlock(nn.Module):
     """Pre-LayerNorm multi-head self-attention block with GELU FFN."""
 
@@ -102,8 +358,10 @@ class PreNormTransformerBlock(nn.Module):
         num_heads: int,
         dim_feedforward: int,
         dropout: float = 0.1,
+        rope_wavelength_bounds_ev: tuple[float, float] | None = None,
     ) -> None:
         super().__init__()
+        # Validate Transformer block dimensions and dropout probability.
         d_model = validate_positive_int(d_model, "d_model")
         num_heads = validate_positive_int(num_heads, "num_heads")
         dim_feedforward = validate_positive_int(
@@ -115,13 +373,25 @@ class PreNormTransformerBlock(nn.Module):
                 f"d_model ({d_model}) must be divisible by num_heads "
                 f"({num_heads})."
             )
+
+        # Build Pre-LN attention (1D RoPE or standard MHA) and GELU FFN.
+        self.use_rope = rope_wavelength_bounds_ev is not None
         self.norm1 = nn.LayerNorm(d_model)
-        self.attn = nn.MultiheadAttention(
-            embed_dim=d_model,
-            num_heads=num_heads,
-            dropout=dropout,
-            batch_first=True,
-        )
+        if self.use_rope:
+            assert rope_wavelength_bounds_ev is not None
+            self.attn: nn.Module = RotarySelfAttention1D(
+                d_model=d_model,
+                num_heads=num_heads,
+                dropout=dropout,
+                wavelength_bounds_ev=rope_wavelength_bounds_ev,
+            )
+        else:
+            self.attn = nn.MultiheadAttention(
+                embed_dim=d_model,
+                num_heads=num_heads,
+                dropout=dropout,
+                batch_first=True,
+            )
         self.attn_dropout = nn.Dropout(dropout)
         self.norm2 = nn.LayerNorm(d_model)
         self.ffn = nn.Sequential(
@@ -132,10 +402,20 @@ class PreNormTransformerBlock(nn.Module):
             nn.Dropout(dropout),
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, x: torch.Tensor, energy_2d: torch.Tensor | None = None
+    ) -> torch.Tensor:
         """Apply Pre-LN self-attention and feedforward residual sublayers."""
         normed = self.norm1(x)
-        attn_out, _ = self.attn(normed, normed, normed, need_weights=False)
+        if self.use_rope:
+            if energy_2d is None:
+                raise ValueError(
+                    "PreNormTransformerBlock with RoPE requires energy_2d, "
+                    "got None."
+                )
+            attn_out = self.attn(normed, energy_2d)
+        else:
+            attn_out, _ = self.attn(normed, normed, normed, need_weights=False)
         x = x + self.attn_dropout(attn_out)
         return x + self.ffn(self.norm2(x))
 
@@ -330,6 +610,53 @@ class CrossFOVTransformerFusion1D(nn.Module):
         return fused.view(b_size, seq_len, channels).transpose(1, 2).contiguous()
 
 
+def _parse_energy_encoding_config(
+    cfg: dict[str, Any],
+    aspp_ch: int,
+    heads: int,
+    defaults: Any,
+) -> dict[str, Any]:
+    """Validate binding-energy stem and Transformer positional config."""
+    # Resolve stem channel toggle and positional encoding mode.
+    use_energy_channels = bool(
+        cfg.get(
+            "use_energy_input_channels", defaults.use_energy_input_channels
+        )
+    )
+    pos_mode = str(
+        cfg.get("energy_pos_encoding_mode", defaults.energy_pos_encoding_mode)
+    )
+    if pos_mode not in ("rope_and_macro", "grid"):
+        raise ValueError(
+            "energy_pos_encoding_mode must be 'rope_and_macro' or 'grid', "
+            f"got {pos_mode!r}."
+        )
+
+    # Validate RoPE/macro wavelength ranges and even RoPE per-head width.
+    rope_bounds = _validate_wavelength_bounds(
+        cfg.get("rope_wavelength_bounds_ev", defaults.rope_wavelength_bounds_ev),
+        "rope_wavelength_bounds_ev",
+    )
+    macro_bounds = _validate_wavelength_bounds(
+        cfg.get(
+            "macro_wavelength_bounds_ev", defaults.macro_wavelength_bounds_ev
+        ),
+        "macro_wavelength_bounds_ev",
+    )
+    if pos_mode == "rope_and_macro" and (aspp_ch // heads) % 2 != 0:
+        raise ValueError(
+            "energy_pos_encoding_mode='rope_and_macro' requires an even "
+            f"per-head dimension (deeplabv3_aspp_channel // transformer_heads), "
+            f"got {aspp_ch} // {heads} = {aspp_ch // heads}."
+        )
+    return {
+        "use_energy_input_channels": use_energy_channels,
+        "energy_pos_encoding_mode": pos_mode,
+        "rope_wavelength_bounds_ev": rope_bounds,
+        "macro_wavelength_bounds_ev": macro_bounds,
+    }
+
+
 def _parse_aspp_transformer_config(
     n_points: int, cfg: dict[str, Any]
 ) -> dict[str, Any]:
@@ -385,6 +712,7 @@ def _parse_aspp_transformer_config(
             f"deeplabv3_aspp_channel ({aspp_ch}) must be divisible by "
             f"transformer_heads ({heads})."
         )
+    energy_cfg = _parse_energy_encoding_config(cfg, aspp_ch, heads, defaults)
     transformer_dropout = _validate_dropout(
         cfg.get("transformer_dropout", defaults.transformer_dropout),
         "transformer_dropout",
@@ -412,9 +740,11 @@ def _parse_aspp_transformer_config(
         "padding_mode": str(cfg.get("padding_mode", defaults.padding_mode)),
         "residual": bool(cfg.get("residual", True)),
         "use_film": bool(cfg.get("use_film", False)),
-        "energy_scale_ev": float(
-            cfg.get("energy_scale_ev", defaults.energy_scale_ev)
+        "energy_scale_ev": _validate_positive_finite_float(
+            cfg.get("energy_scale_ev", defaults.energy_scale_ev),
+            "energy_scale_ev",
         ),
+        **energy_cfg,
     }
 
 
@@ -427,7 +757,7 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
         Number of spectral data points in the full regional spectrum.
     config : dict[str, Any] | None, optional
         Model configuration dictionary packaging backbone, ASPP, Transformer,
-        and optional FiLM hyperparameters.
+        physical binding-energy encoding, and optional FiLM hyperparameters.
     """
 
     def __init__(
@@ -447,11 +777,18 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
         self.residual = params["residual"]
         self.use_film = params["use_film"]
         self.energy_scale_ev = params["energy_scale_ev"]
+        self.use_energy_input_channels = params["use_energy_input_channels"]
+        self.energy_pos_encoding_mode = params["energy_pos_encoding_mode"]
+        self.accepts_energy = True
+        self.requires_energy = self.use_energy_input_channels or (
+            self.energy_pos_encoding_mode != "grid"
+        )
         aspp_ch = params["aspp_channels"]
+        stem_in_channels = 3 if self.use_energy_input_channels else 1
 
         # Build Multi-Grid ResNet backbone and uncollapsed ASPP branches.
         self.backbone = ResNet1DBackbone(
-            in_channels=1,
+            in_channels=stem_in_channels,
             out_channels=params["backbone_channels"],
             multi_grid=params["multi_grid"],
             kernel_size=params["kernel_size"],
@@ -473,8 +810,17 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
             else None
         )
 
-        # Build Energy-Axis Transformer with sinusoidal positional encoding.
-        self.pos_encoding = SinusoidalPositionalEncoding1D(aspp_ch)
+        # Build Energy-Axis Transformer with RoPE+macro or legacy grid PE.
+        use_rope = self.energy_pos_encoding_mode == "rope_and_macro"
+        self.pos_encoding: nn.Module = (
+            MacroEnergyPositionalEncoding1D(
+                aspp_ch,
+                wavelength_bounds_ev=params["macro_wavelength_bounds_ev"],
+            )
+            if use_rope
+            else SinusoidalPositionalEncoding1D(aspp_ch)
+        )
+        rope_bounds = params["rope_wavelength_bounds_ev"] if use_rope else None
         self.energy_layers = nn.ModuleList(
             [
                 PreNormTransformerBlock(
@@ -483,6 +829,7 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
                     dim_feedforward=aspp_ch
                     * params["transformer_feedforward_multiplier"],
                     dropout=params["transformer_dropout"],
+                    rope_wavelength_bounds_ev=rope_bounds,
                 )
                 for _ in range(params["energy_transformer_layers"])
             ]
@@ -490,28 +837,62 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
         self.energy_norm = nn.LayerNorm(aspp_ch)
         self.head = nn.Conv1d(aspp_ch, 1, kernel_size=1)
 
+    def _active_energy_feature_desc(self) -> str:
+        """Describe enabled binding-energy features for error messages."""
+        flags: list[str] = []
+        if self.use_energy_input_channels:
+            flags.append("use_energy_input_channels=True")
+        if self.energy_pos_encoding_mode != "grid":
+            flags.append(
+                f"energy_pos_encoding_mode={self.energy_pos_encoding_mode!r}"
+            )
+        return " and ".join(flags)
+
+    def _apply_energy_transformer(
+        self,
+        fused: torch.Tensor,
+        energy_2d: torch.Tensor | None,
+    ) -> torch.Tensor:
+        """Apply positional encoding and Energy-Axis Transformer layers."""
+        tokens = fused.transpose(1, 2)
+        if self.energy_pos_encoding_mode == "rope_and_macro":
+            tokens = tokens + self.pos_encoding(energy_2d)
+            for layer in self.energy_layers:
+                tokens = layer(tokens, energy_2d=energy_2d)
+        else:
+            pe = self.pos_encoding(tokens.shape[1], tokens.device, tokens.dtype)
+            tokens = tokens + pe
+            for layer in self.energy_layers:
+                tokens = layer(tokens)
+        return self.energy_norm(tokens)
+
     def forward(
         self,
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
+        energy: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Transform source spectrum x into predicted target spectrum."""
         validate_3d_spectrum_tensor(x)
-        backbone_feat = self.backbone(x)
-        branch_feats = self.aspp_branches(backbone_feat)
-        fused = self.fov_fusion(branch_feats)
+        energy_2d = (
+            _validate_and_format_energy(
+                energy, x, self._active_energy_feature_desc()
+            )
+            if self.requires_energy
+            else None
+        )
+        stem_in = (
+            _build_energy_stem_input(x, energy_2d, self.energy_scale_ev)
+            if self.use_energy_input_channels and energy_2d is not None
+            else x
+        )
+        fused = self.fov_fusion(self.aspp_branches(self.backbone(stem_in)))
 
         if self.use_film and cond is not None and self.film_gen is not None:
             gamma, beta = self.film_gen(cond)[0]
             fused = gamma.unsqueeze(-1) * fused + beta.unsqueeze(-1)
 
-        tokens = fused.transpose(1, 2)
-        pe = self.pos_encoding(tokens.shape[1], tokens.device, tokens.dtype)
-        tokens = tokens + pe
-        for layer in self.energy_layers:
-            tokens = layer(tokens)
-        tokens = self.energy_norm(tokens)
-
+        tokens = self._apply_energy_transformer(fused, energy_2d)
         delta = self.head(tokens.transpose(1, 2))
         return (x + delta) if self.residual else delta
 
@@ -531,6 +912,9 @@ __all__ = [
     "ASPPBranches1D",
     "ASPPWithTransformer1D",
     "CrossFOVTransformerFusion1D",
+    "MacroEnergyPositionalEncoding1D",
     "PreNormTransformerBlock",
+    "RotaryPositionEmbedding1D",
+    "RotarySelfAttention1D",
     "SinusoidalPositionalEncoding1D",
 ]
