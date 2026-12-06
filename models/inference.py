@@ -546,7 +546,17 @@ def _predict_full_spectrum_region(
                 config_dict,
                 energy_bounds=bounds,
             )
-            out = model_entry(bx, cond=cond) if cond is not None else model_entry(bx)
+            if getattr(model_entry, "accepts_energy", False):
+                be = torch.as_tensor(
+                    batch_e, dtype=torch.float32, device=device
+                ).unsqueeze(1)
+                out = model_entry(bx, cond=cond, energy=be)
+            else:
+                out = (
+                    model_entry(bx, cond=cond)
+                    if cond is not None
+                    else model_entry(bx)
+                )
             preds.append(out.squeeze(1).cpu().numpy())
     return np.vstack(preds)
 

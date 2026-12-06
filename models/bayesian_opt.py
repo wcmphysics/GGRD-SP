@@ -445,6 +445,29 @@ def _validate_search_space_keys(cfg: dict[str, Any]) -> None:
             )
 
 
+def _validate_rope_head_dim(
+    aspp_candidates: list[int],
+    raw_heads: int,
+    cfg: dict[str, Any],
+) -> None:
+    """Validate energy_pos_encoding_mode and even RoPE per-head width."""
+    pos_mode = cfg.get("energy_pos_encoding_mode", "rope_and_macro")
+    if pos_mode not in ("rope_and_macro", "grid"):
+        raise ValueError(
+            "energy_pos_encoding_mode must be 'rope_and_macro' or 'grid', "
+            f"got {pos_mode!r}."
+        )
+    if pos_mode == "rope_and_macro":
+        odd_heads = [ch for ch in aspp_candidates if (ch // raw_heads) % 2 != 0]
+        if odd_heads:
+            raise ValueError(
+                "energy_pos_encoding_mode='rope_and_macro' requires an even "
+                f"per-head dimension (deeplabv3_aspp_channel // "
+                f"transformer_heads), got incompatible values {odd_heads} "
+                f"for transformer_heads={raw_heads}."
+            )
+
+
 def _validate_transformer_head_divisibility(
     model_type: str,
     resolved_arch: dict[str, list[int]],
@@ -466,6 +489,7 @@ def _validate_transformer_head_divisibility(
             f"transformer_heads ({raw_heads}), got incompatible values "
             f"{invalid}."
         )
+    _validate_rope_head_dim(aspp_candidates, raw_heads, cfg)
 
 
 def _build_search_parameters(

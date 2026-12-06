@@ -161,6 +161,18 @@ def _calculate_batch_loss(
     return total_loss
 
 
+def _forward_model(
+    model: nn.Module,
+    x: torch.Tensor,
+    cond: dict[str, torch.Tensor] | None,
+    energy: torch.Tensor | None,
+) -> torch.Tensor:
+    """Invoke model forward pass with optional FiLM conditioning and energy."""
+    if getattr(model, "accepts_energy", False):
+        return model(x, cond=cond, energy=energy)
+    return model(x, cond=cond) if cond is not None else model(x)
+
+
 def _run_epoch(
     model: nn.Module,
     loader: DataLoader,
@@ -178,10 +190,14 @@ def _run_epoch(
             y = batch["y"].to(device)
             mv = batch.get("max_val")
             max_v = mv.to(device) if isinstance(mv, torch.Tensor) else None
+            raw_e = batch.get("energy")
+            energy_dev = (
+                raw_e.to(device) if isinstance(raw_e, torch.Tensor) else None
+            )
             cond = _batch_cond(model, batch, device)
             if is_train:
                 optimizer.zero_grad()
-            yp = model(x, cond=cond) if cond is not None else model(x)
+            yp = _forward_model(model, x, cond, energy_dev)
             loss = _calculate_batch_loss(
                 criterion, yp, y,
                 {"model": model if is_train else None, "max_val": max_v, "meta": batch.get("meta")},
