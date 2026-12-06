@@ -825,7 +825,47 @@ class TrainConfig(BaseModel):
     transformer_heads: int = Field(4, gt=0)
     transformer_feedforward_multiplier: int = Field(2, gt=0)
     transformer_dropout: float = Field(0.1, ge=0.0, le=1.0)
+    use_energy_input_channels: bool = True
+    energy_pos_encoding_mode: Literal["rope_and_macro", "grid"] = (
+        "rope_and_macro"
+    )
+    rope_wavelength_bounds_ev: list[float] = Field(
+        default_factory=lambda: [0.2, 50.0]
+    )
+    macro_wavelength_bounds_ev: list[float] = Field(
+        default_factory=lambda: [50.0, 4000.0]
+    )
     model_config = ConfigDict(extra="allow")
+
+    @field_validator(
+        "rope_wavelength_bounds_ev",
+        "macro_wavelength_bounds_ev",
+        mode="before",
+    )
+    @classmethod
+    def validate_wavelength_bounds(cls, val: Any) -> list[float]:
+        """Ensure wavelength bounds are two finite floats (0 < low < high)."""
+        if not isinstance(val, (list, tuple)) or len(val) != 2:
+            raise ValueError(
+                f"Wavelength bounds must contain exactly 2 floats, got {val!r}"
+            )
+        if any(
+            isinstance(v, bool) or not isinstance(v, (int, float)) for v in val
+        ):
+            raise ValueError(
+                f"Wavelength bounds must be numeric floats, got {val!r}"
+            )
+        low, high = float(val[0]), float(val[1])
+        if (
+            not (math.isfinite(low) and math.isfinite(high))
+            or low <= 0.0
+            or low >= high
+        ):
+            raise ValueError(
+                "Wavelength bounds must satisfy 0 < min_ev < max_ev with "
+                f"finite values, got {val!r}"
+            )
+        return [low, high]
 
     @field_validator("kernel_size")
     @classmethod

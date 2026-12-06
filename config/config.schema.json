@@ -2143,6 +2143,34 @@
           "minimum": 0.0,
           "title": "Transformer Dropout",
           "type": "number"
+        },
+        "use_energy_input_channels": {
+          "default": true,
+          "title": "Use Energy Input Channels",
+          "type": "boolean"
+        },
+        "energy_pos_encoding_mode": {
+          "default": "rope_and_macro",
+          "enum": [
+            "rope_and_macro",
+            "grid"
+          ],
+          "title": "Energy Pos Encoding Mode",
+          "type": "string"
+        },
+        "rope_wavelength_bounds_ev": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Rope Wavelength Bounds Ev",
+          "type": "array"
+        },
+        "macro_wavelength_bounds_ev": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Macro Wavelength Bounds Ev",
+          "type": "array"
         }
       },
       "title": "TrainConfig",
