@@ -244,11 +244,12 @@ class TestConfigSchema(unittest.TestCase):
             with self.subTest(ratios=(train, val, test)):
                 SplittingConfig(train_ratio=train, val_ratio=val, test_ratio=test)
 
-    def test_aspp_film_rejected(self) -> None:
-        """Reject unsupported global FiLM configuration before execution."""
-        with self.assertRaisesRegex(ValidationError, "does not support use_film=True"):
-            GlobalConfig(model_type="aspp", use_film=True)
-        GlobalConfig(model_type="aspp", use_film=False)
+    def test_aspp_film_allowed(self) -> None:
+        """Verify global FiLM configuration is accepted for ASPP."""
+        cfg_true = GlobalConfig(model_type="aspp", use_film=True)
+        cfg_false = GlobalConfig(model_type="aspp", use_film=False)
+        self.assertTrue(cfg_true.use_film)
+        self.assertFalse(cfg_false.use_film)
 
     def test_energy_input_channels_compatibility(self) -> None:
         """Reject early coordinate input on untouched architectures."""
