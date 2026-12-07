@@ -7,7 +7,10 @@ import torch.nn as nn
 
 from models.bayesian_opt import optimize_model_hyperparameters
 from models.dataset import SpectrumPairDataset, SpectrumPatchDataset
-from models.factory import NO_SLIDING_WINDOW_MODEL_TYPES
+from models.factory import (
+    NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
+    NO_SLIDING_WINDOW_MODEL_TYPES,
+)
 from models.trainer import instantiate_model, train_model_region
 
 _CONTAINER_KEYS = {
@@ -414,6 +417,17 @@ def _train_single_region_pipeline(
             f"for model_type={region_model_type!r}. Multi-field-of-view "
             "architectures process full regional spectra directly. "
             "Please set 'use_sliding_window: false'."
+        )
+    if region_model_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES and bool(
+        region_train_config.get(
+            "use_energy_input_channels",
+            pipeline_config.get("use_energy_input_channels", False),
+        )
+    ):
+        raise ValueError(
+            f"Early coordinate input (use_energy_input_channels=True) is not "
+            f"supported for model_type={region_model_type!r}. "
+            "Expected use_energy_input_channels=False."
         )
     input_sequence_length = (
         window_size_points if is_sw else full_spectrum_length

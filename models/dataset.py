@@ -201,6 +201,15 @@ class SpectrumPatchDataset(Dataset):
                 "Cannot concatenate patch datasets where only some carry "
                 f"per-patch metadata (has_meta per dataset: {has_meta})."
             )
+        has_energy = [
+            all(fd.energy is not None for fd in d.full_datasets)
+            for d in datasets
+        ]
+        if any(has_energy) and not all(has_energy):
+            raise ValueError(
+                "Cannot concatenate patch datasets where only some carry "
+                f"energy grids (has_energy per dataset: {has_energy})."
+            )
         merged = cls.__new__(cls)
         merged.window_size, merged.stride = geometries.pop()
 
@@ -260,6 +269,8 @@ class SpectrumPatchDataset(Dataset):
             "energy_bounds": self.energy_bounds[idx],
             "region_energy_bounds": self.region_energy_bounds[idx],
         }
+        if item.get("energy") is not None:
+            ret["energy"] = item["energy"][..., s:e]
         if self.meta_list and idx < len(self.meta_list):
             ret["meta"] = self.meta_list[idx]
         return ret

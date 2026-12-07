@@ -22,6 +22,7 @@ from models.dataset import (
 )
 from models.factory import (
     MODEL_CLASS_MAP,
+    NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
     NO_SLIDING_WINDOW_MODEL_TYPES,
     instantiate_model,
 )
@@ -378,6 +379,44 @@ def _extract_dataset_tensors(
     return _extract_from_items(dataset)
 
 
+def _format_energy_3d(
+    raw_e: Any, expected_shape: tuple[int, int, int]
+) -> torch.Tensor | None:
+    """Normalize 2D/3D energy array/tensor to (N, 1, L) if shape matches."""
+    e_t = torch.as_tensor(raw_e, dtype=torch.float32)
+    e_t = e_t.unsqueeze(1) if e_t.dim() == 2 else e_t
+    return e_t if tuple(e_t.shape) == expected_shape else None
+
+
+def _extract_dataset_energy(
+    dataset: Any, expected_shape: tuple[int, int, int]
+) -> torch.Tensor | None:
+    """Extract stacked (N, 1, L) energy tensor if available and homogeneous."""
+    if hasattr(dataset, "energy") and isinstance(dataset.energy, torch.Tensor):
+        return _format_energy_3d(dataset.energy, expected_shape)
+    if hasattr(dataset, "dataset") and hasattr(dataset, "indices"):
+        parent, indices = dataset.dataset, dataset.indices
+        if hasattr(parent, "energy") and isinstance(parent.energy, torch.Tensor):
+            return _format_energy_3d(parent.energy[indices], expected_shape)
+    try:
+        n = len(dataset)
+        if n == 0:
+            return None
+        energies: list[torch.Tensor] = []
+        for i in range(n):
+            item = dataset[i]
+            if item.get("energy") is None:
+                return None
+            e_t = torch.as_tensor(item["energy"], dtype=torch.float32)
+            e_t = e_t.unsqueeze(0) if e_t.dim() == 1 else e_t
+            if e_t.dim() != 2 or e_t.shape != (1, expected_shape[-1]):
+                return None
+            energies.append(e_t)
+        return torch.stack(energies, dim=0)
+    except Exception:
+        return None
+
+
 def _evaluate_sliding_window_sample_by_sample(
     model: nn.Module,
     full_val_dataset: Any,
@@ -432,6 +471,7 @@ def _vectorized_sliding_window_predict(
     device: torch.device,
     clamp_non_negative: bool = True,
     batch_size: int = 64,
+    energy: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Predict and reconstruct full spectra using vectorized window batches
     in PyTorch.
@@ -443,7 +483,9 @@ def _vectorized_sliding_window_predict(
         "clamp_non_negative": clamp_non_negative,
         "batch_size": batch_size,
     }
-    return predict_sliding_window_tensor(model, val_x, config=p_cfg)
+    return predict_sliding_window_tensor(
+        model, val_x, config=p_cfg, energy=energy
+    )
 
 
 def evaluate_sliding_window(
@@ -513,6 +555,16 @@ def evaluate_sliding_window(
             f"window_size ({w_size}) cannot exceed spectrum length ({seq_len})"
         )
 
+    val_energy = (
+        _extract_dataset_energy(full_val_dataset, tuple(val_x.shape))
+        if getattr(model, "accepts_energy", False)
+        else None
+    )
+    if getattr(model, "requires_energy", False) and val_energy is None:
+        return _evaluate_sliding_window_sample_by_sample(
+            model, full_val_dataset, crit, cfg, device, w_size, s_step
+        )
+
     eval_batch_size = int(cfg.get("batch_size", 64))
     recon = _vectorized_sliding_window_predict(
         model,
@@ -522,6 +574,7 @@ def evaluate_sliding_window(
         device,
         clamp_non_negative=clamp_non_negative,
         batch_size=eval_batch_size,
+        energy=val_energy,
     )
     val_y_dev = val_y.to(device=device, dtype=recon.dtype)
     metadata = (
@@ -951,6 +1004,14 @@ def _init_training_config(
             f"Sliding window mode (use_sliding_window=True) is not supported "
             f"for model_type={model_type!r}. Multi-field-of-view architectures "
             "process full regional spectra directly. Please set 'use_sliding_window: false'."
+        )
+    if model_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES and bool(
+        cfg.get("use_energy_input_channels", False)
+    ):
+        raise ValueError(
+            f"Early coordinate input (use_energy_input_channels=True) is not "
+            f"supported for model_type={model_type!r}. "
+            "Expected use_energy_input_channels=False."
         )
     from utility.config_schema import TrainConfig
 

@@ -10,7 +10,10 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from models.factory import NO_SLIDING_WINDOW_MODEL_TYPES
+from models.factory import (
+    NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
+    NO_SLIDING_WINDOW_MODEL_TYPES,
+)
 
 _SEARCH_SPACE_KEYS = (
     "batch_sizes",
@@ -363,6 +366,13 @@ def _build_architecture_parameters(
         raise ValueError(
             f"Sliding window mode (use_sliding_window=True) is not supported "
             f"for model_type={model_type!r} in Bayesian optimization."
+        )
+    if model_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES and bool(
+        cfg.get("use_energy_input_channels", False)
+    ):
+        raise ValueError(
+            f"Early coordinate input (use_energy_input_channels=True) is not "
+            f"supported for model_type={model_type!r} in Bayesian optimization."
         )
 
     # Build candidate batch size and sliding window parameter specs.

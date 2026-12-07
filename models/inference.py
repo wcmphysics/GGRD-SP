@@ -57,13 +57,23 @@ def predict_sliding_window_spectrum(
     energy_scale_ev = float(getattr(model, "energy_scale_ev", 1000.0))
 
     energy_np = None
+    energy_windows = None
     if energy is not None:
         energy_np = (
             energy.cpu().numpy().ravel()
             if isinstance(energy, torch.Tensor)
             else np.asarray(energy).ravel()
         )
+        if len(energy_np) != len(spectrum_1d):
+            raise ValueError(
+                f"Length mismatch: spectrum has {len(spectrum_1d)} points "
+                f"but energy has {len(energy_np)} points."
+            )
+        energy_windows, _ = extract_sliding_windows(
+            energy_np, window_size=w_size, stride=s_step
+        )
 
+    accepts_energy = bool(getattr(model, "accepts_energy", False))
     model.eval()
     with torch.no_grad():
         patches = []
@@ -98,7 +108,19 @@ def predict_sliding_window_spectrum(
                     torch.tensor(reg_bounds, dtype=torch.float32, device=device)
                     / scale_floor
                 )
-            out = model(b_wins, cond=b_cond) if b_cond is not None else model(b_wins)
+            if accepts_energy:
+                b_energy = (
+                    torch.as_tensor(
+                        energy_windows[i : i + bs],
+                        dtype=torch.float32,
+                        device=device,
+                    ).unsqueeze(1)
+                    if energy_windows is not None
+                    else None
+                )
+                out = model(b_wins, cond=b_cond, energy=b_energy)
+            else:
+                out = model(b_wins, cond=b_cond) if b_cond is not None else model(b_wins)
             patches.append(out.squeeze(1).cpu().numpy())
 
     recon = reconstruct_from_patches(
@@ -138,10 +160,66 @@ def _accumulate_overlapping_patches(
     return recon
 
 
+def _prepare_energy_patches(
+    energy: torch.Tensor | np.ndarray | None,
+    expected_shape: tuple[int, int, int],
+    start_indices: list[int],
+    window_size: int,
+    device: torch.device,
+    dtype: torch.dtype,
+) -> torch.Tensor | None:
+    """Validate and slice optional energy tensor into flattened patches."""
+    if energy is None:
+        return None
+    e_t = torch.as_tensor(energy, dtype=dtype)
+    if e_t.dim() == 1:
+        e_t = e_t.unsqueeze(0).unsqueeze(0)
+    elif e_t.dim() == 2:
+        e_t = e_t.unsqueeze(1)
+    if tuple(e_t.shape) != expected_shape:
+        raise ValueError(
+            f"Expected energy tensor of shape {expected_shape}, "
+            f"got {tuple(e_t.shape)}."
+        )
+    e_dev = e_t.to(device=device, dtype=dtype)
+    e_patches = torch.stack(
+        [e_dev[:, :, s : s + window_size] for s in start_indices], dim=1
+    )
+    return e_patches.view(-1, 1, window_size)
+
+
+def _predict_patch_batches(
+    model: nn.Module,
+    flat_patches: torch.Tensor,
+    flat_e_patches: torch.Tensor | None,
+    batch_size: int,
+) -> torch.Tensor:
+    """Evaluate flattened sliding-window patches in mini-batches."""
+    accepts_energy = bool(getattr(model, "accepts_energy", False))
+
+    def _call_batch(start: int, end: int) -> torch.Tensor:
+        xb = flat_patches[start:end]
+        if not accepts_energy:
+            return model(xb)
+        eb = flat_e_patches[start:end] if flat_e_patches is not None else None
+        return model(xb, energy=eb)
+
+    if flat_patches.shape[0] <= batch_size:
+        return _call_batch(0, flat_patches.shape[0])
+    return torch.cat(
+        [
+            _call_batch(i, i + batch_size)
+            for i in range(0, flat_patches.shape[0], batch_size)
+        ],
+        dim=0,
+    )
+
+
 def predict_sliding_window_tensor(
     model: nn.Module,
     x: torch.Tensor,
     config: dict[str, Any] | None = None,
+    energy: torch.Tensor | np.ndarray | None = None,
 ) -> torch.Tensor:
     """Predict and reconstruct full spectra using vectorized window batches
     in PyTorch.
@@ -155,6 +233,8 @@ def predict_sliding_window_tensor(
     config : dict[str, Any] | None, optional
         Configuration dictionary containing 'window_size', 'stride',
         'clamp_non_negative', 'batch_size', 'device'.
+    energy : torch.Tensor | np.ndarray | None, optional
+        Optional binding-energy tensor matching x.
 
     Returns
     -------
@@ -208,20 +288,22 @@ def predict_sliding_window_tensor(
         [x_dev[:, :, s : s + w_size] for s in start_indices], dim=1
     )
     flat_patches = patches.view(-1, 1, w_size)
+    raw_energy = energy if energy is not None else cfg.get("energy")
+    flat_e_patches = _prepare_energy_patches(
+        raw_energy,
+        (n_samples, 1, seq_len),
+        start_indices,
+        w_size,
+        device,
+        model_dtype,
+    )
 
     # Evaluate patches through model in mini-batches.
     model.eval()
     with torch.no_grad():
-        if flat_patches.shape[0] <= batch_size:
-            flat_preds = model(flat_patches)
-        else:
-            flat_preds = torch.cat(
-                [
-                    model(flat_patches[i : i + batch_size])
-                    for i in range(0, flat_patches.shape[0], batch_size)
-                ],
-                dim=0,
-            )
+        flat_preds = _predict_patch_batches(
+            model, flat_patches, flat_e_patches, batch_size
+        )
 
     preds = flat_preds.view(n_samples, len(start_indices), 1, w_size)
     return _accumulate_overlapping_patches(
@@ -233,6 +315,7 @@ def predict_sliding_window_spectra(
     model: nn.Module,
     spectra: np.ndarray | torch.Tensor,
     config: dict[str, Any] | None = None,
+    energy: np.ndarray | torch.Tensor | None = None,
 ) -> np.ndarray:
     """Predict and reconstruct multiple full spectra using vectorized
     PyTorch batches.
@@ -246,6 +329,8 @@ def predict_sliding_window_spectra(
     config : dict[str, Any] | None, optional
         Configuration dictionary containing 'window_size', 'stride',
         'clamp_non_negative', 'batch_size', 'device'.
+    energy : np.ndarray | torch.Tensor | None, optional
+        Optional binding-energy array or tensor matching spectra.
 
     Returns
     -------
@@ -257,7 +342,9 @@ def predict_sliding_window_spectra(
         arr = arr.unsqueeze(0).unsqueeze(0)
     elif arr.dim() == 2:
         arr = arr.unsqueeze(1)
-    recon = predict_sliding_window_tensor(model, arr, config=config)
+    recon = predict_sliding_window_tensor(
+        model, arr, config=config, energy=energy
+    )
     return recon.squeeze(1).detach().cpu().numpy()
 
 
@@ -468,7 +555,12 @@ def _predict_sliding_window_region(
 
     # Fast path: vectorized batch evaluation when FiLM conditioning is off.
     if not getattr(m_obj, "use_film", False):
-        return predict_sliding_window_spectra(m_obj, region_x, config=sw_cfg)
+        region_e = (
+            energy_arr[orig_indices] if energy_arr is not None else None
+        )
+        return predict_sliding_window_spectra(
+            m_obj, region_x, config=sw_cfg, energy=region_e
+        )
 
     # Predict sliding window spectra for each sample and stack horizontally.
     rows = []
