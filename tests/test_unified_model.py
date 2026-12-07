@@ -145,7 +145,7 @@ class TestUnifiedModel(unittest.TestCase):
         self.assertEqual(bundle_sw["dataset_train"][0]["x"].shape[-1], 11)
 
     def test_unified_model_training_architectures(self) -> None:
-        """Verify unified model training across ResNet, UNet, and DeepLabV3."""
+        """Verify unified model training across ResNet, UNet, and ASPP."""
         architectures = [
             (
                 "resnet",
@@ -173,7 +173,7 @@ class TestUnifiedModel(unittest.TestCase):
             ),
             ("residual_unet", {"depth": 2, "residual_unet_channel": 8, "kernel_size": 3}, None),
             ("unet", {"depth": 2, "unet_channel": 8, "kernel_size": 3}, None),
-            ("deeplabv3", {"deeplabv3_backbone_channel": 8, "deeplabv3_aspp_channel": 8, "kernel_size": 3}, None),
+            ("aspp", {"aspp_backbone_channel": 8, "aspp_channel": 8, "kernel_size": 3}, None),
         ]
 
         regional_datasets = models.create_regional_datasets(

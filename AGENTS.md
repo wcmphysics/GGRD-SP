@@ -123,7 +123,7 @@ Build `ary_intensity`, `ary_energy`, and `df_meta` as defined above.
   | `resnet_scaled_short` | `resnet` with a learnable scale on the shortcut (`ResNetScaledShort1D`) |
   | `residual_unet` | `y = x + UNet(x)`, depth 3 by default |
   | `unet` | `y = UNet(x)` |
-  | `deeplabv3` | 1-D ASPP (parallel dilated convolutions) |
+  | `aspp` | 1-D ASPP (parallel dilated convolutions) |
 
 - **FiLM** (`global.use_film`): `h' = γ(c)·h + β(c)`.
   - The condition `c` contains: die index, source/target tool index, `time_standardized`, standardized source die flux, region index, relative intensity, energy bounds / `energy_scale_ev`, and a material element multi-hot vector. None of these may leak target information.

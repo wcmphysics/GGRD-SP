@@ -312,7 +312,7 @@ class TestDedicatedModelConfigFiles(unittest.TestCase):
         expected_yamls = [
             "resnet.yaml",
             "unet.yaml",
-            "deeplabv3.yaml",
+            "aspp.yaml",
             "inception_time.yaml",
             "tcn.yaml",
             "fpn.yaml",

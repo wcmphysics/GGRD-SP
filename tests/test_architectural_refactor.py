@@ -144,7 +144,7 @@ class TestModelRegistryAndBaseClass(unittest.TestCase):
     """Test model registration and BaseSpectralModel1D functionality."""
 
     def test_builtin_models_in_registry(self) -> None:
-        for arch in ("resnet", "unet", "deeplabv3", "fpn", "tcn"):
+        for arch in ("resnet", "unet", "aspp", "fpn", "tcn"):
             self.assertIn(arch, MODEL_REGISTRY)
 
     def test_custom_model_registration_and_instantiation(self) -> None:

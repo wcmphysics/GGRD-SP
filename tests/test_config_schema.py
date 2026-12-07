@@ -244,11 +244,11 @@ class TestConfigSchema(unittest.TestCase):
             with self.subTest(ratios=(train, val, test)):
                 SplittingConfig(train_ratio=train, val_ratio=val, test_ratio=test)
 
-    def test_deeplabv3_film_rejected(self) -> None:
+    def test_aspp_film_rejected(self) -> None:
         """Reject unsupported global FiLM configuration before execution."""
         with self.assertRaisesRegex(ValidationError, "does not support use_film=True"):
-            GlobalConfig(model_type="deeplabv3", use_film=True)
-        GlobalConfig(model_type="deeplabv3", use_film=False)
+            GlobalConfig(model_type="aspp", use_film=True)
+        GlobalConfig(model_type="aspp", use_film=False)
 
     def test_normalization_mode_enum_validation(self) -> None:
         """Verify normalization rejects unknown normalization modes."""

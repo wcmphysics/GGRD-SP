@@ -36,7 +36,7 @@ def main() -> None:
     quantification, and visualization.
 
     Available model_type: resnet, resnet_scaled_short, residual_unet, unet,
-    deeplabv3.
+    aspp.
     """
     # =========================================================================
     # GLOBAL SETUP & CONFIGURATIONS (Loaded and resolved from YAML)

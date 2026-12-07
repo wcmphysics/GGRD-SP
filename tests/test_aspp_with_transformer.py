@@ -44,8 +44,8 @@ def _make_film_config_and_cond(
         "num_regions": 4,
         "num_elements": 2,
         "hidden_dim": 16,
-        "deeplabv3_backbone_channel": 8,
-        "deeplabv3_aspp_channel": 8,
+        "aspp_backbone_channel": 8,
+        "aspp_channel": 8,
         "transformer_heads": 2,
         "fov_transformer_layers": 1,
         "energy_transformer_layers": 1,
@@ -86,8 +86,8 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
         model = ASPPWithTransformer1D(
             n_points=32,
             config={
-                "deeplabv3_backbone_channel": 8,
-                "deeplabv3_aspp_channel": 8,
+                "aspp_backbone_channel": 8,
+                "aspp_channel": 8,
                 "transformer_heads": 2,
             },
         )
@@ -109,8 +109,8 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
                     model = ASPPWithTransformer1D(
                         n_points=seq_len,
                         config={
-                            "deeplabv3_backbone_channel": 8,
-                            "deeplabv3_aspp_channel": 8,
+                            "aspp_backbone_channel": 8,
+                            "aspp_channel": 8,
                             "transformer_heads": 2,
                             "fov_transformer_layers": 1,
                             "energy_transformer_layers": 2,
@@ -134,8 +134,8 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
                     cfg, cond = _make_film_config_and_cond(batch_size=2)
                 else:
                     cfg = {
-                        "deeplabv3_backbone_channel": 8,
-                        "deeplabv3_aspp_channel": 8,
+                        "aspp_backbone_channel": 8,
+                        "aspp_channel": 8,
                         "transformer_heads": 2,
                         "fov_transformer_layers": 1,
                         "energy_transformer_layers": 1,
@@ -296,8 +296,8 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
                 model = ASPPWithTransformer1D(
                     n_points=24,
                     config={
-                        "deeplabv3_backbone_channel": 8,
-                        "deeplabv3_aspp_channel": 8,
+                        "aspp_backbone_channel": 8,
+                        "aspp_channel": 8,
                         "transformer_heads": 2,
                         "use_energy_input_channels": use_ch,
                         "energy_pos_encoding_mode": pos_mode,
@@ -348,8 +348,8 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
         model = ASPPWithTransformer1D(
             n_points=16,
             config={
-                "deeplabv3_backbone_channel": 8,
-                "deeplabv3_aspp_channel": 8,
+                "aspp_backbone_channel": 8,
+                "aspp_channel": 8,
                 "transformer_heads": 2,
             },
         )
@@ -369,8 +369,8 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
         legacy_model = ASPPWithTransformer1D(
             n_points=16,
             config={
-                "deeplabv3_backbone_channel": 8,
-                "deeplabv3_aspp_channel": 8,
+                "aspp_backbone_channel": 8,
+                "aspp_channel": 8,
                 "transformer_heads": 2,
                 "use_energy_input_channels": False,
                 "energy_pos_encoding_mode": "grid",
@@ -383,7 +383,7 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
             ASPPWithTransformer1D(
                 16,
                 config={
-                    "deeplabv3_aspp_channel": 6,
+                    "aspp_channel": 6,
                     "transformer_heads": 2,
                     "energy_pos_encoding_mode": "rope_and_macro",
                 },
@@ -418,7 +418,7 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
             ASPPWithTransformer1D(
                 30,
                 config={
-                    "deeplabv3_aspp_channel": 10,
+                    "aspp_channel": 10,
                     "transformer_heads": 4,
                 },
             )
@@ -445,8 +445,8 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
             "aspp_with_transformer",
             seq_len=32,
             config={
-                "deeplabv3_backbone_channel": 8,
-                "deeplabv3_aspp_channel": 8,
+                "aspp_backbone_channel": 8,
+                "aspp_channel": 8,
                 "transformer_heads": 2,
                 "residual": False,
             },
@@ -513,8 +513,8 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
                 "epochs": 2,
                 "batch_size": 3,
                 "learning_rate": 1e-3,
-                "deeplabv3_backbone_channel": 8,
-                "deeplabv3_aspp_channel": 8,
+                "aspp_backbone_channel": 8,
+                "aspp_channel": 8,
                 "transformer_heads": 2,
                 "fov_transformer_layers": 1,
                 "energy_transformer_layers": 1,
@@ -558,8 +558,8 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
                     "num_trials": 1,
                     "epochs_per_trial": 1,
                     "kernel_sizes": [3],
-                    "deeplabv3_backbone_channels": [8],
-                    "deeplabv3_aspp_channels": [10],
+                    "aspp_backbone_channels": [8],
+                    "aspp_channels": [10],
                     "transformer_heads": 4,
                 },
             )
@@ -572,8 +572,8 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
                     "num_trials": 1,
                     "epochs_per_trial": 1,
                     "kernel_sizes": [3],
-                    "deeplabv3_backbone_channels": [8],
-                    "deeplabv3_aspp_channels": [6],
+                    "aspp_backbone_channels": [8],
+                    "aspp_channels": [6],
                     "transformer_heads": 2,
                 },
             )
@@ -586,8 +586,8 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
                 "num_trials": 2,
                 "epochs_per_trial": 2,
                 "kernel_sizes": [3],
-                "deeplabv3_backbone_channels": [8],
-                "deeplabv3_aspp_channels": [8],
+                "aspp_backbone_channels": [8],
+                "aspp_channels": [8],
                 "energy_transformer_layer_choices": [1, 2],
                 "transformer_heads": 2,
                 "batch_sizes": [3],
