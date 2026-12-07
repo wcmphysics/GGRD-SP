@@ -1228,6 +1228,11 @@
           "title": "Use Film",
           "type": "boolean"
         },
+        "use_energy_input_channels": {
+          "default": false,
+          "title": "Use Energy Input Channels",
+          "type": "boolean"
+        },
         "apply_denoise": {
           "default": false,
           "title": "Apply Denoise",
@@ -2145,9 +2150,16 @@
           "type": "number"
         },
         "use_energy_input_channels": {
-          "default": true,
-          "title": "Use Energy Input Channels",
-          "type": "boolean"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Energy Input Channels"
         },
         "energy_pos_encoding_mode": {
           "default": "rope_and_macro",

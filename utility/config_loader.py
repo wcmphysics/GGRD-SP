@@ -71,6 +71,9 @@ MODEL_CONFIG_MAP: dict[str, str] = {
 NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
     {"inception_time", "tcn", "fpn", "aspp_with_transformer"}
 )
+NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
+    {"inception_time", "tcn", "fpn"}
+)
 
 
 def _merge_subdict_defaults(
@@ -356,6 +359,7 @@ def _inject_model_and_training_settings(
     unified_model: bool,
     regions: list[str],
     use_film: bool,
+    use_energy_input_channels: bool = False,
 ) -> None:
     """Inject FiLM, Bayesian optimization, and training defaults."""
     film = resolved.setdefault("film", {})
@@ -378,10 +382,18 @@ def _inject_model_and_training_settings(
         training.setdefault("model_type", model_type)
         training.setdefault("unified_model", unified_model)
         training.setdefault("use_film", film.get("use_film", use_film))
+        _set_if_none(
+            training, "use_energy_input_channels", use_energy_input_channels
+        )
         training.setdefault("film_config", film)
-        if isinstance(cost, dict) and "l2_weight" in cost:
-            train_cfg = training.setdefault("train_config", {})
-            if isinstance(train_cfg, dict):
+        train_cfg = training.setdefault("train_config", {})
+        if isinstance(train_cfg, dict):
+            _set_if_none(
+                train_cfg,
+                "use_energy_input_channels",
+                training["use_energy_input_channels"],
+            )
+            if isinstance(cost, dict) and "l2_weight" in cost:
                 train_cfg.setdefault("l2_weight", cost["l2_weight"])
 
     prediction = resolved.setdefault("prediction", {})
@@ -578,6 +590,12 @@ def resolve_pipeline_config(
     use_sliding_window = bool(
         global_cfg.get("use_sliding_window", global_defaults.use_sliding_window)
     )
+    use_energy_input_channels = bool(
+        global_cfg.get(
+            "use_energy_input_channels",
+            global_defaults.use_energy_input_channels,
+        )
+    )
 
     if use_sliding_window and model_type in NO_SLIDING_WINDOW_MODEL_TYPES:
         raise ValueError(
@@ -585,6 +603,33 @@ def resolve_pipeline_config(
             f"for model_type={model_type!r}. Multi-field-of-view architectures "
             "process full regional spectra directly. "
             "Please set 'global.use_sliding_window: false'."
+        )
+
+    training_sec = resolved.get("training", {})
+    train_subcfg = (
+        training_sec.get("train_config", {})
+        if isinstance(training_sec, dict)
+        else {}
+    )
+    effective_energy_ch = (
+        use_energy_input_channels
+        or bool(
+            isinstance(training_sec, dict)
+            and training_sec.get("use_energy_input_channels")
+        )
+        or bool(
+            isinstance(train_subcfg, dict)
+            and train_subcfg.get("use_energy_input_channels")
+        )
+    )
+    if (
+        effective_energy_ch
+        and model_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES
+    ):
+        raise ValueError(
+            f"Early coordinate input (use_energy_input_channels=True) is not "
+            f"supported for model_type={model_type!r}. "
+            "Expected use_energy_input_channels=False."
         )
 
     context = {
@@ -615,6 +660,7 @@ def resolve_pipeline_config(
         context["unified_model"],
         regions,
         bool(global_cfg.get("use_film", global_defaults.use_film)),
+        use_energy_input_channels,
     )
     _inject_evaluation_settings(resolved, material)
     _resolve_materials_and_vocab(resolved)

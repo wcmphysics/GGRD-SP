@@ -18,7 +18,6 @@ train_config:
   transformer_heads: 4
   transformer_feedforward_multiplier: 2
   transformer_dropout: 0.1
-  use_energy_input_channels: true
   energy_pos_encoding_mode: "rope_and_macro"
   rope_wavelength_bounds_ev: [0.2, 50.0]
   macro_wavelength_bounds_ev: [50.0, 4000.0]

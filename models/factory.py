@@ -14,6 +14,9 @@ from models.unet import ConventionalUNet1D, ResidualUNet1D
 NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
     {"inception_time", "tcn", "fpn", "aspp_with_transformer"}
 )
+NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
+    {"inception_time", "tcn", "fpn"}
+)
 
 MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "resnet": ResNet1D,
@@ -31,6 +34,7 @@ MODEL_CLASS_MAP = MODEL_REGISTRY
 __all__ = [
     "MODEL_CLASS_MAP",
     "MODEL_REGISTRY",
+    "NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES",
     "NO_SLIDING_WINDOW_MODEL_TYPES",
     "instantiate_model",
     "register_model",
@@ -68,7 +72,16 @@ def instantiate_model(
     nn.Module
         Instantiated PyTorch neural network module ready for training.
     """
-    model_class = MODEL_REGISTRY.get(model_type.lower())
+    normalized_type = model_type.lower()
+    if normalized_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES and bool(
+        (config or {}).get("use_energy_input_channels", False)
+    ):
+        raise ValueError(
+            f"Early coordinate input (use_energy_input_channels=True) is not "
+            f"supported for model_type={model_type!r}. "
+            "Expected use_energy_input_channels=False."
+        )
+    model_class = MODEL_REGISTRY.get(normalized_type)
     if model_class is None:
         raise ValueError(
             f"Unknown model_type '{model_type}'. Choose 'resnet', "

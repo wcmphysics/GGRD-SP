@@ -21,6 +21,7 @@ class GlobalConfig(BaseModel):
     model_type: str = "resnet"
     use_sliding_window: bool = False
     use_film: bool = False
+    use_energy_input_channels: bool = False
     apply_denoise: bool = False
     unified_model: bool = True
     source_tool: str = "J4"
@@ -35,6 +36,20 @@ class GlobalConfig(BaseModel):
             raise ValueError(
                 "model_type='aspp' does not support use_film=True; "
                 "expected global.use_film=False."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_energy_input_channels_compatibility(self) -> Self:
+        """Reject early coordinate input for unsupported architectures."""
+        if (
+            self.use_energy_input_channels
+            and self.model_type.lower() in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES
+        ):
+            raise ValueError(
+                f"Early coordinate input (use_energy_input_channels=True) is "
+                f"not supported for model_type={self.model_type!r}. "
+                "Expected global.use_energy_input_channels=False."
             )
         return self
 
@@ -735,6 +750,9 @@ class FiLMConfig(BaseModel):
 NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
     {"inception_time", "tcn", "fpn", "aspp_with_transformer"}
 )
+NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
+    {"inception_time", "tcn", "fpn"}
+)
 
 
 class BayesianOptConfig(BaseModel):
@@ -825,7 +843,7 @@ class TrainConfig(BaseModel):
     transformer_heads: int = Field(4, gt=0)
     transformer_feedforward_multiplier: int = Field(2, gt=0)
     transformer_dropout: float = Field(0.1, ge=0.0, le=1.0)
-    use_energy_input_channels: bool = True
+    use_energy_input_channels: bool | None = None
     energy_pos_encoding_mode: Literal["rope_and_macro", "grid"] = (
         "rope_and_macro"
     )
@@ -999,6 +1017,22 @@ class PipelineConfig(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def validate_energy_input_compatibility(self) -> Self:
+        """Reject early coordinate input overrides on unsupported models."""
+        model_type = self.global_.model_type.lower()
+        train_override = bool(self.training.train_config.use_energy_input_channels)
+        if (
+            model_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES
+            and (self.global_.use_energy_input_channels or train_override)
+        ):
+            raise ValueError(
+                f"Early coordinate input (use_energy_input_channels=True) is "
+                f"not supported for model_type={self.global_.model_type!r}. "
+                "Expected use_energy_input_channels=False."
+            )
+        return self
+
     @classmethod
     def from_yaml(cls, file_path: str | Path) -> Self:
         """Load and validate pipeline configuration directly from YAML."""
@@ -1093,6 +1127,7 @@ __all__ = [
     "MaterialGenerationSpec",
     "MaterialSplitRatios",
     "MetricsReportConfig",
+    "NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES",
     "NO_SLIDING_WINDOW_MODEL_TYPES",
     "NoiseAnalysisConfig",
     "NormalizationConfig",
