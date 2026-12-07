@@ -250,6 +250,35 @@ class TestConfigSchema(unittest.TestCase):
             GlobalConfig(model_type="aspp", use_film=True)
         GlobalConfig(model_type="aspp", use_film=False)
 
+    def test_energy_input_channels_compatibility(self) -> None:
+        """Reject early coordinate input on untouched architectures."""
+        self.assertFalse(GlobalConfig().use_energy_input_channels)
+        for model_type in ("inception_time", "tcn", "fpn"):
+            with self.subTest(model_type=model_type):
+                with self.assertRaisesRegex(
+                    ValidationError, "use_energy_input_channels=True"
+                ):
+                    GlobalConfig(
+                        model_type=model_type,
+                        use_energy_input_channels=True,
+                    )
+                GlobalConfig(
+                    model_type=model_type,
+                    use_energy_input_channels=False,
+                )
+
+        with open("config/config.yaml", "r", encoding="utf-8") as f:
+            raw_data: dict[str, Any] = yaml.safe_load(f)
+        raw_data["global"]["model_type"] = "tcn"
+        raw_data["global"]["use_energy_input_channels"] = False
+        raw_data.setdefault("training", {}).setdefault("train_config", {})[
+            "use_energy_input_channels"
+        ] = True
+        with self.assertRaisesRegex(
+            ValidationError, "use_energy_input_channels=True"
+        ):
+            PipelineConfig.model_validate(raw_data)
+
     def test_normalization_mode_enum_validation(self) -> None:
         """Verify normalization rejects unknown normalization modes."""
         valid_modes = [

@@ -173,7 +173,26 @@ class TestConfigLoader(unittest.TestCase):
 
         self.assertTrue(resolved["film"]["use_film"])
         self.assertTrue(resolved["training"]["use_film"])
+        self.assertFalse(resolved["training"]["use_energy_input_channels"])
+        self.assertFalse(
+            resolved["training"]["train_config"]["use_energy_input_channels"]
+        )
         self.assertTrue(resolved["denoise"]["apply_denoise"])
+
+        raw["global"]["use_energy_input_channels"] = True
+        resolved_energy = resolve_pipeline_config(raw)
+        self.assertTrue(resolved_energy["training"]["use_energy_input_channels"])
+        self.assertTrue(
+            resolved_energy["training"]["train_config"][
+                "use_energy_input_channels"
+            ]
+        )
+
+        raw_bad = load_yaml("config/config.yaml")
+        raw_bad["global"]["model_type"] = "tcn"
+        raw_bad["global"]["use_energy_input_channels"] = True
+        with self.assertRaisesRegex(ValueError, "use_energy_input_channels=True"):
+            resolve_pipeline_config(raw_bad)
         self.assertEqual(resolved["denoise"]["material"], "PMG")
         self.assertEqual(resolved["pairing"]["material"], "PMG")
         self.assertEqual(resolved["quantification"]["material"], "PMG")

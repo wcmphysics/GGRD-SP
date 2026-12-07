@@ -15,8 +15,8 @@ from models.aspp_transformer import (
     RotaryPositionEmbedding1D,
     RotarySelfAttention1D,
     SinusoidalPositionalEncoding1D,
-    _build_energy_stem_input,
 )
+from models.layers import build_energy_stem_input as _build_energy_stem_input
 from models.bayesian_opt import optimize_model_hyperparameters
 from models.dataset import SpectrumPairDataset
 from models.factory import NO_SLIDING_WINDOW_MODEL_TYPES, instantiate_model
@@ -467,7 +467,7 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
             raw_yaml["train_config"]["energy_transformer_layers"], 2
         )
         self.assertEqual(raw_yaml["train_config"]["transformer_heads"], 4)
-        self.assertTrue(raw_yaml["train_config"]["use_energy_input_channels"])
+        self.assertNotIn("use_energy_input_channels", raw_yaml["train_config"])
         self.assertEqual(
             raw_yaml["train_config"]["energy_pos_encoding_mode"],
             "rope_and_macro",
