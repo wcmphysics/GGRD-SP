@@ -1,5 +1,6 @@
 """Shared neural network layers, padding, and validation utilities."""
 
+import math
 from typing import Any
 
 import torch
@@ -156,4 +157,91 @@ def compute_conv1d_l2_reg(module: nn.Module) -> torch.Tensor:
         ),
         torch.tensor(0.0, device=device),
     )
+
+
+def resolve_optional_bool(
+    cfg: dict[str, Any], key: str, default: bool
+) -> bool:
+    """Resolve an optional boolean config key, falling back when None."""
+    val = cfg.get(key)
+    if val is None:
+        return default
+    if not isinstance(val, bool):
+        raise ValueError(f"{key} must be a boolean, got {val!r}.")
+    return val
+
+
+def validate_positive_finite_float(val: Any, name: str) -> float:
+    """Validate that a value is a finite positive float (not bool)."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{name} must be a finite positive float, got {val!r}.")
+    num = float(val)
+    if not math.isfinite(num) or num <= 0.0:
+        raise ValueError(f"{name} must be a finite positive float, got {val!r}.")
+    return num
+
+
+def validate_and_format_energy(
+    energy: torch.Tensor | None,
+    x: torch.Tensor,
+    model_name: str,
+    active_desc: str,
+) -> torch.Tensor:
+    """Validate binding-energy tensor and return 2D tensor of shape (B, L)."""
+    if energy is None:
+        raise ValueError(
+            f"{model_name} requires binding-energy tensor 'energy' "
+            f"when {active_desc}, got None. Expected shape "
+            f"({x.shape[0]}, {x.shape[-1]}) or ({x.shape[0]}, 1, {x.shape[-1]})."
+        )
+    if not isinstance(energy, torch.Tensor):
+        raise TypeError(
+            f"energy must be a torch.Tensor, got {type(energy).__name__}."
+        )
+    b_size, _, seq_len = x.shape
+    if energy.dim() == 2 and energy.shape == (b_size, seq_len):
+        e_2d = energy
+    elif energy.dim() == 3 and energy.shape == (b_size, 1, seq_len):
+        e_2d = energy.squeeze(1)
+    else:
+        raise ValueError(
+            f"energy must have shape ({b_size}, {seq_len}) or "
+            f"({b_size}, 1, {seq_len}), got {tuple(energy.shape)}."
+        )
+    e_2d = e_2d.to(device=x.device, dtype=x.dtype)
+    if not torch.isfinite(e_2d).all():
+        raise ValueError("energy tensor contains non-finite (NaN/Inf) values.")
+    return e_2d
+
+
+def build_energy_stem_input(
+    x: torch.Tensor,
+    energy_2d: torch.Tensor,
+    energy_scale_ev: float,
+) -> torch.Tensor:
+    """Concatenate [intensity, E_B / energy_scale_ev, dE_B] into (B, 3, L)."""
+    scale = validate_positive_finite_float(energy_scale_ev, "energy_scale_ev")
+    scaled_e = (energy_2d / scale).unsqueeze(1)
+    if energy_2d.shape[-1] <= 1:
+        step_e = torch.zeros_like(x)
+    else:
+        step_e = torch.gradient(energy_2d, dim=-1)[0].unsqueeze(1)
+    return torch.cat([x, scaled_e, step_e], dim=1)
+
+
+def prepare_energy_stem_input(
+    x: torch.Tensor,
+    energy: torch.Tensor | None,
+    *,
+    use_energy_input_channels: bool,
+    energy_scale_ev: float,
+    model_name: str,
+) -> torch.Tensor:
+    """Return (B, 3, L) coordinate stem when enabled, else 1-channel x."""
+    if not use_energy_input_channels:
+        return x
+    e_2d = validate_and_format_energy(
+        energy, x, model_name, "use_energy_input_channels=True"
+    )
+    return build_energy_stem_input(x, e_2d, energy_scale_ev)
 

@@ -17,7 +17,10 @@ from models.layers import (
     SafeBatchNorm1d,
     build_conv1d_layer,
     compute_conv1d_l2_reg,
+    prepare_energy_stem_input,
+    resolve_optional_bool,
     validate_3d_spectrum_tensor,
+    validate_positive_finite_float,
 )
 
 REQUIRED_RESNET_KEYS = (
@@ -46,15 +49,16 @@ def _build_hidden_conv_and_norm_layers(
     kernel_size: int,
     padding_mode: str,
     use_batch_norm: bool,
+    in_channels: int = 1,
 ) -> tuple[nn.ModuleList, nn.ModuleList]:
     """Build paired lists of 1D conv layers and BatchNorm/Identity modules.
 
-    Iterates through hidden layers, mapping 1 input channel to resnet_channel
+    Iterates through hidden layers, mapping in_channels to resnet_channel
     at layer 0 and preserving resnet_channel across all subsequent layers.
     """
     
-    # CNN layers (1st layer input channel set to 1 to match input data)
-    hidden_convs = [build_conv1d_layer(channels = (1 if i == 0 else resnet_channel, resnet_channel),
+    # CNN layers (1st layer input channel matches 1-channel or 3-channel stem)
+    hidden_convs = [build_conv1d_layer(channels = (in_channels if i == 0 else resnet_channel, resnet_channel),
                                        kernel_size = kernel_size,
                                        padding_mode = padding_mode,) 
                     for i in range(num_hidden)]
@@ -146,9 +150,17 @@ class ResNet1D(BaseSpectralModel1D):
                 f"kernel_size ({cfg["kernel_size"]}) cannot be larger than "
                 f"n_points_generalized ({self.n_points_generalized})."
             )
-        self.energy_scale_ev = cfg.get("energy_scale_ev", 1000.0)
+        self.energy_scale_ev = validate_positive_finite_float(
+            cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev"
+        )
         self.num_layers = cfg.get("num_layers", 3)
         self.use_film = cfg["use_film"]
+        self.use_energy_input_channels = resolve_optional_bool(
+            cfg, "use_energy_input_channels", False
+        )
+        self.accepts_energy = True
+        self.requires_energy = self.use_energy_input_channels
+        stem_in_channels = 3 if self.use_energy_input_channels else 1
 
         # setup neural-layer components (hidden and output CNNs, activation,
         # dropout, film)
@@ -158,6 +170,7 @@ class ResNet1D(BaseSpectralModel1D):
             cfg["kernel_size"],
             cfg["padding_mode"],
             cfg["use_batch_norm"],
+            in_channels=stem_in_channels,
         )
         self.conv_out = build_conv1d_layer(
             (cfg["resnet_channel"], 1), cfg["kernel_size"], padding_mode=cfg["padding_mode"]
@@ -191,7 +204,12 @@ class ResNet1D(BaseSpectralModel1D):
 
         return self.conv_out(hidden_features)
 
-    def forward(self, x: torch.Tensor, cond: dict[str, torch.Tensor] | torch.Tensor | None = None,) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
+        energy: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Apply residual transformation: y = x + Delta(x, cond).
 
         Parameters
@@ -201,6 +219,8 @@ class ResNet1D(BaseSpectralModel1D):
             (batch_size, 1, n_points_generalized).
         cond : dict[str, torch.Tensor] | torch.Tensor | None, optional
             Optional metadata conditioning features for FiLM modulation.
+        energy : torch.Tensor | None, optional
+            Optional binding-energy tensor for early coordinate input.
 
         Returns
         -------
@@ -215,8 +235,15 @@ class ResNet1D(BaseSpectralModel1D):
             (batch_size, 1, n_points_generalized).
         """
         validate_3d_spectrum_tensor(x)
+        stem_in = prepare_energy_stem_input(
+            x,
+            energy,
+            use_energy_input_channels=self.use_energy_input_channels,
+            energy_scale_ev=self.energy_scale_ev,
+            model_name=type(self).__name__,
+        )
         film_modulations = self._get_film_modulations(cond)
-        return x + self._forward_delta(x, film_modulations)
+        return x + self._forward_delta(stem_in, film_modulations)
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Compute the sum of squared weights for conv layers.
@@ -278,6 +305,7 @@ class ResNetScaledShort1D(ResNet1D):
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
         shortcut_cond: dict[str, torch.Tensor] | None = None,
+        energy: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Apply scaled-shortcut residual transformation:
         y = gamma_out * x + Delta(x, cond).
@@ -292,6 +320,8 @@ class ResNetScaledShort1D(ResNet1D):
         shortcut_cond : dict[str, torch.Tensor] | None, optional
             Optional explicit conditioning dictionary for shortcut FiLM.
             If None, defaults to cond with regional energy bounds applied.
+        energy : torch.Tensor | None, optional
+            Optional binding-energy tensor for early coordinate input.
 
         Returns
         -------
@@ -321,10 +351,17 @@ class ResNetScaledShort1D(ResNet1D):
         else:
             effective_shortcut_cond = cond
 
+        stem_in = prepare_energy_stem_input(
+            x,
+            energy,
+            use_energy_input_channels=self.use_energy_input_channels,
+            energy_scale_ev=self.energy_scale_ev,
+            model_name=type(self).__name__,
+        )
         shortcut_mods = self.shortcut_film_gen(effective_shortcut_cond)
         gamma_out = _extract_and_clamp_shortcut_gain(shortcut_mods)
         film_modulations = self._get_film_modulations(cond)
-        delta = self._forward_delta(x, film_modulations)
+        delta = self._forward_delta(stem_in, film_modulations)
         return (gamma_out.unsqueeze(-1) * x) + delta
 
 

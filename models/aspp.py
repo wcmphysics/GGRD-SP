@@ -23,9 +23,12 @@ from models.layers import (
     SafeBatchNorm1d,
     build_conv1d_layer,
     compute_conv1d_l2_reg,
+    prepare_energy_stem_input,
+    resolve_optional_bool,
     validate_3d_spectrum_tensor,
     validate_common_model_config,
     validate_odd_kernel_size,
+    validate_positive_finite_float,
     validate_positive_int,
 )
 
@@ -261,6 +264,16 @@ class ASPP1D(BaseSpectralModel1D):
         )
         padding_mode = str(cfg.get("padding_mode", defaults.padding_mode))
         self.residual = bool(cfg.get("residual", True))
+        self.use_energy_input_channels = resolve_optional_bool(
+            cfg, "use_energy_input_channels", False
+        )
+        self.energy_scale_ev = validate_positive_finite_float(
+            cfg.get("energy_scale_ev", defaults.energy_scale_ev),
+            "energy_scale_ev",
+        )
+        self.accepts_energy = True
+        self.requires_energy = self.use_energy_input_channels
+        stem_in_channels = 3 if self.use_energy_input_channels else 1
 
         shared_kwargs = {
             "kernel_size": kernel_size,
@@ -269,7 +282,7 @@ class ASPP1D(BaseSpectralModel1D):
             "padding_mode": padding_mode,
         }
         self.backbone = ResNet1DBackbone(
-            1, backbone_channels, multi_grid, **shared_kwargs
+            stem_in_channels, backbone_channels, multi_grid, **shared_kwargs
         )
         self.aspp = ASPPModule1D(
             backbone_channels, aspp_channels, aspp_rates, **shared_kwargs
@@ -280,6 +293,7 @@ class ASPP1D(BaseSpectralModel1D):
         self,
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
+        energy: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Transform input spectrum x to target spectrum y.
 
@@ -289,6 +303,8 @@ class ASPP1D(BaseSpectralModel1D):
             Input tensor of shape (batch_size, 1, n_points).
         cond : dict[str, torch.Tensor] | torch.Tensor | None, optional
             Optional metadata conditioning (unused by default backbone).
+        energy : torch.Tensor | None, optional
+            Optional binding-energy tensor for early coordinate input.
 
         Returns
         -------
@@ -302,7 +318,14 @@ class ASPP1D(BaseSpectralModel1D):
         """
         del cond
         validate_3d_spectrum_tensor(x)
-        delta = self.head(self.aspp(self.backbone(x)))
+        stem_in = prepare_energy_stem_input(
+            x,
+            energy,
+            use_energy_input_channels=self.use_energy_input_channels,
+            energy_scale_ev=self.energy_scale_ev,
+            model_name=type(self).__name__,
+        )
+        delta = self.head(self.aspp(self.backbone(stem_in)))
         return (x + delta) if self.residual else delta
 
     def get_l2_regularization(self) -> torch.Tensor:

@@ -29,10 +29,14 @@ from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
     build_conv1d_layer,
+    build_energy_stem_input,
     compute_conv1d_l2_reg,
+    resolve_optional_bool,
     validate_3d_spectrum_tensor,
+    validate_and_format_energy,
     validate_common_model_config,
     validate_odd_kernel_size,
+    validate_positive_finite_float,
     validate_positive_int,
 )
 
@@ -115,52 +119,6 @@ def _validate_wavelength_bounds(val: Any, name: str) -> tuple[float, float]:
     return (low, high)
 
 
-def _validate_and_format_energy(
-    energy: torch.Tensor | None,
-    x: torch.Tensor,
-    active_desc: str,
-) -> torch.Tensor:
-    """Validate binding-energy tensor and return 2D tensor of shape (B, L)."""
-    if energy is None:
-        raise ValueError(
-            f"ASPPWithTransformer1D requires binding-energy tensor 'energy' "
-            f"when {active_desc}, got None. Expected shape "
-            f"({x.shape[0]}, {x.shape[-1]}) or ({x.shape[0]}, 1, {x.shape[-1]})."
-        )
-    if not isinstance(energy, torch.Tensor):
-        raise TypeError(
-            f"energy must be a torch.Tensor, got {type(energy).__name__}."
-        )
-    b_size, _, seq_len = x.shape
-    if energy.dim() == 2 and energy.shape == (b_size, seq_len):
-        e_2d = energy
-    elif energy.dim() == 3 and energy.shape == (b_size, 1, seq_len):
-        e_2d = energy.squeeze(1)
-    else:
-        raise ValueError(
-            f"energy must have shape ({b_size}, {seq_len}) or "
-            f"({b_size}, 1, {seq_len}), got {tuple(energy.shape)}."
-        )
-    e_2d = e_2d.to(device=x.device, dtype=x.dtype)
-    if not torch.isfinite(e_2d).all():
-        raise ValueError("energy tensor contains non-finite (NaN/Inf) values.")
-    return e_2d
-
-
-def _validate_positive_finite_float(val: Any, name: str) -> float:
-    """Validate that a value is a finite positive float (not bool)."""
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
-        raise ValueError(
-            f"{name} must be a finite positive float, got {val!r}."
-        )
-    num = float(val)
-    if not math.isfinite(num) or num <= 0.0:
-        raise ValueError(
-            f"{name} must be a finite positive float, got {val!r}."
-        )
-    return num
-
-
 def _validate_finite_float(val: Any, name: str) -> float:
     """Validate that a value is a finite float (not bool)."""
     if isinstance(val, bool) or not isinstance(val, (int, float)):
@@ -169,21 +127,6 @@ def _validate_finite_float(val: Any, name: str) -> float:
     if not math.isfinite(num):
         raise ValueError(f"{name} must be a finite float, got {val!r}.")
     return num
-
-
-def _build_energy_stem_input(
-    x: torch.Tensor,
-    energy_2d: torch.Tensor,
-    energy_scale_ev: float,
-) -> torch.Tensor:
-    """Concatenate [intensity, E_B / energy_scale_ev, dE_B] into (B, 3, L)."""
-    scale = _validate_positive_finite_float(energy_scale_ev, "energy_scale_ev")
-    scaled_e = (energy_2d / scale).unsqueeze(1)
-    if energy_2d.shape[-1] <= 1:
-        step_e = torch.zeros_like(x)
-    else:
-        step_e = torch.gradient(energy_2d, dim=-1)[0].unsqueeze(1)
-    return torch.cat([x, scaled_e, step_e], dim=1)
 
 
 def _compute_log_spaced_inv_freq(
@@ -618,10 +561,13 @@ def _parse_energy_encoding_config(
 ) -> dict[str, Any]:
     """Validate binding-energy stem and Transformer positional config."""
     # Resolve stem channel toggle and positional encoding mode.
-    use_energy_channels = bool(
-        cfg.get(
-            "use_energy_input_channels", defaults.use_energy_input_channels
-        )
+    default_energy_ch = (
+        True
+        if defaults.use_energy_input_channels is None
+        else bool(defaults.use_energy_input_channels)
+    )
+    use_energy_channels = resolve_optional_bool(
+        cfg, "use_energy_input_channels", default_energy_ch
     )
     pos_mode = str(
         cfg.get("energy_pos_encoding_mode", defaults.energy_pos_encoding_mode)
@@ -740,7 +686,7 @@ def _parse_aspp_transformer_config(
         "padding_mode": str(cfg.get("padding_mode", defaults.padding_mode)),
         "residual": bool(cfg.get("residual", True)),
         "use_film": bool(cfg.get("use_film", False)),
-        "energy_scale_ev": _validate_positive_finite_float(
+        "energy_scale_ev": validate_positive_finite_float(
             cfg.get("energy_scale_ev", defaults.energy_scale_ev),
             "energy_scale_ev",
         ),
@@ -875,14 +821,17 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
         """Transform source spectrum x into predicted target spectrum."""
         validate_3d_spectrum_tensor(x)
         energy_2d = (
-            _validate_and_format_energy(
-                energy, x, self._active_energy_feature_desc()
+            validate_and_format_energy(
+                energy,
+                x,
+                type(self).__name__,
+                self._active_energy_feature_desc(),
             )
             if self.requires_energy
             else None
         )
         stem_in = (
-            _build_energy_stem_input(x, energy_2d, self.energy_scale_ev)
+            build_energy_stem_input(x, energy_2d, self.energy_scale_ev)
             if self.use_energy_input_channels and energy_2d is not None
             else x
         )

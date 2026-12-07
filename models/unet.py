@@ -14,10 +14,14 @@ from models.film import FiLMGenerator
 from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
+    build_conv1d_layer,
     compute_conv1d_l2_reg,
+    prepare_energy_stem_input,
+    resolve_optional_bool,
     validate_3d_spectrum_tensor,
     validate_common_model_config,
     validate_odd_kernel_size,
+    validate_positive_finite_float,
     validate_positive_int,
 )
 
@@ -37,6 +41,7 @@ class UNetConvBlock1D(nn.Module):
         dropout = float(cfg.get("dropout", 0.0))
         use_batch_norm = bool(cfg.get("use_batch_norm", True))
         activation = str(cfg.get("activation", "relu"))
+        padding_mode = str(cfg.get("padding_mode", "zeros"))
         padding = kernel_size // 2
 
         def _make_act() -> nn.Module:
@@ -46,9 +51,18 @@ class UNetConvBlock1D(nn.Module):
 
         layers: list[nn.Module] = []
         for idx, ch_in in enumerate((in_channels, out_channels)):
-            layers.append(
-                nn.Conv1d(ch_in, out_channels, kernel_size=kernel_size, padding=padding)
+            conv = (
+                build_conv1d_layer(
+                    (ch_in, out_channels),
+                    kernel_size=kernel_size,
+                    padding_mode=padding_mode,
+                )
+                if padding_mode == "reflect"
+                else nn.Conv1d(
+                    ch_in, out_channels, kernel_size=kernel_size, padding=padding
+                )
             )
+            layers.append(conv)
             if use_batch_norm:
                 layers.append(SafeBatchNorm1d(out_channels))
             layers.append(_make_act())
@@ -131,20 +145,29 @@ class UNet1D(BaseSpectralModel1D):
         self.dropout = float(cfg.get("dropout", 0.0))
         self.use_batch_norm = bool(cfg.get("use_batch_norm", True))
         self.activation = str(cfg.get("activation", "relu"))
+        self.padding_mode = str(cfg.get("padding_mode", "zeros"))
         self.use_film = bool(cfg.get("use_film", False))
-        self.energy_scale_ev = float(cfg.get("energy_scale_ev", 1000.0))
+        self.use_energy_input_channels = resolve_optional_bool(
+            cfg, "use_energy_input_channels", False
+        )
+        self.energy_scale_ev = validate_positive_finite_float(
+            cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev"
+        )
+        self.accepts_energy = True
+        self.requires_energy = self.use_energy_input_channels
 
         block_cfg = {
             "kernel_size": self.kernel_size,
             "dropout": self.dropout,
             "use_batch_norm": self.use_batch_norm,
             "activation": self.activation,
+            "padding_mode": self.padding_mode,
         }
 
         # Encoder stages
         self.encoders = nn.ModuleList()
         self.pools = nn.ModuleList()
-        current_ch = 1
+        current_ch = 3 if self.use_energy_input_channels else 1
         ch_list: list[int] = []
 
         for i in range(self.depth):
@@ -189,6 +212,7 @@ class UNet1D(BaseSpectralModel1D):
         self,
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
+        energy: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Forward pass through 1D U-Net.
 
@@ -198,6 +222,8 @@ class UNet1D(BaseSpectralModel1D):
             Input tensor of shape (batch_size, 1, n_points).
         cond : dict[str, torch.Tensor] | torch.Tensor | None, optional
             Optional metadata conditioning features for FiLM modulation.
+        energy : torch.Tensor | None, optional
+            Optional binding-energy tensor for early coordinate input.
 
         Returns
         -------
@@ -212,7 +238,13 @@ class UNet1D(BaseSpectralModel1D):
         validate_3d_spectrum_tensor(x)
 
         skips: list[torch.Tensor] = []
-        feat = x
+        feat = prepare_energy_stem_input(
+            x,
+            energy,
+            use_energy_input_channels=self.use_energy_input_channels,
+            energy_scale_ev=self.energy_scale_ev,
+            model_name=type(self).__name__,
+        )
 
         for encoder, pool in zip(self.encoders, self.pools):
             feat = encoder(feat)
