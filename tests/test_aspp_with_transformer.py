@@ -9,6 +9,7 @@ import torch
 from models.aspp_transformer import (
     ASPPBranches1D,
     ASPPWithTransformer1D,
+    ChannelAttentionGate1D,
     CrossFOVTransformerFusion1D,
     MacroEnergyPositionalEncoding1D,
     PreNormTransformerBlock,
@@ -455,6 +456,87 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
         out = model(torch.randn(2, 1, 32), energy=_make_energy(2, 32))
         self.assertEqual(out.shape, (2, 1, 32))
 
+    def test_channel_attention_gate_identity_init_and_grad(self) -> None:
+        """Verify ChannelAttentionGate1D identity init, clamping, and grads."""
+        gate = ChannelAttentionGate1D(channels=8, reduction=4)
+        for seq_len in (16, 64):
+            x = torch.randn(3, 8, seq_len)
+            out = gate(x)
+            self.assertEqual(out.shape, x.shape)
+            self.assertTrue(torch.allclose(out, x, atol=1e-6))
+
+        # Clamp hidden dim to 1 when channels < reduction.
+        small_gate = ChannelAttentionGate1D(channels=2, reduction=4)
+        self.assertEqual(small_gate.fc1.out_features, 1)
+
+        # Two optimizer steps verify fc2 updates first, then fc1 gets grads.
+        opt = torch.optim.SGD(gate.parameters(), lr=0.1)
+        x_train = torch.randn(4, 8, 24)
+        target = torch.randn(4, 8, 24)
+        for _ in range(2):
+            opt.zero_grad()
+            loss = ((gate(x_train) - target) ** 2).mean()
+            loss.backward()
+            opt.step()
+
+        self.assertIsNotNone(gate.fc1.weight.grad)
+        self.assertGreater(gate.fc1.weight.grad.abs().sum().item(), 0.0)
+        self.assertFalse(torch.allclose(gate(x_train), x_train, atol=1e-5))
+
+        with self.assertRaises(ValueError):
+            ChannelAttentionGate1D(channels=0, reduction=4)
+        with self.assertRaises(ValueError):
+            ChannelAttentionGate1D(channels=8, reduction=0)
+        with self.assertRaises(ValueError):
+            ChannelAttentionGate1D(channels=8, reduction=True)
+        with self.assertRaises(ValueError):
+            gate(torch.randn(2, 8))
+        with self.assertRaises(ValueError):
+            gate(torch.randn(2, 4, 16))
+
+    def test_model_channel_attention_toggle_film_and_l2(self) -> None:
+        """Verify use_channel_attention switch, FiLM combo, and L2 exclusion."""
+        base_cfg: dict[str, object] = {
+            "aspp_backbone_channel": 8,
+            "aspp_channel": 8,
+            "transformer_heads": 2,
+            "fov_transformer_layers": 1,
+            "energy_transformer_layers": 1,
+        }
+        model_off = ASPPWithTransformer1D(n_points=32, config=base_cfg)
+        self.assertFalse(model_off.use_channel_attention)
+        self.assertIsNone(model_off.channel_attn)
+
+        film_cfg, cond = _make_film_config_and_cond(batch_size=2)
+        film_cfg["use_channel_attention"] = True
+        film_cfg["channel_attention_reduction"] = 2
+        model_on = ASPPWithTransformer1D(n_points=32, config=film_cfg)
+        self.assertTrue(model_on.use_channel_attention)
+        self.assertIsInstance(model_on.channel_attn, ChannelAttentionGate1D)
+
+        x = torch.randn(2, 1, 32)
+        energy = _make_energy(2, 32)
+        out = model_on(x, cond=cond, energy=energy)
+        self.assertEqual(out.shape, (2, 1, 32))
+        out.sum().backward()
+        self.assertIsNotNone(model_on.channel_attn.fc2.weight.grad)
+
+        # L2 regularization must not depend on channel_attn weights.
+        l2_before = model_on.get_l2_regularization().item()
+        with torch.no_grad():
+            model_on.channel_attn.fc1.weight.fill_(10.0)
+            model_on.channel_attn.fc2.weight.fill_(10.0)
+        l2_after = model_on.get_l2_regularization().item()
+        self.assertAlmostEqual(l2_before, l2_after, places=6)
+
+        for bad_cfg in (
+            {**base_cfg, "use_channel_attention": "yes"},
+            {**base_cfg, "channel_attention_reduction": 0},
+            {**base_cfg, "channel_attention_reduction": True},
+        ):
+            with self.assertRaises(ValueError):
+                ASPPWithTransformer1D(n_points=32, config=bad_cfg)
+
 
 class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
     """Config loading, training, inference, and Ax BO integration tests."""
@@ -467,6 +549,10 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
             raw_yaml["train_config"]["energy_transformer_layers"], 2
         )
         self.assertEqual(raw_yaml["train_config"]["transformer_heads"], 4)
+        self.assertFalse(raw_yaml["train_config"]["use_channel_attention"])
+        self.assertEqual(
+            raw_yaml["train_config"]["channel_attention_reduction"], 4
+        )
         self.assertNotIn("use_energy_input_channels", raw_yaml["train_config"])
         self.assertEqual(
             raw_yaml["train_config"]["energy_pos_encoding_mode"],
@@ -597,6 +683,35 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
         self.assertIn("best_parameters", ax_res)
         self.assertIn("energy_transformer_layers", ax_res["best_parameters"])
         self.assertEqual(len(ax_res["trials_data"]), 2)
+
+        # Verify training and inference with use_channel_attention=True.
+        ca_res = train_model_region(
+            train_dataset=dataset,
+            val_dataset=dataset,
+            config={
+                "model_type": "aspp_with_transformer",
+                "epochs": 2,
+                "batch_size": 3,
+                "learning_rate": 1e-3,
+                "aspp_backbone_channel": 8,
+                "aspp_channel": 8,
+                "transformer_heads": 2,
+                "fov_transformer_layers": 1,
+                "energy_transformer_layers": 1,
+                "kernel_size": 3,
+                "use_channel_attention": True,
+                "channel_attention_reduction": 2,
+                "verbose": False,
+            },
+        )
+        self.assertTrue(ca_res["model"].use_channel_attention)
+        ca_pred, _, _ = predict_spectra(
+            models={"all": ca_res["model"]},
+            data=(x_synth, ary_energy, df_meta),
+            config={"source_tool": "K4", "target_tool": "J5"},
+        )
+        self.assertEqual(ca_pred.shape, (6, 32))
+        self.assertTrue(np.isfinite(ca_pred).all())
 
 
 if __name__ == "__main__":
