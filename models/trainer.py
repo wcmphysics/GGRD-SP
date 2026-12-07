@@ -55,6 +55,7 @@ _POSITIVE_INT_CONFIG_KEYS = (
     "energy_transformer_layers",
     "transformer_heads",
     "transformer_feedforward_multiplier",
+    "channel_attention_reduction",
 )
 
 

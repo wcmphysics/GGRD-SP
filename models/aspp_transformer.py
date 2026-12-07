@@ -9,9 +9,11 @@ Transformer and physical binding-energy awareness:
    and global average pooling).
 3. Cross-FOV Transformer with learnable FOV scale embeddings and
    zero-initialized softmax attention pooling per binding-energy point.
-4. Optional pre-Transformer FiLM metadata conditioning so cross-energy
+4. Optional Dual-Pool Squeeze-and-Excitation channel attention gate
+   (ChannelAttentionGate1D) over fused multi-FOV channels.
+5. Optional pre-Transformer FiLM metadata conditioning so cross-energy
    self-attention incorporates region, tool, die, flux, and energy bounds.
-5. Energy-axis Transformer with 1D physical-eV RoPE + coarse macro-energy
+6. Energy-axis Transformer with 1D physical-eV RoPE + coarse macro-energy
    positional encoding (or legacy [0, 100] sinusoidal grid) and global
    residual shortcut y = x + Delta(x).
 """
@@ -553,6 +555,46 @@ class CrossFOVTransformerFusion1D(nn.Module):
         return fused.view(b_size, seq_len, channels).transpose(1, 2).contiguous()
 
 
+class ChannelAttentionGate1D(nn.Module):
+    """Dual-pool Squeeze-and-Excitation channel attention gate for 1D spectra.
+
+    Summarizes each channel via global mean and peak (max) pooling along the
+    binding-energy axis, mixes the concatenated 2C channel statistics through
+    a bottleneck MLP, and applies an identity-centered 2 * sigmoid gate.
+    """
+
+    def __init__(self, channels: int, reduction: int = 4) -> None:
+        super().__init__()
+        self.channels = validate_positive_int(channels, "channels")
+        self.reduction = validate_positive_int(
+            reduction, "channel_attention_reduction"
+        )
+        hidden = max(1, self.channels // self.reduction)
+        self.fc1 = nn.Linear(2 * self.channels, hidden)
+        self.act = nn.GELU()
+        self.fc2 = nn.Linear(hidden, self.channels)
+        nn.init.zeros_(self.fc2.weight)
+        nn.init.zeros_(self.fc2.bias)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Recalibrate (B, C, L) multi-FOV features via dynamic channel gates."""
+        if x.dim() != 3 or x.size(1) != self.channels:
+            raise ValueError(
+                f"ChannelAttentionGate1D expected 3D tensor of shape "
+                f"(batch, {self.channels}, seq_len), got {tuple(x.shape)}."
+            )
+        if x.size(-1) < 1:
+            raise ValueError(
+                "ChannelAttentionGate1D requires seq_len >= 1, "
+                f"got {tuple(x.shape)}."
+            )
+        avg_pool = x.mean(dim=-1)
+        max_pool = x.amax(dim=-1)
+        stats = torch.cat([avg_pool, max_pool], dim=-1)
+        gates = 2.0 * torch.sigmoid(self.fc2(self.act(self.fc1(stats))))
+        return x * gates.unsqueeze(-1)
+
+
 def _parse_energy_encoding_config(
     cfg: dict[str, Any],
     aspp_ch: int,
@@ -666,6 +708,15 @@ def _parse_aspp_transformer_config(
     dropout = _validate_dropout(
         cfg.get("dropout", defaults.dropout), "dropout"
     )
+    use_channel_attention = resolve_optional_bool(
+        cfg, "use_channel_attention", defaults.use_channel_attention
+    )
+    channel_attention_reduction = validate_positive_int(
+        cfg.get(
+            "channel_attention_reduction", defaults.channel_attention_reduction
+        ),
+        "channel_attention_reduction",
+    )
 
     # Package resolved architecture, regularization, and FiLM settings.
     return {
@@ -680,6 +731,8 @@ def _parse_aspp_transformer_config(
         "transformer_feedforward_multiplier": ffn_mult,
         "transformer_dropout": transformer_dropout,
         "dropout": dropout,
+        "use_channel_attention": use_channel_attention,
+        "channel_attention_reduction": channel_attention_reduction,
         "use_batch_norm": bool(
             cfg.get("use_batch_norm", defaults.use_batch_norm)
         ),
@@ -721,6 +774,7 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
         self.n_points = validate_positive_int(n_points, "n_points")
         params = _parse_aspp_transformer_config(self.n_points, cfg)
         self.residual = params["residual"]
+        self.use_channel_attention = params["use_channel_attention"]
         self.use_film = params["use_film"]
         self.energy_scale_ev = params["energy_scale_ev"]
         self.use_energy_input_channels = params["use_energy_input_channels"]
@@ -747,6 +801,13 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
         )
         self.fov_fusion = CrossFOVTransformerFusion1D(
             self.aspp_branches.num_branches, aspp_ch, params
+        )
+        self.channel_attn: ChannelAttentionGate1D | None = (
+            ChannelAttentionGate1D(
+                aspp_ch, params["channel_attention_reduction"]
+            )
+            if self.use_channel_attention
+            else None
         )
 
         # Optional pre-Transformer FiLM conditioning over fused FOV features.
@@ -836,6 +897,8 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
             else x
         )
         fused = self.fov_fusion(self.aspp_branches(self.backbone(stem_in)))
+        if self.channel_attn is not None:
+            fused = self.channel_attn(fused)
 
         if self.use_film and cond is not None and self.film_gen is not None:
             gamma, beta = self.film_gen(cond)[0]
@@ -849,7 +912,8 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
         """Compute L2 penalty over Conv1d and Transformer 2D projection weights.
 
         Excludes biases, normalization layers, embeddings, zero-initialized
-        FOV pooling weights, and FiLMGenerator parameters.
+        FOV pooling weights, channel-attention gate weights, and
+        FiLMGenerator parameters.
         """
         conv_l2 = compute_conv1d_l2_reg(self)
         fov_l2 = _compute_transformer_block_l2(self.fov_fusion.layers)
@@ -860,6 +924,7 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
 __all__ = [
     "ASPPBranches1D",
     "ASPPWithTransformer1D",
+    "ChannelAttentionGate1D",
     "CrossFOVTransformerFusion1D",
     "MacroEnergyPositionalEncoding1D",
     "PreNormTransformerBlock",

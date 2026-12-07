@@ -3,6 +3,7 @@
 from models.aspp_transformer import (
     ASPPBranches1D,
     ASPPWithTransformer1D,
+    ChannelAttentionGate1D,
     CrossFOVTransformerFusion1D,
     MacroEnergyPositionalEncoding1D,
     PreNormTransformerBlock,
@@ -88,6 +89,7 @@ __all__ = [
     "ASPPModule1D",
     "ASPPWithTransformer1D",
     "ASPPBranches1D",
+    "ChannelAttentionGate1D",
     "CrossFOVTransformerFusion1D",
     "MacroEnergyPositionalEncoding1D",
     "PreNormTransformerBlock",
