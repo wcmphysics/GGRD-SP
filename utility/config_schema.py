@@ -833,6 +833,8 @@ class TrainConfig(BaseModel):
     transformer_heads: int = Field(4, gt=0)
     transformer_feedforward_multiplier: int = Field(2, gt=0)
     transformer_dropout: float = Field(0.1, ge=0.0, le=1.0)
+    use_channel_attention: bool = False
+    channel_attention_reduction: int = Field(4, gt=0)
     use_energy_input_channels: bool | None = None
     energy_pos_encoding_mode: Literal["rope_and_macro", "grid"] = (
         "rope_and_macro"

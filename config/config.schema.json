@@ -2149,6 +2149,17 @@
           "title": "Transformer Dropout",
           "type": "number"
         },
+        "use_channel_attention": {
+          "default": false,
+          "title": "Use Channel Attention",
+          "type": "boolean"
+        },
+        "channel_attention_reduction": {
+          "default": 4,
+          "exclusiveMinimum": 0,
+          "title": "Channel Attention Reduction",
+          "type": "integer"
+        },
         "use_energy_input_channels": {
           "anyOf": [
             {
