@@ -61,7 +61,7 @@ MODEL_CONFIG_MAP: dict[str, str] = {
     "resnet_scaled_short": "resnet.yaml",
     "unet": "unet.yaml",
     "residual_unet": "unet.yaml",
-    "deeplabv3": "deeplabv3.yaml",
+    "aspp": "aspp.yaml",
     "inception_time": "inception_time.yaml",
     "tcn": "tcn.yaml",
     "fpn": "fpn.yaml",

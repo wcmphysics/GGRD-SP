@@ -31,9 +31,9 @@ class GlobalConfig(BaseModel):
     @model_validator(mode="after")
     def validate_film_compatibility(self) -> Self:
         """Reject FiLM for architectures that do not implement conditioning."""
-        if self.model_type.lower() == "deeplabv3" and self.use_film:
+        if self.model_type.lower() == "aspp" and self.use_film:
             raise ValueError(
-                "model_type='deeplabv3' does not support use_film=True; "
+                "model_type='aspp' does not support use_film=True; "
                 "expected global.use_film=False."
             )
         return self
@@ -754,10 +754,10 @@ class BayesianOptConfig(BaseModel):
     resnet_channels: list[int] = Field(default_factory=lambda: [16, 32, 64])
     residual_unet_channels: list[int] = Field(default_factory=lambda: [16, 32])
     unet_channels: list[int] = Field(default_factory=lambda: [16, 32])
-    deeplabv3_backbone_channels: list[int] = Field(
+    aspp_backbone_channels: list[int] = Field(
         default_factory=lambda: [16, 32, 64]
     )
-    deeplabv3_aspp_channels: list[int] = Field(
+    aspp_channels: list[int] = Field(
         default_factory=lambda: [16, 32, 64]
     )
     depths: list[int] = Field(default_factory=lambda: [2, 3])
@@ -802,8 +802,8 @@ class TrainConfig(BaseModel):
     resnet_channel: int = Field(32, gt=0)
     residual_unet_channel: int = Field(16, gt=0)
     unet_channel: int = Field(16, gt=0)
-    deeplabv3_backbone_channel: int = Field(32, gt=0)
-    deeplabv3_aspp_channel: int = Field(32, gt=0)
+    aspp_backbone_channel: int = Field(32, gt=0)
+    aspp_channel: int = Field(32, gt=0)
     dropout: float = Field(0.0, ge=0.0, le=1.0)
     use_batch_norm: bool = True
     padding_mode: str = "reflect"

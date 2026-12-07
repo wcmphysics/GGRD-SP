@@ -20,8 +20,8 @@ _SEARCH_SPACE_KEYS = (
     "resnet_channels",
     "residual_unet_channels",
     "unet_channels",
-    "deeplabv3_backbone_channels",
-    "deeplabv3_aspp_channels",
+    "aspp_backbone_channels",
+    "aspp_channels",
     "inception_channels",
     "bottleneck_channels",
     "num_blocks",
@@ -46,8 +46,8 @@ _CHANNEL_SEARCH_KEYS = (
     "resnet_channels",
     "residual_unet_channels",
     "unet_channels",
-    "deeplabv3_backbone_channels",
-    "deeplabv3_aspp_channels",
+    "aspp_backbone_channels",
+    "aspp_channels",
     "inception_channels",
     "bottleneck_channels",
     "tcn_channels",
@@ -303,20 +303,20 @@ _MODEL_ARCH_SPECS: dict[str, list[tuple[str, str, list[int]]]] = {
         ("fpn_pyramid_channel", "fpn_pyramid_channels", [16, 32, 64]),
         ("depth", "depths", [2, 3]),
     ],
-    "deeplab": [
-        ("kernel_size", "kernel_sizes", [3, 5]),
-        ("deeplabv3_backbone_channel", "deeplabv3_backbone_channels", [16, 32, 64]),
-        ("deeplabv3_aspp_channel", "deeplabv3_aspp_channels", [16, 32, 64]),
-    ],
     "aspp_with_transformer": [
         ("kernel_size", "kernel_sizes", [3, 5]),
-        ("deeplabv3_backbone_channel", "deeplabv3_backbone_channels", [16, 32, 64]),
-        ("deeplabv3_aspp_channel", "deeplabv3_aspp_channels", [16, 32, 64]),
+        ("aspp_backbone_channel", "aspp_backbone_channels", [16, 32, 64]),
+        ("aspp_channel", "aspp_channels", [16, 32, 64]),
         (
             "energy_transformer_layers",
             "energy_transformer_layer_choices",
             [1, 2],
         ),
+    ],
+    "aspp": [
+        ("kernel_size", "kernel_sizes", [3, 5]),
+        ("aspp_backbone_channel", "aspp_backbone_channels", [16, 32, 64]),
+        ("aspp_channel", "aspp_channels", [16, 32, 64]),
     ],
     "residual_unet": [
         ("residual_unet_channel", "residual_unet_channels", [16, 32]),
@@ -339,6 +339,8 @@ def _resolve_model_arch_specs(
     model_type: str,
 ) -> list[tuple[str, str, list[int]]]:
     """Resolve architecture search specifications for a model family."""
+    if model_type in _MODEL_ARCH_SPECS:
+        return _MODEL_ARCH_SPECS[model_type]
     if "residual" in model_type and "unet" in model_type:
         return _MODEL_ARCH_SPECS["residual_unet"]
     for key, specs in _MODEL_ARCH_SPECS.items():
@@ -462,7 +464,7 @@ def _validate_rope_head_dim(
         if odd_heads:
             raise ValueError(
                 "energy_pos_encoding_mode='rope_and_macro' requires an even "
-                f"per-head dimension (deeplabv3_aspp_channel // "
+                f"per-head dimension (aspp_channel // "
                 f"transformer_heads), got incompatible values {odd_heads} "
                 f"for transformer_heads={raw_heads}."
             )
@@ -476,7 +478,7 @@ def _validate_transformer_head_divisibility(
     """Ensure candidate ASPP channels are divisible by transformer_heads."""
     if model_type != "aspp_with_transformer":
         return
-    aspp_candidates = resolved_arch.get("deeplabv3_aspp_channel", [])
+    aspp_candidates = resolved_arch.get("aspp_channel", [])
     raw_heads = cfg.get("transformer_heads", 4)
     if isinstance(raw_heads, bool) or not isinstance(raw_heads, int) or raw_heads < 1:
         raise ValueError(
@@ -485,7 +487,7 @@ def _validate_transformer_head_divisibility(
     invalid = [ch for ch in aspp_candidates if ch % raw_heads != 0]
     if invalid:
         raise ValueError(
-            f"All deeplabv3_aspp_channels must be divisible by "
+            f"All aspp_channels must be divisible by "
             f"transformer_heads ({raw_heads}), got incompatible values "
             f"{invalid}."
         )
@@ -522,7 +524,7 @@ def optimize_model_hyperparameters(
 ) -> dict[str, Any]:
     """Perform Bayesian optimization over model hyperparameters with Ax.
 
-    Supports 'resnet', 'residual_unet', 'unet', and 'deeplabv3'
+    Supports 'resnet', 'residual_unet', 'unet', and 'aspp'
     architectures, as well as sliding window search (window_size_choices).
 
     Parameters
@@ -534,7 +536,7 @@ def optimize_model_hyperparameters(
     config : dict[str, Any] | None, optional
         Configuration dictionary (plural keys for search spaces):
         - 'model_type' (str): 'resnet', 'residual_unet', 'unet', or
-          'deeplabv3' (default 'resnet').
+          'aspp' (default 'resnet').
         - 'use_sliding_window' (bool): Whether sliding window is
           active (default False).
         - 'window_size_choices' (list[int]): Candidate window sizes in
@@ -546,9 +548,9 @@ def optimize_model_hyperparameters(
         - 'residual_unet_channels' (list[int]): Candidate Residual U-Net
           channels.
         - 'unet_channels' (list[int]): Candidate Conventional U-Net channels.
-        - 'deeplabv3_backbone_channels' (list[int]): Candidate DeepLabV3
+        - 'aspp_backbone_channels' (list[int]): Candidate ASPP
           backbone channels.
-        - 'deeplabv3_aspp_channels' (list[int]): Candidate DeepLabV3 ASPP
+        - 'aspp_channels' (list[int]): Candidate ASPP
           channels.
         - 'learning_rate_bounds' (tuple[float, float]):
           Learning rate search bounds (default (1e-4, 1e-2)).

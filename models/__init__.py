@@ -25,7 +25,7 @@ from models.dataset import (
     create_regional_datasets,
     create_unified_dataset,
 )
-from models.deeplabv3 import DeepLabV3
+from models.aspp import ASPP1D, ASPPModule1D
 from models.factory import (
     MODEL_CLASS_MAP,
     MODEL_REGISTRY,
@@ -84,7 +84,8 @@ __all__ = [
     "UNet1D",
     "ResidualUNet1D",
     "ConventionalUNet1D",
-    "DeepLabV3",
+    "ASPP1D",
+    "ASPPModule1D",
     "ASPPWithTransformer1D",
     "ASPPBranches1D",
     "CrossFOVTransformerFusion1D",

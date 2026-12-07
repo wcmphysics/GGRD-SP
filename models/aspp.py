@@ -1,7 +1,7 @@
-"""1D DeepLabV3 neural network architecture for spectral transformation.
+"""1D ASPP neural network architecture for spectral transformation.
 
-Adapts DeepLabv3 principles to 1D sequence-to-sequence spectral
-modeling:
+Adapts 1D Atrous Spatial Pyramid Pooling (ASPP) principles to sequence-to-sequence
+spectral modeling:
 1. Multi-Grid 1D ResNet backbone with customizable dilation rates.
 2. 1D Atrous Spatial Pyramid Pooling (ASPP) with multiple dilations.
 3. Global average pooling branch and batch normalization in ASPP
@@ -126,7 +126,7 @@ class ResNet1DBackbone(nn.Module):
         )
 
 
-class ASPP1D(nn.Module):
+class ASPPModule1D(nn.Module):
     """1D Atrous Spatial Pyramid Pooling (ASPP) module.
 
     Branches:
@@ -192,8 +192,8 @@ class ASPP1D(nn.Module):
         return self.project(torch.cat([feat_1x1, *atrous_feats, glob_feat], dim=1))
 
 
-class DeepLabV3(BaseSpectralModel1D):
-    """1D DeepLabV3 architecture for spectral transformation.
+class ASPP1D(BaseSpectralModel1D):
+    """1D ASPP architecture for spectral transformation.
 
     Features:
     - Multi-Grid ResNet 1D backbone with configurable dilation rates.
@@ -210,8 +210,8 @@ class DeepLabV3(BaseSpectralModel1D):
         Number of spectral data points (sequence or patch length).
     config : dict[str, Any] | None, optional
         Configuration dictionary:
-        - 'deeplabv3_backbone_channel' (int): ResNet channels (def 32).
-        - 'deeplabv3_aspp_channel' (int): Feature channels per ASPP (def 32).
+        - 'aspp_backbone_channel' (int): ResNet channels (def 32).
+        - 'aspp_channel' (int): Feature channels per ASPP (def 32).
         - 'multi_grid' (tuple[int, ...]): Multi-grid rates
           (default (1, 2, 4)).
         - 'aspp_rates' (tuple[int, int, int]): ASPP rates
@@ -228,7 +228,7 @@ class DeepLabV3(BaseSpectralModel1D):
         cfg = config or {}
         if cfg.get("use_film", False):
             raise ValueError(
-                "DeepLabV3 does not support use_film=True; "
+                "ASPP1D does not support use_film=True; "
                 "expected use_film=False."
             )
         self.n_points = int(n_points)
@@ -240,14 +240,14 @@ class DeepLabV3(BaseSpectralModel1D):
         defaults = TrainConfig()
         backbone_channels = validate_positive_int(
             cfg.get(
-                "deeplabv3_backbone_channel",
-                defaults.deeplabv3_backbone_channel,
+                "aspp_backbone_channel",
+                defaults.aspp_backbone_channel,
             ),
-            "deeplabv3_backbone_channel",
+            "aspp_backbone_channel",
         )
         aspp_channels = validate_positive_int(
-            cfg.get("deeplabv3_aspp_channel", defaults.deeplabv3_aspp_channel),
-            "deeplabv3_aspp_channel",
+            cfg.get("aspp_channel", defaults.aspp_channel),
+            "aspp_channel",
         )
         kernel_size = validate_odd_kernel_size(
             cfg.get("kernel_size", 3), max_allowed=max_allowed_k
@@ -271,7 +271,7 @@ class DeepLabV3(BaseSpectralModel1D):
         self.backbone = ResNet1DBackbone(
             1, backbone_channels, multi_grid, **shared_kwargs
         )
-        self.aspp = ASPP1D(
+        self.aspp = ASPPModule1D(
             backbone_channels, aspp_channels, aspp_rates, **shared_kwargs
         )
         self.head = nn.Conv1d(aspp_channels, 1, kernel_size=1)

@@ -1,11 +1,11 @@
-# Dedicated network structure and training setup for DeepLabV3 (1D ASPP)
+# Dedicated network structure and training setup for 1D ASPP
 train_config:
   epochs: 100
   batch_size: 16
   learning_rate: 0.0001
   kernel_size: 5
-  deeplabv3_backbone_channel: 32
-  deeplabv3_aspp_channel: 32
+  aspp_backbone_channel: 32
+  aspp_channel: 32
   dropout: 0.0
   use_batch_norm: true
   padding_mode: "reflect"
@@ -28,7 +28,7 @@ bayesian_opt:
   batch_sizes: [16, 32, 64]
   window_size_choices: [15]
   kernel_sizes: [3, 5]
-  deeplabv3_backbone_channels: [16, 32, 64]
-  deeplabv3_aspp_channels: [16, 32, 64]
+  aspp_backbone_channels: [16, 32, 64]
+  aspp_channels: [16, 32, 64]
 
 film: {}

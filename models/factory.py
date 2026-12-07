@@ -3,8 +3,8 @@
 from typing import Any
 import torch.nn as nn
 
+from models.aspp import ASPP1D
 from models.aspp_transformer import ASPPWithTransformer1D
-from models.deeplabv3 import DeepLabV3
 from models.fpn import FPN1D
 from models.inception import InceptionTime1D
 from models.resnet import ResNet1D, ResNetScaledShort1D
@@ -20,7 +20,7 @@ MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "resnet_scaled_short": ResNetScaledShort1D,
     "residual_unet": ResidualUNet1D,
     "unet": ConventionalUNet1D,
-    "deeplabv3": DeepLabV3,
+    "aspp": ASPP1D,
     "inception_time": InceptionTime1D,
     "tcn": TCN1D,
     "fpn": FPN1D,
@@ -54,7 +54,7 @@ def instantiate_model(
     ----------
     model_type : str
         Architecture name: 'resnet', 'resnet_scaled_short', 'residual_unet',
-        'unet', 'deeplabv3', 'inception_time', 'tcn', 'fpn', or
+        'unet', 'aspp', 'inception_time', 'tcn', 'fpn', or
         'aspp_with_transformer'.
     seq_len : int
         Input sequence length in data points (full regional spectrum or
@@ -72,7 +72,7 @@ def instantiate_model(
     if model_class is None:
         raise ValueError(
             f"Unknown model_type '{model_type}'. Choose 'resnet', "
-            "'resnet_scaled_short', 'residual_unet', 'unet', 'deeplabv3', "
+            "'resnet_scaled_short', 'residual_unet', 'unet', 'aspp', "
             "'inception_time', 'tcn', 'fpn', or 'aspp_with_transformer'."
         )
     return model_class(seq_len, config=config or {})

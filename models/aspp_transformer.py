@@ -1,6 +1,6 @@
 """1D ASPP with Factorized Cross-FOV and Energy-Axis Transformer.
 
-Extends 1D DeepLabV3 principles for cross-tool XPS spectral transfer by
+Extends 1D ASPP principles for cross-tool XPS spectral transfer by
 replacing static 1x1 multi-FOV projection with a factorized Pre-LayerNorm
 Transformer and physical binding-energy awareness:
 1. Optional 3-channel coordinate stem [intensity, E_B / scale, dE_B] into a
@@ -23,7 +23,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from models.deeplabv3 import ResNet1DBackbone
+from models.aspp import ResNet1DBackbone
 from models.film import FiLMGenerator
 from models.layers import (
     BaseSpectralModel1D,
@@ -646,7 +646,7 @@ def _parse_energy_encoding_config(
     if pos_mode == "rope_and_macro" and (aspp_ch // heads) % 2 != 0:
         raise ValueError(
             "energy_pos_encoding_mode='rope_and_macro' requires an even "
-            f"per-head dimension (deeplabv3_aspp_channel // transformer_heads), "
+            f"per-head dimension (aspp_channel // transformer_heads), "
             f"got {aspp_ch} // {heads} = {aspp_ch // heads}."
         )
     return {
@@ -668,12 +668,12 @@ def _parse_aspp_transformer_config(
     # Validate backbone, ASPP, and convolution kernel hyperparameters.
     max_allowed_k = validate_common_model_config(cfg, n_points)
     backbone_ch = validate_positive_int(
-        cfg.get("deeplabv3_backbone_channel", defaults.deeplabv3_backbone_channel),
-        "deeplabv3_backbone_channel",
+        cfg.get("aspp_backbone_channel", defaults.aspp_backbone_channel),
+        "aspp_backbone_channel",
     )
     aspp_ch = validate_positive_int(
-        cfg.get("deeplabv3_aspp_channel", defaults.deeplabv3_aspp_channel),
-        "deeplabv3_aspp_channel",
+        cfg.get("aspp_channel", defaults.aspp_channel),
+        "aspp_channel",
     )
     kernel_size = validate_odd_kernel_size(
         cfg.get("kernel_size", 3), max_allowed=max_allowed_k
@@ -709,7 +709,7 @@ def _parse_aspp_transformer_config(
     )
     if aspp_ch % heads != 0:
         raise ValueError(
-            f"deeplabv3_aspp_channel ({aspp_ch}) must be divisible by "
+            f"aspp_channel ({aspp_ch}) must be divisible by "
             f"transformer_heads ({heads})."
         )
     energy_cfg = _parse_energy_encoding_config(cfg, aspp_ch, heads, defaults)
