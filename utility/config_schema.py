@@ -30,16 +30,6 @@ class GlobalConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     @model_validator(mode="after")
-    def validate_film_compatibility(self) -> Self:
-        """Reject FiLM for architectures that do not implement conditioning."""
-        if self.model_type.lower() == "aspp" and self.use_film:
-            raise ValueError(
-                "model_type='aspp' does not support use_film=True; "
-                "expected global.use_film=False."
-            )
-        return self
-
-    @model_validator(mode="after")
     def validate_energy_input_channels_compatibility(self) -> Self:
         """Reject early coordinate input for unsupported architectures."""
         if (

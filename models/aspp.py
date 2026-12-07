@@ -18,6 +18,7 @@ from typing import Any
 import torch
 import torch.nn as nn
 
+from models.film import FiLMGenerator
 from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
@@ -180,19 +181,30 @@ class ASPPModule1D(nn.Module):
             ),
         )
         total_in = out_channels * (2 + len(aspp_rates))
-        self.project = _conv_block(
-            total_in,
-            out_channels,
-            use_batch_norm=use_batch_norm,
-            dropout=dropout,
-            bias=False,
+        self.project_conv = nn.Conv1d(total_in, out_channels, 1, bias=False)
+        self.project_bn = (
+            SafeBatchNorm1d(out_channels) if use_batch_norm else nn.Identity()
+        )
+        self.project_relu = nn.ReLU(inplace=True)
+        self.project_dropout = (
+            nn.Dropout(dropout) if dropout > 0.0 else nn.Identity()
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        project_film: tuple[torch.Tensor, torch.Tensor] | None = None,
+    ) -> torch.Tensor:
         feat_1x1 = self.branch_1x1(x)
         atrous_feats = [branch(x) for branch in self.atrous_branches]
         glob_feat = self.global_pooling(x).expand(-1, -1, x.shape[-1])
-        return self.project(torch.cat([feat_1x1, *atrous_feats, glob_feat], dim=1))
+        projected = self.project_bn(
+            self.project_conv(torch.cat([feat_1x1, *atrous_feats, glob_feat], dim=1))
+        )
+        if project_film is not None:
+            gamma, beta = project_film
+            projected = gamma.unsqueeze(-1) * projected + beta.unsqueeze(-1)
+        return self.project_dropout(self.project_relu(projected))
 
 
 class ASPP1D(BaseSpectralModel1D):
@@ -229,11 +241,7 @@ class ASPP1D(BaseSpectralModel1D):
     def __init__(self, n_points: int, config: dict[str, Any] | None = None) -> None:
         super().__init__()
         cfg = config or {}
-        if cfg.get("use_film", False):
-            raise ValueError(
-                "ASPP1D does not support use_film=True; "
-                "expected use_film=False."
-            )
+        self.use_film = bool(cfg.get("use_film", False))
         self.n_points = int(n_points)
         max_allowed_k = validate_common_model_config(cfg, self.n_points)
 
@@ -287,6 +295,13 @@ class ASPP1D(BaseSpectralModel1D):
         self.aspp = ASPPModule1D(
             backbone_channels, aspp_channels, aspp_rates, **shared_kwargs
         )
+        self.film_gen = (
+            FiLMGenerator(
+                channels_list=[backbone_channels, aspp_channels], config=cfg
+            )
+            if self.use_film
+            else None
+        )
         self.head = nn.Conv1d(aspp_channels, 1, kernel_size=1)
 
     def forward(
@@ -302,7 +317,7 @@ class ASPP1D(BaseSpectralModel1D):
         x : torch.Tensor
             Input tensor of shape (batch_size, 1, n_points).
         cond : dict[str, torch.Tensor] | torch.Tensor | None, optional
-            Optional metadata conditioning (unused by default backbone).
+            Optional metadata conditioning for two-stage FiLM modulation.
         energy : torch.Tensor | None, optional
             Optional binding-energy tensor for early coordinate input.
 
@@ -316,7 +331,6 @@ class ASPP1D(BaseSpectralModel1D):
         ValueError
             If x is not a 3D tensor of shape (batch_size, 1, n_points).
         """
-        del cond
         validate_3d_spectrum_tensor(x)
         stem_in = prepare_energy_stem_input(
             x,
@@ -325,7 +339,14 @@ class ASPP1D(BaseSpectralModel1D):
             energy_scale_ev=self.energy_scale_ev,
             model_name=type(self).__name__,
         )
-        delta = self.head(self.aspp(self.backbone(stem_in)))
+        feat = self.backbone(stem_in)
+        project_film: tuple[torch.Tensor, torch.Tensor] | None = None
+        if self.use_film and cond is not None and self.film_gen is not None:
+            film_params = self.film_gen(cond)
+            gamma_pre, beta_pre = film_params[0]
+            feat = gamma_pre.unsqueeze(-1) * feat + beta_pre.unsqueeze(-1)
+            project_film = film_params[1]
+        delta = self.head(self.aspp(feat, project_film=project_film))
         return (x + delta) if self.residual else delta
 
     def get_l2_regularization(self) -> torch.Tensor:
