@@ -171,8 +171,8 @@ class TestUnifiedModel(unittest.TestCase):
                     "hidden_dim": 16,
                 },
             ),
-            ("residual_unet", {"depth": 2, "residual_unet_channel": 8, "kernel_size": 3}, None),
-            ("unet", {"depth": 2, "unet_channel": 8, "kernel_size": 3}, None),
+            ("unet", {"depth": 2, "unet_channel": 8, "kernel_size": 3, "shortcut": True}, None),
+            ("unet", {"depth": 2, "unet_channel": 8, "kernel_size": 3, "shortcut": False}, None),
             ("aspp", {"aspp_backbone_channel": 8, "aspp_channel": 8, "kernel_size": 3}, None),
         ]
 

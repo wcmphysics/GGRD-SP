@@ -440,8 +440,8 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
         with self.assertRaises(ValueError):
             PreNormTransformerBlock(d_model=8, num_heads=0, dim_feedforward=16)
 
-    def test_residual_false_and_factory_instantiation(self) -> None:
-        """Verify factory lookup and residual=False mode."""
+    def test_shortcut_false_and_factory_instantiation(self) -> None:
+        """Verify factory lookup and shortcut=False mode."""
         model = instantiate_model(
             "aspp_with_transformer",
             seq_len=32,
@@ -449,7 +449,7 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
                 "aspp_backbone_channel": 8,
                 "aspp_channel": 8,
                 "transformer_heads": 2,
-                "residual": False,
+                "shortcut": False,
             },
         )
         self.assertIsInstance(model, ASPPWithTransformer1D)

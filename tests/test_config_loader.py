@@ -83,7 +83,7 @@ class TestConfigLoader(unittest.TestCase):
             "global": {
                 "source_tool": "ToolA",
                 "target_tool": "ToolB",
-                "model_type": "residual_unet",
+                "model_type": "unet",
                 "use_sliding_window": True,
                 "use_film": True,
                 "unified_model": False,

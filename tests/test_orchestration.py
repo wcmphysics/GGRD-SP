@@ -13,7 +13,7 @@ from models.orchestration import (
     perform_model_training_and_bayesian_optimization,
 )
 from models.resnet import ResNet1D
-from models.unet import ConventionalUNet1D, ResidualUNet1D
+from models.unet import UNet1D
 from utility.normalization import normalize_spectral_data
 from utility.pairing import pair_source_target_spectra
 from utility.pseudo_measurement import generate_pseudo_measurements
@@ -81,8 +81,8 @@ class TestOrchestrationPipeline(unittest.TestCase):
         """
         model_specs = [
             ("resnet", ResNet1D, _DEFAULT_RESNET_TEST_CONFIG),
-            ("residual_unet", ResidualUNet1D, {"residual_unet_channel": 4, "depth": 2}),
-            ("unet", ConventionalUNet1D, {"unet_channel": 4, "depth": 2}),
+            ("unet", UNet1D, {"unet_channel": 4, "depth": 2, "shortcut": True}),
+            ("unet", UNet1D, {"unet_channel": 4, "depth": 2, "shortcut": False}),
         ]
         for name, expected_cls, cfg in model_specs:
             with self.subTest(arch=name):

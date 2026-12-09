@@ -19,7 +19,7 @@ class TestUNet1DArchitecture(unittest.TestCase):
         # 2D input should raise ValueError
         model = UNet1D(
             n_points=40,
-            config={"residual_unet_channel": 8, "depth": 2, "kernel_size": 3},
+            config={"unet_channel": 8, "depth": 2, "kernel_size": 3},
         )
         with self.assertRaises(ValueError):
             model(torch.randn(4, 40))
@@ -29,23 +29,22 @@ class TestUNet1DArchitecture(unittest.TestCase):
             with self.subTest(seq_len=seq_len):
                 m = UNet1D(
                     n_points=seq_len,
-                    config={"residual_unet_channel": 8, "depth": 2, "kernel_size": 3},
+                    config={"unet_channel": 8, "depth": 2, "kernel_size": 3},
                 )
                 x = torch.randn(2, 1, seq_len)
                 y = m(x)
                 self.assertEqual(y.shape, (2, 1, seq_len))
 
     def test_modes_block_config_and_l2_regularization(self) -> None:
-        """Verify residual mode, conv block config, and L2 regularization."""
-        # Residual vs direct prediction
+        """Verify shortcut mode, conv block config, and L2 regularization."""
+        # Shortcut vs direct prediction
         x = torch.randn(2, 1, 40)
-        for residual_mode in (True, False):
-            with self.subTest(residual=residual_mode):
+        for shortcut_mode in (True, False):
+            with self.subTest(shortcut=shortcut_mode):
                 m = UNet1D(
                     n_points=40,
                     config={
-                        "residual": residual_mode,
-                        "residual_unet_channel": 8,
+                        "shortcut": shortcut_mode,
                         "unet_channel": 8,
                         "depth": 2,
                     },
@@ -55,7 +54,7 @@ class TestUNet1DArchitecture(unittest.TestCase):
         # L2 regularization check
         model_reg = UNet1D(
             n_points=40,
-            config={"residual_unet_channel": 8, "depth": 2, "use_batch_norm": True},
+            config={"unet_channel": 8, "depth": 2, "use_batch_norm": True},
         )
         l2_val = model_reg.get_l2_regularization()
         self.assertGreater(float(l2_val.item()), 0.0)
@@ -87,7 +86,7 @@ class TestUNetTrainingAndPipeline(unittest.TestCase):
     """Test suite for training routine and pipeline integration."""
 
     def test_train_unet_region_loss_reduction(self) -> None:
-        """Verify train_model_region completes epochs with residual_unet."""
+        """Verify train_model_region completes epochs with unet."""
         x_synth = np.random.uniform(10.0, 50.0, size=(8, 30)).astype(np.float32)
         y_synth = (x_synth * 1.05).astype(np.float32)
         ds = SpectrumPairDataset(x_synth, y_synth)
@@ -96,10 +95,11 @@ class TestUNetTrainingAndPipeline(unittest.TestCase):
             train_dataset=ds,
             val_dataset=ds,
             config={
-                "model_type": "residual_unet",
+                "model_type": "unet",
                 "epochs": 2,
                 "batch_size": 4,
-                "residual_unet_channel": 8,
+                "unet_channel": 8,
+                "shortcut": True,
                 "depth": 2,
                 "kernel_size": 3,
                 "learning_rate": 1e-3,

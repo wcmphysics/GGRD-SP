@@ -185,14 +185,14 @@ class TestASPPArchitecture(unittest.TestCase):
         self.assertEqual(feat_out.shape, (2, 16, 40))
 
     def test_modes_and_regularization(self) -> None:
-        """Verify residual mode toggle, L2 regularization, and gradient flow."""
-        # Residual vs direct prediction
-        for residual_mode in (True, False):
-            with self.subTest(residual=residual_mode):
+        """Verify shortcut mode toggle, L2 regularization, and gradient flow."""
+        # Shortcut vs direct prediction
+        for shortcut_mode in (True, False):
+            with self.subTest(shortcut=shortcut_mode):
                 model = ASPP1D(
                     n_points=30,
                     config={
-                        "residual": residual_mode,
+                        "shortcut": shortcut_mode,
                         "aspp_backbone_channel": 8,
                         "aspp_channel": 8,
                     },

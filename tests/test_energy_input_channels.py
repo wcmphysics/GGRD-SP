@@ -87,13 +87,8 @@ def _model_cfg(model_type: str, *, use_energy_ch: bool) -> dict[str, object]:
         return {**base, "resnet_channel": 8, "num_layers": 3}
     if model_type == "resnet_scaled_short":
         return {**base, "resnet_channel": 8, "num_layers": 3, **_base_film_cfg()}
-    if model_type in ("unet", "residual_unet"):
-        ch_key = (
-            "residual_unet_channel"
-            if model_type == "residual_unet"
-            else "unet_channel"
-        )
-        return {**base, ch_key: 8, "depth": 2}
+    if model_type == "unet":
+        return {**base, "unet_channel": 8, "depth": 2}
     if model_type == "aspp":
         return {**base, "aspp_backbone_channel": 8, "aspp_channel": 8}
     raise ValueError(f"Unexpected model_type {model_type!r}")
@@ -114,7 +109,6 @@ class TestEnergyInputChannelsModels(unittest.TestCase):
         "resnet",
         "resnet_scaled_short",
         "unet",
-        "residual_unet",
         "aspp",
     )
 
@@ -170,7 +164,7 @@ class TestEnergyInputChannelsModels(unittest.TestCase):
         e_hf = _make_energy(1, 24, 14.0, 22.0)
         e_ti = _make_energy(1, 24, 452.0, 468.0)
 
-        for model_type in ("resnet", "unet", "residual_unet", "aspp"):
+        for model_type in ("resnet", "unet", "aspp"):
             for use_e in (False, True):
                 with self.subTest(model_type=model_type, use_energy_ch=use_e):
                     torch.manual_seed(29)
@@ -273,9 +267,9 @@ class TestEnergyInputChannelsSlidingWindowAndPipeline(unittest.TestCase):
     def test_sliding_window_vectorized_parity_with_energy(self) -> None:
         """Verify vectorized SW prediction/evaluation parity with energy."""
         model = instantiate_model(
-            "residual_unet",
+            "unet",
             seq_len=12,
-            config=_model_cfg("residual_unet", use_energy_ch=True),
+            config=_model_cfg("unet", use_energy_ch=True),
         )
         model.eval()
         sw_cfg = {"window_size": 12, "stride": 4, "clamp_non_negative": True}
