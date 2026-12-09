@@ -26,6 +26,7 @@ region_configs: {}
 bayesian_opt:
   use_bayesian_opt: false
   num_trials: 10
+  max_attempts: null
   epochs_per_trial: 15
   early_stopping_patience: 10
   seed: null
