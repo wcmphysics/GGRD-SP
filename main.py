@@ -35,8 +35,8 @@ def main() -> None:
     construction, cost preparation, training, prediction, evaluation,
     quantification, and visualization.
 
-    Available model_type: resnet, resnet_scaled_short, residual_unet, unet,
-    aspp.
+    Available model_type: resnet, resnet_scaled_short, unet, aspp,
+    inception_time, tcn, fpn, aspp_with_transformer.
     """
     # =========================================================================
     # GLOBAL SETUP & CONFIGURATIONS (Loaded and resolved from YAML)

@@ -75,13 +75,6 @@
           "title": "Num Layer Choices",
           "type": "array"
         },
-        "residual_unet_channels": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Residual Unet Channels",
-          "type": "array"
-        },
         "unet_channels": {
           "items": {
             "type": "integer"
@@ -2006,17 +1999,16 @@
           "title": "Resnet Channel",
           "type": "integer"
         },
-        "residual_unet_channel": {
-          "default": 16,
-          "exclusiveMinimum": 0,
-          "title": "Residual Unet Channel",
-          "type": "integer"
-        },
         "unet_channel": {
           "default": 16,
           "exclusiveMinimum": 0,
           "title": "Unet Channel",
           "type": "integer"
+        },
+        "shortcut": {
+          "default": true,
+          "title": "Shortcut",
+          "type": "boolean"
         },
         "aspp_backbone_channel": {
           "default": 32,

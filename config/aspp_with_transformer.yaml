@@ -25,7 +25,7 @@ train_config:
   macro_wavelength_bounds_ev: [50.0, 4000.0]
   use_batch_norm: true
   dropout: 0.1
-  residual: true
+  shortcut: true
   padding_mode: "reflect"
   energy_scale_ev: 1000.0
   verbose: true

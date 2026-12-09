@@ -15,7 +15,7 @@ train_config:
   use_batch_norm: true
   dropout: 0.1
   activation: "relu"
-  residual: true
+  shortcut: true
   padding_mode: "reflect"
   energy_scale_ev: 1000.0
   verbose: true

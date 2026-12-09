@@ -1,4 +1,4 @@
-# Dedicated network structure and training setup for UNet1D & ResidualUNet1D
+# Dedicated network structure and training setup for UNet1D
 train_config:
   epochs: 100
   batch_size: 16
@@ -6,7 +6,7 @@ train_config:
   depth: 3
   kernel_size: 5
   unet_channel: 16
-  residual_unet_channel: 16
+  shortcut: true
   dropout: 0.0
   use_batch_norm: true
   padding_mode: "reflect"
@@ -30,7 +30,6 @@ bayesian_opt:
   window_size_choices: [15]
   kernel_sizes: [3, 5]
   unet_channels: [16, 32]
-  residual_unet_channels: [16, 32]
   depths: [2, 3]
 
 film: {}

@@ -763,7 +763,6 @@ class BayesianOptConfig(BaseModel):
     num_layer_choices: list[int] = Field(
         default_factory=lambda: [2, 3, 4, 5]
     )
-    residual_unet_channels: list[int] = Field(default_factory=lambda: [16, 32])
     unet_channels: list[int] = Field(default_factory=lambda: [16, 32])
     aspp_backbone_channels: list[int] = Field(
         default_factory=lambda: [16, 32, 64]
@@ -828,8 +827,8 @@ class TrainConfig(BaseModel):
     early_stopping_patience: int = Field(20, ge=1)
     verbose: bool = True
     resnet_channel: int = Field(32, gt=0)
-    residual_unet_channel: int = Field(16, gt=0)
     unet_channel: int = Field(16, gt=0)
+    shortcut: bool = True
     aspp_backbone_channel: int = Field(32, gt=0)
     aspp_channel: int = Field(32, gt=0)
     dropout: float = Field(0.0, ge=0.0, le=1.0)

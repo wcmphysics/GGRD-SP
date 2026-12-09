@@ -6,6 +6,9 @@ train_config:
   kernel_size: 5
   aspp_backbone_channel: 32
   aspp_channel: 32
+  multi_grid: [1, 2, 4]
+  aspp_rates: [2, 4, 6]
+  shortcut: true
   dropout: 0.0
   use_batch_norm: true
   padding_mode: "reflect"
