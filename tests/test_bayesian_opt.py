@@ -366,6 +366,114 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
                     },
                 )
 
+    def test_hierarchical_tree_and_deduplication_explore_all_unique_configs(
+        self,
+    ) -> None:
+        """Verify Tree 1 hierarchy (4 & 6 valid configs), deduplication, and max_attempts."""
+        rng = np.random.default_rng(19)
+        x = rng.uniform(1.0, 10.0, size=(6, 32)).astype(np.float32)
+        y = (x * 1.05).astype(np.float32)
+        meta = [
+            {
+                "die_one_hot": np.eye(3, dtype=np.float32)[i % 3],
+                "source_tool_one_hot": np.array([1.0, 0.0], dtype=np.float32),
+                "target_tool_one_hot": np.array([0.0, 1.0], dtype=np.float32),
+                "time_standardized": float(i) * 0.1,
+                "total_flux_single_die_standardized": float(i) * 0.1,
+                "region_one_hot": np.eye(2, dtype=np.float32)[0],
+                "relative_intensity_single_region": 0.5,
+                "energy_bounds": np.array([0.45, 0.47], dtype=np.float32),
+            }
+            for i in range(6)
+        ]
+        ds = SpectrumPairDataset(x, y, metadata=meta)
+        base_cfg = {
+            "model_type": "unet",
+            "epochs_per_trial": 1,
+            "seed": 42,
+            "dropout": 0.0,
+            "use_batch_norm": True,
+            "padding_mode": "reflect",
+            "num_dies": 3,
+            "num_tools": 2,
+            "num_regions": 2,
+            "hidden_dim": 8,
+            "encode_die": True,
+            "encode_tool": True,
+            "encode_flux": True,
+            "encode_time": True,
+            "encode_energy": True,
+            "encode_region": True,
+            "encode_relative_intensity": True,
+            "encode_elements": False,
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # All 4 flags searched -> 6 distinct valid combinations.
+            res6 = optimize_model_hyperparameters(
+                ds,
+                ds,
+                config={
+                    **base_cfg,
+                    "num_trials": 6,
+                    "max_attempts": 12,
+                    "output_directory": tmpdir,
+                    "search_space": {
+                        "shortcut": [True, False],
+                        "use_film": [True, False],
+                        "film_shortcut": [True, False],
+                        "film_internal_layers": [True, False],
+                        "kernel_size": [3],
+                        "unet_channel": [8],
+                        "depth": [2],
+                        "batch_size": [3],
+                    },
+                },
+            )
+            json_data = json.loads(
+                Path(res6["log_paths"]["json"]).read_text(encoding="utf-8")
+            )
+            self.assertEqual(json_data["total_valid_combinations"], 6)
+            self.assertEqual(json_data["num_trials_executed"], 6)
+            self.assertAlmostEqual(json_data["explored_valid_percentage"], 100.0)
+            self.assertNotIn("_shortcut_use_film", res6["best_parameters"])
+            seen_tuples = {
+                (
+                    t["parameters"]["shortcut"],
+                    t["parameters"]["use_film"],
+                    t["parameters"]["film_shortcut"],
+                    t["parameters"]["film_internal_layers"],
+                )
+                for t in res6["trials_data"]
+            }
+            self.assertEqual(len(seen_tuples), 6)
+            self.assertTrue(
+                all(t["status"] == "completed" for t in json_data["trials"])
+            )
+
+            # max_attempts=2 stops cleanly after 2 attempts.
+            res_capped = optimize_model_hyperparameters(
+                ds,
+                ds,
+                config={
+                    **base_cfg,
+                    "num_trials": 6,
+                    "max_attempts": 2,
+                    "output_directory": tmpdir,
+                    "search_space": {
+                        "shortcut": [True, False],
+                        "use_film": [True, False],
+                        "film_shortcut": [True, False],
+                        "film_internal_layers": [True, False],
+                        "kernel_size": [3],
+                        "unet_channel": [8],
+                        "depth": [2],
+                        "batch_size": [3],
+                    },
+                },
+            )
+            self.assertEqual(len(res_capped["trials_data"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

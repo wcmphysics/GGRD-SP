@@ -260,10 +260,10 @@ class TestConfigLoader(unittest.TestCase):
 
     def test_bayesian_opt_unknown_model_type_raises(self) -> None:
         """Verify unknown model_type raises instead of silently falling back."""
-        from models.bayesian_opt import _resolve_active_search_keys
+        from models.bo_search_space import resolve_active_search_keys
 
         with self.assertRaises(ValueError):
-            _resolve_active_search_keys("nonexistent_arch", False)
+            resolve_active_search_keys("nonexistent_arch", False)
 
     def test_dispatcher_denoise_comparison_enabled_not_shadowed(self) -> None:
         """Verify denoise_comparison.enabled triggers when plots omits key."""
