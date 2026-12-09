@@ -22,7 +22,6 @@ _SEARCH_SPACE_KEYS = (
     "depths",
     "resnet_channels",
     "num_layer_choices",
-    "residual_unet_channels",
     "unet_channels",
     "aspp_backbone_channels",
     "aspp_channels",
@@ -48,7 +47,6 @@ _BO_ONLY_KEYS = {
 
 _CHANNEL_SEARCH_KEYS = (
     "resnet_channels",
-    "residual_unet_channels",
     "unet_channels",
     "aspp_backbone_channels",
     "aspp_channels",
@@ -322,11 +320,6 @@ _MODEL_ARCH_SPECS: dict[str, list[tuple[str, str, list[int]]]] = {
         ("aspp_backbone_channel", "aspp_backbone_channels", [16, 32, 64]),
         ("aspp_channel", "aspp_channels", [16, 32, 64]),
     ],
-    "residual_unet": [
-        ("residual_unet_channel", "residual_unet_channels", [16, 32]),
-        ("depth", "depths", [2, 3]),
-        ("kernel_size", "kernel_sizes", [3, 5]),
-    ],
     "unet": [
         ("unet_channel", "unet_channels", [16, 32]),
         ("depth", "depths", [2, 3]),
@@ -346,8 +339,6 @@ def _resolve_model_arch_specs(
     """Resolve architecture search specifications for a model family."""
     if model_type in _MODEL_ARCH_SPECS:
         return _MODEL_ARCH_SPECS[model_type]
-    if "residual" in model_type and "unet" in model_type:
-        return _MODEL_ARCH_SPECS["residual_unet"]
     for key, specs in _MODEL_ARCH_SPECS.items():
         if key in model_type:
             return specs
@@ -539,7 +530,7 @@ def optimize_model_hyperparameters(
 ) -> dict[str, Any]:
     """Perform Bayesian optimization over model hyperparameters with Ax.
 
-    Supports 'resnet', 'residual_unet', 'unet', and 'aspp'
+    Supports 'resnet', 'unet', and 'aspp'
     architectures, as well as sliding window search (window_size_choices).
 
     Parameters
@@ -550,7 +541,7 @@ def optimize_model_hyperparameters(
         Validation dataset.
     config : dict[str, Any] | None, optional
         Configuration dictionary (plural keys for search spaces):
-        - 'model_type' (str): 'resnet', 'residual_unet', 'unet', or
+        - 'model_type' (str): 'resnet', 'unet', or
           'aspp' (default 'resnet').
         - 'use_sliding_window' (bool): Whether sliding window is
           active (default False).
@@ -561,9 +552,7 @@ def optimize_model_hyperparameters(
         - 'depths' (list[int]): Candidate U-Net depths.
         - 'resnet_channels' (list[int]): Candidate ResNet channels.
         - 'num_layer_choices' (list[int]): Candidate ResNet layer counts (>= 2).
-        - 'residual_unet_channels' (list[int]): Candidate Residual U-Net
-          channels.
-        - 'unet_channels' (list[int]): Candidate Conventional U-Net channels.
+        - 'unet_channels' (list[int]): Candidate U-Net channels.
         - 'aspp_backbone_channels' (list[int]): Candidate ASPP
           backbone channels.
         - 'aspp_channels' (list[int]): Candidate ASPP

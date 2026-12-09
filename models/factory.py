@@ -9,7 +9,7 @@ from models.fpn import FPN1D
 from models.inception import InceptionTime1D
 from models.resnet import ResNet1D, ResNetScaledShort1D
 from models.tcn import TCN1D
-from models.unet import ConventionalUNet1D, ResidualUNet1D
+from models.unet import UNet1D
 
 NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
     {"inception_time", "tcn", "fpn", "aspp_with_transformer"}
@@ -21,8 +21,7 @@ NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
 MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "resnet": ResNet1D,
     "resnet_scaled_short": ResNetScaledShort1D,
-    "residual_unet": ResidualUNet1D,
-    "unet": ConventionalUNet1D,
+    "unet": UNet1D,
     "aspp": ASPP1D,
     "inception_time": InceptionTime1D,
     "tcn": TCN1D,
@@ -57,15 +56,14 @@ def instantiate_model(
     Parameters
     ----------
     model_type : str
-        Architecture name: 'resnet', 'resnet_scaled_short', 'residual_unet',
-        'unet', 'aspp', 'inception_time', 'tcn', 'fpn', or
-        'aspp_with_transformer'.
+        Architecture name: 'resnet', 'resnet_scaled_short', 'unet', 'aspp',
+        'inception_time', 'tcn', 'fpn', or 'aspp_with_transformer'.
     seq_len : int
         Input sequence length in data points (full regional spectrum or
         patch length).
     config : dict[str, Any] | None, optional
         Dictionary of model architecture hyperparameters (e.g., kernel_size,
-        resnet_channel, residual_unet_channel, unet_channel, depth, use_film).
+        resnet_channel, unet_channel, depth, shortcut, use_film).
 
     Returns
     -------
@@ -85,7 +83,7 @@ def instantiate_model(
     if model_class is None:
         raise ValueError(
             f"Unknown model_type '{model_type}'. Choose 'resnet', "
-            "'resnet_scaled_short', 'residual_unet', 'unet', 'aspp', "
+            "'resnet_scaled_short', 'unet', 'aspp', "
             "'inception_time', 'tcn', 'fpn', or 'aspp_with_transformer'."
         )
     return model_class(seq_len, config=config or {})

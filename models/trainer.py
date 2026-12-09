@@ -40,7 +40,6 @@ _POSITIVE_INT_CONFIG_KEYS = (
     "stride",
     "depth",
     "resnet_channel",
-    "residual_unet_channel",
     "unet_channel",
     "aspp_backbone_channel",
     "aspp_channel",

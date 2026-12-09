@@ -234,7 +234,7 @@ class ASPP1D(BaseSpectralModel1D):
         - 'kernel_size' (int): Conv kernel size, odd int (default 3).
         - 'dropout' (float): Dropout probability after ASPP (def 0.1).
         - 'use_batch_norm' (bool): Use BatchNorm1d (default True).
-        - 'residual' (bool): Apply global residual shortcut (def True).
+        - 'shortcut' (bool): Apply global residual shortcut (def True).
         - 'padding_mode' (str): Padding mode 'reflect' (default).
     """
 
@@ -271,7 +271,7 @@ class ASPP1D(BaseSpectralModel1D):
             cfg.get("use_batch_norm", defaults.use_batch_norm)
         )
         padding_mode = str(cfg.get("padding_mode", defaults.padding_mode))
-        self.residual = bool(cfg.get("residual", True))
+        self.shortcut = bool(cfg.get("shortcut", True))
         self.use_energy_input_channels = resolve_optional_bool(
             cfg, "use_energy_input_channels", False
         )
@@ -347,7 +347,7 @@ class ASPP1D(BaseSpectralModel1D):
             feat = gamma_pre.unsqueeze(-1) * feat + beta_pre.unsqueeze(-1)
             project_film = film_params[1]
         delta = self.head(self.aspp(feat, project_film=project_film))
-        return (x + delta) if self.residual else delta
+        return (x + delta) if self.shortcut else delta
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Compute sum of squared conv weights for L2 loss penalty.

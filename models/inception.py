@@ -197,7 +197,7 @@ class InceptionTime1D(BaseSpectralModel1D):
         self.num_blocks = validate_positive_int(
             cfg.get("num_blocks", 3), "num_blocks"
         )
-        self.residual = bool(cfg.get("residual", True))
+        self.shortcut = bool(cfg.get("shortcut", True))
         self.use_film = bool(cfg.get("use_film", False))
         self.energy_scale_ev = float(cfg.get("energy_scale_ev", 1000.0))
 
@@ -233,7 +233,7 @@ class InceptionTime1D(BaseSpectralModel1D):
             h = gamma.unsqueeze(-1) * h + beta.unsqueeze(-1)
 
         delta = self.head(h)
-        return (x + delta) if self.residual else delta
+        return (x + delta) if self.shortcut else delta
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Compute the sum of squared weights of convolutional layers."""

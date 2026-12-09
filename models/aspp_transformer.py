@@ -737,7 +737,7 @@ def _parse_aspp_transformer_config(
             cfg.get("use_batch_norm", defaults.use_batch_norm)
         ),
         "padding_mode": str(cfg.get("padding_mode", defaults.padding_mode)),
-        "residual": bool(cfg.get("residual", True)),
+        "shortcut": bool(cfg.get("shortcut", True)),
         "use_film": bool(cfg.get("use_film", False)),
         "energy_scale_ev": validate_positive_finite_float(
             cfg.get("energy_scale_ev", defaults.energy_scale_ev),
@@ -773,7 +773,7 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
 
         self.n_points = validate_positive_int(n_points, "n_points")
         params = _parse_aspp_transformer_config(self.n_points, cfg)
-        self.residual = params["residual"]
+        self.shortcut = params["shortcut"]
         self.use_channel_attention = params["use_channel_attention"]
         self.use_film = params["use_film"]
         self.energy_scale_ev = params["energy_scale_ev"]
@@ -906,7 +906,7 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
 
         tokens = self._apply_energy_transformer(fused, energy_2d)
         delta = self.head(tokens.transpose(1, 2))
-        return (x + delta) if self.residual else delta
+        return (x + delta) if self.shortcut else delta
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Compute L2 penalty over Conv1d and Transformer 2D projection weights.

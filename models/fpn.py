@@ -122,7 +122,7 @@ class FPN1D(BaseSpectralModel1D):
         self.fpn_pyramid_channel = validate_positive_int(
             cfg.get("fpn_pyramid_channel", 32), "fpn_pyramid_channel"
         )
-        self.residual = bool(cfg.get("residual", True))
+        self.shortcut = bool(cfg.get("shortcut", True))
         self.use_batch_norm = bool(cfg.get("use_batch_norm", True))
         self.dropout = float(cfg.get("dropout", 0.0))
         act_name = str(cfg.get("activation", "relu")).lower()
@@ -258,7 +258,7 @@ class FPN1D(BaseSpectralModel1D):
             fused = gamma.unsqueeze(-1) * fused + beta.unsqueeze(-1)
 
         delta = self.head(fused)
-        return (x + delta) if self.residual else delta
+        return (x + delta) if self.shortcut else delta
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Compute the sum of squared weights of convolutional layers."""

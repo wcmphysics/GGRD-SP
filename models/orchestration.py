@@ -558,7 +558,7 @@ def perform_model_training_and_bayesian_optimization(
     config : dict[str, Any] | None, optional
         Training configuration dictionary (singular hyperparameter keys):
         - 'model_type': architecture name ('resnet', 'resnet_scaled_short',
-          'residual_unet', 'unet', 'aspp').
+          'unet', 'aspp').
         - 'use_film': whether to enable FiLM tool metadata conditioning
           (default False).
         - 'train_config': training parameters (epochs, learning_rate,
@@ -571,7 +571,7 @@ def perform_model_training_and_bayesian_optimization(
           (default False).
         - 'num_trials', 'epochs_per_trial', 'batch_sizes',
           'window_size_choices', 'kernel_sizes', 'depths', 'resnet_channels',
-          'residual_unet_channels', 'unet_channels',
+          'unet_channels',
           'aspp_backbone_channels', 'aspp_channels',
           'learning_rate_bounds', 'l2_bounds'.
 

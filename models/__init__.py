@@ -72,19 +72,13 @@ from models.trainer import (
     train_model_region,
     train_one_epoch,
 )
-from models.unet import (
-    ConventionalUNet1D,
-    ResidualUNet1D,
-    UNet1D,
-)
+from models.unet import UNet1D
 
 __all__ = [
     # Models
     "ResNet1D",
     "ResNetScaledShort1D",
     "UNet1D",
-    "ResidualUNet1D",
-    "ConventionalUNet1D",
     "ASPP1D",
     "ASPPModule1D",
     "ASPPWithTransformer1D",

@@ -98,15 +98,12 @@ class UNet1D(BaseSpectralModel1D):
         length).
     config : dict[str, Any] | None, optional
         Configuration dictionary:
-        - 'residual_unet_channel' (int): Channels at level 0 for Residual U-Net
-          (default 16).
-        - 'unet_channel' (int): Channels at level 0 for Conventional U-Net
-          (default 16).
+        - 'unet_channel' (int): Channels at level 0 for U-Net (default 16).
         - 'depth' (int): Number of downsampling stages (default 3).
         - 'kernel_size' (int): Conv kernel size, positive odd int (default 5).
         - 'dropout' (float): Dropout probability (default 0.0).
         - 'use_batch_norm' (bool): Whether to use BatchNorm1d (default True).
-        - 'residual' (bool): Whether to apply global residual shortcut
+        - 'shortcut' (bool): Whether to apply global residual shortcut
           y = x + delta (default True).
         - 'activation' (str): Activation function 'relu' or 'leaky_relu'
           (default 'relu').
@@ -121,15 +118,10 @@ class UNet1D(BaseSpectralModel1D):
         max_allowed_k = validate_common_model_config(cfg, self.n_points)
 
 
-        self.residual = bool(cfg.get("residual", True))
-        primary_ch_key = (
-            "residual_unet_channel" if self.residual else "unet_channel"
+        self.shortcut = bool(cfg.get("shortcut", True))
+        self.base_channels = validate_positive_int(
+            cfg.get("unet_channel", 16), "unet_channel"
         )
-        fallback_ch_key = (
-            "unet_channel" if self.residual else "residual_unet_channel"
-        )
-        raw_ch = cfg.get(primary_ch_key, cfg.get(fallback_ch_key, 16))
-        self.base_channels = validate_positive_int(raw_ch, primary_ch_key)
         self.depth = validate_positive_int(cfg.get("depth", 3), "depth")
 
         min_points = 2**self.depth
@@ -266,26 +258,8 @@ class UNet1D(BaseSpectralModel1D):
             feat = decoder(torch.cat([feat, skip], dim=1))
 
         delta = self.final_conv(feat)
-        return (x + delta) if self.residual else delta
+        return (x + delta) if self.shortcut else delta
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Compute the sum of squared weights of convolutional layers."""
         return compute_conv1d_l2_reg(self)
-
-
-class ResidualUNet1D(UNet1D):
-    """1D U-Net with global residual shortcut: y = x + UNet(x)."""
-
-    def __init__(self, n_points: int, config: dict[str, Any] | None = None) -> None:
-        super().__init__(
-            n_points=n_points, config={**(config or {}), "residual": True}
-        )
-
-
-class ConventionalUNet1D(UNet1D):
-    """Conventional 1D U-Net without global shortcut: y = UNet(x)."""
-
-    def __init__(self, n_points: int, config: dict[str, Any] | None = None) -> None:
-        super().__init__(
-            n_points=n_points, config={**(config or {}), "residual": False}
-        )
