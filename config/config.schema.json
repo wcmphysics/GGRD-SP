@@ -43,7 +43,7 @@
               "type": "null"
             }
           ],
-          "default": 42,
+          "default": null,
           "title": "Seed"
         },
         "verbose": {

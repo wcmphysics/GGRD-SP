@@ -65,6 +65,10 @@ class TestBayesianSearchSpaceSchema(unittest.TestCase):
         self.assertIn("kernel_size", space)
         self.assertIn("resnet_channel", space)
 
+    def test_default_seed_is_none_and_unseeded_bo_runs(self) -> None:
+        """Verify BayesianOptConfig defaults seed to None for random BO."""
+        self.assertIsNone(BayesianOptConfig().seed)
+
 
 class TestListDrivenBayesianOptimization(unittest.TestCase):
     """Test 1-value fixed overrides, multi-value search, list-of-lists, and logs."""

@@ -1021,7 +1021,7 @@ class BayesianOptConfig(BaseModel):
     num_trials: int = Field(5, gt=0)
     epochs_per_trial: int = Field(15, gt=0)
     early_stopping_patience: int | None = Field(None, ge=1)
-    seed: int | None = 42
+    seed: int | None = None
     verbose: bool = True
     output_directory: str = "output"
     search_space: BayesianSearchSpaceConfig = Field(
