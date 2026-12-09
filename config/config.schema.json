@@ -2,7 +2,7 @@
   "$defs": {
     "BayesianOptConfig": {
       "additionalProperties": true,
-      "description": "Ax Bayesian optimization search space and trial budget.",
+      "description": "Ax Bayesian optimization trial budget, logging, and search space.",
       "properties": {
         "use_bayesian_opt": {
           "default": false,
@@ -21,139 +21,576 @@
           "title": "Epochs Per Trial",
           "type": "integer"
         },
+        "early_stopping_patience": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Early Stopping Patience"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 42,
+          "title": "Seed"
+        },
         "verbose": {
           "default": true,
           "title": "Verbose",
           "type": "boolean"
         },
-        "learning_rate_bounds": {
-          "items": {
-            "type": "number"
-          },
-          "title": "Learning Rate Bounds",
-          "type": "array"
+        "output_directory": {
+          "default": "output",
+          "title": "Output Directory",
+          "type": "string"
         },
-        "l2_bounds": {
-          "items": {
-            "type": "number"
-          },
-          "title": "L2 Bounds",
-          "type": "array"
-        },
-        "batch_sizes": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Batch Sizes",
-          "type": "array"
-        },
-        "window_size_choices": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Window Size Choices",
-          "type": "array"
-        },
-        "kernel_sizes": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Kernel Sizes",
-          "type": "array"
-        },
-        "resnet_channels": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Resnet Channels",
-          "type": "array"
-        },
-        "num_layer_choices": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Num Layer Choices",
-          "type": "array"
-        },
-        "unet_channels": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Unet Channels",
-          "type": "array"
-        },
-        "aspp_backbone_channels": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Aspp Backbone Channels",
-          "type": "array"
-        },
-        "aspp_channels": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Aspp Channels",
-          "type": "array"
-        },
-        "depths": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Depths",
-          "type": "array"
-        },
-        "inception_channels": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Inception Channels",
-          "type": "array"
-        },
-        "bottleneck_channels": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Bottleneck Channels",
-          "type": "array"
-        },
-        "num_blocks": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Num Blocks",
-          "type": "array"
-        },
-        "tcn_channels": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Tcn Channels",
-          "type": "array"
-        },
-        "fpn_base_channels": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Fpn Base Channels",
-          "type": "array"
-        },
-        "fpn_pyramid_channels": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Fpn Pyramid Channels",
-          "type": "array"
-        },
-        "energy_transformer_layer_choices": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Energy Transformer Layer Choices",
-          "type": "array"
+        "search_space": {
+          "$ref": "#/$defs/BayesianSearchSpaceConfig"
         }
       },
       "title": "BayesianOptConfig",
+      "type": "object"
+    },
+    "BayesianSearchSpaceConfig": {
+      "additionalProperties": false,
+      "description": "Per-parameter candidate lists for Bayesian optimization.",
+      "properties": {
+        "learning_rate": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Learning Rate"
+        },
+        "l2_weight": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "L2 Weight"
+        },
+        "batch_size": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Batch Size"
+        },
+        "dropout": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dropout"
+        },
+        "window_size": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window Size"
+        },
+        "stride": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stride"
+        },
+        "shortcut": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shortcut"
+        },
+        "kernel_size": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kernel Size"
+        },
+        "kernel_sizes": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kernel Sizes"
+        },
+        "depth": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Depth"
+        },
+        "num_layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Num Layers"
+        },
+        "resnet_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resnet Channel"
+        },
+        "film_internal_layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Film Internal Layers"
+        },
+        "unet_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unet Channel"
+        },
+        "aspp_backbone_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aspp Backbone Channel"
+        },
+        "aspp_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aspp Channel"
+        },
+        "multi_grid": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Multi Grid"
+        },
+        "aspp_rates": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aspp Rates"
+        },
+        "fpn_base_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fpn Base Channel"
+        },
+        "fpn_pyramid_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fpn Pyramid Channel"
+        },
+        "inception_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inception Channel"
+        },
+        "bottleneck_channels": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bottleneck Channels"
+        },
+        "num_blocks": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Num Blocks"
+        },
+        "modules_per_block": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Modules Per Block"
+        },
+        "use_bottleneck": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Bottleneck"
+        },
+        "tcn_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tcn Channel"
+        },
+        "dilations": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dilations"
+        },
+        "fov_transformer_layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fov Transformer Layers"
+        },
+        "energy_transformer_layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Energy Transformer Layers"
+        },
+        "transformer_heads": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transformer Heads"
+        },
+        "transformer_feedforward_multiplier": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transformer Feedforward Multiplier"
+        },
+        "transformer_dropout": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transformer Dropout"
+        },
+        "use_channel_attention": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Channel Attention"
+        },
+        "channel_attention_reduction": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Channel Attention Reduction"
+        }
+      },
+      "title": "BayesianSearchSpaceConfig",
       "type": "object"
     },
     "ComparisonSavgolConfig": {

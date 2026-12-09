@@ -152,9 +152,16 @@ def merge_dedicated_model_config(
             training, "region_configs", model_raw.get("region_configs")
         )
 
-    _merge_subdict_defaults(
-        raw_config, "bayesian_opt", model_raw.get("bayesian_opt")
-    )
+    model_bo = model_raw.get("bayesian_opt")
+    _merge_subdict_defaults(raw_config, "bayesian_opt", model_bo)
+    if isinstance(model_bo, dict) and isinstance(
+        raw_config.get("bayesian_opt"), dict
+    ):
+        _merge_subdict_defaults(
+            raw_config["bayesian_opt"],
+            "search_space",
+            model_bo.get("search_space"),
+        )
     # Merge model film defaults first, then fall back to config.yaml defaults.
     _merge_subdict_defaults(raw_config, "film", model_raw.get("film"))
     config_yaml_candidates = [
@@ -366,14 +373,7 @@ def _inject_model_and_training_settings(
         film.setdefault("use_film", use_film)
         film.setdefault("num_regions", len(regions))
 
-    bo = resolved.setdefault("bayesian_opt", {})
-    if isinstance(bo, dict):
-        lr_b = bo.get("learning_rate_bounds")
-        if isinstance(lr_b, (list, tuple)):
-            bo["learning_rate_bounds"] = tuple(lr_b)
-        l2_b = bo.get("l2_bounds")
-        if isinstance(l2_b, (list, tuple)):
-            bo["l2_bounds"] = tuple(l2_b)
+    resolved.setdefault("bayesian_opt", {})
 
     cost = resolved.get("cost", {})
     training = resolved.setdefault("training", {})

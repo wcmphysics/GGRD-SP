@@ -39,12 +39,24 @@ bayesian_opt:
   early_stopping_patience: 5
   seed: 42
   verbose: false
-  learning_rate_bounds: [0.0001, 0.01]
-  l2_bounds: [0.000001, 0.01]
-  batch_sizes: [8, 16]
-  kernel_sizes: [3, 5]
-  aspp_backbone_channels: [16, 32, 64]
-  aspp_channels: [16, 32, 64]
-  energy_transformer_layer_choices: [1, 2]
+  output_directory: "output"
+  search_space:
+    learning_rate: [0.0001, 0.001, 0.01]
+    l2_weight: [0.0, 0.000001, 0.0001]
+    batch_size: [8, 16]
+    dropout: [0.1]
+    kernel_size: [3, 5]
+    aspp_backbone_channel: [16, 32, 64]
+    aspp_channel: [16, 32, 64]
+    multi_grid: [[1, 2, 4]]
+    aspp_rates: [[2, 4, 6]]
+    fov_transformer_layers: [1]
+    energy_transformer_layers: [1, 2]
+    transformer_heads: [4]
+    transformer_feedforward_multiplier: [2]
+    transformer_dropout: [0.1]
+    use_channel_attention: [false]
+    channel_attention_reduction: [4]
+    shortcut: [true]
 
 film: {}

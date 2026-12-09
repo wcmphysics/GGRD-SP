@@ -127,7 +127,7 @@ Build `ary_intensity`, `ary_energy`, and `df_meta` as defined above.
 - **FiLM** (`global.use_film`): `h' = γ(c)·h + β(c)`.
   - The condition `c` contains: die index, source/target tool index, `time_standardized`, standardized source die flux, region index, relative intensity, energy bounds / `energy_scale_ev`, and a material element multi-hot vector. None of these may leak target information.
   - Energy bounds: conv blocks encode the window bounds when sliding window is on and the regional bounds when it's off. The scaled-shortcut FiLM always encodes the regional energy bounds of the fed spectrum, remaining fixed across moving sliding windows.
-- **Search space:** learning rate, L2 weight, batch size, kernel size, channels, depth, and (if sliding window is on) window and stride.
+- **Search space (`bayesian_opt.search_space`):** each `config/<model>.yaml` lists all searchable parameters as candidate lists (`[val]` = fixed override, `[v1, v2, ...]` = searched via Ax discrete `ChoiceParameter`, supporting scalars and list-of-lists; omitted parameters use `train_config`). Per-trial results are written after every trial to timestamped JSON/CSV files in `bayesian_opt.output_directory` (`output/`).
 
 ### 10. Prediction
 - Predicts target spectra for train, val, and test. Sliding-window models predict per patch (conditioned on patch energy bounds) and then reconstruct the full spectrum.

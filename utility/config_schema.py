@@ -745,72 +745,289 @@ NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
 )
 
 
+class BayesianSearchSpaceConfig(BaseModel):
+    """Per-parameter candidate lists for Bayesian optimization."""
+
+    learning_rate: list[float] | None = None
+    l2_weight: list[float] | None = None
+    batch_size: list[int] | None = None
+    dropout: list[float] | None = None
+    window_size: list[int] | None = None
+    stride: list[int] | None = None
+    shortcut: list[bool] | None = None
+    kernel_size: list[int] | None = None
+    kernel_sizes: list[list[int]] | None = None
+    depth: list[int] | None = None
+    num_layers: list[int] | None = None
+    resnet_channel: list[int] | None = None
+    film_internal_layers: list[bool] | None = None
+    unet_channel: list[int] | None = None
+    aspp_backbone_channel: list[int] | None = None
+    aspp_channel: list[int] | None = None
+    multi_grid: list[list[int]] | None = None
+    aspp_rates: list[list[int]] | None = None
+    fpn_base_channel: list[int] | None = None
+    fpn_pyramid_channel: list[int] | None = None
+    inception_channel: list[int] | None = None
+    bottleneck_channels: list[int] | None = None
+    num_blocks: list[int] | None = None
+    modules_per_block: list[int] | None = None
+    use_bottleneck: list[bool] | None = None
+    tcn_channel: list[int] | None = None
+    dilations: list[list[int]] | None = None
+    fov_transformer_layers: list[int] | None = None
+    energy_transformer_layers: list[int] | None = None
+    transformer_heads: list[int] | None = None
+    transformer_feedforward_multiplier: list[int] | None = None
+    transformer_dropout: list[float] | None = None
+    use_channel_attention: list[bool] | None = None
+    channel_attention_reduction: list[int] | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    @staticmethod
+    def _ensure_non_empty_unique(
+        name: str, values: list[Any]
+    ) -> list[Any]:
+        """Require non-empty candidate list without duplicate entries."""
+        if not values:
+            raise ValueError(
+                f"search_space['{name}'] must not be empty."
+            )
+        seen: list[Any] = []
+        for item in values:
+            if item in seen:
+                raise ValueError(
+                    f"search_space['{name}'] contains duplicate value "
+                    f"{item!r}."
+                )
+            seen.append(item)
+        return values
+
+    @field_validator(
+        "batch_size",
+        "stride",
+        "depth",
+        "resnet_channel",
+        "unet_channel",
+        "aspp_backbone_channel",
+        "aspp_channel",
+        "fpn_base_channel",
+        "fpn_pyramid_channel",
+        "inception_channel",
+        "bottleneck_channels",
+        "num_blocks",
+        "modules_per_block",
+        "tcn_channel",
+        "fov_transformer_layers",
+        "energy_transformer_layers",
+        "transformer_heads",
+        "transformer_feedforward_multiplier",
+        "channel_attention_reduction",
+    )
+    @classmethod
+    def validate_positive_int_lists(
+        cls, val: list[int] | None, info: Any
+    ) -> list[int] | None:
+        """Ensure positive integer candidate lists (>= 1)."""
+        if val is None:
+            return None
+        cls._ensure_non_empty_unique(info.field_name, val)
+        for v in val:
+            if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+                raise ValueError(
+                    f"search_space['{info.field_name}'] requires integers "
+                    f">= 1, got {val!r}."
+                )
+        return val
+
+    @field_validator("window_size")
+    @classmethod
+    def validate_window_size_list(
+        cls, val: list[int] | None
+    ) -> list[int] | None:
+        """Ensure window_size candidates are integers >= 3."""
+        if val is None:
+            return None
+        cls._ensure_non_empty_unique("window_size", val)
+        for v in val:
+            if isinstance(v, bool) or not isinstance(v, int) or v < 3:
+                raise ValueError(
+                    f"search_space['window_size'] requires integers >= 3, "
+                    f"got {val!r}."
+                )
+        return val
+
+    @field_validator("num_layers")
+    @classmethod
+    def validate_num_layers_list(
+        cls, val: list[int] | None
+    ) -> list[int] | None:
+        """Ensure ResNet num_layers candidates are integers >= 2."""
+        if val is None:
+            return None
+        cls._ensure_non_empty_unique("num_layers", val)
+        for v in val:
+            if isinstance(v, bool) or not isinstance(v, int) or v < 2:
+                raise ValueError(
+                    f"search_space['num_layers'] requires integers >= 2, "
+                    f"got {val!r}."
+                )
+        return val
+
+    @field_validator("kernel_size")
+    @classmethod
+    def validate_kernel_size_list(
+        cls, val: list[int] | None
+    ) -> list[int] | None:
+        """Ensure kernel_size candidates are positive odd integers."""
+        if val is None:
+            return None
+        cls._ensure_non_empty_unique("kernel_size", val)
+        for v in val:
+            if isinstance(v, bool) or not isinstance(v, int) or v <= 0 or v % 2 == 0:
+                raise ValueError(
+                    f"search_space['kernel_size'] requires positive odd "
+                    f"integers, got {val!r}."
+                )
+        return val
+
+    @field_validator("learning_rate")
+    @classmethod
+    def validate_learning_rate_list(
+        cls, val: list[float] | None
+    ) -> list[float] | None:
+        """Ensure learning_rate candidates are finite floats > 0."""
+        if val is None:
+            return None
+        cls._ensure_non_empty_unique("learning_rate", val)
+        for v in val:
+            if isinstance(v, bool) or not math.isfinite(float(v)) or float(v) <= 0.0:
+                raise ValueError(
+                    f"search_space['learning_rate'] requires finite floats "
+                    f"> 0, got {val!r}."
+                )
+        return [float(v) for v in val]
+
+    @field_validator("l2_weight")
+    @classmethod
+    def validate_l2_weight_list(
+        cls, val: list[float] | None
+    ) -> list[float] | None:
+        """Ensure l2_weight candidates are finite floats >= 0."""
+        if val is None:
+            return None
+        cls._ensure_non_empty_unique("l2_weight", val)
+        for v in val:
+            if isinstance(v, bool) or not math.isfinite(float(v)) or float(v) < 0.0:
+                raise ValueError(
+                    f"search_space['l2_weight'] requires finite floats >= 0, "
+                    f"got {val!r}."
+                )
+        return [float(v) for v in val]
+
+    @field_validator("dropout", "transformer_dropout")
+    @classmethod
+    def validate_dropout_lists(
+        cls, val: list[float] | None, info: Any
+    ) -> list[float] | None:
+        """Ensure dropout candidates are finite floats in [0.0, 1.0]."""
+        if val is None:
+            return None
+        cls._ensure_non_empty_unique(info.field_name, val)
+        for v in val:
+            fv = float(v)
+            if isinstance(v, bool) or not math.isfinite(fv) or not (0.0 <= fv <= 1.0):
+                raise ValueError(
+                    f"search_space['{info.field_name}'] requires floats in "
+                    f"[0.0, 1.0], got {val!r}."
+                )
+        return [float(v) for v in val]
+
+    @field_validator("shortcut", "film_internal_layers", "use_bottleneck", "use_channel_attention")
+    @classmethod
+    def validate_bool_lists(
+        cls, val: list[bool] | None, info: Any
+    ) -> list[bool] | None:
+        """Ensure boolean candidate lists are non-empty and unique."""
+        if val is None:
+            return None
+        return cls._ensure_non_empty_unique(info.field_name, val)
+
+    @field_validator("kernel_sizes")
+    @classmethod
+    def validate_kernel_sizes_lists(
+        cls, val: list[list[int]] | None
+    ) -> list[list[int]] | None:
+        """Ensure InceptionTime kernel_sizes list-of-lists are odd ints."""
+        if val is None:
+            return None
+        cls._ensure_non_empty_unique("kernel_sizes", val)
+        for seq in val:
+            if not seq or any(
+                isinstance(k, bool) or not isinstance(k, int) or k <= 0 or k % 2 == 0
+                for k in seq
+            ):
+                raise ValueError(
+                    f"search_space['kernel_sizes'] entries must be non-empty "
+                    f"lists of positive odd integers, got {val!r}."
+                )
+        return val
+
+    @field_validator("multi_grid", "dilations")
+    @classmethod
+    def validate_positive_int_nested_lists(
+        cls, val: list[list[int]] | None, info: Any
+    ) -> list[list[int]] | None:
+        """Ensure nested list-of-lists contain non-empty positive ints."""
+        if val is None:
+            return None
+        cls._ensure_non_empty_unique(info.field_name, val)
+        for seq in val:
+            if not seq or any(
+                isinstance(n, bool) or not isinstance(n, int) or n < 1
+                for n in seq
+            ):
+                raise ValueError(
+                    f"search_space['{info.field_name}'] entries must be "
+                    f"non-empty lists of positive integers, got {val!r}."
+                )
+        return val
+
+    @field_validator("aspp_rates")
+    @classmethod
+    def validate_aspp_rates_lists(
+        cls, val: list[list[int]] | None
+    ) -> list[list[int]] | None:
+        """Ensure aspp_rates list-of-lists each have 3 positive integers."""
+        if val is None:
+            return None
+        cls._ensure_non_empty_unique("aspp_rates", val)
+        for seq in val:
+            if len(seq) != 3 or any(
+                isinstance(n, bool) or not isinstance(n, int) or n < 1
+                for n in seq
+            ):
+                raise ValueError(
+                    f"search_space['aspp_rates'] entries must each contain "
+                    f"3 positive integers, got {val!r}."
+                )
+        return val
+
+
 class BayesianOptConfig(BaseModel):
-    """Ax Bayesian optimization search space and trial budget."""
+    """Ax Bayesian optimization trial budget, logging, and search space."""
 
     use_bayesian_opt: bool = False
     num_trials: int = Field(5, gt=0)
     epochs_per_trial: int = Field(15, gt=0)
+    early_stopping_patience: int | None = Field(None, ge=1)
+    seed: int | None = 42
     verbose: bool = True
-    learning_rate_bounds: list[float] = Field(
-        default_factory=lambda: [0.0001, 0.01]
-    )
-    l2_bounds: list[float] = Field(default_factory=lambda: [0.000001, 0.01])
-    batch_sizes: list[int] = Field(default_factory=lambda: [16, 32, 64])
-    window_size_choices: list[int] = Field(default_factory=lambda: [15])
-    kernel_sizes: list[int] = Field(default_factory=lambda: [3, 5, 7])
-    resnet_channels: list[int] = Field(default_factory=lambda: [16, 32, 64])
-    num_layer_choices: list[int] = Field(
-        default_factory=lambda: [2, 3, 4, 5]
-    )
-    unet_channels: list[int] = Field(default_factory=lambda: [16, 32])
-    aspp_backbone_channels: list[int] = Field(
-        default_factory=lambda: [16, 32, 64]
-    )
-    aspp_channels: list[int] = Field(
-        default_factory=lambda: [16, 32, 64]
-    )
-    depths: list[int] = Field(default_factory=lambda: [2, 3])
-    inception_channels: list[int] = Field(default_factory=lambda: [8, 16, 32])
-    bottleneck_channels: list[int] = Field(default_factory=lambda: [8, 16, 32])
-    num_blocks: list[int] = Field(default_factory=lambda: [2, 3, 4])
-    tcn_channels: list[int] = Field(default_factory=lambda: [16, 32, 64])
-    fpn_base_channels: list[int] = Field(default_factory=lambda: [8, 16, 32])
-    fpn_pyramid_channels: list[int] = Field(
-        default_factory=lambda: [16, 32, 64]
-    )
-    energy_transformer_layer_choices: list[int] = Field(
-        default_factory=lambda: [1, 2]
+    output_directory: str = "output"
+    search_space: BayesianSearchSpaceConfig = Field(
+        default_factory=BayesianSearchSpaceConfig
     )
     model_config = ConfigDict(extra="allow")
-
-    @field_validator("kernel_sizes")
-    @classmethod
-    def validate_bo_kernel_sizes_odd(cls, val: list[int]) -> list[int]:
-        """Ensure all candidate kernel sizes are positive odd integers."""
-        for k in val:
-            if not isinstance(k, int) or k <= 0 or k % 2 == 0:
-                raise ValueError(
-                    f"All candidate kernel_sizes must be positive odd integers, got {val}"
-                )
-        return val
-
-    @field_validator("num_layer_choices")
-    @classmethod
-    def validate_bo_num_layer_choices(cls, val: list[int]) -> list[int]:
-        """Ensure candidate ResNet layer counts are integers >= 2."""
-        if not val:
-            raise ValueError(
-                "num_layer_choices must be a non-empty list of integers >= 2, "
-                f"got {val}"
-            )
-        for n in val:
-            if isinstance(n, bool) or not isinstance(n, int) or n < 2:
-                raise ValueError(
-                    "All candidate num_layer_choices must be integers >= 2, "
-                    f"got {val}"
-                )
-        return val
 
 
 class TrainConfig(BaseModel):
@@ -1124,6 +1341,7 @@ def resolve_subconfig(
 __all__ = [
     "resolve_subconfig",
     "BayesianOptConfig",
+    "BayesianSearchSpaceConfig",
     "CostConfig",
     "DataGenerationConfig",
     "DenoiseConfig",

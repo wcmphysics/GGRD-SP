@@ -31,11 +31,18 @@ bayesian_opt:
   early_stopping_patience: 5
   seed: 42
   verbose: false
-  learning_rate_bounds: [0.0001, 0.01]
-  l2_bounds: [0.000001, 0.01]
-  batch_sizes: [8, 16]
-  inception_channels: [8, 16, 32]
-  bottleneck_channels: [8, 16, 32]
-  num_blocks: [2, 3, 4]
+  output_directory: "output"
+  search_space:
+    learning_rate: [0.0001, 0.001, 0.01]
+    l2_weight: [0.0, 0.000001, 0.0001]
+    batch_size: [8, 16]
+    dropout: [0.1]
+    inception_channel: [8, 16, 32]
+    bottleneck_channels: [8, 16, 32]
+    kernel_sizes: [[3, 7, 15, 31]]
+    num_blocks: [2, 3, 4]
+    modules_per_block: [2]
+    use_bottleneck: [true]
+    shortcut: [true]
 
 film: {}
