@@ -27,6 +27,7 @@ train_config:
   dropout: 0.1
   shortcut: true
   film_shortcut: false
+  use_film: false
   padding_mode: "reflect"
   energy_scale_ev: 1000.0
   verbose: true
@@ -60,5 +61,6 @@ bayesian_opt:
     channel_attention_reduction: [4]
     shortcut: [true]
     film_shortcut: [false]
+    use_film: [false]
 
 film: {}

@@ -363,23 +363,34 @@ def _inject_model_and_training_settings(
     model_type: str,
     unified_model: bool,
     regions: list[str],
-    use_film: bool,
     use_energy_input_channels: bool = False,
 ) -> None:
     """Inject FiLM, Bayesian optimization, and training defaults."""
+    training = resolved.setdefault("training", {})
+    train_cfg_raw = (
+        training.get("train_config", {}) if isinstance(training, dict) else {}
+    )
+    use_film = bool(
+        train_cfg_raw.get("use_film")
+        if isinstance(train_cfg_raw, dict) and "use_film" in train_cfg_raw
+        else (
+            training.get("use_film", False)
+            if isinstance(training, dict)
+            else False
+        )
+    )
     film = resolved.setdefault("film", {})
     if isinstance(film, dict):
-        film.setdefault("use_film", use_film)
+        film["use_film"] = use_film
         film.setdefault("num_regions", len(regions))
 
     resolved.setdefault("bayesian_opt", {})
 
     cost = resolved.get("cost", {})
-    training = resolved.setdefault("training", {})
     if isinstance(training, dict):
         training.setdefault("model_type", model_type)
         training.setdefault("unified_model", unified_model)
-        training.setdefault("use_film", film.get("use_film", use_film))
+        training["use_film"] = use_film
         _set_if_none(
             training, "use_energy_input_channels", use_energy_input_channels
         )
@@ -657,7 +668,6 @@ def resolve_pipeline_config(
         model_type,
         context["unified_model"],
         regions,
-        bool(global_cfg.get("use_film", global_defaults.use_film)),
         use_energy_input_channels,
     )
     _inject_evaluation_settings(resolved, material)

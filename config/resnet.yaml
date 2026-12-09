@@ -9,6 +9,7 @@ train_config:
   resnet_channel: 32
   shortcut: true
   film_shortcut: false
+  use_film: false
   dropout: 0.0
   use_batch_norm: true
   padding_mode: "reflect"
@@ -44,6 +45,7 @@ bayesian_opt:
     num_layers: [2, 3, 4, 5]
     shortcut: [true]
     film_shortcut: [false]
+    use_film: [false]
     film_internal_layers: [true]
 
 film: {}

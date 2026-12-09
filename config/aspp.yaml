@@ -10,6 +10,7 @@ train_config:
   aspp_rates: [2, 4, 6]
   shortcut: true
   film_shortcut: false
+  use_film: false
   dropout: 0.0
   use_batch_norm: true
   padding_mode: "reflect"
@@ -44,5 +45,6 @@ bayesian_opt:
     aspp_rates: [[2, 4, 6]]
     shortcut: [true]
     film_shortcut: [false]
+    use_film: [false]
 
 film: {}

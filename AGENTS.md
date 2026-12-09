@@ -123,7 +123,7 @@ Build `ary_intensity`, `ary_energy`, and `df_meta` as defined above.
   | `unet` | `y = x + UNet(x)` when `shortcut: true` (default) or `y = UNet(x)` when `shortcut: false`, depth 3 by default |
   | `aspp` | 1-D ASPP (parallel dilated convolutions) |
 
-- **FiLM** (`global.use_film`): `h' = γ(c)·h + β(c)`.
+- **FiLM** (`train_config.use_film`): `h' = γ(c)·h + β(c)`.
   - The condition `c` contains: die index, source/target tool index, `time_standardized`, standardized source die flux, region index, relative intensity, energy bounds / `energy_scale_ev`, and a material element multi-hot vector. None of these may leak target information.
   - Energy bounds: conv blocks encode the window bounds when sliding window is on and the regional bounds when it's off. The scaled-shortcut FiLM always encodes the regional energy bounds of the fed spectrum, remaining fixed across moving sliding windows.
 - **Search space (`bayesian_opt.search_space`):** each `config/<model>.yaml` lists all searchable parameters as candidate lists (`[val]` = fixed override, `[v1, v2, ...]` = searched via Ax discrete `ChoiceParameter`, supporting scalars and list-of-lists; omitted parameters use `train_config`). Per-trial results are written after every trial to timestamped JSON/CSV files in `bayesian_opt.output_directory` (`output/`).
@@ -204,7 +204,7 @@ Plots should go here and controlled by the dispatcher with one boolean toggle pe
 
 ### 6. Configuration
 - **Single source of truth:** these shared settings are defined once under `global:` in `config/config.yaml` and passed to the stages via `resolve_pipeline_config`:
-  - `material`, `model_type`, `use_sliding_window`, `use_film`, `apply_denoise`, `unified_model`
+  - `material`, `model_type`, `use_sliding_window`, `apply_denoise`, `unified_model`
   - `source_tool`, `target_tool`, `example_region`
 - **Validation:**
   - Pydantic (`utility/config_schema.py`) validates the config when it's loaded.

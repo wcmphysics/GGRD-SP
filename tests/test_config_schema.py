@@ -259,9 +259,11 @@ class TestConfigSchema(unittest.TestCase):
                 SplittingConfig(train_ratio=train, val_ratio=val, test_ratio=test)
 
     def test_aspp_film_allowed(self) -> None:
-        """Verify global FiLM configuration is accepted for ASPP."""
-        cfg_true = GlobalConfig(model_type="aspp", use_film=True)
-        cfg_false = GlobalConfig(model_type="aspp", use_film=False)
+        """Verify FiLM configuration is accepted in TrainConfig."""
+        from utility.config_schema import TrainConfig
+
+        cfg_true = TrainConfig(use_film=True)
+        cfg_false = TrainConfig(use_film=False)
         self.assertTrue(cfg_true.use_film)
         self.assertFalse(cfg_false.use_film)
 

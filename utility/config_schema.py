@@ -20,7 +20,6 @@ class GlobalConfig(BaseModel):
     material: str = "all"
     model_type: str = "resnet"
     use_sliding_window: bool = False
-    use_film: bool = False
     use_energy_input_channels: bool = False
     apply_denoise: bool = False
     unified_model: bool = True
@@ -1056,6 +1055,7 @@ class TrainConfig(BaseModel):
     unet_channel: int = Field(16, gt=0)
     shortcut: bool = True
     film_shortcut: bool = False
+    use_film: bool = False
     aspp_backbone_channel: int = Field(32, gt=0)
     aspp_channel: int = Field(32, gt=0)
     dropout: float = Field(0.0, ge=0.0, le=1.0)

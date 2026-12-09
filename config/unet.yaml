@@ -8,6 +8,7 @@ train_config:
   unet_channel: 16
   shortcut: true
   film_shortcut: false
+  use_film: false
   dropout: 0.0
   use_batch_norm: true
   padding_mode: "reflect"
@@ -40,5 +41,6 @@ bayesian_opt:
     depth: [2, 3]
     shortcut: [true]
     film_shortcut: [false]
+    use_film: [false]
 
 film: {}

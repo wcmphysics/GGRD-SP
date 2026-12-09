@@ -16,6 +16,7 @@ train_config:
   activation: "relu"
   shortcut: true
   film_shortcut: false
+  use_film: false
   padding_mode: "reflect"
   energy_scale_ev: 1000.0
   verbose: true
@@ -40,5 +41,6 @@ bayesian_opt:
     dilations: [[1, 2, 4, 8, 16]]
     shortcut: [true]
     film_shortcut: [false]
+    use_film: [false]
 
 film: {}

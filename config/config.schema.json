@@ -1690,11 +1690,6 @@
           "title": "Use Sliding Window",
           "type": "boolean"
         },
-        "use_film": {
-          "default": false,
-          "title": "Use Film",
-          "type": "boolean"
-        },
         "use_energy_input_channels": {
           "default": false,
           "title": "Use Energy Input Channels",
@@ -2480,6 +2475,11 @@
         "film_shortcut": {
           "default": false,
           "title": "Film Shortcut",
+          "type": "boolean"
+        },
+        "use_film": {
+          "default": false,
+          "title": "Use Film",
           "type": "boolean"
         },
         "aspp_backbone_channel": {

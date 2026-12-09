@@ -35,7 +35,6 @@ global:
   target_tool: J5
   unified_model: true
   use_energy_input_channels: false
-  use_film: false
   use_sliding_window: false
 metrics_report:
   metrics:

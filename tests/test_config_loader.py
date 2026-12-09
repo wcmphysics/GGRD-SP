@@ -167,9 +167,9 @@ class TestConfigLoader(unittest.TestCase):
         self.assertEqual(resolved["quantification"]["tol"], 0.02)
 
     def test_single_source_of_truth_propagation(self) -> None:
-        """Verify global.use_film, global.material, and cost.l2_weight."""
+        """Verify train_config.use_film, global.material, and cost.l2_weight."""
         raw = load_yaml("config/config.yaml")
-        raw["global"]["use_film"] = True
+        raw["training"] = {"train_config": {"use_film": True}}
         raw["global"]["apply_denoise"] = True
         raw["global"]["material"] = "PMG"
         raw["cost"]["l2_weight"] = 5e-5
