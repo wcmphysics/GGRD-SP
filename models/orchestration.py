@@ -104,10 +104,20 @@ def _resolve_train_and_bo_configs(
         if bayesian_opt_config is not None
         else (global_config.get("bayesian_opt_config") or {})
     )
-    resolved_bo_config = {
-        **dict(base_bo_cfg),
-        **dict(region_override.get("bayesian_opt_config") or {}),
-    }
+    reg_bo_override = dict(region_override.get("bayesian_opt_config") or {})
+    resolved_bo_config = {**dict(base_bo_cfg), **reg_bo_override}
+    base_space = (
+        base_bo_cfg.get("search_space")
+        if isinstance(base_bo_cfg.get("search_space"), dict)
+        else {}
+    )
+    reg_space = (
+        reg_bo_override.get("search_space")
+        if isinstance(reg_bo_override.get("search_space"), dict)
+        else {}
+    )
+    if base_space or reg_space:
+        resolved_bo_config["search_space"] = {**base_space, **reg_space}
     return resolved_train_config, resolved_bo_config
 
 
@@ -303,6 +313,7 @@ def _run_regional_bo(
     input_sequence_length: int,
     region_use_film: bool,
     criterion: nn.Module,
+    region: str = "all",
 ) -> tuple[dict[str, Any], Any, int, int, int]:
     """Execute Bayesian optimization for a region and update config and dataset."""
     train_fixed_cfg = dict(region_train_config)
@@ -311,16 +322,13 @@ def _run_regional_bo(
         **film_cfg,
         **region_bo_config,
         "model_type": region_model_type,
+        "region": region,
         "use_sliding_window": is_sw,
+        "window_size": window_size_points,
         "stride": stride_points,
         "use_film": region_use_film,
         "criterion": criterion,
     }
-    if is_sw and not (
-        {"window_size_choices", "window_size", "window_size_choice"}
-        & bo_run_cfg.keys()
-    ):
-        bo_run_cfg["window_size_choices"] = [window_size_points]
     bo_result = optimize_model_hyperparameters(
         dataset_train_full if is_sw else dataset_train,
         dataset_val,
@@ -329,9 +337,16 @@ def _run_regional_bo(
     best_parameters = bo_result.get("best_parameters", {})
     if best_parameters:
         region_train_config.update(best_parameters)
-        if is_sw and "window_size" in best_parameters:
-            window_size_points = int(best_parameters["window_size"])
-            stride_points = max(1, min(window_size_points, stride_points))
+        if is_sw and (
+            "window_size" in best_parameters or "stride" in best_parameters
+        ):
+            window_size_points = int(
+                best_parameters.get("window_size", window_size_points)
+            )
+            selected_stride = int(
+                best_parameters.get("stride", stride_points)
+            )
+            stride_points = max(1, min(window_size_points, selected_stride))
             input_sequence_length = window_size_points
             dataset_train = SpectrumPatchDataset(
                 dataset_train_full,
@@ -469,6 +484,7 @@ def _train_single_region_pipeline(
             input_sequence_length=input_sequence_length,
             region_use_film=region_use_film,
             criterion=criterion,
+            region=region,
         )
 
     model = instantiate_model(
@@ -566,14 +582,11 @@ def perform_model_training_and_bayesian_optimization(
         - 'region_configs': optional per-region overrides.
         - 'verbose': verbosity toggle (default False).
     bayesian_opt_config : dict[str, Any] | None, optional
-        Dedicated Bayesian optimization configuration dictionary (plural keys):
+        Dedicated Bayesian optimization configuration dictionary:
         - 'use_bayesian_opt': whether to execute Ax Bayesian optimization
           (default False).
-        - 'num_trials', 'epochs_per_trial', 'batch_sizes',
-          'window_size_choices', 'kernel_sizes', 'depths', 'resnet_channels',
-          'unet_channels',
-          'aspp_backbone_channels', 'aspp_channels',
-          'learning_rate_bounds', 'l2_bounds'.
+        - 'num_trials', 'epochs_per_trial', 'output_directory',
+          'search_space' (dict mapping parameter names to candidate lists).
 
     Returns
     -------

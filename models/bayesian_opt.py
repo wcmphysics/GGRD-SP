@@ -1,130 +1,561 @@
 """Bayesian optimization of neural network hyperparameters using Ax."""
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable
+import itertools
+import json
 import logging
-import warnings
+import math
+import time
 from typing import Any
+import warnings
 
 from ax.service.ax_client import AxClient, ObjectiveProperties
 import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from models.bo_recorder import BayesianOptTrialRecorder
 from models.factory import (
     NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
     NO_SLIDING_WINDOW_MODEL_TYPES,
 )
+from utility.config_schema import BayesianOptConfig, BayesianSearchSpaceConfig
 
-_SEARCH_SPACE_KEYS = (
-    "batch_sizes",
-    "window_size_choices",
-    "kernel_sizes",
-    "depths",
-    "resnet_channels",
-    "num_layer_choices",
-    "unet_channels",
-    "aspp_backbone_channels",
-    "aspp_channels",
-    "inception_channels",
-    "bottleneck_channels",
-    "num_blocks",
-    "tcn_channels",
-    "fpn_base_channels",
-    "fpn_pyramid_channels",
-    "energy_transformer_layer_choices",
-    "learning_rate_bounds",
-    "l2_bounds",
+_SHARED_SEARCH_KEYS = (
+    "learning_rate",
+    "l2_weight",
+    "batch_size",
+    "dropout",
 )
+_SLIDING_WINDOW_SEARCH_KEYS = ("window_size", "stride")
 
-_BO_ONLY_KEYS = {
-    *_SEARCH_SPACE_KEYS,
-    "parameters",
-    "num_trials",
-    "epochs_per_trial",
-    "experiment_name",
-    "use_bayesian_opt",
+_MODEL_ACTIVE_SEARCH_KEYS: dict[str, frozenset[str]] = {
+    "resnet": frozenset(
+        {*_SHARED_SEARCH_KEYS, "kernel_size", "resnet_channel", "num_layers"}
+    ),
+    "resnet_scaled_short": frozenset(
+        {
+            *_SHARED_SEARCH_KEYS,
+            "kernel_size",
+            "resnet_channel",
+            "num_layers",
+            "film_internal_layers",
+        }
+    ),
+    "unet": frozenset(
+        {*_SHARED_SEARCH_KEYS, "kernel_size", "unet_channel", "depth", "shortcut"}
+    ),
+    "aspp": frozenset(
+        {
+            *_SHARED_SEARCH_KEYS,
+            "kernel_size",
+            "aspp_backbone_channel",
+            "aspp_channel",
+            "multi_grid",
+            "aspp_rates",
+            "shortcut",
+        }
+    ),
+    "aspp_with_transformer": frozenset(
+        {
+            *_SHARED_SEARCH_KEYS,
+            "kernel_size",
+            "aspp_backbone_channel",
+            "aspp_channel",
+            "multi_grid",
+            "aspp_rates",
+            "fov_transformer_layers",
+            "energy_transformer_layers",
+            "transformer_heads",
+            "transformer_feedforward_multiplier",
+            "transformer_dropout",
+            "use_channel_attention",
+            "channel_attention_reduction",
+            "shortcut",
+        }
+    ),
+    "fpn": frozenset(
+        {
+            *_SHARED_SEARCH_KEYS,
+            "kernel_size",
+            "fpn_base_channel",
+            "fpn_pyramid_channel",
+            "depth",
+            "shortcut",
+        }
+    ),
+    "inception_time": frozenset(
+        {
+            *_SHARED_SEARCH_KEYS,
+            "inception_channel",
+            "bottleneck_channels",
+            "kernel_sizes",
+            "num_blocks",
+            "modules_per_block",
+            "use_bottleneck",
+            "shortcut",
+        }
+    ),
+    "tcn": frozenset(
+        {
+            *_SHARED_SEARCH_KEYS,
+            "kernel_size",
+            "tcn_channel",
+            "dilations",
+            "shortcut",
+        }
+    ),
 }
 
-_CHANNEL_SEARCH_KEYS = (
-    "resnet_channels",
-    "unet_channels",
-    "aspp_backbone_channels",
-    "aspp_channels",
-    "inception_channels",
-    "bottleneck_channels",
-    "tcn_channels",
-    "fpn_base_channels",
-    "fpn_pyramid_channels",
-)
 
-
-def _validate_iterable(name: str, values: Any, desc: str) -> list[Any]:
-    """Validate that values is a non-None, non-string/dict iterable."""
-    if values is None:
-        raise ValueError(f"Parameter '{name}' cannot be None; expected {desc}.")
-    if isinstance(values, (str, bytes, dict)) or not isinstance(values, Iterable):
-        raise TypeError(
-            f"Parameter '{name}' must be {desc}, "
-            f"got {type(values).__name__}: {values!r}."
+def _resolve_active_search_keys(
+    model_type: str, use_sw: bool
+) -> frozenset[str]:
+    """Return valid search_space keys for the active model and SW mode."""
+    if model_type not in _MODEL_ACTIVE_SEARCH_KEYS:
+        raise ValueError(
+            f"Unsupported model_type={model_type!r} for Bayesian optimization. "
+            f"Expected one of {sorted(_MODEL_ACTIVE_SEARCH_KEYS.keys())}."
         )
-    return list(values)
+    keys = set(_MODEL_ACTIVE_SEARCH_KEYS[model_type])
+    if use_sw and model_type not in NO_SLIDING_WINDOW_MODEL_TYPES:
+        keys.update(_SLIDING_WINDOW_SEARCH_KEYS)
+    return frozenset(keys)
 
 
-def _choice(
-    name: str,
-    values: Sequence[int],
-    min_val: int | None = None,
-    max_val: int | None = None,
-) -> dict[str, Any]:
-    val_list = _validate_iterable(name, values, "an iterable of integers")
-    if not val_list:
-        raise ValueError(f"Choice parameter '{name}' must not be empty.")
-    for v in val_list:
-        if isinstance(v, bool) or not isinstance(v, int):
-            raise TypeError(
-                f"All values for choice parameter '{name}' must be integers, "
-                f"got {v!r} ({type(v).__name__})."
-            )
-        if min_val is not None and v < min_val:
-            raise ValueError(
-                f"All values for '{name}' must be >= {min_val}, got {v}"
-            )
-        if max_val is not None and v > max_val:
-            raise ValueError(
-                f"All values for '{name}' must be <= {max_val}, got {v}"
-            )
-    return {
+def _encode_float_choice(
+    name: str, values: list[float]
+) -> tuple[dict[str, Any], Callable[[Any], float]]:
+    """Build an Ax ChoiceParameter for floats, rank-scaling wide ranges."""
+    sorted_vals = sorted(float(v) for v in values)
+    pos_vals = [v for v in sorted_vals if v > 0.0]
+    wide_span = (
+        len(pos_vals) >= 2 and (max(pos_vals) / min(pos_vals)) >= 100.0
+    )
+    if wide_span:
+        spec = {
+            "name": name,
+            "type": "choice",
+            "values": list(range(len(sorted_vals))),
+            "value_type": "int",
+            "is_ordered": True,
+            "sort_values": True,
+        }
+        return spec, lambda raw, sv=sorted_vals: sv[int(raw)]
+
+    spec = {
         "name": name,
         "type": "choice",
-        "values": val_list,
-        "value_type": "int",
-        "is_ordered": True,
-    }
-
-
-def _range(name: str, bounds: Sequence[float]) -> dict[str, Any]:
-    bound_list = _validate_iterable(
-        name, bounds, "a 2-element iterable of floats"
-    )
-    if len(bound_list) != 2 or any(
-        isinstance(b, bool) or not isinstance(b, (int, float)) for b in bound_list
-    ):
-        raise ValueError(
-            f"Range parameter '{name}' must contain exactly 2 numeric bounds, "
-            f"got {bounds!r}."
-        )
-    low, high = float(bound_list[0]), float(bound_list[1])
-    if low <= 0 or high <= low:
-        raise ValueError(
-            f"Invalid {name} bounds: ({low}, {high}), both must be > 0 with min < max"
-        )
-    return {
-        "name": name,
-        "type": "range",
-        "bounds": [low, high],
+        "values": sorted_vals,
         "value_type": "float",
-        "log_scale": True,
+        "is_ordered": True,
+        "sort_values": True,
     }
+    return spec, lambda raw: float(raw)
+
+
+def _encode_choice_parameter(
+    name: str, values: list[Any]
+) -> tuple[dict[str, Any], Callable[[Any], Any]]:
+    """Convert a candidate list (>= 2 items) into an Ax ChoiceParameter."""
+    # Dispatch encoding by candidate value type (list, bool, int, float).
+    first = values[0]
+    if isinstance(first, list):
+        encoded = [json.dumps(v) for v in values]
+        mapping = {enc: list(orig) for enc, orig in zip(encoded, values)}
+        spec = {
+            "name": name,
+            "type": "choice",
+            "values": encoded,
+            "value_type": "str",
+            "is_ordered": False,
+            "sort_values": False,
+        }
+        return spec, lambda raw, m=mapping: list(m[str(raw)])
+
+    if isinstance(first, bool):
+        spec = {
+            "name": name,
+            "type": "choice",
+            "values": [bool(v) for v in values],
+            "value_type": "bool",
+            "is_ordered": True,
+            "sort_values": True,
+        }
+        return spec, lambda raw: bool(raw)
+
+    if isinstance(first, int):
+        spec = {
+            "name": name,
+            "type": "choice",
+            "values": sorted(int(v) for v in values),
+            "value_type": "int",
+            "is_ordered": True,
+            "sort_values": True,
+        }
+        return spec, lambda raw: int(raw)
+
+    return _encode_float_choice(name, values)
+
+
+def _decode_params(
+    raw_params: dict[str, Any],
+    decoders: dict[str, Callable[[Any], Any]],
+) -> dict[str, Any]:
+    """Decode Ax trial parameters back into native Python config values."""
+    return {
+        k: decoders[k](v) if k in decoders else v
+        for k, v in raw_params.items()
+    }
+
+
+def _check_sw_bounds(
+    trial_cfg: dict[str, Any], full_len: int
+) -> tuple[int, str | None]:
+    """Validate sliding window size and stride against full spectrum length."""
+    seq_len = int(trial_cfg.get("window_size", 15))
+    if seq_len < 3 or seq_len > full_len:
+        return seq_len, (
+            f"window_size ({seq_len}) must be between 3 and "
+            f"full_spectrum_length ({full_len})."
+        )
+    stride = int(trial_cfg.get("stride", max(1, seq_len // 2)))
+    if stride < 1 or stride > seq_len:
+        return seq_len, (
+            f"stride ({stride}) must be between 1 and window_size ({seq_len})."
+        )
+    return seq_len, None
+
+
+def _check_seq_len_constraints(
+    trial_cfg: dict[str, Any], full_len: int, use_sw: bool
+) -> str | None:
+    """Check window, stride, kernel, and depth consistency."""
+    # Resolve active sequence length and validate sliding window bounds.
+    if use_sw:
+        seq_len, sw_err = _check_sw_bounds(trial_cfg, full_len)
+        if sw_err is not None:
+            return sw_err
+    else:
+        seq_len = full_len
+
+    # Verify kernel sizes and U-Net/FPN depth fit within sequence length.
+    if "kernel_size" in trial_cfg and int(trial_cfg["kernel_size"]) > seq_len:
+        return (
+            f"kernel_size ({trial_cfg['kernel_size']}) exceeds "
+            f"sequence length ({seq_len})."
+        )
+    if "kernel_sizes" in trial_cfg:
+        max_k = max(int(k) for k in trial_cfg["kernel_sizes"])
+        if max_k > seq_len:
+            return (
+                f"max(kernel_sizes) ({max_k}) exceeds "
+                f"sequence length ({seq_len})."
+            )
+    if "depth" in trial_cfg and (2 ** int(trial_cfg["depth"])) > seq_len:
+        return (
+            f"2**depth ({2 ** int(trial_cfg['depth'])}) exceeds "
+            f"sequence length ({seq_len})."
+        )
+    return None
+
+
+def _check_transformer_constraints(
+    trial_cfg: dict[str, Any], model_type: str
+) -> str | None:
+    """Check ASPPWithTransformer head divisibility and RoPE constraints."""
+    if model_type != "aspp_with_transformer":
+        return None
+    aspp_ch = int(trial_cfg.get("aspp_channel", 32))
+    heads = int(trial_cfg.get("transformer_heads", 4))
+    if heads < 1 or aspp_ch % heads != 0:
+        return (
+            f"aspp_channel ({aspp_ch}) is not divisible by "
+            f"transformer_heads ({heads})."
+        )
+    pos_mode = str(trial_cfg.get("energy_pos_encoding_mode", "rope_and_macro"))
+    if pos_mode == "rope_and_macro" and ((aspp_ch // heads) % 2 != 0):
+        return (
+            f"RoPE requires even (aspp_channel // transformer_heads), got "
+            f"{aspp_ch} // {heads} = {aspp_ch // heads}."
+        )
+    return None
+
+
+def _check_lr_constraints(
+    trial_cfg: dict[str, Any], model_type: str
+) -> str | None:
+    """Check learning_rate against min_learning_rate when configured."""
+    if "min_learning_rate" not in trial_cfg or "learning_rate" not in trial_cfg:
+        return None
+    lr = float(trial_cfg["learning_rate"])
+    min_lr = float(trial_cfg["min_learning_rate"])
+    if lr < min_lr:
+        return f"learning_rate ({lr}) < min_learning_rate ({min_lr})."
+    if model_type == "resnet_scaled_short":
+        rel_lr = float(trial_cfg.get("relative_learning_rate", 0.1))
+        if lr * rel_lr < min_lr:
+            return (
+                f"shortcut_lr ({lr * rel_lr}) < min_learning_rate ({min_lr})."
+            )
+    return None
+
+
+def _check_trial_compatibility(
+    trial_cfg: dict[str, Any],
+    model_type: str,
+    full_len: int,
+    use_sw: bool,
+) -> str | None:
+    """Return incompatibility reason string if trial_cfg is invalid, else None."""
+    return (
+        _check_seq_len_constraints(trial_cfg, full_len, use_sw)
+        or _check_transformer_constraints(trial_cfg, model_type)
+        or _check_lr_constraints(trial_cfg, model_type)
+    )
+
+
+def _has_valid_combination(
+    base_cfg: dict[str, Any],
+    fixed_overrides: dict[str, Any],
+    searched_candidates: dict[str, list[Any]],
+    model_type: str,
+    full_len: int,
+    use_sw: bool,
+) -> tuple[bool, int]:
+    """Verify at least one valid combination exists and count grid size."""
+    if not searched_candidates:
+        merged = {**base_cfg, **fixed_overrides}
+        err = _check_trial_compatibility(merged, model_type, full_len, use_sw)
+        if err is not None:
+            raise ValueError(f"Fixed BO configuration is invalid: {err}")
+        return True, 1
+
+    keys = list(searched_candidates.keys())
+    lists = [searched_candidates[k] for k in keys]
+    total_combos = math.prod(len(vals) for vals in lists)
+    for combo in itertools.product(*lists):
+        merged = {**base_cfg, **fixed_overrides, **dict(zip(keys, combo))}
+        if _check_trial_compatibility(merged, model_type, full_len, use_sw) is None:
+            return True, total_combos
+    return False, total_combos
+
+
+def _build_recorder(
+    cfg: dict[str, Any],
+    model_type: str,
+    fixed_overrides: dict[str, Any],
+    searched_candidates: dict[str, list[Any]],
+    num_trials: int,
+    epochs_per_trial: int,
+) -> BayesianOptTrialRecorder | None:
+    """Create disk trial recorder when output_directory is configured."""
+    out_dir = cfg.get("output_directory")
+    if not out_dir:
+        return None
+    recorder = BayesianOptTrialRecorder(
+        output_directory=out_dir,
+        model_type=model_type,
+        region=str(cfg.get("region", "all")),
+        config={
+            "fixed_parameters": fixed_overrides,
+            "search_space": {
+                **{k: [v] for k, v in fixed_overrides.items()},
+                **searched_candidates,
+            },
+            "num_trials_requested": num_trials,
+            "epochs_per_trial": epochs_per_trial,
+        },
+    )
+    recorder.write_initial()
+    return recorder
+
+
+def _record_trial_outcome(
+    recorder: BayesianOptTrialRecorder | None,
+    trial_record: dict[str, Any],
+    best_params: dict[str, Any],
+    best_val_loss: float,
+) -> None:
+    """Persist trial outcome to disk if recorder is active."""
+    if recorder is not None:
+        recorder.record_trial(trial_record, best_params, best_val_loss)
+
+
+def _resolve_best_ax_result(
+    ax_client: AxClient,
+    trials_data: list[dict[str, Any]],
+    decoders: dict[str, Callable[[Any], Any]],
+    fixed_overrides: dict[str, Any],
+) -> tuple[dict[str, Any], float]:
+    """Extract and decode best parameters and validation loss after search."""
+    best_searched: dict[str, Any] = {}
+    best_val_loss = float("inf")
+    try:
+        best_p, metrics = ax_client.get_best_parameters()
+        if best_p is not None:
+            best_searched = _decode_params(best_p, decoders)
+        if (
+            metrics
+            and isinstance(metrics, (tuple, list))
+            and isinstance(metrics[0], dict)
+        ):
+            best_val_loss = float(metrics[0].get("val_loss", float("inf")))
+    except Exception as exc:
+        warnings.warn(
+            f"ax_client.get_best_parameters() failed ({exc}); "
+            "falling back to best recorded trial."
+        )
+
+    if (np.isinf(best_val_loss) or np.isnan(best_val_loss)) and trials_data:
+        best_trial = min(trials_data, key=lambda t: t["val_loss"])
+        best_val_loss = float(best_trial["val_loss"])
+        best_searched = dict(best_trial["parameters"])
+
+    return {**fixed_overrides, **best_searched}, best_val_loss
+
+
+def _execute_trial(
+    train_fn: Callable[[Any, Any, dict[str, Any]], dict[str, Any]],
+    train_dataset: Dataset,
+    val_dataset: Dataset,
+    trial_cfg: dict[str, Any],
+    compatibility_fn: Callable[[dict[str, Any]], str | None] | None,
+) -> tuple[str, float, int, str | None]:
+    """Run compatibility check and training for a single BO trial."""
+    if compatibility_fn is not None:
+        incompat = compatibility_fn(trial_cfg)
+        if incompat is not None:
+            return "invalid_combination", float("inf"), 0, incompat
+    try:
+        result = train_fn(train_dataset, val_dataset, config=trial_cfg)
+        val_loss = float(result.get("best_val_loss", float("inf")))
+        best_epoch = int(result.get("best_epoch", 0))
+    except Exception as exc:
+        return "failed", float("inf"), 0, str(exc)
+
+    if np.isnan(val_loss) or np.isinf(val_loss):
+        return "failed", float("inf"), best_epoch, "Non-finite validation loss."
+    return "completed", val_loss, best_epoch, None
+
+
+def _create_ax_client(
+    cfg: dict[str, Any],
+    search_params: list[dict[str, Any]],
+    seed: int | None,
+    verbose: bool,
+) -> AxClient:
+    """Initialize AxClient and create the optimization experiment."""
+    if not verbose:
+        logging.getLogger("ax").setLevel(logging.WARNING)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=DeprecationWarning)
+        ax_client = AxClient(random_seed=seed)
+        ax_client.create_experiment(
+            name=str(
+                cfg.get("experiment_name", "spectral_transfer_optimization")
+            ),
+            parameters=search_params,
+            objectives={"val_loss": ObjectiveProperties(minimize=True)},
+        )
+    return ax_client
+
+
+def _build_base_train_cfg(
+    cfg: dict[str, Any],
+    search_params: list[dict[str, Any]],
+    fixed_overrides: dict[str, Any],
+) -> dict[str, Any]:
+    """Strip BO-only and active search keys to form base training config."""
+    active_search_keys = {
+        p["name"] for p in search_params if isinstance(p, dict) and "name" in p
+    }
+    excluded_keys = {
+        *active_search_keys,
+        *fixed_overrides.keys(),
+        "parameters",
+        "search_space",
+        "fixed_overrides",
+        "num_trials",
+        "epochs_per_trial",
+        "experiment_name",
+        "use_bayesian_opt",
+        "output_directory",
+        "_decoders",
+        "_compatibility_fn",
+        "_recorder",
+    }
+    return {k: v for k, v in cfg.items() if k not in excluded_keys}
+
+
+def _record_and_log_outcome(
+    ax_client: AxClient,
+    recorder: BayesianOptTrialRecorder | None,
+    trials_data: list[dict[str, Any]],
+    ctx: dict[str, Any],
+) -> tuple[float, dict[str, Any]]:
+    """Log trial outcome to Ax, update best tracking, and flush to disk."""
+    status = ctx["status"]
+    trial_id = ctx["trial_id"]
+    merged_params = ctx["merged_params"]
+    val_loss = ctx["val_loss"]
+    running_best_loss = ctx["running_best_loss"]
+    running_best_params = ctx["running_best_params"]
+
+    if status != "completed":
+        warnings.warn(
+            f"Ax trial {trial_id} ({status}): {ctx['err_msg']}",
+            UserWarning,
+            stacklevel=3,
+        )
+        ax_client.log_trial_failure(trial_index=trial_id)
+        _record_trial_outcome(
+            recorder,
+            {
+                "trial_number": ctx["trial_idx"] + 1,
+                "trial_id": trial_id,
+                "status": status,
+                "parameters": merged_params,
+                "val_loss": None,
+                "best_epoch": ctx["best_epoch"],
+                "is_best_so_far": False,
+                "elapsed_seconds": ctx["elapsed"],
+                "error": ctx["err_msg"],
+            },
+            running_best_params,
+            running_best_loss,
+        )
+        return running_best_loss, running_best_params
+
+    ax_client.complete_trial(
+        trial_index=trial_id, raw_data={"val_loss": val_loss}
+    )
+    is_best = val_loss < running_best_loss
+    if is_best:
+        running_best_loss = val_loss
+        running_best_params = dict(merged_params)
+
+    trial_entry = {
+        "trial_number": ctx["trial_idx"] + 1,
+        "trial_id": trial_id,
+        "status": "completed",
+        "parameters": merged_params,
+        "val_loss": val_loss,
+        "best_epoch": ctx["best_epoch"],
+        "is_best_so_far": is_best,
+        "elapsed_seconds": ctx["elapsed"],
+        "error": None,
+    }
+    trials_data.append(trial_entry)
+    _record_trial_outcome(
+        recorder, trial_entry, running_best_params, running_best_loss
+    )
+    if ctx["verbose"]:
+        print(
+            f"[Ax Trial {ctx['trial_idx'] + 1}/{ctx['num_trials']}] "
+            f"Params: {merged_params} => Val Loss: {val_loss:.6f}"
+        )
+    return running_best_loss, running_best_params
 
 
 def run_ax_search(
@@ -149,212 +580,112 @@ def run_ax_search(
         List of parameter specifications formatted for AxClient.
         If None, read from config.
     config : dict[str, Any] | None, optional
-        Configuration dictionary:
-        - 'parameters' (list[dict[str, Any]]): Parameter specs if
-          not passed directly.
-        - 'num_trials' (int): Total number of trials (default 10).
-        - 'epochs_per_trial' (int): Maximum epochs per trial
-          (default 20).
-        - 'seed' (int | None): Random seed (default 42).
-        - 'experiment_name' (str): Experiment name
-          (default 'spectral_transfer_optimization').
-        - 'verbose' (bool): Whether to display trial progress
-          (default False).
-        - Extra hyperparameters passed down to train_fn in each trial.
+        Configuration dictionary including 'num_trials', 'epochs_per_trial',
+        'seed', 'experiment_name', 'verbose', 'fixed_overrides', and extra
+        training parameters.
 
     Returns
     -------
     dict[str, Any]
         Dictionary containing 'best_parameters', 'best_val_loss',
-        'trials_data', and 'ax_client'.
+        'trials_data', 'ax_client', and optional 'log_paths'.
     """
     cfg = config or {}
     search_params = (
         parameters if parameters is not None else cfg.get("parameters", [])
     )
     if not search_params:
-        raise ValueError("run_ax_search requires 'parameters' list to be specified.")
+        raise ValueError(
+            "run_ax_search requires 'parameters' list to be specified."
+        )
 
-    from utility.config_schema import BayesianOptConfig
-
+    # Resolve trial budget, Ax client, decoders, and base training config.
     bo_defaults = BayesianOptConfig()
     num_trials = int(cfg.get("num_trials", bo_defaults.num_trials))
     epochs_per_trial = int(
         cfg.get("epochs_per_trial", bo_defaults.epochs_per_trial)
     )
-    seed = cfg.get("seed", 42)
+    seed = cfg.get("seed", bo_defaults.seed)
     verbose = bool(cfg.get("verbose", bo_defaults.verbose))
-    if not verbose:
-        logging.getLogger("ax").setLevel(logging.WARNING)
+    ax_client = _create_ax_client(cfg, search_params, seed, verbose)
 
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", category=DeprecationWarning)
-        ax_client = AxClient(random_seed=seed)
-        ax_client.create_experiment(
-            name=str(
-                cfg.get("experiment_name", "spectral_transfer_optimization")
-            ),
-            parameters=search_params,
-            objectives={"val_loss": ObjectiveProperties(minimize=True)},
-        )
-
-    # Keep architecture parameters in base_train_cfg if not searched.
-    active_search_keys = {
-        p["name"] for p in search_params if isinstance(p, dict) and "name" in p
-    }
-    excluded_keys = {
-        *active_search_keys,
-        "parameters",
-        "num_trials",
-        "epochs_per_trial",
-        "experiment_name",
-        "use_bayesian_opt",
-    }
-    base_train_cfg = {
-        k: v for k, v in cfg.items() if k not in excluded_keys
-    }
+    decoders: dict[str, Callable[[Any], Any]] = dict(cfg.get("_decoders") or {})
+    fixed_overrides: dict[str, Any] = dict(cfg.get("fixed_overrides") or {})
+    compatibility_fn = cfg.get("_compatibility_fn")
+    recorder: BayesianOptTrialRecorder | None = cfg.get("_recorder")
+    base_train_cfg = _build_base_train_cfg(cfg, search_params, fixed_overrides)
     raw_patience = cfg.get("early_stopping_patience")
     trial_patience = (
         epochs_per_trial if raw_patience is None else int(raw_patience)
     )
+
+    # Execute sequential Ax trials and flush results to disk after each trial.
     trials_data: list[dict[str, Any]] = []
+    running_best_loss = float("inf")
+    running_best_params: dict[str, Any] = dict(fixed_overrides)
+
     for trial_idx in range(num_trials):
         if seed is not None:
             torch.manual_seed(seed + trial_idx)
-        params, trial_id = ax_client.get_next_trial()
+        t0 = time.perf_counter()
+        raw_params, trial_id = ax_client.get_next_trial()
+        merged_params = {
+            **fixed_overrides,
+            **_decode_params(raw_params, decoders),
+        }
         trial_cfg = {
             **base_train_cfg,
-            **params,
+            **merged_params,
             "epochs": epochs_per_trial,
             "early_stopping_patience": trial_patience,
             "verbose": False,
         }
-        try:
-            train_result = train_fn(train_dataset, val_dataset, config=trial_cfg)
-            val_loss = float(train_result.get("best_val_loss", float("inf")))
-        except Exception as exc:
-            warnings.warn(f"Ax trial {trial_id} failed with error: {exc}")
-            ax_client.log_trial_failure(trial_index=trial_id)
-            continue
-
-        if np.isnan(val_loss) or np.isinf(val_loss):
-            ax_client.log_trial_failure(trial_index=trial_id)
-            continue
-
-        ax_client.complete_trial(
-            trial_index=trial_id, raw_data={"val_loss": val_loss}
+        status, val_loss, best_epoch, err_msg = _execute_trial(
+            train_fn, train_dataset, val_dataset, trial_cfg, compatibility_fn
         )
-        trials_data.append(
+        running_best_loss, running_best_params = _record_and_log_outcome(
+            ax_client,
+            recorder,
+            trials_data,
             {
+                "trial_idx": trial_idx,
                 "trial_id": trial_id,
-                "parameters": params,
+                "num_trials": num_trials,
+                "merged_params": merged_params,
+                "status": status,
                 "val_loss": val_loss,
-                "best_epoch": train_result.get("best_epoch", 0),
-            }
-        )
-        if verbose:
-            print(
-                f"[Ax Trial {trial_idx + 1}/{num_trials}] "
-                f"Params: {params} => Val Loss: {val_loss:.6f}"
-            )
-
-    best_params: dict[str, Any] = {}
-    best_val_loss = float("inf")
-    try:
-        best_p, metrics = ax_client.get_best_parameters()
-        if best_p is not None:
-            best_params = best_p
-        if (
-            metrics
-            and isinstance(metrics, (tuple, list))
-            and isinstance(metrics[0], dict)
-        ):
-            best_val_loss = float(metrics[0].get("val_loss", float("inf")))
-    except Exception as exc:
-        warnings.warn(
-            f"ax_client.get_best_parameters() failed ({exc}); "
-            "falling back to best recorded trial."
+                "best_epoch": best_epoch,
+                "err_msg": err_msg,
+                "elapsed": round(time.perf_counter() - t0, 4),
+                "running_best_loss": running_best_loss,
+                "running_best_params": running_best_params,
+                "verbose": verbose,
+            },
         )
 
-    if (np.isinf(best_val_loss) or np.isnan(best_val_loss)) and trials_data:
-        best_trial = min(trials_data, key=lambda t: t["val_loss"])
-        best_val_loss = best_trial["val_loss"]
-        best_params = best_trial["parameters"]
-
-    return {
+    # Extract final best parameters and finalize disk summary.
+    best_params, best_val_loss = _resolve_best_ax_result(
+        ax_client, trials_data, decoders, fixed_overrides
+    )
+    result: dict[str, Any] = {
         "best_parameters": best_params,
         "best_val_loss": best_val_loss,
         "trials_data": trials_data,
         "ax_client": ax_client,
     }
+    if recorder is not None:
+        recorder.finalize(best_params, best_val_loss, status="completed")
+        result["log_paths"] = {
+            "json": str(recorder.json_path),
+            "csv": str(recorder.csv_path),
+        }
+    return result
 
 
-_MODEL_ARCH_SPECS: dict[str, list[tuple[str, str, list[int]]]] = {
-    "inception": [
-        ("inception_channel", "inception_channels", [8, 16, 32]),
-        ("bottleneck_channels", "bottleneck_channels", [8, 16, 32]),
-        ("num_blocks", "num_blocks", [2, 3, 4]),
-    ],
-    "tcn": [
-        ("kernel_size", "kernel_sizes", [3, 5, 7]),
-        ("tcn_channel", "tcn_channels", [16, 32, 64]),
-    ],
-    "fpn": [
-        ("kernel_size", "kernel_sizes", [3, 5]),
-        ("fpn_base_channel", "fpn_base_channels", [8, 16, 32]),
-        ("fpn_pyramid_channel", "fpn_pyramid_channels", [16, 32, 64]),
-        ("depth", "depths", [2, 3]),
-    ],
-    "aspp_with_transformer": [
-        ("kernel_size", "kernel_sizes", [3, 5]),
-        ("aspp_backbone_channel", "aspp_backbone_channels", [16, 32, 64]),
-        ("aspp_channel", "aspp_channels", [16, 32, 64]),
-        (
-            "energy_transformer_layers",
-            "energy_transformer_layer_choices",
-            [1, 2],
-        ),
-    ],
-    "aspp": [
-        ("kernel_size", "kernel_sizes", [3, 5]),
-        ("aspp_backbone_channel", "aspp_backbone_channels", [16, 32, 64]),
-        ("aspp_channel", "aspp_channels", [16, 32, 64]),
-    ],
-    "unet": [
-        ("unet_channel", "unet_channels", [16, 32]),
-        ("depth", "depths", [2, 3]),
-        ("kernel_size", "kernel_sizes", [3, 5]),
-    ],
-    "resnet": [
-        ("kernel_size", "kernel_sizes", [3, 5, 7]),
-        ("resnet_channel", "resnet_channels", [16, 32, 64]),
-        ("num_layers", "num_layer_choices", [2, 3, 4, 5]),
-    ],
-}
-
-
-def _resolve_model_arch_specs(
-    model_type: str,
-) -> list[tuple[str, str, list[int]]]:
-    """Resolve architecture search specifications for a model family."""
-    if model_type in _MODEL_ARCH_SPECS:
-        return _MODEL_ARCH_SPECS[model_type]
-    for key, specs in _MODEL_ARCH_SPECS.items():
-        if key in model_type:
-            return specs
-    raise ValueError(
-        f"Unsupported model_type={model_type!r} for Bayesian optimization. "
-        f"Expected one of {sorted(_MODEL_ARCH_SPECS.keys())}."
-    )
-
-
-def _build_architecture_parameters(
-    model_type: str,
-    cfg: dict[str, Any],
-    full_len: int,
-    use_sw: bool,
-) -> tuple[list[dict[str, Any]], dict[str, list[int]], dict[str, Any] | None]:
-    """Build candidate parameter definitions for the chosen architecture."""
+def _validate_model_mode_compatibility(
+    model_type: str, cfg: dict[str, Any], use_sw: bool
+) -> None:
+    """Reject sliding window or energy channels for unsupported models."""
     if model_type in NO_SLIDING_WINDOW_MODEL_TYPES and use_sw:
         raise ValueError(
             f"Sliding window mode (use_sliding_window=True) is not supported "
@@ -368,159 +699,28 @@ def _build_architecture_parameters(
             f"supported for model_type={model_type!r} in Bayesian optimization."
         )
 
-    # Build candidate batch size and sliding window parameter specs.
-    parameters: list[dict[str, Any]] = []
-    if "batch_sizes" in cfg:
-        parameters.append(_choice("batch_size", cfg["batch_sizes"], min_val=1))
 
-    window_spec: dict[str, Any] | None = None
-    if "window_size_choices" in cfg:
-        window_spec = _choice(
-            "window_size", cfg["window_size_choices"], min_val=3, max_val=full_len
-        )
-        if use_sw:
-            parameters.append(window_spec)
-
-    for ch_key in (*_CHANNEL_SEARCH_KEYS, "depths", "num_blocks"):
-        if ch_key in cfg:
-            _choice(ch_key[:-1], cfg[ch_key], min_val=1)
-    if "energy_transformer_layer_choices" in cfg:
-        _choice(
-            "energy_transformer_layers",
-            cfg["energy_transformer_layer_choices"],
-            min_val=1,
-        )
-    if "num_layer_choices" in cfg:
-        _choice("num_layers", cfg["num_layer_choices"], min_val=2)
-
-    # Configure architecture specifications per model family.
-    arch_specs = _resolve_model_arch_specs(model_type)
-
-    # Resolve candidate architecture choices into parameter specs.
-    resolved_arch: dict[str, list[int]] = {}
-    for singular_name, plural_key, default_vals in arch_specs:
-        min_choice = 2 if singular_name == "num_layers" else 1
-        spec = _choice(
-            singular_name, cfg.get(plural_key, default_vals), min_val=min_choice
-        )
-        resolved_arch[singular_name] = spec["values"]
-        parameters.append(spec)
-
-    return parameters, resolved_arch, window_spec
-
-
-def _validate_architecture_constraints(
-    resolved_arch: dict[str, list[int]],
-    window_spec: dict[str, Any] | None,
-    full_len: int,
-    use_sw: bool,
-) -> None:
-    """Validate kernel size and depth consistency against sequence length."""
-    if use_sw and window_spec is not None:
-        min_seq_len = min(window_spec["values"])
-    elif use_sw:
-        min_seq_len = min(full_len, 15)
-    else:
-        min_seq_len = full_len
-
-    if "kernel_size" in resolved_arch:
-        kernel_vals = resolved_arch["kernel_size"]
-        if any(k % 2 == 0 for k in kernel_vals):
-            raise ValueError(
-                f"All kernel_sizes must be positive odd integers, got {kernel_vals}"
-            )
-        if max(kernel_vals) > min_seq_len:
-            raise ValueError(
-                f"kernel_size ({max(kernel_vals)}) cannot be larger than "
-                f"window_size / n_points ({min_seq_len})."
-            )
-
-    if "depth" in resolved_arch:
-        max_depth = max(resolved_arch["depth"])
-        if 2**max_depth > min_seq_len:
-            raise ValueError(
-                f"window_size / n_points ({min_seq_len}) is too small for "
-                f"depth {max_depth}. Requires at least {2**max_depth} points (2**depth)."
-            )
-
-
-def _validate_search_space_keys(cfg: dict[str, Any]) -> None:
-    """Ensure search space bounds and candidate lists are not None."""
-    for search_key in _SEARCH_SPACE_KEYS:
-        if search_key in cfg and cfg[search_key] is None:
-            raise ValueError(
-                f"'{search_key}' cannot be None in Bayesian optimization config."
-            )
-
-
-def _validate_rope_head_dim(
-    aspp_candidates: list[int],
-    raw_heads: int,
-    cfg: dict[str, Any],
-) -> None:
-    """Validate energy_pos_encoding_mode and even RoPE per-head width."""
-    pos_mode = cfg.get("energy_pos_encoding_mode", "rope_and_macro")
-    if pos_mode not in ("rope_and_macro", "grid"):
-        raise ValueError(
-            "energy_pos_encoding_mode must be 'rope_and_macro' or 'grid', "
-            f"got {pos_mode!r}."
-        )
-    if pos_mode == "rope_and_macro":
-        odd_heads = [ch for ch in aspp_candidates if (ch // raw_heads) % 2 != 0]
-        if odd_heads:
-            raise ValueError(
-                "energy_pos_encoding_mode='rope_and_macro' requires an even "
-                f"per-head dimension (aspp_channel // "
-                f"transformer_heads), got incompatible values {odd_heads} "
-                f"for transformer_heads={raw_heads}."
-            )
-
-
-def _validate_transformer_head_divisibility(
+def _partition_search_space(
+    raw_search_space: dict[str, Any],
     model_type: str,
-    resolved_arch: dict[str, list[int]],
-    cfg: dict[str, Any],
-) -> None:
-    """Ensure candidate ASPP channels are divisible by transformer_heads."""
-    if model_type != "aspp_with_transformer":
-        return
-    aspp_candidates = resolved_arch.get("aspp_channel", [])
-    raw_heads = cfg.get("transformer_heads", 4)
-    if isinstance(raw_heads, bool) or not isinstance(raw_heads, int) or raw_heads < 1:
-        raise ValueError(
-            f"transformer_heads must be a positive integer, got {raw_heads!r}."
-        )
-    invalid = [ch for ch in aspp_candidates if ch % raw_heads != 0]
-    if invalid:
-        raise ValueError(
-            f"All aspp_channels must be divisible by "
-            f"transformer_heads ({raw_heads}), got incompatible values "
-            f"{invalid}."
-        )
-    _validate_rope_head_dim(aspp_candidates, raw_heads, cfg)
-
-
-def _build_search_parameters(
-    model_type: str,
-    cfg: dict[str, Any],
-    full_len: int,
     use_sw: bool,
-) -> list[dict[str, Any]]:
-    """Construct full list of search parameters including architecture and
-    optimization.
-    """
-    parameters, resolved_arch, window_spec = _build_architecture_parameters(
-        model_type, cfg, full_len, use_sw
-    )
-    _validate_architecture_constraints(
-        resolved_arch, window_spec, full_len, use_sw
-    )
-    _validate_transformer_head_divisibility(model_type, resolved_arch, cfg)
-    parameters.extend([
-        _range("learning_rate", cfg.get("learning_rate_bounds", (1e-4, 1e-2))),
-        _range("l2_weight", cfg.get("l2_bounds", (1e-6, 1e-2))),
-    ])
-    return parameters
+) -> tuple[dict[str, Any], dict[str, list[Any]]]:
+    """Validate search_space and split into 1-value fixed and >1 searched."""
+    validated = BayesianSearchSpaceConfig.model_validate(
+        raw_search_space
+    ).model_dump(exclude_none=True)
+    active_keys = _resolve_active_search_keys(model_type, use_sw)
+
+    fixed_overrides: dict[str, Any] = {}
+    searched_candidates: dict[str, list[Any]] = {}
+    for key, values in validated.items():
+        if key not in active_keys:
+            continue
+        if len(values) == 1:
+            fixed_overrides[key] = values[0]
+        else:
+            searched_candidates[key] = list(values)
+    return fixed_overrides, searched_candidates
 
 
 def optimize_model_hyperparameters(
@@ -528,10 +728,13 @@ def optimize_model_hyperparameters(
     val_dataset: Dataset,
     config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Perform Bayesian optimization over model hyperparameters with Ax.
+    """Perform list-driven Bayesian optimization over model hyperparameters.
 
-    Supports 'resnet', 'unet', and 'aspp'
-    architectures, as well as sliding window search (window_size_choices).
+    Reads candidate lists from `config['search_space']` using canonical
+    parameter names:
+    - 1-element lists are treated as fixed overrides (not searched in Ax).
+    - Multi-element lists are searched via Ax discrete ChoiceParameters.
+    - Unspecified parameters retain their fixed values from `config`.
 
     Parameters
     ----------
@@ -540,48 +743,110 @@ def optimize_model_hyperparameters(
     val_dataset : Dataset
         Validation dataset.
     config : dict[str, Any] | None, optional
-        Configuration dictionary (plural keys for search spaces):
-        - 'model_type' (str): 'resnet', 'unet', or
-          'aspp' (default 'resnet').
-        - 'use_sliding_window' (bool): Whether sliding window is
-          active (default False).
-        - 'window_size_choices' (list[int]): Candidate window sizes in
-          points when sliding window is active.
-        - 'batch_sizes' (list[int]): Candidate batch sizes.
-        - 'kernel_sizes' (list[int]): Candidate odd kernel sizes.
-        - 'depths' (list[int]): Candidate U-Net depths.
-        - 'resnet_channels' (list[int]): Candidate ResNet channels.
-        - 'num_layer_choices' (list[int]): Candidate ResNet layer counts (>= 2).
-        - 'unet_channels' (list[int]): Candidate U-Net channels.
-        - 'aspp_backbone_channels' (list[int]): Candidate ASPP
-          backbone channels.
-        - 'aspp_channels' (list[int]): Candidate ASPP
-          channels.
-        - 'learning_rate_bounds' (tuple[float, float]):
-          Learning rate search bounds (default (1e-4, 1e-2)).
-        - 'l2_bounds' (tuple[float, float]): L2 regularization bounds
-          (default (1e-6, 1e-2)).
-        - 'num_trials' (int): Total Ax trials (default 10).
-        - 'epochs_per_trial' (int): Max epochs per trial (default 20).
+        Configuration dictionary containing 'model_type', 'use_sliding_window',
+        'search_space', 'num_trials', 'epochs_per_trial', 'output_directory',
+        and fixed training hyperparameters.
 
     Returns
     -------
     dict[str, Any]
-        Dictionary with 'best_parameters', 'best_val_loss',
-        'trials_data', and 'ax_client'.
+        Dictionary with 'best_parameters', 'best_val_loss', 'trials_data',
+        'ax_client', and optional 'log_paths'.
     """
     from models.trainer import train_model_region
 
+    # Validate mode, partition search_space, and check grid feasibility.
     cfg = dict(config or {})
-    _validate_search_space_keys(cfg)
     model_type = str(cfg.get("model_type", "resnet")).lower()
     use_sw = bool(cfg.get("use_sliding_window", False))
+    _validate_model_mode_compatibility(model_type, cfg, use_sw)
+
     full_len = (
         int(train_dataset[0]["x"].shape[-1]) if len(train_dataset) > 0 else 100
     )
+    raw_space = cfg.get("search_space")
+    if raw_space is None:
+        raw_space = {}
+    if not isinstance(raw_space, dict):
+        raise TypeError(
+            f"bayesian_opt['search_space'] must be a dict, "
+            f"got {type(raw_space).__name__}."
+        )
 
-    parameters = _build_search_parameters(model_type, cfg, full_len, use_sw)
-    opt_cfg = dict(cfg)
+    fixed_overrides, searched_candidates = _partition_search_space(
+        raw_space, model_type, use_sw
+    )
+    has_valid, total_combos = _has_valid_combination(
+        cfg, fixed_overrides, searched_candidates, model_type, full_len, use_sw
+    )
+    if not has_valid:
+        raise ValueError(
+            "No valid parameter combinations exist in search_space for "
+            f"model_type={model_type!r} (sequence length={full_len}, "
+            f"use_sliding_window={use_sw})."
+        )
+
+    # Initialize crash-safe disk recorder and handle all-fixed fast path.
+    bo_defaults = BayesianOptConfig()
+    num_trials = int(cfg.get("num_trials", bo_defaults.num_trials))
+    epochs_per_trial = int(
+        cfg.get("epochs_per_trial", bo_defaults.epochs_per_trial)
+    )
+    recorder = _build_recorder(
+        cfg, model_type, fixed_overrides, searched_candidates,
+        num_trials, epochs_per_trial,
+    )
+
+    if not searched_candidates:
+        warnings.warn(
+            "All active parameters in search_space have a single value; "
+            "skipping Ax optimization and applying fixed overrides.",
+            UserWarning,
+            stacklevel=2,
+        )
+        result: dict[str, Any] = {
+            "best_parameters": dict(fixed_overrides),
+            "best_val_loss": float("nan"),
+            "trials_data": [],
+            "ax_client": None,
+        }
+        if recorder is not None:
+            recorder.finalize(
+                fixed_overrides, float("nan"), status="skipped_all_fixed"
+            )
+            result["log_paths"] = {
+                "json": str(recorder.json_path),
+                "csv": str(recorder.csv_path),
+            }
+        return result
+
+    # Encode multi-value ChoiceParameters and launch Ax search.
+    if num_trials > total_combos:
+        warnings.warn(
+            f"num_trials ({num_trials}) exceeds total search_space "
+            f"combinations ({total_combos}); capping trials at {total_combos}.",
+            UserWarning,
+            stacklevel=2,
+        )
+        num_trials = total_combos
+
+    parameters: list[dict[str, Any]] = []
+    decoders: dict[str, Callable[[Any], Any]] = {}
+    for name, values in searched_candidates.items():
+        spec, decoder = _encode_choice_parameter(name, values)
+        parameters.append(spec)
+        decoders[name] = decoder
+
+    opt_cfg = {
+        **cfg,
+        "num_trials": num_trials,
+        "fixed_overrides": fixed_overrides,
+        "_decoders": decoders,
+        "_recorder": recorder,
+        "_compatibility_fn": lambda t_cfg: _check_trial_compatibility(
+            t_cfg, model_type, full_len, use_sw
+        ),
+    }
     opt_cfg.setdefault(
         "experiment_name", f"{model_type}_spectral_transfer_optimization"
     )
