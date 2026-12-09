@@ -11,8 +11,8 @@ import torch.nn as nn
 from models.bayesian_opt import optimize_model_hyperparameters
 from models.dataset import SpectrumPairDataset
 from models.inference import predict_spectra
-from models.resnet import REQUIRED_RESNET_KEYS, ResNet1D, ResNetScaledShort1D
-from models.resnet import _extract_and_clamp_shortcut_gain
+from models.layers import _extract_and_clamp_shortcut_gain
+from models.resnet import REQUIRED_RESNET_KEYS, ResNet1D
 from models.trainer import instantiate_model, train_model_region
 
 _DEFAULT_RESNET_FIXED_CONFIG = {
@@ -156,8 +156,8 @@ class TestResNet1DArchitecture(unittest.TestCase):
         self.assertEqual(out.shape, (2, 1, 40))
 
 
-class TestResNetScaledShort1DArchitecture(unittest.TestCase):
-    """Test suite for ResNetScaledShort1D with FiLM-scaled shortcut."""
+class TestResNetFilmShortcutArchitecture(unittest.TestCase):
+    """Test suite for ResNet1D and sibling models with film_shortcut=True."""
 
     def setUp(self) -> None:
         self.cond = {
@@ -175,19 +175,35 @@ class TestResNetScaledShort1DArchitecture(unittest.TestCase):
     def test_initialization_and_condition_validation(self) -> None:
         """Verify FiLM requirement, model registration, and condition checks.
         """
-        # Requires use_film=True
+        # Requires use_film=True and shortcut=True
         with self.assertRaises(ValueError):
-            ResNetScaledShort1D(
-                40, config={**_DEFAULT_RESNET_TEST_CONFIG, "use_film": False}
+            ResNet1D(
+                40,
+                config={
+                    **_DEFAULT_RESNET_TEST_CONFIG,
+                    "film_shortcut": True,
+                    "use_film": False,
+                },
+            )
+        with self.assertRaises(ValueError):
+            ResNet1D(
+                40,
+                config={
+                    **_DEFAULT_RESNET_TEST_CONFIG,
+                    "film_shortcut": True,
+                    "shortcut": False,
+                    "use_film": True,
+                },
             )
 
         # Registration in instantiate_model
         model = instantiate_model(
-            "resnet_scaled_short",
+            "resnet",
             40,
-            {**_DEFAULT_RESNET_TEST_CONFIG, "use_film": True},
+            {**_DEFAULT_RESNET_TEST_CONFIG, "use_film": True, "film_shortcut": True},
         )
-        self.assertIsInstance(model, ResNetScaledShort1D)
+        self.assertIsInstance(model, ResNet1D)
+        self.assertTrue(model.film_shortcut)
 
         # Forward requires valid condition dict
         x = torch.randn(2, 1, 40)
@@ -201,7 +217,7 @@ class TestResNetScaledShort1DArchitecture(unittest.TestCase):
         gains = torch.tensor([[1.0], [-1.0]], requires_grad=True)
         with self.assertWarns(UserWarning):
             corrected = _extract_and_clamp_shortcut_gain(
-                [(gains, torch.zeros_like(gains))]
+                [(gains, torch.zeros_like(gains))], "ResNet1D"
             )
         corrected.sum().backward()
         for index, value in enumerate((1.0, -1.0)):
@@ -209,7 +225,7 @@ class TestResNetScaledShort1DArchitecture(unittest.TestCase):
                 warnings.simplefilter("ignore", UserWarning)
                 single = torch.tensor([[value]], requires_grad=True)
                 corrected_single = _extract_and_clamp_shortcut_gain(
-                    [(single, torch.zeros_like(single))]
+                    [(single, torch.zeros_like(single))], "ResNet1D"
                 )
                 corrected_single.sum().backward()
                 torch.testing.assert_close(corrected[index], corrected_single[0])
@@ -219,8 +235,13 @@ class TestResNetScaledShort1DArchitecture(unittest.TestCase):
 
     def test_shortcut_gain_identity_and_clamping(self) -> None:
         """Verify identity gain init and non-negative clamp with warning."""
-        model = ResNetScaledShort1D(
-            40, config={**_DEFAULT_RESNET_TEST_CONFIG, "use_film": True}
+        model = ResNet1D(
+            40,
+            config={
+                **_DEFAULT_RESNET_TEST_CONFIG,
+                "use_film": True,
+                "film_shortcut": True,
+            },
         )
         x = torch.randn(2, 1, 40)
 
@@ -249,11 +270,12 @@ class TestResNetScaledShort1DArchitecture(unittest.TestCase):
         shortcut.
         """
         # film_internal_layers=False disables internal FiLM, keeps shortcut FiLM
-        model_no_internal = ResNetScaledShort1D(
+        model_no_internal = ResNet1D(
             30,
             config={
                 **_DEFAULT_RESNET_TEST_CONFIG,
                 "use_film": True,
+                "film_shortcut": True,
                 "film_internal_layers": False,
                 "use_sliding_window": True,
                 "encode_energy": True,
@@ -264,11 +286,12 @@ class TestResNetScaledShort1DArchitecture(unittest.TestCase):
         self.assertTrue(model_no_internal.shortcut_film_gen.encode_energy)
 
         # film_internal_layers=True keeps internal FiLM with energy enabled
-        model_internal = ResNetScaledShort1D(
+        model_internal = ResNet1D(
             30,
             config={
                 **_DEFAULT_RESNET_TEST_CONFIG,
                 "use_film": True,
+                "film_shortcut": True,
                 "film_internal_layers": True,
                 "use_sliding_window": True,
                 "encode_energy": True,
@@ -276,6 +299,97 @@ class TestResNetScaledShort1DArchitecture(unittest.TestCase):
         )
         self.assertTrue(model_internal.film_gen.encode_energy)
         self.assertTrue(model_internal.shortcut_film_gen.encode_energy)
+
+    def test_universal_film_shortcut_across_all_architectures(self) -> None:
+        """Verify film_shortcut=True works on all 7 spectral architectures."""
+        x = torch.randn(2, 1, 32)
+        energy = torch.linspace(450.0, 470.0, 32).unsqueeze(0).expand(2, -1)
+        film_base = {
+            "use_film": True,
+            "film_shortcut": True,
+            "num_dies": 3,
+            "num_tools": 2,
+            "num_regions": 4,
+            "hidden_dim": 8,
+            "encode_die": True,
+            "encode_tool": True,
+            "encode_flux": True,
+            "encode_time": True,
+            "encode_energy": True,
+            "encode_region": True,
+            "encode_relative_intensity": True,
+            "encode_elements": True,
+            "num_elements": 2,
+            "element_vocab": ["Ti", "O"],
+        }
+        specs = [
+            ("resnet", {**_DEFAULT_RESNET_TEST_CONFIG, **film_base}, False),
+            (
+                "unet",
+                {"unet_channel": 8, "depth": 2, "kernel_size": 3, **film_base},
+                False,
+            ),
+            (
+                "aspp",
+                {
+                    "aspp_backbone_channel": 8,
+                    "aspp_channel": 8,
+                    "kernel_size": 3,
+                    **film_base,
+                },
+                False,
+            ),
+            (
+                "aspp_with_transformer",
+                {
+                    "aspp_backbone_channel": 8,
+                    "aspp_channel": 8,
+                    "transformer_heads": 2,
+                    "kernel_size": 3,
+                    **film_base,
+                },
+                True,
+            ),
+            (
+                "fpn",
+                {
+                    "fpn_base_channel": 8,
+                    "fpn_pyramid_channel": 8,
+                    "depth": 2,
+                    "kernel_size": 3,
+                    **film_base,
+                },
+                False,
+            ),
+            (
+                "inception_time",
+                {
+                    "inception_channel": 4,
+                    "bottleneck_channels": 4,
+                    "kernel_sizes": [3, 5],
+                    "num_blocks": 1,
+                    "modules_per_block": 1,
+                    **film_base,
+                },
+                False,
+            ),
+            (
+                "tcn",
+                {"tcn_channel": 8, "kernel_size": 3, "dilations": [1, 2], **film_base},
+                False,
+            ),
+        ]
+        for model_type, cfg, needs_energy in specs:
+            with self.subTest(model_type=model_type):
+                m = instantiate_model(model_type, 32, cfg)
+                self.assertTrue(m.film_shortcut)
+                self.assertIsNotNone(m.shortcut_film_gen)
+                out = m(x, cond=self.cond, energy=energy) if needs_energy else m(x, cond=self.cond)
+                self.assertEqual(out.shape, (2, 1, 32))
+                with self.assertRaises(ValueError):
+                    instantiate_model(model_type, 32, {**cfg, "shortcut": False})
+                with self.assertRaises(ValueError):
+                    instantiate_model(model_type, 32, {**cfg, "use_film": False})
 
 
 class TestResNetPipelineIntegration(unittest.TestCase):
@@ -328,8 +442,9 @@ class TestResNetPipelineIntegration(unittest.TestCase):
             self.dataset,
             config={
                 **_DEFAULT_RESNET_TEST_CONFIG,
-                "model_type": "resnet_scaled_short",
+                "model_type": "resnet",
                 "use_film": True,
+                "film_shortcut": True,
                 "use_sliding_window": True,
                 "window_size": 16,
                 "stride": 8,
@@ -340,7 +455,8 @@ class TestResNetPipelineIntegration(unittest.TestCase):
             },
         )
         self.assertIn("model", res)
-        self.assertIsInstance(res["model"], ResNetScaledShort1D)
+        self.assertIsInstance(res["model"], ResNet1D)
+        self.assertTrue(res["model"].film_shortcut)
         self.assertLess(res["best_val_loss"], float("inf"))
 
         predicted_intensity, predicted_energy, predicted_dataframe = predict_spectra(

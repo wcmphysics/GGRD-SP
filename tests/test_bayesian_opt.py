@@ -272,8 +272,8 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
             self.assertTrue(Path(res1["log_paths"]["json"]).is_file())
             self.assertTrue(Path(res2["log_paths"]["json"]).is_file())
 
-    def test_use_film_search_and_resnet_scaled_short_guard(self) -> None:
-        """Verify use_film can be searched in BO and respects scaled_short."""
+    def test_use_film_and_film_shortcut_search_guards(self) -> None:
+        """Verify use_film & film_shortcut BO search and compatibility checks."""
         rng = np.random.default_rng(11)
         x = rng.uniform(1.0, 10.0, size=(6, 32)).astype(np.float32)
         y = (x * 1.05).astype(np.float32)
@@ -311,8 +311,8 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
                 ds,
                 ds,
                 config={
-                    "model_type": "resnet",
-                    "num_trials": 2,
+                    "model_type": "unet",
+                    "num_trials": 4,
                     "epochs_per_trial": 1,
                     "output_directory": tmpdir,
                     "seed": 42,
@@ -322,22 +322,28 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
                     **film_opts,
                     "search_space": {
                         "use_film": [True, False],
+                        "film_shortcut": [True, False],
+                        "shortcut": [True],
                         "kernel_size": [3],
-                        "resnet_channel": [8],
-                        "num_layers": [2],
+                        "unet_channel": [8],
+                        "depth": [2],
                         "batch_size": [3],
                     },
                 },
             )
-            self.assertIn(res["best_parameters"]["use_film"], (True, False))
-            self.assertEqual(len(res["trials_data"]), 2)
+            # Only 3 of 4 combinations are valid (use_film=False & film_shortcut=True invalid).
+            json_data = json.loads(
+                Path(res["log_paths"]["json"]).read_text(encoding="utf-8")
+            )
+            self.assertEqual(json_data["total_valid_combinations"], 3)
+            self.assertGreaterEqual(len(res["trials_data"]), 1)
 
             with self.assertRaisesRegex(ValueError, "No valid parameter"):
                 optimize_model_hyperparameters(
                     ds,
                     ds,
                     config={
-                        "model_type": "resnet_scaled_short",
+                        "model_type": "resnet",
                         "num_trials": 1,
                         "epochs_per_trial": 1,
                         "output_directory": tmpdir,
@@ -346,7 +352,9 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
                         "padding_mode": "reflect",
                         **film_opts,
                         "search_space": {
-                            "use_film": [False],
+                            "use_film": [True],
+                            "film_shortcut": [True],
+                            "shortcut": [False],
                             "kernel_size": [3, 5],
                             "resnet_channel": [8],
                             "num_layers": [2],

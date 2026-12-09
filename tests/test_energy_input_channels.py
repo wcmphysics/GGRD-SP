@@ -37,7 +37,7 @@ def _make_energy(
 
 
 def _base_film_cfg() -> dict[str, object]:
-    """Return minimal valid FiLM config for ResNetScaledShort1D tests."""
+    """Return minimal valid FiLM config for film_shortcut tests."""
     return {
         "use_film": True,
         "encode_die": True,
@@ -85,8 +85,14 @@ def _model_cfg(model_type: str, *, use_energy_ch: bool) -> dict[str, object]:
     }
     if model_type == "resnet":
         return {**base, "resnet_channel": 8, "num_layers": 3}
-    if model_type == "resnet_scaled_short":
-        return {**base, "resnet_channel": 8, "num_layers": 3, **_base_film_cfg()}
+    if model_type == "resnet_film_shortcut":
+        return {
+            **base,
+            "resnet_channel": 8,
+            "num_layers": 3,
+            "film_shortcut": True,
+            **_base_film_cfg(),
+        }
     if model_type == "unet":
         return {**base, "unet_channel": 8, "depth": 2}
     if model_type == "aspp":
@@ -107,7 +113,7 @@ class TestEnergyInputChannelsModels(unittest.TestCase):
 
     SUPPORTED_MODELS = (
         "resnet",
-        "resnet_scaled_short",
+        "resnet_film_shortcut",
         "unet",
         "aspp",
     )
@@ -116,7 +122,7 @@ class TestEnergyInputChannelsModels(unittest.TestCase):
         """Verify all active trainable parameters receive finite gradients."""
         for name, param in model.named_parameters():
             if (
-                model_type == "resnet_scaled_short"
+                model_type == "resnet_film_shortcut"
                 and "shortcut_film_gen.beta_projs" in name
             ):
                 continue
@@ -136,14 +142,19 @@ class TestEnergyInputChannelsModels(unittest.TestCase):
             for use_e in (False, True):
                 with self.subTest(model_type=model_type, use_energy_ch=use_e):
                     cfg = _model_cfg(model_type, use_energy_ch=use_e)
-                    model = instantiate_model(model_type, seq_len=25, config=cfg)
+                    arch = (
+                        "resnet"
+                        if model_type == "resnet_film_shortcut"
+                        else model_type
+                    )
+                    model = instantiate_model(arch, seq_len=25, config=cfg)
                     self.assertEqual(
                         _first_conv_in_channels(model), 3 if use_e else 1
                     )
                     x = torch.randn(2, 1, 25)
                     cond = (
                         _make_cond(2)
-                        if model_type == "resnet_scaled_short"
+                        if model_type == "resnet_film_shortcut"
                         else None
                     )
                     e = _make_energy(2, 25) if use_e else None
