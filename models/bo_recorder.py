@@ -143,6 +143,18 @@ class BayesianOptTrialRecorder:
 
     def _write_json(self) -> None:
         """Atomically write full BO state to the JSON summary file."""
+        executed_count = sum(
+            1 for t in self.trials if t.get("status") != "invalid_combination"
+        )
+        if self.status == "skipped_all_fixed" and self.total_valid_combinations > 0:
+            explored_pct: float | None = 100.0
+        elif self.total_valid_combinations > 0:
+            explored_pct = round(
+                100.0 * executed_count / self.total_valid_combinations, 4
+            )
+        else:
+            explored_pct = None
+
         payload = {
             "model_type": self.model_type,
             "region": self.region,
@@ -150,6 +162,8 @@ class BayesianOptTrialRecorder:
             "status": self.status,
             "num_trials_requested": self.num_trials_requested,
             "total_valid_combinations": self.total_valid_combinations,
+            "num_trials_executed": executed_count,
+            "explored_valid_percentage": explored_pct,
             "num_trials_recorded": len(self.trials),
             "epochs_per_trial": self.epochs_per_trial,
             "best_val_loss": _json_safe_value(self.best_val_loss),
@@ -171,6 +185,7 @@ class BayesianOptTrialRecorder:
             "trial_number",
             "ax_trial_id",
             "status",
+            "explored_valid_percentage",
             "train_loss",
             "val_loss",
             "best_epoch",
@@ -185,10 +200,17 @@ class BayesianOptTrialRecorder:
             writer.writeheader()
             for trial in self.trials:
                 params = trial.get("parameters") or {}
+                t_num = trial.get("trial_number")
+                row_pct = (
+                    round(100.0 * int(t_num) / self.total_valid_combinations, 4)
+                    if t_num is not None and self.total_valid_combinations > 0
+                    else None
+                )
                 row = {
-                    "trial_number": trial.get("trial_number"),
+                    "trial_number": t_num,
                     "ax_trial_id": trial.get("trial_id"),
                     "status": trial.get("status"),
+                    "explored_valid_percentage": _csv_cell_value(row_pct),
                     "train_loss": _csv_cell_value(trial.get("train_loss")),
                     "val_loss": _csv_cell_value(trial.get("val_loss")),
                     "best_epoch": _csv_cell_value(trial.get("best_epoch")),

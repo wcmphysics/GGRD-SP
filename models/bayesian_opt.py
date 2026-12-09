@@ -517,6 +517,7 @@ def _build_base_train_cfg(
         "use_bayesian_opt",
         "output_directory",
         "total_valid_combinations",
+        "total_grid_combinations",
         "_decoders",
         "_compatibility_fn",
         "_recorder",
@@ -546,10 +547,13 @@ def _record_and_log_outcome(
             stacklevel=3,
         )
         ax_client.log_trial_failure(trial_index=trial_id)
+        trial_num = (
+            None if status == "invalid_combination" else ctx["trial_idx"] + 1
+        )
         _record_trial_outcome(
             recorder,
             {
-                "trial_number": ctx["trial_idx"] + 1,
+                "trial_number": trial_num,
                 "trial_id": trial_id,
                 "status": status,
                 "parameters": merged_params,
@@ -674,11 +678,24 @@ def run_ax_search(
     running_best_params: dict[str, Any] = dict(fixed_overrides)
 
     valid_total = int(cfg.get("total_valid_combinations") or 0)
-    for trial_idx in range(num_trials):
+    grid_total = int(cfg.get("total_grid_combinations") or 0)
+    max_attempts = max(grid_total, num_trials * 10)
+    executed_trials = 0
+    attempts = 0
+    while executed_trials < num_trials and attempts < max_attempts:
         if seed is not None:
-            torch.manual_seed(seed + trial_idx)
+            torch.manual_seed(seed + attempts)
         t0 = time.perf_counter()
-        raw_params, trial_id = ax_client.get_next_trial()
+        try:
+            raw_params, trial_id = ax_client.get_next_trial()
+        except Exception as exc:
+            warnings.warn(
+                f"Ax stopped proposing trials after {attempts} attempts: {exc}",
+                UserWarning,
+                stacklevel=2,
+            )
+            break
+        attempts += 1
         merged_params = {
             **fixed_overrides,
             **_decode_params(raw_params, decoders),
@@ -693,12 +710,15 @@ def run_ax_search(
         status, train_loss, val_loss, best_epoch, err_msg = _execute_trial(
             train_fn, train_dataset, val_dataset, trial_cfg, compatibility_fn
         )
+        trial_idx_for_log = executed_trials
+        if status != "invalid_combination":
+            executed_trials += 1
         running_best_loss, running_best_params = _record_and_log_outcome(
             ax_client,
             recorder,
             trials_data,
             {
-                "trial_idx": trial_idx,
+                "trial_idx": trial_idx_for_log,
                 "trial_id": trial_id,
                 "num_trials": num_trials,
                 "total_valid_combinations": valid_total,
@@ -828,7 +848,7 @@ def optimize_model_hyperparameters(
     fixed_overrides, searched_candidates = _partition_search_space(
         raw_space, model_type, use_sw
     )
-    valid_combos, _ = _count_valid_combinations(
+    valid_combos, total_combos = _count_valid_combinations(
         cfg, fixed_overrides, searched_candidates, model_type, full_len, use_sw
     )
     if valid_combos == 0:
@@ -905,6 +925,7 @@ def optimize_model_hyperparameters(
         **cfg,
         "num_trials": num_trials,
         "total_valid_combinations": valid_combos,
+        "total_grid_combinations": total_combos,
         "fixed_overrides": fixed_overrides,
         "_decoders": decoders,
         "_recorder": recorder,

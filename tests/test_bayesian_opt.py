@@ -201,7 +201,9 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
                 Path(res["log_paths"]["json"]).read_text(encoding="utf-8")
             )
             self.assertEqual(json_data["total_valid_combinations"], 3)
-            self.assertGreaterEqual(len(res["trials_data"]), 1)
+            self.assertEqual(json_data["num_trials_executed"], 3)
+            self.assertAlmostEqual(json_data["explored_valid_percentage"], 100.0)
+            self.assertEqual(len(res["trials_data"]), 3)
             self.assertIsNotNone(res["trials_data"][0]["train_loss"])
             self.assertEqual(
                 json_data["num_trials_recorded"], len(json_data["trials"])
@@ -336,7 +338,9 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
                 Path(res["log_paths"]["json"]).read_text(encoding="utf-8")
             )
             self.assertEqual(json_data["total_valid_combinations"], 3)
-            self.assertGreaterEqual(len(res["trials_data"]), 1)
+            self.assertEqual(json_data["num_trials_executed"], 3)
+            self.assertAlmostEqual(json_data["explored_valid_percentage"], 100.0)
+            self.assertEqual(len(res["trials_data"]), 3)
 
             with self.assertRaisesRegex(ValueError, "No valid parameter"):
                 optimize_model_hyperparameters(
