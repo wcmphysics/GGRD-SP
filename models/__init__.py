@@ -15,6 +15,7 @@ from models.bayesian_opt import (
     optimize_model_hyperparameters,
     run_ax_search,
 )
+from models.bo_recorder import BayesianOptTrialRecorder
 from models.cost import (
     SpectralLoss,
     format_loss_log10,
@@ -121,6 +122,7 @@ __all__ = [
     "evaluate_sliding_window",
     "train_model_region",
     # Optimization
+    "BayesianOptTrialRecorder",
     "run_ax_search",
     "optimize_model_hyperparameters",
     # Inference

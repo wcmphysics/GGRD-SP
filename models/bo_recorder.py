@@ -1,0 +1,200 @@
+"""Crash-safe per-trial disk recording for Bayesian optimization."""
+
+import csv
+from datetime import datetime
+import json
+import math
+import os
+from pathlib import Path
+import re
+from typing import Any
+
+
+def _sanitize_filename_token(value: str) -> str:
+    """Sanitize a string for safe inclusion in output filenames."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value).strip())
+    return cleaned.strip("_") or "unknown"
+
+
+def _json_safe_value(value: Any) -> Any:
+    """Convert non-JSON-native or non-finite values to JSON-safe forms."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {str(k): _json_safe_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe_value(v) for v in value]
+    return value
+
+
+def _csv_cell_value(value: Any) -> str:
+    """Format a parameter or metric value for CSV serialization."""
+    if value is None:
+        return ""
+    if isinstance(value, float) and not math.isfinite(value):
+        return ""
+    if isinstance(value, (list, dict, tuple)):
+        return json.dumps(value)
+    return str(value)
+
+
+def _allocate_run_paths(
+    output_dir: Path, model_token: str, region_token: str
+) -> tuple[str, Path, Path]:
+    """Allocate non-colliding timestamped JSON and CSV paths."""
+    base_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    suffix = ""
+    counter = 0
+    while True:
+        tag = f"{model_token}_{region_token}_{base_ts}{suffix}"
+        json_path = output_dir / f"bo_results_{tag}.json"
+        csv_path = output_dir / f"bo_trials_{tag}.csv"
+        if not json_path.exists() and not csv_path.exists():
+            return f"{base_ts}{suffix}", json_path, csv_path
+        counter += 1
+        suffix = f"_{counter}"
+
+
+class BayesianOptTrialRecorder:
+    """Persist BO trial results to timestamped JSON and CSV after each trial.
+
+    Creates two timestamped files inside `output_directory`:
+    - `bo_results_<model>_<region>_<timestamp>.json` (atomic replace)
+    - `bo_trials_<model>_<region>_<timestamp>.csv` (flushed and fsynced)
+    """
+
+    def __init__(
+        self,
+        output_directory: str | Path,
+        model_type: str,
+        region: str = "all",
+        config: dict[str, Any] | None = None,
+    ) -> None:
+        cfg = config or {}
+        self.output_dir = Path(output_directory)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.model_type = str(model_type)
+        self.region = str(region)
+        self.fixed_parameters: dict[str, Any] = dict(
+            cfg.get("fixed_parameters") or {}
+        )
+        self.search_space: dict[str, list[Any]] = dict(
+            cfg.get("search_space") or {}
+        )
+        self.num_trials_requested = int(cfg.get("num_trials_requested", 0))
+        self.epochs_per_trial = int(cfg.get("epochs_per_trial", 0))
+
+        # Allocate non-colliding timestamped output paths and state.
+        model_tok = _sanitize_filename_token(self.model_type)
+        region_tok = _sanitize_filename_token(self.region)
+        self.timestamp, self.json_path, self.csv_path = _allocate_run_paths(
+            self.output_dir, model_tok, region_tok
+        )
+
+        self.param_columns = sorted(
+            set(self.fixed_parameters.keys()) | set(self.search_space.keys())
+        )
+        self.trials: list[dict[str, Any]] = []
+        self.status = "running"
+        self.best_parameters: dict[str, Any] = dict(self.fixed_parameters)
+        self.best_val_loss: float | None = None
+
+    def write_initial(self) -> None:
+        """Write initial empty run metadata and CSV header before Trial 0."""
+        self._write_json()
+        self._write_csv()
+
+    def record_trial(
+        self,
+        trial_record: dict[str, Any],
+        best_parameters: dict[str, Any],
+        best_val_loss: float,
+    ) -> None:
+        """Append one trial record and flush JSON and CSV files to disk."""
+        self.trials.append(dict(trial_record))
+        self.best_parameters = dict(best_parameters)
+        self.best_val_loss = (
+            float(best_val_loss)
+            if math.isfinite(float(best_val_loss))
+            else None
+        )
+        self._write_json()
+        self._write_csv()
+
+    def finalize(
+        self,
+        best_parameters: dict[str, Any],
+        best_val_loss: float,
+        status: str = "completed",
+    ) -> None:
+        """Update final run status and best result on disk."""
+        self.status = status
+        self.best_parameters = dict(best_parameters)
+        self.best_val_loss = (
+            float(best_val_loss)
+            if math.isfinite(float(best_val_loss))
+            else None
+        )
+        self._write_json()
+
+    def _write_json(self) -> None:
+        """Atomically write full BO state to the JSON summary file."""
+        payload = {
+            "model_type": self.model_type,
+            "region": self.region,
+            "timestamp": self.timestamp,
+            "status": self.status,
+            "num_trials_requested": self.num_trials_requested,
+            "num_trials_recorded": len(self.trials),
+            "epochs_per_trial": self.epochs_per_trial,
+            "best_val_loss": _json_safe_value(self.best_val_loss),
+            "best_parameters": _json_safe_value(self.best_parameters),
+            "fixed_parameters": _json_safe_value(self.fixed_parameters),
+            "search_space": _json_safe_value(self.search_space),
+            "trials": _json_safe_value(self.trials),
+        }
+        tmp_path = self.json_path.with_suffix(".json.tmp")
+        with open(tmp_path, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, self.json_path)
+
+    def _write_csv(self) -> None:
+        """Write all recorded trials to CSV and flush to disk."""
+        fieldnames = [
+            "trial_number",
+            "ax_trial_id",
+            "status",
+            "val_loss",
+            "best_epoch",
+            "is_best_so_far",
+            "elapsed_seconds",
+            "error",
+            *self.param_columns,
+        ]
+        # Serialize header and all trial rows, then flush and fsync to disk.
+        with open(self.csv_path, "w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fieldnames)
+            writer.writeheader()
+            for trial in self.trials:
+                params = trial.get("parameters") or {}
+                row = {
+                    "trial_number": trial.get("trial_number"),
+                    "ax_trial_id": trial.get("trial_id"),
+                    "status": trial.get("status"),
+                    "val_loss": _csv_cell_value(trial.get("val_loss")),
+                    "best_epoch": _csv_cell_value(trial.get("best_epoch")),
+                    "is_best_so_far": bool(trial.get("is_best_so_far", False)),
+                    "elapsed_seconds": _csv_cell_value(
+                        trial.get("elapsed_seconds")
+                    ),
+                    "error": _csv_cell_value(trial.get("error")),
+                }
+                for col in self.param_columns:
+                    row[col] = _csv_cell_value(
+                        params.get(col, self.fixed_parameters.get(col))
+                    )
+                writer.writerow(row)
+            handle.flush()
+            os.fsync(handle.fileno())
