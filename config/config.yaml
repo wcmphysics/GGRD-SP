@@ -110,8 +110,8 @@ visualization:
     denoise_atomic_percentage_mae: false
     denoise_spectrum_comparison: false
     flux_and_averaged_intensity: false
-    gp_die_flux_kernel_contributions: true
-    gp_die_flux_timeline: true
+    gp_die_flux_kernel_contributions: false
+    gp_die_flux_timeline: false
     gp_hyperparameter_convergence: false
     max_intensity: false
     normalized_max_intensity: false
@@ -121,7 +121,7 @@ visualization:
     shirley_background: false
     sliding_window_slices: true
     spectral_noise_analysis: false
-    split_spectrum_distribution: true
+    split_spectrum_distribution: false
     tool_comparison: false
     training_history: true
   show_plots: true

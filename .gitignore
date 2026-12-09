@@ -219,3 +219,6 @@ __marimo__/
 
 # figures
 *.png
+
+# BO and pipeline outputs
+output/
