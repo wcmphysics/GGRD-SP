@@ -379,13 +379,90 @@ class TestResNetPipelineIntegration(unittest.TestCase):
                 "epochs_per_trial": 2,
                 "kernel_sizes": [3],
                 "resnet_channels": [8],
+                "num_layer_choices": [2, 4],
                 "batch_sizes": [8],
                 "seed": 42,
             },
         )
         self.assertIn("best_parameters", ax_res)
         self.assertIn("best_val_loss", ax_res)
+        self.assertIn("num_layers", ax_res["best_parameters"])
+        self.assertIn(ax_res["best_parameters"]["num_layers"], [2, 4])
         self.assertEqual(len(ax_res["trials_data"]), 2)
+
+    def test_ax_bayesian_optimization_num_layers_validation_and_retrain(
+        self,
+    ) -> None:
+        """Verify num_layer_choices validation, config load, and retraining."""
+        from models.cost import SpectralLoss
+        from models.orchestration import (
+            perform_model_training_and_bayesian_optimization,
+        )
+        from utility.config_loader import merge_dedicated_model_config
+
+        for invalid_choices, expected_err in (
+            ([1], ValueError),
+            ([0], ValueError),
+            ([], ValueError),
+            (None, ValueError),
+            ([True, 3], TypeError),
+        ):
+            with self.subTest(num_layer_choices=invalid_choices):
+                with self.assertRaises(expected_err):
+                    optimize_model_hyperparameters(
+                        self.dataset,
+                        self.dataset,
+                        config={
+                            **_DEFAULT_RESNET_FIXED_CONFIG,
+                            "model_type": "resnet",
+                            "kernel_sizes": [3],
+                            "resnet_channels": [8],
+                            "num_layer_choices": invalid_choices,
+                        },
+                    )
+
+        raw_cfg: dict = {"global": {"model_type": "resnet"}}
+        merge_dedicated_model_config(raw_cfg, "config")
+        self.assertEqual(
+            raw_cfg["bayesian_opt"]["num_layer_choices"], [2, 3, 4, 5]
+        )
+
+        regional_ds = {
+            "Al2p": {
+                "dataset_train": self.dataset,
+                "dataset_val": self.dataset,
+                "dataset_test": self.dataset,
+                "full_spectrum_length": self.n_pts,
+            }
+        }
+        orch_res = perform_model_training_and_bayesian_optimization(
+            regional_ds,
+            SpectralLoss(),
+            config={
+                "model_type": "resnet",
+                "train_config": {
+                    **_DEFAULT_RESNET_TEST_CONFIG,
+                    "epochs": 1,
+                    "batch_size": 4,
+                },
+            },
+            bayesian_opt_config={
+                "use_bayesian_opt": True,
+                "num_trials": 2,
+                "epochs_per_trial": 1,
+                "kernel_sizes": [3],
+                "resnet_channels": [8],
+                "num_layer_choices": [2, 4],
+                "batch_sizes": [4],
+                "seed": 42,
+            },
+        )
+        retrained = orch_res["models"]["Al2p"]
+        best_layers = orch_res["bayesian_opt_results"]["Al2p"][
+            "best_parameters"
+        ]["num_layers"]
+        self.assertEqual(retrained.num_layers, best_layers)
+        self.assertEqual(len(retrained.hidden_convs), best_layers - 1)
 
 
 if __name__ == "__main__":

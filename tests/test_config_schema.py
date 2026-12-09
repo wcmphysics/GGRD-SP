@@ -11,6 +11,7 @@ import yaml
 
 from utility.config_loader import load_config
 from utility.config_schema import (
+    BayesianOptConfig,
     DataGenerationConfig,
     DenoiseSavgolConfig,
     GlobalConfig,
@@ -70,6 +71,19 @@ class TestConfigSchema(unittest.TestCase):
 
         with self.assertRaises(ValidationError):
             TrainConfig(num_layers=1)
+
+    def test_bayesian_opt_num_layer_choices_validation(self) -> None:
+        """Verify BayesianOptConfig validates num_layer_choices >= 2."""
+        bo_default = BayesianOptConfig()
+        self.assertEqual(bo_default.num_layer_choices, [2, 3, 4, 5])
+
+        bo_valid = BayesianOptConfig(num_layer_choices=[2, 5, 8])
+        self.assertEqual(bo_valid.num_layer_choices, [2, 5, 8])
+
+        for invalid in ([], [1, 3], [0], [True, 3]):
+            with self.subTest(num_layer_choices=invalid):
+                with self.assertRaises(ValidationError):
+                    BayesianOptConfig(num_layer_choices=invalid)
 
     def test_savgol_window_length_odd_validation(self) -> None:
         """Verify DenoiseSavgolConfig rejects even window lengths."""
