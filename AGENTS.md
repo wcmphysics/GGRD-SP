@@ -119,8 +119,7 @@ Build `ary_intensity`, `ary_energy`, and `df_meta` as defined above.
 
   | Key | Architecture |
   |-----|--------------|
-  | `resnet` | `num_layers` conv layers (default 3) + identity shortcut; reflection padding keeps the length; kernel size and stride are tunable |
-  | `resnet_scaled_short` | `resnet` with a learnable scale on the shortcut (`ResNetScaledShort1D`) |
+  | `resnet` | `num_layers` conv layers (default 3) + shortcut; reflection padding keeps the length; kernel size and stride are tunable; supports `film_shortcut: true` |
   | `unet` | `y = x + UNet(x)` when `shortcut: true` (default) or `y = UNet(x)` when `shortcut: false`, depth 3 by default |
   | `aspp` | 1-D ASPP (parallel dilated convolutions) |
 

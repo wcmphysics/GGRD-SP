@@ -18,6 +18,7 @@ train_config:
   dropout: 0.1
   activation: "relu"
   shortcut: true
+  film_shortcut: false
   padding_mode: "reflect"
   energy_scale_ev: 1000.0
   verbose: true
@@ -44,5 +45,6 @@ bayesian_opt:
     modules_per_block: [2]
     use_bottleneck: [true]
     shortcut: [true]
+    film_shortcut: [false]
 
 film: {}

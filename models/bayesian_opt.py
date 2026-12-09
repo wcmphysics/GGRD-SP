@@ -27,20 +27,19 @@ _SHARED_SEARCH_KEYS = (
     "batch_size",
     "dropout",
     "use_film",
+    "film_shortcut",
+    "film_internal_layers",
 )
 _SLIDING_WINDOW_SEARCH_KEYS = ("window_size", "stride")
 
 _MODEL_ACTIVE_SEARCH_KEYS: dict[str, frozenset[str]] = {
     "resnet": frozenset(
-        {*_SHARED_SEARCH_KEYS, "kernel_size", "resnet_channel", "num_layers"}
-    ),
-    "resnet_scaled_short": frozenset(
         {
             *_SHARED_SEARCH_KEYS,
             "kernel_size",
             "resnet_channel",
             "num_layers",
-            "film_internal_layers",
+            "shortcut",
         }
     ),
     "unet": frozenset(
@@ -284,7 +283,7 @@ def _check_transformer_constraints(
 
 
 def _check_lr_constraints(
-    trial_cfg: dict[str, Any], model_type: str
+    trial_cfg: dict[str, Any]
 ) -> str | None:
     """Check learning_rate against min_learning_rate when configured."""
     if "min_learning_rate" not in trial_cfg or "learning_rate" not in trial_cfg:
@@ -293,7 +292,7 @@ def _check_lr_constraints(
     min_lr = float(trial_cfg["min_learning_rate"])
     if lr < min_lr:
         return f"learning_rate ({lr}) < min_learning_rate ({min_lr})."
-    if model_type == "resnet_scaled_short":
+    if bool(trial_cfg.get("film_shortcut", False)):
         rel_lr = float(trial_cfg.get("relative_learning_rate", 0.1))
         if lr * rel_lr < min_lr:
             return (
@@ -309,14 +308,15 @@ def _check_trial_compatibility(
     use_sw: bool,
 ) -> str | None:
     """Return incompatibility reason string if trial_cfg is invalid, else None."""
-    if model_type == "resnet_scaled_short" and not bool(
-        trial_cfg.get("use_film", False)
-    ):
-        return "resnet_scaled_short requires use_film=True."
+    if bool(trial_cfg.get("film_shortcut", False)):
+        if not bool(trial_cfg.get("shortcut", True)):
+            return "film_shortcut=True requires shortcut=True."
+        if not bool(trial_cfg.get("use_film", False)):
+            return "film_shortcut=True requires use_film=True."
     return (
         _check_seq_len_constraints(trial_cfg, full_len, use_sw)
         or _check_transformer_constraints(trial_cfg, model_type)
-        or _check_lr_constraints(trial_cfg, model_type)
+        or _check_lr_constraints(trial_cfg)
     )
 
 

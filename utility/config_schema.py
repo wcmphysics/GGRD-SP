@@ -756,6 +756,7 @@ class BayesianSearchSpaceConfig(BaseModel):
     window_size: list[int] | None = None
     stride: list[int] | None = None
     shortcut: list[bool] | None = None
+    film_shortcut: list[bool] | None = None
     kernel_size: list[int] | None = None
     kernel_sizes: list[list[int]] | None = None
     depth: list[int] | None = None
@@ -946,6 +947,7 @@ class BayesianSearchSpaceConfig(BaseModel):
 
     @field_validator(
         "shortcut",
+        "film_shortcut",
         "use_film",
         "film_internal_layers",
         "use_bottleneck",
@@ -1053,6 +1055,7 @@ class TrainConfig(BaseModel):
     resnet_channel: int = Field(32, gt=0)
     unet_channel: int = Field(16, gt=0)
     shortcut: bool = True
+    film_shortcut: bool = False
     aspp_backbone_channel: int = Field(32, gt=0)
     aspp_channel: int = Field(32, gt=0)
     dropout: float = Field(0.0, ge=0.0, le=1.0)

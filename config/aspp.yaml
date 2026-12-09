@@ -9,6 +9,7 @@ train_config:
   multi_grid: [1, 2, 4]
   aspp_rates: [2, 4, 6]
   shortcut: true
+  film_shortcut: false
   dropout: 0.0
   use_batch_norm: true
   padding_mode: "reflect"
@@ -42,5 +43,6 @@ bayesian_opt:
     multi_grid: [[1, 2, 4]]
     aspp_rates: [[2, 4, 6]]
     shortcut: [true]
+    film_shortcut: [false]
 
 film: {}

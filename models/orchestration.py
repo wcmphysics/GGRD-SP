@@ -573,8 +573,8 @@ def perform_model_training_and_bayesian_optimization(
         Spectral loss criterion for model training.
     config : dict[str, Any] | None, optional
         Training configuration dictionary (singular hyperparameter keys):
-        - 'model_type': architecture name ('resnet', 'resnet_scaled_short',
-          'unet', 'aspp').
+        - 'model_type': architecture name ('resnet', 'unet', 'aspp',
+          'inception_time', 'tcn', 'fpn', 'aspp_with_transformer').
         - 'use_film': whether to enable FiLM tool metadata conditioning
           (default False).
         - 'train_config': training parameters (epochs, learning_rate,

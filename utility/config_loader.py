@@ -58,7 +58,6 @@ def load_yaml(file_path: str | Path) -> dict[str, Any]:
 
 MODEL_CONFIG_MAP: dict[str, str] = {
     "resnet": "resnet.yaml",
-    "resnet_scaled_short": "resnet.yaml",
     "unet": "unet.yaml",
     "aspp": "aspp.yaml",
     "inception_time": "inception_time.yaml",

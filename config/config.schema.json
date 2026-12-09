@@ -187,6 +187,21 @@
           "default": null,
           "title": "Shortcut"
         },
+        "film_shortcut": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Film Shortcut"
+        },
         "kernel_size": {
           "anyOf": [
             {
@@ -2460,6 +2475,11 @@
         "shortcut": {
           "default": true,
           "title": "Shortcut",
+          "type": "boolean"
+        },
+        "film_shortcut": {
+          "default": false,
+          "title": "Film Shortcut",
           "type": "boolean"
         },
         "aspp_backbone_channel": {

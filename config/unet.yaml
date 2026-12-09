@@ -7,6 +7,7 @@ train_config:
   kernel_size: 5
   unet_channel: 16
   shortcut: true
+  film_shortcut: false
   dropout: 0.0
   use_batch_norm: true
   padding_mode: "reflect"
@@ -38,5 +39,6 @@ bayesian_opt:
     unet_channel: [16, 32]
     depth: [2, 3]
     shortcut: [true]
+    film_shortcut: [false]
 
 film: {}

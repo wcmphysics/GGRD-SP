@@ -1,4 +1,4 @@
-# Dedicated network structure and training setup for ResNet1D & ResNetScaledShort1D
+# Dedicated network structure and training setup for ResNet1D
 train_config:
   epochs: 100
   batch_size: 16
@@ -7,6 +7,8 @@ train_config:
   num_layers: 3
   kernel_size: 9
   resnet_channel: 32
+  shortcut: true
+  film_shortcut: false
   dropout: 0.0
   use_batch_norm: true
   padding_mode: "reflect"
@@ -40,6 +42,8 @@ bayesian_opt:
     kernel_size: [3, 5, 7]
     resnet_channel: [16, 32, 64]
     num_layers: [2, 3, 4, 5]
+    shortcut: [true]
+    film_shortcut: [false]
     film_internal_layers: [true]
 
 film: {}
