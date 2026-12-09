@@ -27,25 +27,26 @@ region_configs:
 
 bayesian_opt:
   use_bayesian_opt: false
-  num_trials: 10
+  num_trials: 100
+  max_attempts: null
   epochs_per_trial: 15
   early_stopping_patience: 10
   seed: null
   verbose: true
   output_directory: "output"
   search_space:
-    learning_rate: [0.0001, 0.0003, 0.001]
+    learning_rate: [0.0001, 0.001]
     l2_weight: [0.0]
-    batch_size: [16, 32]
+    batch_size: [32]
     dropout: [0.0]
     window_size: [15]
     stride: [5]
-    kernel_size: [3, 5, 7]
-    resnet_channel: [16, 32, 64]
-    num_layers: [2, 3, 4, 5]
+    kernel_size: [3, 5]
+    resnet_channel: [16, 32]
+    num_layers: [2, 3, 4]
     shortcut: [true]
-    film_shortcut: [false]
-    use_film: [false]
-    film_internal_layers: [true]
+    film_shortcut: [false, true]
+    use_film: [false, true]
+    film_internal_layers: [true, false]
 
 film: {}
