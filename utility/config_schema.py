@@ -752,6 +752,7 @@ class BayesianSearchSpaceConfig(BaseModel):
     l2_weight: list[float] | None = None
     batch_size: list[int] | None = None
     dropout: list[float] | None = None
+    use_film: list[bool] | None = None
     window_size: list[int] | None = None
     stride: list[int] | None = None
     shortcut: list[bool] | None = None
@@ -943,7 +944,13 @@ class BayesianSearchSpaceConfig(BaseModel):
                 )
         return [float(v) for v in val]
 
-    @field_validator("shortcut", "film_internal_layers", "use_bottleneck", "use_channel_attention")
+    @field_validator(
+        "shortcut",
+        "use_film",
+        "film_internal_layers",
+        "use_bottleneck",
+        "use_channel_attention",
+    )
     @classmethod
     def validate_bool_lists(
         cls, val: list[bool] | None, info: Any

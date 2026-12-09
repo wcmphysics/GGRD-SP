@@ -127,6 +127,21 @@
           "default": null,
           "title": "Dropout"
         },
+        "use_film": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Film"
+        },
         "window_size": {
           "anyOf": [
             {

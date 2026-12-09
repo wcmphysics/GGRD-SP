@@ -272,6 +272,88 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
             self.assertTrue(Path(res1["log_paths"]["json"]).is_file())
             self.assertTrue(Path(res2["log_paths"]["json"]).is_file())
 
+    def test_use_film_search_and_resnet_scaled_short_guard(self) -> None:
+        """Verify use_film can be searched in BO and respects scaled_short."""
+        rng = np.random.default_rng(11)
+        x = rng.uniform(1.0, 10.0, size=(6, 32)).astype(np.float32)
+        y = (x * 1.05).astype(np.float32)
+        meta = [
+            {
+                "die_one_hot": np.eye(3, dtype=np.float32)[i % 3],
+                "source_tool_one_hot": np.array([1.0, 0.0], dtype=np.float32),
+                "target_tool_one_hot": np.array([0.0, 1.0], dtype=np.float32),
+                "time_standardized": float(i) * 0.1,
+                "total_flux_single_die_standardized": float(i) * 0.1,
+                "region_one_hot": np.eye(2, dtype=np.float32)[0],
+                "relative_intensity_single_region": 0.5,
+                "energy_bounds": np.array([0.45, 0.47], dtype=np.float32),
+            }
+            for i in range(6)
+        ]
+        ds = SpectrumPairDataset(x, y, metadata=meta)
+        film_opts = {
+            "num_dies": 3,
+            "num_tools": 2,
+            "num_regions": 2,
+            "hidden_dim": 8,
+            "encode_die": True,
+            "encode_tool": True,
+            "encode_flux": True,
+            "encode_time": True,
+            "encode_energy": True,
+            "encode_region": True,
+            "encode_relative_intensity": True,
+            "encode_elements": False,
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            res = optimize_model_hyperparameters(
+                ds,
+                ds,
+                config={
+                    "model_type": "resnet",
+                    "num_trials": 2,
+                    "epochs_per_trial": 1,
+                    "output_directory": tmpdir,
+                    "seed": 42,
+                    "dropout": 0.0,
+                    "use_batch_norm": True,
+                    "padding_mode": "reflect",
+                    **film_opts,
+                    "search_space": {
+                        "use_film": [True, False],
+                        "kernel_size": [3],
+                        "resnet_channel": [8],
+                        "num_layers": [2],
+                        "batch_size": [3],
+                    },
+                },
+            )
+            self.assertIn(res["best_parameters"]["use_film"], (True, False))
+            self.assertEqual(len(res["trials_data"]), 2)
+
+            with self.assertRaisesRegex(ValueError, "No valid parameter"):
+                optimize_model_hyperparameters(
+                    ds,
+                    ds,
+                    config={
+                        "model_type": "resnet_scaled_short",
+                        "num_trials": 1,
+                        "epochs_per_trial": 1,
+                        "output_directory": tmpdir,
+                        "dropout": 0.0,
+                        "use_batch_norm": True,
+                        "padding_mode": "reflect",
+                        **film_opts,
+                        "search_space": {
+                            "use_film": [False],
+                            "kernel_size": [3, 5],
+                            "resnet_channel": [8],
+                            "num_layers": [2],
+                        },
+                    },
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

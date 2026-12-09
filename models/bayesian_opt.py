@@ -26,6 +26,7 @@ _SHARED_SEARCH_KEYS = (
     "l2_weight",
     "batch_size",
     "dropout",
+    "use_film",
 )
 _SLIDING_WINDOW_SEARCH_KEYS = ("window_size", "stride")
 
@@ -308,6 +309,10 @@ def _check_trial_compatibility(
     use_sw: bool,
 ) -> str | None:
     """Return incompatibility reason string if trial_cfg is invalid, else None."""
+    if model_type == "resnet_scaled_short" and not bool(
+        trial_cfg.get("use_film", False)
+    ):
+        return "resnet_scaled_short requires use_film=True."
     return (
         _check_seq_len_constraints(trial_cfg, full_len, use_sw)
         or _check_transformer_constraints(trial_cfg, model_type)
