@@ -68,6 +68,13 @@
           "title": "Resnet Channels",
           "type": "array"
         },
+        "num_layer_choices": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Num Layer Choices",
+          "type": "array"
+        },
         "residual_unet_channels": {
           "items": {
             "type": "integer"

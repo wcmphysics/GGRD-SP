@@ -760,6 +760,9 @@ class BayesianOptConfig(BaseModel):
     window_size_choices: list[int] = Field(default_factory=lambda: [15])
     kernel_sizes: list[int] = Field(default_factory=lambda: [3, 5, 7])
     resnet_channels: list[int] = Field(default_factory=lambda: [16, 32, 64])
+    num_layer_choices: list[int] = Field(
+        default_factory=lambda: [2, 3, 4, 5]
+    )
     residual_unet_channels: list[int] = Field(default_factory=lambda: [16, 32])
     unet_channels: list[int] = Field(default_factory=lambda: [16, 32])
     aspp_backbone_channels: list[int] = Field(
@@ -790,6 +793,23 @@ class BayesianOptConfig(BaseModel):
             if not isinstance(k, int) or k <= 0 or k % 2 == 0:
                 raise ValueError(
                     f"All candidate kernel_sizes must be positive odd integers, got {val}"
+                )
+        return val
+
+    @field_validator("num_layer_choices")
+    @classmethod
+    def validate_bo_num_layer_choices(cls, val: list[int]) -> list[int]:
+        """Ensure candidate ResNet layer counts are integers >= 2."""
+        if not val:
+            raise ValueError(
+                "num_layer_choices must be a non-empty list of integers >= 2, "
+                f"got {val}"
+            )
+        for n in val:
+            if isinstance(n, bool) or not isinstance(n, int) or n < 2:
+                raise ValueError(
+                    "All candidate num_layer_choices must be integers >= 2, "
+                    f"got {val}"
                 )
         return val
 

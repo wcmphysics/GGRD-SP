@@ -21,6 +21,7 @@ _SEARCH_SPACE_KEYS = (
     "kernel_sizes",
     "depths",
     "resnet_channels",
+    "num_layer_choices",
     "residual_unet_channels",
     "unet_channels",
     "aspp_backbone_channels",
@@ -334,6 +335,7 @@ _MODEL_ARCH_SPECS: dict[str, list[tuple[str, str, list[int]]]] = {
     "resnet": [
         ("kernel_size", "kernel_sizes", [3, 5, 7]),
         ("resnet_channel", "resnet_channels", [16, 32, 64]),
+        ("num_layers", "num_layer_choices", [2, 3, 4, 5]),
     ],
 }
 
@@ -397,6 +399,8 @@ def _build_architecture_parameters(
             cfg["energy_transformer_layer_choices"],
             min_val=1,
         )
+    if "num_layer_choices" in cfg:
+        _choice("num_layers", cfg["num_layer_choices"], min_val=2)
 
     # Configure architecture specifications per model family.
     arch_specs = _resolve_model_arch_specs(model_type)
@@ -404,8 +408,9 @@ def _build_architecture_parameters(
     # Resolve candidate architecture choices into parameter specs.
     resolved_arch: dict[str, list[int]] = {}
     for singular_name, plural_key, default_vals in arch_specs:
+        min_choice = 2 if singular_name == "num_layers" else 1
         spec = _choice(
-            singular_name, cfg.get(plural_key, default_vals), min_val=1
+            singular_name, cfg.get(plural_key, default_vals), min_val=min_choice
         )
         resolved_arch[singular_name] = spec["values"]
         parameters.append(spec)
@@ -555,6 +560,7 @@ def optimize_model_hyperparameters(
         - 'kernel_sizes' (list[int]): Candidate odd kernel sizes.
         - 'depths' (list[int]): Candidate U-Net depths.
         - 'resnet_channels' (list[int]): Candidate ResNet channels.
+        - 'num_layer_choices' (list[int]): Candidate ResNet layer counts (>= 2).
         - 'residual_unet_channels' (list[int]): Candidate Residual U-Net
           channels.
         - 'unet_channels' (list[int]): Candidate Conventional U-Net channels.

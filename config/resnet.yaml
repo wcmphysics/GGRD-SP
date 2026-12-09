@@ -33,5 +33,6 @@ bayesian_opt:
   window_size_choices: [15]
   kernel_sizes: [3, 5, 7]
   resnet_channels: [16, 32, 64]
+  num_layer_choices: [2, 3, 4, 5]
 
 film: {}
