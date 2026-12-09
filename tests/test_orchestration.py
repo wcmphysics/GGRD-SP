@@ -161,8 +161,11 @@ class TestOrchestrationPipeline(unittest.TestCase):
             bayesian_opt_config={
                 "num_trials": 2,
                 "epochs_per_trial": 1,
-                "kernel_sizes": [3],
-                "resnet_channels": [8],
+                "search_space": {
+                    "kernel_size": [3],
+                    "resnet_channel": [8],
+                    "learning_rate": [1e-4, 1e-3],
+                },
                 "seed": 42,
             },
             config={

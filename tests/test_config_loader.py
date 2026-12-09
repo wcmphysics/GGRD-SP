@@ -100,8 +100,10 @@ class TestConfigLoader(unittest.TestCase):
                 "source_tool": "CustomTool",  # Explicit override
             },
             "bayesian_opt": {
-                "learning_rate_bounds": [1e-4, 1e-2],
-                "l2_bounds": [1e-6, 1e-3],
+                "search_space": {
+                    "learning_rate": [1e-4, 1e-2],
+                    "l2_weight": [0.0, 1e-6, 1e-3],
+                },
             },
         }
         resolved = resolve_pipeline_config(raw_cfg)
@@ -128,12 +130,14 @@ class TestConfigLoader(unittest.TestCase):
         self.assertEqual(
             resolved["training"]["film_config"]["test_mutability"], 123
         )
-        # Bayesian opt bounds converted to tuples
-        self.assertIsInstance(
-            resolved["bayesian_opt"]["learning_rate_bounds"], tuple
+        # Search space lists preserved
+        self.assertEqual(
+            resolved["bayesian_opt"]["search_space"]["learning_rate"],
+            [1e-4, 1e-2],
         )
-        self.assertIsInstance(
-            resolved["bayesian_opt"]["l2_bounds"], tuple
+        self.assertEqual(
+            resolved["bayesian_opt"]["search_space"]["l2_weight"],
+            [0.0, 1e-6, 1e-3],
         )
 
     def test_quantification_settings_reach_metrics_report(self) -> None:
@@ -256,10 +260,10 @@ class TestConfigLoader(unittest.TestCase):
 
     def test_bayesian_opt_unknown_model_type_raises(self) -> None:
         """Verify unknown model_type raises instead of silently falling back."""
-        from models.bayesian_opt import _resolve_model_arch_specs
+        from models.bayesian_opt import _resolve_active_search_keys
 
         with self.assertRaises(ValueError):
-            _resolve_model_arch_specs("nonexistent_arch")
+            _resolve_active_search_keys("nonexistent_arch", False)
 
     def test_dispatcher_denoise_comparison_enabled_not_shadowed(self) -> None:
         """Verify denoise_comparison.enabled triggers when plots omits key."""

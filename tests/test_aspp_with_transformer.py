@@ -570,7 +570,8 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
         merge_dedicated_model_config(raw, "config")
         self.assertEqual(raw["training"]["train_config"]["epochs"], 50)
         self.assertEqual(
-            raw["bayesian_opt"]["energy_transformer_layer_choices"], [1, 2]
+            raw["bayesian_opt"]["search_space"]["energy_transformer_layers"],
+            [1, 2],
         )
 
     def test_training_inference_and_bayesian_opt(self) -> None:
@@ -635,7 +636,7 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
         self.assertTrue(np.isfinite(pred_i).all())
 
         # Verify Ax BO divisibility, RoPE odd-head guard, and 2-trial execution.
-        with self.assertRaisesRegex(ValueError, "divisible by transformer_heads"):
+        with self.assertRaisesRegex(ValueError, "not divisible by transformer_heads"):
             optimize_model_hyperparameters(
                 dataset,
                 dataset,
@@ -643,13 +644,15 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
                     "model_type": "aspp_with_transformer",
                     "num_trials": 1,
                     "epochs_per_trial": 1,
-                    "kernel_sizes": [3],
-                    "aspp_backbone_channels": [8],
-                    "aspp_channels": [10],
                     "transformer_heads": 4,
+                    "search_space": {
+                        "kernel_size": [3],
+                        "aspp_backbone_channel": [8],
+                        "aspp_channel": [10],
+                    },
                 },
             )
-        with self.assertRaisesRegex(ValueError, "even per-head dimension"):
+        with self.assertRaisesRegex(ValueError, "Fixed BO configuration is invalid"):
             optimize_model_hyperparameters(
                 dataset,
                 dataset,
@@ -657,10 +660,12 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
                     "model_type": "aspp_with_transformer",
                     "num_trials": 1,
                     "epochs_per_trial": 1,
-                    "kernel_sizes": [3],
-                    "aspp_backbone_channels": [8],
-                    "aspp_channels": [6],
                     "transformer_heads": 2,
+                    "search_space": {
+                        "kernel_size": [3],
+                        "aspp_backbone_channel": [8],
+                        "aspp_channel": [6],
+                    },
                 },
             )
 
@@ -671,12 +676,14 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
                 "model_type": "aspp_with_transformer",
                 "num_trials": 2,
                 "epochs_per_trial": 2,
-                "kernel_sizes": [3],
-                "aspp_backbone_channels": [8],
-                "aspp_channels": [8],
-                "energy_transformer_layer_choices": [1, 2],
                 "transformer_heads": 2,
-                "batch_sizes": [3],
+                "search_space": {
+                    "kernel_size": [3],
+                    "aspp_backbone_channel": [8],
+                    "aspp_channel": [8],
+                    "energy_transformer_layers": [1, 2],
+                    "batch_size": [3],
+                },
                 "seed": 42,
             },
         )

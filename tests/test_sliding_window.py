@@ -8,7 +8,6 @@ import pandas as pd
 from torch.utils.data import Dataset, Subset
 
 from models.bayesian_opt import optimize_model_hyperparameters
-from models.bayesian_opt import _build_search_parameters
 from models.cost import SpectralLoss
 from models.dataset import SpectrumPairDataset, SpectrumPatchDataset
 from models.inference import (
@@ -52,17 +51,18 @@ class TestSlidingWindowPipeline(unittest.TestCase):
 
     def test_full_spectrum_search_ignores_window_architecture_limits(self) -> None:
         """Apply kernel and depth limits to the active model input length."""
+        from models.bayesian_opt import _has_valid_combination
+
         configs = {
-            "resnet": {"kernel_sizes": [21], "resnet_channels": [8]},
-            "unet": {"kernel_sizes": [3], "depths": [5], "unet_channels": [8]},
+            "resnet": {"kernel_size": 21, "resnet_channel": 8, "window_size": 15},
+            "unet": {"kernel_size": 3, "depth": 5, "unet_channel": 8, "window_size": 15},
         }
-        for model_type, config in configs.items():
+        for model_type, fixed in configs.items():
             with self.subTest(model_type=model_type):
-                config = {**config, "window_size_choices": [15]}
-                parameters = _build_search_parameters(model_type, config, 100, False)
-                self.assertNotIn("window_size", [p["name"] for p in parameters])
+                ok, _ = _has_valid_combination({}, fixed, {}, model_type, 100, False)
+                self.assertTrue(ok)
                 with self.assertRaises(ValueError):
-                    _build_search_parameters(model_type, config, 100, True)
+                    _has_valid_combination({}, fixed, {}, model_type, 100, True)
 
     def test_numpy_spectra_with_different_lengths_use_validation_fallback(self) -> None:
         """Reconstruct heterogeneous NumPy spectra through identity inference."""
@@ -128,9 +128,11 @@ class TestSlidingWindowPipeline(unittest.TestCase):
                 "use_sliding_window": True,
                 "num_trials": 2,
                 "epochs_per_trial": 2,
-                "window_size_choices": [11, 15],
-                "kernel_sizes": [3],
-                "resnet_channels": [8],
+                "search_space": {
+                    "window_size": [11, 15],
+                    "kernel_size": [3],
+                    "resnet_channel": [8],
+                },
                 "seed": 42,
             },
         )
@@ -156,20 +158,19 @@ class TestSlidingWindowPipeline(unittest.TestCase):
                     )
 
         # Table-driven optimization parameter validation
+        from pydantic import ValidationError
+
         invalid_bo_cfgs = [
-            {"kernel_sizes": [4]},                         # even kernel
-            {"learning_rate_bounds": (0.01, 0.001)},       # inverted bounds
-            {"l2_bounds": (-1e-4, 1e-2)},                  # negative lower bound
-            {"window_size_choices": 15},                   # scalar instead of list
-            {"window_size_choices": None},                 # None choices
-            {"window_size_choices": [5], "kernel_sizes": [7]}, # kernel > window
+            {"search_space": {"kernel_size": [4]}},
+            {"search_space": {"learning_rate": [-0.001, 0.01]}},
+            {"search_space": {"l2_weight": [-1e-4, 1e-2]}},
+            {"search_space": {"window_size": 15}},
+            {"search_space": {"window_size": []}},
+            {"search_space": {"window_size": [5], "kernel_size": [7]}},
         ]
         for cfg in invalid_bo_cfgs:
             with self.subTest(bo_cfg=cfg):
-                expected_err = (
-                    TypeError if cfg.get("window_size_choices") == 15 else ValueError
-                )
-                with self.assertRaises(expected_err):
+                with self.assertRaises((ValidationError, ValueError, TypeError)):
                     optimize_model_hyperparameters(
                         self.train_ds,
                         self.val_ds,

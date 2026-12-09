@@ -261,10 +261,13 @@ class TestASPPPipelineIntegration(unittest.TestCase):
                 "model_type": "aspp",
                 "num_trials": 2,
                 "epochs_per_trial": 2,
-                "kernel_sizes": [3],
-                "aspp_backbone_channels": [8],
-                "aspp_channels": [8],
-                "batch_sizes": [4],
+                "search_space": {
+                    "kernel_size": [3],
+                    "aspp_backbone_channel": [8],
+                    "aspp_channel": [8],
+                    "batch_size": [4],
+                    "learning_rate": [1e-4, 1e-3],
+                },
                 "seed": 42,
             },
         )

@@ -377,10 +377,12 @@ class TestResNetPipelineIntegration(unittest.TestCase):
                 "model_type": "resnet",
                 "num_trials": 2,
                 "epochs_per_trial": 2,
-                "kernel_sizes": [3],
-                "resnet_channels": [8],
-                "num_layer_choices": [2, 4],
-                "batch_sizes": [8],
+                "search_space": {
+                    "kernel_size": [3],
+                    "resnet_channel": [8],
+                    "num_layers": [2, 4],
+                    "batch_size": [8],
+                },
                 "seed": 42,
             },
         )
@@ -393,38 +395,36 @@ class TestResNetPipelineIntegration(unittest.TestCase):
     def test_ax_bayesian_optimization_num_layers_validation_and_retrain(
         self,
     ) -> None:
-        """Verify num_layer_choices validation, config load, and retraining."""
+        """Verify num_layers validation, config load, and retraining."""
+        from pydantic import ValidationError
         from models.cost import SpectralLoss
         from models.orchestration import (
             perform_model_training_and_bayesian_optimization,
         )
         from utility.config_loader import merge_dedicated_model_config
 
-        for invalid_choices, expected_err in (
-            ([1], ValueError),
-            ([0], ValueError),
-            ([], ValueError),
-            (None, ValueError),
-            ([True, 3], TypeError),
-        ):
-            with self.subTest(num_layer_choices=invalid_choices):
-                with self.assertRaises(expected_err):
+        for invalid_choices in ([1], [0], [], [True, 3]):
+            with self.subTest(num_layers=invalid_choices):
+                with self.assertRaises((ValidationError, TypeError, ValueError)):
                     optimize_model_hyperparameters(
                         self.dataset,
                         self.dataset,
                         config={
                             **_DEFAULT_RESNET_FIXED_CONFIG,
                             "model_type": "resnet",
-                            "kernel_sizes": [3],
-                            "resnet_channels": [8],
-                            "num_layer_choices": invalid_choices,
+                            "search_space": {
+                                "kernel_size": [3],
+                                "resnet_channel": [8],
+                                "num_layers": invalid_choices,
+                            },
                         },
                     )
 
         raw_cfg: dict = {"global": {"model_type": "resnet"}}
         merge_dedicated_model_config(raw_cfg, "config")
         self.assertEqual(
-            raw_cfg["bayesian_opt"]["num_layer_choices"], [2, 3, 4, 5]
+            raw_cfg["bayesian_opt"]["search_space"]["num_layers"],
+            [2, 3, 4, 5],
         )
 
         regional_ds = {
@@ -450,10 +450,12 @@ class TestResNetPipelineIntegration(unittest.TestCase):
                 "use_bayesian_opt": True,
                 "num_trials": 2,
                 "epochs_per_trial": 1,
-                "kernel_sizes": [3],
-                "resnet_channels": [8],
-                "num_layer_choices": [2, 4],
-                "batch_sizes": [4],
+                "search_space": {
+                    "kernel_size": [3],
+                    "resnet_channel": [8],
+                    "num_layers": [2, 4],
+                    "batch_size": [4],
+                },
                 "seed": 42,
             },
         )

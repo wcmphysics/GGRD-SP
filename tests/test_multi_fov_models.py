@@ -339,7 +339,9 @@ class TestDedicatedModelConfigFiles(unittest.TestCase):
         merge_dedicated_model_config(raw, "config")
         self.assertEqual(raw["training"]["train_config"]["epochs"], 50)
         self.assertEqual(raw["training"]["train_config"]["learning_rate"], 0.001)
-        self.assertIn("inception_channels", raw["bayesian_opt"])
+        self.assertIn(
+            "inception_channel", raw["bayesian_opt"]["search_space"]
+        )
         self.assertIn("encode_region", raw["film"])
 
     def test_explicit_overrides_persist_after_merge(self) -> None:
@@ -382,7 +384,7 @@ class TestDedicatedModelConfigFiles(unittest.TestCase):
     def test_bayesian_opt_config_even_kernel_sizes_rejected(self) -> None:
         """Verify BayesianOptConfig rejects even candidate kernel sizes."""
         with self.assertRaises(ValidationError):
-            BayesianOptConfig(kernel_sizes=[3, 4, 7])
+            BayesianOptConfig(search_space={"kernel_size": [3, 4, 7]})
 
     def test_block_constructors_even_kernel_sizes_rejected(self) -> None:
         """Verify block-level constructors reject even kernel sizes."""
