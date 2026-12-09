@@ -302,6 +302,7 @@ class ASPP1D(BaseSpectralModel1D):
             if self.use_film
             else None
         )
+        self._init_film_shortcut(cfg)
         self.head = nn.Conv1d(aspp_channels, 1, kernel_size=1)
 
     def forward(
@@ -309,6 +310,7 @@ class ASPP1D(BaseSpectralModel1D):
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
         energy: torch.Tensor | None = None,
+        shortcut_cond: dict[str, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """Transform input spectrum x to target spectrum y.
 
@@ -347,7 +349,9 @@ class ASPP1D(BaseSpectralModel1D):
             feat = gamma_pre.unsqueeze(-1) * feat + beta_pre.unsqueeze(-1)
             project_film = film_params[1]
         delta = self.head(self.aspp(feat, project_film=project_film))
-        return (x + delta) if self.shortcut else delta
+        return self._apply_shortcut(
+            x, delta, cond=cond, shortcut_cond=shortcut_cond
+        )
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Compute sum of squared conv weights for L2 loss penalty.

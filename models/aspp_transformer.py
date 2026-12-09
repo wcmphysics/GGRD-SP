@@ -843,6 +843,7 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
         )
         self.energy_norm = nn.LayerNorm(aspp_ch)
         self.head = nn.Conv1d(aspp_ch, 1, kernel_size=1)
+        self._init_film_shortcut(cfg)
 
     def _active_energy_feature_desc(self) -> str:
         """Describe enabled binding-energy features for error messages."""
@@ -878,6 +879,7 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
         energy: torch.Tensor | None = None,
+        shortcut_cond: dict[str, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """Transform source spectrum x into predicted target spectrum."""
         validate_3d_spectrum_tensor(x)
@@ -906,7 +908,9 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
 
         tokens = self._apply_energy_transformer(fused, energy_2d)
         delta = self.head(tokens.transpose(1, 2))
-        return (x + delta) if self.shortcut else delta
+        return self._apply_shortcut(
+            x, delta, cond=cond, shortcut_cond=shortcut_cond
+        )
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Compute L2 penalty over Conv1d and Transformer 2D projection weights.

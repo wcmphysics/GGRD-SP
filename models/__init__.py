@@ -65,7 +65,7 @@ from models.inference import (
 from models.orchestration import (
     perform_model_training_and_bayesian_optimization,
 )
-from models.resnet import ResNet1D, ResNetScaledShort1D
+from models.resnet import ResNet1D
 from models.tcn import TCN1D, TCNResidualBlock1D
 from models.trainer import (
     evaluate,
@@ -78,7 +78,6 @@ from models.unet import UNet1D
 __all__ = [
     # Models
     "ResNet1D",
-    "ResNetScaledShort1D",
     "UNet1D",
     "ASPP1D",
     "ASPPModule1D",

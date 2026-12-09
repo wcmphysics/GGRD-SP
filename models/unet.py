@@ -183,6 +183,7 @@ class UNet1D(BaseSpectralModel1D):
             if self.use_film
             else None
         )
+        self._init_film_shortcut(cfg)
 
         # Decoder stages
         self.up_convs = nn.ModuleList()
@@ -205,6 +206,7 @@ class UNet1D(BaseSpectralModel1D):
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
         energy: torch.Tensor | None = None,
+        shortcut_cond: dict[str, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """Forward pass through 1D U-Net.
 
@@ -258,7 +260,9 @@ class UNet1D(BaseSpectralModel1D):
             feat = decoder(torch.cat([feat, skip], dim=1))
 
         delta = self.final_conv(feat)
-        return (x + delta) if self.shortcut else delta
+        return self._apply_shortcut(
+            x, delta, cond=cond, shortcut_cond=shortcut_cond
+        )
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Compute the sum of squared weights of convolutional layers."""

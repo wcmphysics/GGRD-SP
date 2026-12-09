@@ -216,11 +216,13 @@ class InceptionTime1D(BaseSpectralModel1D):
             else None
         )
         self.head = nn.Conv1d(self.final_channels, 1, kernel_size=1)
+        self._init_film_shortcut(cfg)
 
     def forward(
         self,
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
+        shortcut_cond: dict[str, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """Forward pass through InceptionTime blocks and output head."""
         validate_3d_spectrum_tensor(x)
@@ -233,7 +235,9 @@ class InceptionTime1D(BaseSpectralModel1D):
             h = gamma.unsqueeze(-1) * h + beta.unsqueeze(-1)
 
         delta = self.head(h)
-        return (x + delta) if self.shortcut else delta
+        return self._apply_shortcut(
+            x, delta, cond=cond, shortcut_cond=shortcut_cond
+        )
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Compute the sum of squared weights of convolutional layers."""

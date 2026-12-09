@@ -139,6 +139,7 @@ class FPN1D(BaseSpectralModel1D):
         # Build pyramid pathways and multi-scale fusion head.
         self._build_pyramid_pathways(block_cfg)
         self._build_fusion_head(cfg, act_name)
+        self._init_film_shortcut(cfg)
 
     def _build_pyramid_pathways(self, block_cfg: dict[str, Any]) -> None:
         """Construct bottom-up encoders, lateral 1x1 convs, and smooth convs."""
@@ -229,6 +230,7 @@ class FPN1D(BaseSpectralModel1D):
         self,
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
+        shortcut_cond: dict[str, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """Forward pass through bottom-up encoder, lateral FPN, and
         fusion head.
@@ -258,7 +260,9 @@ class FPN1D(BaseSpectralModel1D):
             fused = gamma.unsqueeze(-1) * fused + beta.unsqueeze(-1)
 
         delta = self.head(fused)
-        return (x + delta) if self.shortcut else delta
+        return self._apply_shortcut(
+            x, delta, cond=cond, shortcut_cond=shortcut_cond
+        )
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Compute the sum of squared weights of convolutional layers."""

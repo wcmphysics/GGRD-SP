@@ -2,10 +2,13 @@
 
 import math
 from typing import Any
+import warnings
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+from models.film import FiLMGenerator
 
 
 class SafeReflectionPad1d(nn.Module):
@@ -61,8 +64,83 @@ class SafeBatchNorm1d(nn.BatchNorm1d):
         return super().forward(x)
 
 
+def _extract_and_clamp_shortcut_gain(
+    shortcut_mods: list[tuple[torch.Tensor, torch.Tensor]],
+    model_name: str,
+) -> torch.Tensor:
+    """Extract scalar shortcut gain gamma_out with softplus clamping."""
+    gamma_out, _ = shortcut_mods[0]
+    if (gamma_out >= 0.0).all():
+        return gamma_out
+
+    warnings.warn(
+        f"Negative shortcut or NaN scaling detected in {model_name}; "
+        "applying softplus to gamma_out to prevent dead-gradient freeze.",
+        UserWarning,
+        stacklevel=3,
+    )
+    return torch.where(
+        gamma_out >= 0.0, gamma_out, F.softplus(gamma_out)
+    )
+
+
 class BaseSpectralModel1D(nn.Module):
     """Base class for 1D sequence-to-sequence spectral neural network models."""
+
+    def _init_film_shortcut(self, cfg: dict[str, Any]) -> None:
+        """Initialize optional FiLM-scaled global shortcut generator."""
+        self.film_shortcut = bool(cfg.get("film_shortcut", False))
+        self.film_internal_layers = bool(cfg.get("film_internal_layers", True))
+        if not self.film_shortcut:
+            self.shortcut_film_gen: FiLMGenerator | None = None
+            return
+        if not getattr(self, "shortcut", True):
+            raise ValueError(
+                f"{type(self).__name__} with film_shortcut=True requires "
+                "shortcut=True."
+            )
+        if not getattr(self, "use_film", False):
+            raise ValueError(
+                f"{type(self).__name__} with film_shortcut=True requires "
+                "use_film=True."
+            )
+        if not self.film_internal_layers:
+            self.film_gen = None
+        self.shortcut_film_gen = FiLMGenerator([1], config=cfg)
+
+    def _apply_shortcut(
+        self,
+        x: torch.Tensor,
+        delta: torch.Tensor,
+        cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
+        shortcut_cond: dict[str, torch.Tensor] | None = None,
+    ) -> torch.Tensor:
+        """Apply disabled, identity, or FiLM-scaled global shortcut."""
+        if not getattr(self, "shortcut", True):
+            return delta
+        shortcut_gen = getattr(self, "shortcut_film_gen", None)
+        if not getattr(self, "film_shortcut", False) or shortcut_gen is None:
+            return x + delta
+        if cond is None or not isinstance(cond, dict):
+            got_type = type(cond).__name__ if cond is not None else "None"
+            raise ValueError(
+                f"{type(self).__name__} with film_shortcut=True requires a "
+                f"metadata conditioning dictionary 'cond', got {got_type}."
+            )
+
+        if shortcut_cond is not None:
+            eff_cond = shortcut_cond
+        elif "region_energy_bounds" in cond and shortcut_gen.encode_energy:
+            eff_cond = dict(cond)
+            eff_cond["energy_bounds"] = cond["region_energy_bounds"]
+        else:
+            eff_cond = cond
+
+        shortcut_mods = shortcut_gen(eff_cond)
+        gamma_out = _extract_and_clamp_shortcut_gain(
+            shortcut_mods, type(self).__name__
+        )
+        return (gamma_out.unsqueeze(-1) * x) + delta
 
     def validate_input(self, x: torch.Tensor, name: str | None = None) -> None:
         """Ensure input tensor has shape (batch_size, 1, seq_len)."""

@@ -7,7 +7,7 @@ from models.aspp import ASPP1D
 from models.aspp_transformer import ASPPWithTransformer1D
 from models.fpn import FPN1D
 from models.inception import InceptionTime1D
-from models.resnet import ResNet1D, ResNetScaledShort1D
+from models.resnet import ResNet1D
 from models.tcn import TCN1D
 from models.unet import UNet1D
 
@@ -20,7 +20,6 @@ NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
 
 MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "resnet": ResNet1D,
-    "resnet_scaled_short": ResNetScaledShort1D,
     "unet": UNet1D,
     "aspp": ASPP1D,
     "inception_time": InceptionTime1D,
@@ -56,8 +55,8 @@ def instantiate_model(
     Parameters
     ----------
     model_type : str
-        Architecture name: 'resnet', 'resnet_scaled_short', 'unet', 'aspp',
-        'inception_time', 'tcn', 'fpn', or 'aspp_with_transformer'.
+        Architecture name: 'resnet', 'unet', 'aspp', 'inception_time', 'tcn',
+        'fpn', or 'aspp_with_transformer'.
     seq_len : int
         Input sequence length in data points (full regional spectrum or
         patch length).
@@ -83,7 +82,7 @@ def instantiate_model(
     if model_class is None:
         raise ValueError(
             f"Unknown model_type '{model_type}'. Choose 'resnet', "
-            "'resnet_scaled_short', 'unet', 'aspp', "
-            "'inception_time', 'tcn', 'fpn', or 'aspp_with_transformer'."
+            "'unet', 'aspp', 'inception_time', 'tcn', 'fpn', or "
+            "'aspp_with_transformer'."
         )
     return model_class(seq_len, config=config or {})
