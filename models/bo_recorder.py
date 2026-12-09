@@ -46,11 +46,12 @@ def _allocate_run_paths(
     suffix = ""
     counter = 0
     while True:
-        tag = f"{model_token}_{region_token}_{base_ts}{suffix}"
-        json_path = output_dir / f"bo_results_{tag}.json"
-        csv_path = output_dir / f"bo_trials_{tag}.csv"
+        ts = f"{base_ts}{suffix}"
+        suffix_name = f"{model_token}_{region_token}"
+        json_path = output_dir / f"{ts}_bo_results_{suffix_name}.json"
+        csv_path = output_dir / f"{ts}_bo_trials_{suffix_name}.csv"
         if not json_path.exists() and not csv_path.exists():
-            return f"{base_ts}{suffix}", json_path, csv_path
+            return ts, json_path, csv_path
         counter += 1
         suffix = f"_{counter}"
 
@@ -59,8 +60,8 @@ class BayesianOptTrialRecorder:
     """Persist BO trial results to timestamped JSON and CSV after each trial.
 
     Creates two timestamped files inside `output_directory`:
-    - `bo_results_<model>_<region>_<timestamp>.json` (atomic replace)
-    - `bo_trials_<model>_<region>_<timestamp>.csv` (flushed and fsynced)
+    - `<timestamp>_bo_results_<model>_<region>.json` (atomic replace)
+    - `<timestamp>_bo_trials_<model>_<region>.csv` (flushed and fsynced)
     """
 
     def __init__(
@@ -82,6 +83,9 @@ class BayesianOptTrialRecorder:
             cfg.get("search_space") or {}
         )
         self.num_trials_requested = int(cfg.get("num_trials_requested", 0))
+        self.total_valid_combinations = int(
+            cfg.get("total_valid_combinations", 0)
+        )
         self.epochs_per_trial = int(cfg.get("epochs_per_trial", 0))
 
         # Allocate non-colliding timestamped output paths and state.
@@ -145,6 +149,7 @@ class BayesianOptTrialRecorder:
             "timestamp": self.timestamp,
             "status": self.status,
             "num_trials_requested": self.num_trials_requested,
+            "total_valid_combinations": self.total_valid_combinations,
             "num_trials_recorded": len(self.trials),
             "epochs_per_trial": self.epochs_per_trial,
             "best_val_loss": _json_safe_value(self.best_val_loss),
@@ -166,6 +171,7 @@ class BayesianOptTrialRecorder:
             "trial_number",
             "ax_trial_id",
             "status",
+            "train_loss",
             "val_loss",
             "best_epoch",
             "is_best_so_far",
@@ -183,6 +189,7 @@ class BayesianOptTrialRecorder:
                     "trial_number": trial.get("trial_number"),
                     "ax_trial_id": trial.get("trial_id"),
                     "status": trial.get("status"),
+                    "train_loss": _csv_cell_value(trial.get("train_loss")),
                     "val_loss": _csv_cell_value(trial.get("val_loss")),
                     "best_epoch": _csv_cell_value(trial.get("best_epoch")),
                     "is_best_so_far": bool(trial.get("is_best_so_far", False)),

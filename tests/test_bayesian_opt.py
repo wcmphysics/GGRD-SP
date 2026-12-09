@@ -1,8 +1,10 @@
 """Unit tests for list-driven Bayesian optimization and disk trial logging."""
 
 import csv
+import io
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -140,41 +142,63 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
             self.assertIn(best["learning_rate"], (1e-4, 1e-3, 1e-2))
 
             csv_path = Path(res["log_paths"]["csv"])
+            json_path = Path(res["log_paths"]["json"])
+            self.assertRegex(
+                json_path.name,
+                r"^\d{8}_\d{6}(?:_\d+)?_bo_results_inception_time_all\.json$",
+            )
+            self.assertRegex(
+                csv_path.name,
+                r"^\d{8}_\d{6}(?:_\d+)?_bo_trials_inception_time_all\.csv$",
+            )
             with open(csv_path, "r", encoding="utf-8", newline="") as f:
                 rows = list(csv.DictReader(f))
             self.assertEqual(len(rows), 3)
+            for row in rows:
+                self.assertIn("train_loss", row)
+                self.assertTrue(float(row["train_loss"]) > 0.0)
 
     def test_partially_conflicting_grid_logs_invalid_without_crash(self) -> None:
         """Verify incompatible sampled pairs are logged and valid ones run."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            res = optimize_model_hyperparameters(
-                self.dataset,
-                self.dataset,
-                config={
-                    "model_type": "resnet",
-                    "use_sliding_window": True,
-                    "num_trials": 4,
-                    "epochs_per_trial": 1,
-                    "output_directory": tmpdir,
-                    "seed": 42,
-                    "dropout": 0.0,
-                    "use_batch_norm": True,
-                    "padding_mode": "reflect",
-                    "use_film": False,
-                    "search_space": {
-                        "window_size": [9, 15],
-                        "stride": [6, 12],
-                        "kernel_size": [3],
-                        "resnet_channel": [8],
-                        "num_layers": [2],
-                        "batch_size": [4],
+            buf = io.StringIO()
+            with patch("sys.stdout", buf):
+                res = optimize_model_hyperparameters(
+                    self.dataset,
+                    self.dataset,
+                    config={
+                        "model_type": "resnet",
+                        "use_sliding_window": True,
+                        "num_trials": 4,
+                        "epochs_per_trial": 1,
+                        "output_directory": tmpdir,
+                        "verbose": True,
+                        "seed": 42,
+                        "dropout": 0.0,
+                        "use_batch_norm": True,
+                        "padding_mode": "reflect",
+                        "use_film": False,
+                        "search_space": {
+                            "window_size": [9, 15],
+                            "stride": [6, 12],
+                            "kernel_size": [3],
+                            "resnet_channel": [8],
+                            "num_layers": [2],
+                            "batch_size": [4],
+                        },
                     },
-                },
-            )
+                )
+            output_text = buf.getvalue()
+            # Only 3 of 4 combinations are valid (stride=12 > window_size=9 invalid).
+            self.assertIn("Exploring 3/3 valid combinations (100.00%)", output_text)
+            self.assertIn("% valid)", output_text)
+            self.assertIn("Train Loss:", output_text)
             json_data = json.loads(
                 Path(res["log_paths"]["json"]).read_text(encoding="utf-8")
             )
+            self.assertEqual(json_data["total_valid_combinations"], 3)
             self.assertGreaterEqual(len(res["trials_data"]), 1)
+            self.assertIsNotNone(res["trials_data"][0]["train_loss"])
             self.assertEqual(
                 json_data["num_trials_recorded"], len(json_data["trials"])
             )

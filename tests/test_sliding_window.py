@@ -51,7 +51,7 @@ class TestSlidingWindowPipeline(unittest.TestCase):
 
     def test_full_spectrum_search_ignores_window_architecture_limits(self) -> None:
         """Apply kernel and depth limits to the active model input length."""
-        from models.bayesian_opt import _has_valid_combination
+        from models.bayesian_opt import _count_valid_combinations
 
         configs = {
             "resnet": {"kernel_size": 21, "resnet_channel": 8, "window_size": 15},
@@ -59,10 +59,10 @@ class TestSlidingWindowPipeline(unittest.TestCase):
         }
         for model_type, fixed in configs.items():
             with self.subTest(model_type=model_type):
-                ok, _ = _has_valid_combination({}, fixed, {}, model_type, 100, False)
-                self.assertTrue(ok)
+                valid, _ = _count_valid_combinations({}, fixed, {}, model_type, 100, False)
+                self.assertEqual(valid, 1)
                 with self.assertRaises(ValueError):
-                    _has_valid_combination({}, fixed, {}, model_type, 100, True)
+                    _count_valid_combinations({}, fixed, {}, model_type, 100, True)
 
     def test_numpy_spectra_with_different_lengths_use_validation_fallback(self) -> None:
         """Reconstruct heterogeneous NumPy spectra through identity inference."""

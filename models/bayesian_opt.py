@@ -315,30 +315,31 @@ def _check_trial_compatibility(
     )
 
 
-def _has_valid_combination(
+def _count_valid_combinations(
     base_cfg: dict[str, Any],
     fixed_overrides: dict[str, Any],
     searched_candidates: dict[str, list[Any]],
     model_type: str,
     full_len: int,
     use_sw: bool,
-) -> tuple[bool, int]:
-    """Verify at least one valid combination exists and count grid size."""
+) -> tuple[int, int]:
+    """Count valid combinations and total grid size for search_space."""
     if not searched_candidates:
         merged = {**base_cfg, **fixed_overrides}
         err = _check_trial_compatibility(merged, model_type, full_len, use_sw)
         if err is not None:
             raise ValueError(f"Fixed BO configuration is invalid: {err}")
-        return True, 1
+        return 1, 1
 
     keys = list(searched_candidates.keys())
     lists = [searched_candidates[k] for k in keys]
     total_combos = math.prod(len(vals) for vals in lists)
+    valid_combos = 0
     for combo in itertools.product(*lists):
         merged = {**base_cfg, **fixed_overrides, **dict(zip(keys, combo))}
         if _check_trial_compatibility(merged, model_type, full_len, use_sw) is None:
-            return True, total_combos
-    return False, total_combos
+            valid_combos += 1
+    return valid_combos, total_combos
 
 
 def _build_recorder(
@@ -346,13 +347,13 @@ def _build_recorder(
     model_type: str,
     fixed_overrides: dict[str, Any],
     searched_candidates: dict[str, list[Any]],
-    num_trials: int,
-    epochs_per_trial: int,
+    budget: tuple[int, int, int],
 ) -> BayesianOptTrialRecorder | None:
     """Create disk trial recorder when output_directory is configured."""
     out_dir = cfg.get("output_directory")
     if not out_dir:
         return None
+    num_trials, epochs_per_trial, valid_combos = budget
     recorder = BayesianOptTrialRecorder(
         output_directory=out_dir,
         model_type=model_type,
@@ -364,6 +365,7 @@ def _build_recorder(
                 **searched_candidates,
             },
             "num_trials_requested": num_trials,
+            "total_valid_combinations": valid_combos,
             "epochs_per_trial": epochs_per_trial,
         },
     )
@@ -415,28 +417,56 @@ def _resolve_best_ax_result(
     return {**fixed_overrides, **best_searched}, best_val_loss
 
 
+def _extract_trial_train_loss(
+    result: dict[str, Any], best_epoch: int
+) -> float | None:
+    """Extract training loss at best_epoch from train_fn result."""
+    if result.get("train_loss") is not None:
+        val = float(result["train_loss"])
+        return val if math.isfinite(val) else None
+    history = result.get("history")
+    if isinstance(history, dict):
+        train_losses = history.get("train_loss")
+        if isinstance(train_losses, (list, tuple)) and train_losses:
+            idx = (
+                best_epoch - 1
+                if 1 <= best_epoch <= len(train_losses)
+                else len(train_losses) - 1
+            )
+            val = float(train_losses[idx])
+            return val if math.isfinite(val) else None
+    return None
+
+
 def _execute_trial(
     train_fn: Callable[[Any, Any, dict[str, Any]], dict[str, Any]],
     train_dataset: Dataset,
     val_dataset: Dataset,
     trial_cfg: dict[str, Any],
     compatibility_fn: Callable[[dict[str, Any]], str | None] | None,
-) -> tuple[str, float, int, str | None]:
+) -> tuple[str, float | None, float, int, str | None]:
     """Run compatibility check and training for a single BO trial."""
     if compatibility_fn is not None:
         incompat = compatibility_fn(trial_cfg)
         if incompat is not None:
-            return "invalid_combination", float("inf"), 0, incompat
+            return "invalid_combination", None, float("inf"), 0, incompat
     try:
         result = train_fn(train_dataset, val_dataset, config=trial_cfg)
         val_loss = float(result.get("best_val_loss", float("inf")))
         best_epoch = int(result.get("best_epoch", 0))
+        train_loss = _extract_trial_train_loss(result, best_epoch)
     except Exception as exc:
-        return "failed", float("inf"), 0, str(exc)
+        return "failed", None, float("inf"), 0, str(exc)
 
     if np.isnan(val_loss) or np.isinf(val_loss):
-        return "failed", float("inf"), best_epoch, "Non-finite validation loss."
-    return "completed", val_loss, best_epoch, None
+        return (
+            "failed",
+            train_loss,
+            float("inf"),
+            best_epoch,
+            "Non-finite validation loss.",
+        )
+    return "completed", train_loss, val_loss, best_epoch, None
 
 
 def _create_ax_client(
@@ -481,6 +511,7 @@ def _build_base_train_cfg(
         "experiment_name",
         "use_bayesian_opt",
         "output_directory",
+        "total_valid_combinations",
         "_decoders",
         "_compatibility_fn",
         "_recorder",
@@ -498,6 +529,7 @@ def _record_and_log_outcome(
     status = ctx["status"]
     trial_id = ctx["trial_id"]
     merged_params = ctx["merged_params"]
+    train_loss = ctx.get("train_loss")
     val_loss = ctx["val_loss"]
     running_best_loss = ctx["running_best_loss"]
     running_best_params = ctx["running_best_params"]
@@ -516,6 +548,7 @@ def _record_and_log_outcome(
                 "trial_id": trial_id,
                 "status": status,
                 "parameters": merged_params,
+                "train_loss": train_loss,
                 "val_loss": None,
                 "best_epoch": ctx["best_epoch"],
                 "is_best_so_far": False,
@@ -540,6 +573,7 @@ def _record_and_log_outcome(
         "trial_id": trial_id,
         "status": "completed",
         "parameters": merged_params,
+        "train_loss": train_loss,
         "val_loss": val_loss,
         "best_epoch": ctx["best_epoch"],
         "is_best_so_far": is_best,
@@ -551,9 +585,19 @@ def _record_and_log_outcome(
         recorder, trial_entry, running_best_params, running_best_loss
     )
     if ctx["verbose"]:
+        trial_num = ctx["trial_idx"] + 1
+        valid_total = int(ctx.get("total_valid_combinations") or 0)
+        space_info = (
+            f" | {trial_num}/{valid_total} "
+            f"({100.0 * trial_num / valid_total:.2f}% valid)"
+            if valid_total > 0
+            else ""
+        )
+        train_str = f"{train_loss:.6f}" if train_loss is not None else "N/A"
         print(
-            f"[Ax Trial {ctx['trial_idx'] + 1}/{ctx['num_trials']}] "
-            f"Params: {merged_params} => Val Loss: {val_loss:.6f}"
+            f"[Ax Trial {trial_num}/{ctx['num_trials']}{space_info}] "
+            f"Params: {merged_params} => Train Loss: {train_str}, "
+            f"Val Loss: {val_loss:.6f}"
         )
     return running_best_loss, running_best_params
 
@@ -624,6 +668,7 @@ def run_ax_search(
     running_best_loss = float("inf")
     running_best_params: dict[str, Any] = dict(fixed_overrides)
 
+    valid_total = int(cfg.get("total_valid_combinations") or 0)
     for trial_idx in range(num_trials):
         if seed is not None:
             torch.manual_seed(seed + trial_idx)
@@ -640,7 +685,7 @@ def run_ax_search(
             "early_stopping_patience": trial_patience,
             "verbose": False,
         }
-        status, val_loss, best_epoch, err_msg = _execute_trial(
+        status, train_loss, val_loss, best_epoch, err_msg = _execute_trial(
             train_fn, train_dataset, val_dataset, trial_cfg, compatibility_fn
         )
         running_best_loss, running_best_params = _record_and_log_outcome(
@@ -651,8 +696,10 @@ def run_ax_search(
                 "trial_idx": trial_idx,
                 "trial_id": trial_id,
                 "num_trials": num_trials,
+                "total_valid_combinations": valid_total,
                 "merged_params": merged_params,
                 "status": status,
+                "train_loss": train_loss,
                 "val_loss": val_loss,
                 "best_epoch": best_epoch,
                 "err_msg": err_msg,
@@ -776,10 +823,10 @@ def optimize_model_hyperparameters(
     fixed_overrides, searched_candidates = _partition_search_space(
         raw_space, model_type, use_sw
     )
-    has_valid, total_combos = _has_valid_combination(
+    valid_combos, _ = _count_valid_combinations(
         cfg, fixed_overrides, searched_candidates, model_type, full_len, use_sw
     )
-    if not has_valid:
+    if valid_combos == 0:
         raise ValueError(
             "No valid parameter combinations exist in search_space for "
             f"model_type={model_type!r} (sequence length={full_len}, "
@@ -792,9 +839,21 @@ def optimize_model_hyperparameters(
     epochs_per_trial = int(
         cfg.get("epochs_per_trial", bo_defaults.epochs_per_trial)
     )
+    effective_trials = (
+        1 if not searched_candidates else min(num_trials, valid_combos)
+    )
+    explored_pct = 100.0 * effective_trials / valid_combos
+    print(
+        f"[BO] Exploring {effective_trials}/{valid_combos} valid "
+        f"combinations ({explored_pct:.2f}%)"
+    )
+
     recorder = _build_recorder(
-        cfg, model_type, fixed_overrides, searched_candidates,
-        num_trials, epochs_per_trial,
+        cfg,
+        model_type,
+        fixed_overrides,
+        searched_candidates,
+        (effective_trials, epochs_per_trial, valid_combos),
     )
 
     if not searched_candidates:
@@ -821,14 +880,14 @@ def optimize_model_hyperparameters(
         return result
 
     # Encode multi-value ChoiceParameters and launch Ax search.
-    if num_trials > total_combos:
+    if num_trials > valid_combos:
         warnings.warn(
-            f"num_trials ({num_trials}) exceeds total search_space "
-            f"combinations ({total_combos}); capping trials at {total_combos}.",
+            f"num_trials ({num_trials}) exceeds total valid search_space "
+            f"combinations ({valid_combos}); capping trials at {valid_combos}.",
             UserWarning,
             stacklevel=2,
         )
-        num_trials = total_combos
+        num_trials = valid_combos
 
     parameters: list[dict[str, Any]] = []
     decoders: dict[str, Callable[[Any], Any]] = {}
@@ -840,6 +899,7 @@ def optimize_model_hyperparameters(
     opt_cfg = {
         **cfg,
         "num_trials": num_trials,
+        "total_valid_combinations": valid_combos,
         "fixed_overrides": fixed_overrides,
         "_decoders": decoders,
         "_recorder": recorder,
