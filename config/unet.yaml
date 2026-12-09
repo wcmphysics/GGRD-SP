@@ -20,7 +20,7 @@ train_config:
 region_configs: {}
 
 bayesian_opt:
-  use_bayesian_opt: true
+  use_bayesian_opt: false
   num_trials: 10
   epochs_per_trial: 25
   early_stopping_patience: 10

@@ -27,7 +27,7 @@ bayesian_opt:
   num_trials: 10
   epochs_per_trial: 15
   early_stopping_patience: 10
-  seed: 42
+  seed: null
   verbose: true
   output_directory: "output"
   search_space:
