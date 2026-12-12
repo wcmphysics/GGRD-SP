@@ -737,10 +737,10 @@ class FiLMConfig(BaseModel):
 
 
 NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
-    {"inception_time", "tcn", "fpn", "aspp_with_transformer"}
+    {"inception_time", "tcn", "fpn", "aspp_with_transformer", "1homo"}
 )
 NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
-    {"inception_time", "tcn", "fpn"}
+    {"inception_time", "tcn", "fpn", "1homo"}
 )
 
 
@@ -783,6 +783,18 @@ class BayesianSearchSpaceConfig(BaseModel):
     transformer_dropout: list[float] | None = None
     use_channel_attention: list[bool] | None = None
     channel_attention_reduction: list[int] | None = None
+    energy_curve_mode: list[Literal["chebyshev", "mlp"]] | None = None
+    shift_polynomial_degree: list[int] | None = None
+    gain_polynomial_degree: list[int] | None = None
+    energy_mlp_hidden_dim: list[int] | None = None
+    max_shift_ev: list[float] | None = None
+    resolution_kernel_points: list[int] | None = None
+    resolution_span_ev: list[float] | None = None
+    use_inelastic_tail: list[bool] | None = None
+    use_micro_refinement: list[bool] | None = None
+    micro_refinement_channels: list[int] | None = None
+    micro_refinement_layers: list[int] | None = None
+    micro_refinement_kernel_size: list[int] | None = None
     model_config = ConfigDict(extra="forbid")
 
     @staticmethod
@@ -824,6 +836,8 @@ class BayesianSearchSpaceConfig(BaseModel):
         "transformer_heads",
         "transformer_feedforward_multiplier",
         "channel_attention_reduction",
+        "energy_mlp_hidden_dim",
+        "micro_refinement_channels",
     )
     @classmethod
     def validate_positive_int_lists(
@@ -858,54 +872,80 @@ class BayesianSearchSpaceConfig(BaseModel):
                 )
         return val
 
-    @field_validator("num_layers")
+    @field_validator("shift_polynomial_degree", "gain_polynomial_degree")
     @classmethod
-    def validate_num_layers_list(
-        cls, val: list[int] | None
+    def validate_nonneg_int_lists(
+        cls, val: list[int] | None, info: Any
     ) -> list[int] | None:
-        """Ensure ResNet num_layers candidates are integers >= 2."""
+        """Ensure polynomial degree candidates are within valid bounds."""
         if val is None:
             return None
-        cls._ensure_non_empty_unique("num_layers", val)
+        cls._ensure_non_empty_unique(info.field_name, val)
+        max_deg = 8 if info.field_name == "shift_polynomial_degree" else 12
+        for v in val:
+            if isinstance(v, bool) or not isinstance(v, int) or not (0 <= v <= max_deg):
+                raise ValueError(
+                    f"search_space['{info.field_name}'] requires integers "
+                    f"in [0, {max_deg}], got {val!r}."
+                )
+        return val
+
+    @field_validator("num_layers", "micro_refinement_layers")
+    @classmethod
+    def validate_num_layers_list(
+        cls, val: list[int] | None, info: Any
+    ) -> list[int] | None:
+        """Ensure layer-count candidates are integers >= 2."""
+        if val is None:
+            return None
+        cls._ensure_non_empty_unique(info.field_name, val)
         for v in val:
             if isinstance(v, bool) or not isinstance(v, int) or v < 2:
                 raise ValueError(
-                    f"search_space['num_layers'] requires integers >= 2, "
-                    f"got {val!r}."
+                    f"search_space['{info.field_name}'] requires integers "
+                    f">= 2, got {val!r}."
                 )
         return val
 
-    @field_validator("kernel_size")
+    @field_validator(
+        "kernel_size", "resolution_kernel_points", "micro_refinement_kernel_size"
+    )
     @classmethod
     def validate_kernel_size_list(
-        cls, val: list[int] | None
+        cls, val: list[int] | None, info: Any
     ) -> list[int] | None:
-        """Ensure kernel_size candidates are positive odd integers."""
+        """Ensure kernel/stencil point candidates are positive odd integers."""
         if val is None:
             return None
-        cls._ensure_non_empty_unique("kernel_size", val)
+        cls._ensure_non_empty_unique(info.field_name, val)
+        min_odd = 3 if info.field_name != "kernel_size" else 1
         for v in val:
-            if isinstance(v, bool) or not isinstance(v, int) or v <= 0 or v % 2 == 0:
+            if (
+                isinstance(v, bool)
+                or not isinstance(v, int)
+                or v < min_odd
+                or v % 2 == 0
+            ):
                 raise ValueError(
-                    f"search_space['kernel_size'] requires positive odd "
-                    f"integers, got {val!r}."
+                    f"search_space['{info.field_name}'] requires odd "
+                    f"integers >= {min_odd}, got {val!r}."
                 )
         return val
 
-    @field_validator("learning_rate")
+    @field_validator("learning_rate", "max_shift_ev", "resolution_span_ev")
     @classmethod
     def validate_learning_rate_list(
-        cls, val: list[float] | None
+        cls, val: list[float] | None, info: Any
     ) -> list[float] | None:
-        """Ensure learning_rate candidates are finite floats > 0."""
+        """Ensure positive float candidates are finite floats > 0."""
         if val is None:
             return None
-        cls._ensure_non_empty_unique("learning_rate", val)
+        cls._ensure_non_empty_unique(info.field_name, val)
         for v in val:
             if isinstance(v, bool) or not math.isfinite(float(v)) or float(v) <= 0.0:
                 raise ValueError(
-                    f"search_space['learning_rate'] requires finite floats "
-                    f"> 0, got {val!r}."
+                    f"search_space['{info.field_name}'] requires finite "
+                    f"floats > 0, got {val!r}."
                 )
         return [float(v) for v in val]
 
@@ -951,6 +991,8 @@ class BayesianSearchSpaceConfig(BaseModel):
         "film_internal_layers",
         "use_bottleneck",
         "use_channel_attention",
+        "use_inelastic_tail",
+        "use_micro_refinement",
     )
     @classmethod
     def validate_bool_lists(
@@ -960,6 +1002,16 @@ class BayesianSearchSpaceConfig(BaseModel):
         if val is None:
             return None
         return cls._ensure_non_empty_unique(info.field_name, val)
+
+    @field_validator("energy_curve_mode")
+    @classmethod
+    def validate_energy_curve_mode_list(
+        cls, val: list[Literal["chebyshev", "mlp"]] | None
+    ) -> list[Literal["chebyshev", "mlp"]] | None:
+        """Ensure energy_curve_mode candidates are non-empty and unique."""
+        if val is None:
+            return None
+        return cls._ensure_non_empty_unique("energy_curve_mode", val)
 
     @field_validator("kernel_sizes")
     @classmethod
@@ -1092,6 +1144,19 @@ class TrainConfig(BaseModel):
     macro_wavelength_bounds_ev: list[float] = Field(
         default_factory=lambda: [50.0, 4000.0]
     )
+    energy_curve_mode: Literal["chebyshev", "mlp"] = "chebyshev"
+    shift_polynomial_degree: int = Field(1, ge=0, le=8)
+    gain_polynomial_degree: int = Field(3, ge=0, le=12)
+    energy_mlp_hidden_dim: int = Field(16, gt=0)
+    max_shift_ev: float = Field(2.5, gt=0.0)
+    resolution_kernel_points: int = Field(7, ge=3)
+    resolution_span_ev: float = Field(1.2, gt=0.0)
+    use_inelastic_tail: bool = True
+    inelastic_scale_ev: float = Field(10.0, gt=0.0)
+    use_micro_refinement: bool = False
+    micro_refinement_channels: int = Field(16, gt=0)
+    micro_refinement_layers: int = Field(2, ge=2)
+    micro_refinement_kernel_size: int = Field(5, ge=3)
     model_config = ConfigDict(extra="allow")
 
     @field_validator(
@@ -1124,12 +1189,16 @@ class TrainConfig(BaseModel):
             )
         return [low, high]
 
-    @field_validator("kernel_size")
+    @field_validator(
+        "kernel_size", "resolution_kernel_points", "micro_refinement_kernel_size"
+    )
     @classmethod
-    def validate_kernel_size_odd(cls, val: int) -> int:
-        """Ensure convolutional kernel size is a positive odd integer."""
+    def validate_kernel_size_odd(cls, val: int, info: Any) -> int:
+        """Ensure convolutional/stencil kernel size is a positive odd integer."""
         if val % 2 == 0:
-            raise ValueError(f"kernel_size must be an odd integer, got {val}")
+            raise ValueError(
+                f"{info.field_name} must be an odd integer, got {val}"
+            )
         return val
 
     @field_validator("kernel_sizes")

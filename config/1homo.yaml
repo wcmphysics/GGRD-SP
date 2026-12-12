@@ -1,0 +1,58 @@
+# Dedicated physical operator and training setup for Homo1D (model_type: '1homo')
+train_config:
+  epochs: 80
+  batch_size: 16
+  learning_rate: 0.005
+  early_stopping_patience: 20
+  use_learning_rate_scheduler: true
+  learning_rate_reduce_factor: 0.9
+  learning_rate_scheduler_patience: 10
+  min_learning_rate: 0.00001
+  energy_curve_mode: "chebyshev"
+  shift_polynomial_degree: 1
+  gain_polynomial_degree: 3
+  energy_mlp_hidden_dim: 16
+  max_shift_ev: 2.5
+  resolution_kernel_points: 7
+  resolution_span_ev: 1.2
+  use_inelastic_tail: true
+  inelastic_scale_ev: 10.0
+  use_micro_refinement: false
+  micro_refinement_channels: 16
+  micro_refinement_layers: 2
+  micro_refinement_kernel_size: 5
+  padding_mode: "reflect"
+  energy_scale_ev: 1000.0
+  use_film: false
+  verbose: true
+
+region_configs: {}
+
+bayesian_opt:
+  use_bayesian_opt: false
+  num_trials: 15
+  max_attempts: null
+  epochs_per_trial: 20
+  early_stopping_patience: 8
+  seed: null
+  verbose: true
+  output_directory: "output"
+  search_space:
+    learning_rate: [0.001, 0.005, 0.01]
+    l2_weight: [0.0, 0.000001]
+    batch_size: [16, 32]
+    energy_curve_mode: ["chebyshev", "mlp"]
+    shift_polynomial_degree: [1, 2]
+    gain_polynomial_degree: [2, 3, 4]
+    resolution_kernel_points: [5, 7, 9]
+    resolution_span_ev: [0.8, 1.2, 1.8]
+    use_inelastic_tail: [true, false]
+    use_micro_refinement: [false, true]
+    micro_refinement_channels: [16]
+    micro_refinement_layers: [2]
+    micro_refinement_kernel_size: [5]
+    use_film: [false]
+
+film:
+  encode_relative_intensity: false
+  encode_flux: false

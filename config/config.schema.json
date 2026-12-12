@@ -631,6 +631,190 @@
           ],
           "default": null,
           "title": "Channel Attention Reduction"
+        },
+        "energy_curve_mode": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "chebyshev",
+                  "mlp"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Energy Curve Mode"
+        },
+        "shift_polynomial_degree": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shift Polynomial Degree"
+        },
+        "gain_polynomial_degree": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gain Polynomial Degree"
+        },
+        "energy_mlp_hidden_dim": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Energy Mlp Hidden Dim"
+        },
+        "max_shift_ev": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Shift Ev"
+        },
+        "resolution_kernel_points": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolution Kernel Points"
+        },
+        "resolution_span_ev": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolution Span Ev"
+        },
+        "use_inelastic_tail": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Inelastic Tail"
+        },
+        "use_micro_refinement": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Micro Refinement"
+        },
+        "micro_refinement_channels": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Micro Refinement Channels"
+        },
+        "micro_refinement_layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Micro Refinement Layers"
+        },
+        "micro_refinement_kernel_size": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Micro Refinement Kernel Size"
         }
       },
       "title": "BayesianSearchSpaceConfig",
@@ -2678,6 +2862,87 @@
           },
           "title": "Macro Wavelength Bounds Ev",
           "type": "array"
+        },
+        "energy_curve_mode": {
+          "default": "chebyshev",
+          "enum": [
+            "chebyshev",
+            "mlp"
+          ],
+          "title": "Energy Curve Mode",
+          "type": "string"
+        },
+        "shift_polynomial_degree": {
+          "default": 1,
+          "maximum": 8,
+          "minimum": 0,
+          "title": "Shift Polynomial Degree",
+          "type": "integer"
+        },
+        "gain_polynomial_degree": {
+          "default": 3,
+          "maximum": 12,
+          "minimum": 0,
+          "title": "Gain Polynomial Degree",
+          "type": "integer"
+        },
+        "energy_mlp_hidden_dim": {
+          "default": 16,
+          "exclusiveMinimum": 0,
+          "title": "Energy Mlp Hidden Dim",
+          "type": "integer"
+        },
+        "max_shift_ev": {
+          "default": 2.5,
+          "exclusiveMinimum": 0.0,
+          "title": "Max Shift Ev",
+          "type": "number"
+        },
+        "resolution_kernel_points": {
+          "default": 7,
+          "minimum": 3,
+          "title": "Resolution Kernel Points",
+          "type": "integer"
+        },
+        "resolution_span_ev": {
+          "default": 1.2,
+          "exclusiveMinimum": 0.0,
+          "title": "Resolution Span Ev",
+          "type": "number"
+        },
+        "use_inelastic_tail": {
+          "default": true,
+          "title": "Use Inelastic Tail",
+          "type": "boolean"
+        },
+        "inelastic_scale_ev": {
+          "default": 10.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Inelastic Scale Ev",
+          "type": "number"
+        },
+        "use_micro_refinement": {
+          "default": false,
+          "title": "Use Micro Refinement",
+          "type": "boolean"
+        },
+        "micro_refinement_channels": {
+          "default": 16,
+          "exclusiveMinimum": 0,
+          "title": "Micro Refinement Channels",
+          "type": "integer"
+        },
+        "micro_refinement_layers": {
+          "default": 2,
+          "minimum": 2,
+          "title": "Micro Refinement Layers",
+          "type": "integer"
+        },
+        "micro_refinement_kernel_size": {
+          "default": 5,
+          "minimum": 3,
+          "title": "Micro Refinement Kernel Size",
+          "type": "integer"
         }
       },
       "title": "TrainConfig",

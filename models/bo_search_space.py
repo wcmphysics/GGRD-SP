@@ -111,6 +111,26 @@ _MODEL_ACTIVE_SEARCH_KEYS: dict[str, frozenset[str]] = {
             "shortcut",
         }
     ),
+    "1homo": frozenset(
+        {
+            "learning_rate",
+            "l2_weight",
+            "batch_size",
+            "use_film",
+            "energy_curve_mode",
+            "shift_polynomial_degree",
+            "gain_polynomial_degree",
+            "energy_mlp_hidden_dim",
+            "max_shift_ev",
+            "resolution_kernel_points",
+            "resolution_span_ev",
+            "use_inelastic_tail",
+            "use_micro_refinement",
+            "micro_refinement_channels",
+            "micro_refinement_layers",
+            "micro_refinement_kernel_size",
+        }
+    ),
 }
 
 
@@ -243,6 +263,13 @@ def _check_seq_len_constraints(
             f"2**depth ({2 ** int(trial_cfg['depth'])}) exceeds "
             f"sequence length ({seq_len})."
         )
+    if bool(trial_cfg.get("use_micro_refinement", False)):
+        mk = int(trial_cfg.get("micro_refinement_kernel_size", 5))
+        if mk > seq_len:
+            return (
+                f"micro_refinement_kernel_size ({mk}) exceeds "
+                f"sequence length ({seq_len})."
+            )
     return None
 
 
@@ -297,6 +324,14 @@ def check_trial_compatibility(
             return "film_shortcut=True requires shortcut=True."
         if not bool(trial_cfg.get("use_film", False)):
             return "film_shortcut=True requires use_film=True."
+    if model_type == "1homo" and bool(trial_cfg.get("use_film", False)):
+        if bool(trial_cfg.get("encode_relative_intensity", False)) or bool(
+            trial_cfg.get("encode_flux", False)
+        ):
+            return (
+                "1homo with use_film=True forbids encode_relative_intensity "
+                "and encode_flux."
+            )
     return (
         _check_seq_len_constraints(trial_cfg, full_len, use_sw)
         or _check_transformer_constraints(trial_cfg, model_type)
@@ -360,6 +395,18 @@ def encode_choice_parameter(
             lambda raw, m=mapping: list(m[str(raw)]),
             lambda v: json.dumps(list(v)),
         )
+
+    if isinstance(first, str):
+        str_vals = [str(v) for v in values]
+        spec = {
+            "name": name,
+            "type": "choice",
+            "values": str_vals,
+            "value_type": "str",
+            "is_ordered": False,
+            "sort_values": False,
+        }
+        return spec, lambda raw: str(raw), lambda v: str(v)
 
     if isinstance(first, bool):
         spec = {
