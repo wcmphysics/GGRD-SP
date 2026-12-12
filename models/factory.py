@@ -6,16 +6,17 @@ import torch.nn as nn
 from models.aspp import ASPP1D
 from models.aspp_transformer import ASPPWithTransformer1D
 from models.fpn import FPN1D
+from models.homo1d import Homo1D
 from models.inception import InceptionTime1D
 from models.resnet import ResNet1D
 from models.tcn import TCN1D
 from models.unet import UNet1D
 
 NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
-    {"inception_time", "tcn", "fpn", "aspp_with_transformer"}
+    {"inception_time", "tcn", "fpn", "aspp_with_transformer", "1homo"}
 )
 NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
-    {"inception_time", "tcn", "fpn"}
+    {"inception_time", "tcn", "fpn", "1homo"}
 )
 
 MODEL_REGISTRY: dict[str, type[nn.Module]] = {
@@ -26,6 +27,7 @@ MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "tcn": TCN1D,
     "fpn": FPN1D,
     "aspp_with_transformer": ASPPWithTransformer1D,
+    "1homo": Homo1D,
 }
 MODEL_CLASS_MAP = MODEL_REGISTRY
 
@@ -56,7 +58,7 @@ def instantiate_model(
     ----------
     model_type : str
         Architecture name: 'resnet', 'unet', 'aspp', 'inception_time', 'tcn',
-        'fpn', or 'aspp_with_transformer'.
+        'fpn', 'aspp_with_transformer', or '1homo'.
     seq_len : int
         Input sequence length in data points (full regional spectrum or
         patch length).
@@ -82,7 +84,7 @@ def instantiate_model(
     if model_class is None:
         raise ValueError(
             f"Unknown model_type '{model_type}'. Choose 'resnet', "
-            "'unet', 'aspp', 'inception_time', 'tcn', 'fpn', or "
-            "'aspp_with_transformer'."
+            "'unet', 'aspp', 'inception_time', 'tcn', 'fpn', "
+            "'aspp_with_transformer', or '1homo'."
         )
     return model_class(seq_len, config=config or {})

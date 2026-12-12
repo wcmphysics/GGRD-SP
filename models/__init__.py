@@ -37,6 +37,14 @@ from models.factory import (
 )
 from models.film import FiLMGenerator, prepare_film_condition_tensor
 from models.fpn import FPN1D, FPNConvBlock1D
+from models.homo1d import (
+    BiasFreeMicroRefinement1D,
+    EnergyCalibrationWarp1D,
+    EnergyCurveEvaluator1D,
+    Homo1D,
+    PhysicalResolutionKernel1D,
+    TransmissionAndInelasticBlock1D,
+)
 from models.inception import (
     InceptionModule1D,
     InceptionResidualBlock1D,
@@ -97,6 +105,12 @@ __all__ = [
     "TCNResidualBlock1D",
     "FPN1D",
     "FPNConvBlock1D",
+    "Homo1D",
+    "BiasFreeMicroRefinement1D",
+    "EnergyCalibrationWarp1D",
+    "EnergyCurveEvaluator1D",
+    "PhysicalResolutionKernel1D",
+    "TransmissionAndInelasticBlock1D",
     "SafeReflectionPad1d",
     "SafeBatchNorm1d",
     "FiLMGenerator",
