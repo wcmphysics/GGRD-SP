@@ -319,7 +319,7 @@ class TestDedicatedModelConfigFiles(unittest.TestCase):
             "aspp_with_transformer.yaml",
         ]
         for yml_name in expected_yamls:
-            cfg = load_yaml(f"config/{yml_name}")
+            cfg = load_yaml(f"config/base/{yml_name}")
             self.assertIn("train_config", cfg)
             self.assertIn("bayesian_opt", cfg)
             self.assertIn("film", cfg)
@@ -327,7 +327,7 @@ class TestDedicatedModelConfigFiles(unittest.TestCase):
     def test_new_model_hyperparameter_defaults(self) -> None:
         """Verify inception_time, tcn, fpn have epochs=50, lr=0.001."""
         for model_name in ("inception_time", "tcn", "fpn"):
-            cfg = load_yaml(f"config/{model_name}.yaml")
+            cfg = load_yaml(f"config/base/{model_name}.yaml")
             tc = cfg["train_config"]
             self.assertEqual(tc["epochs"], 50)
             self.assertEqual(tc["learning_rate"], 0.001)
@@ -358,7 +358,7 @@ class TestDedicatedModelConfigFiles(unittest.TestCase):
     def test_config_yaml_loading_with_dedicated_models(self) -> None:
         """Verify config.yaml loading populates dedicated model defaults."""
         for model_name in ("inception_time", "tcn", "fpn"):
-            raw = load_yaml("config/config.yaml")
+            raw = load_yaml("config/base/config.yaml")
             raw["global"]["model_type"] = model_name
             with tempfile.NamedTemporaryFile(
                 "w", dir="config", suffix=".yaml", delete=False, encoding="utf-8"
@@ -402,7 +402,7 @@ class TestSlidingWindowProhibitionMultiLayer(unittest.TestCase):
     def test_layer1_config_schema_validation(self) -> None:
         """Verify PipelineConfig rejects use_sliding_window=True."""
         for m in NO_SLIDING_WINDOW_MODEL_TYPES:
-            raw = load_yaml("config/config.yaml")
+            raw = load_yaml("config/base/config.yaml")
             raw["global"]["model_type"] = m
             raw["global"]["use_sliding_window"] = True
             with self.assertRaises(ValueError) as ctx:

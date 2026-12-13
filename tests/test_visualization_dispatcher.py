@@ -166,7 +166,10 @@ class TestVisualizationDispatcher(unittest.TestCase):
         }
         rendered = dispatch_visualizations(data, config=cfg)
         self.assertIn("gp_die_flux_timeline", rendered)
-        mock_gp_timeline.assert_called_once_with(gp_bundle, gp_flux_cfg)
+        mock_gp_timeline.assert_called_once_with(
+            gp_bundle,
+            {**gp_flux_cfg, "save_path": "output/gp_die_flux_timeline.png"},
+        )
 
     def test_random_split_measurement_excludes_unpaired(self) -> None:
         """Verify random split selector only picks train/val/test sessions."""

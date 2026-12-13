@@ -343,7 +343,7 @@ class TestIntensityStandardization(unittest.TestCase):
 
     def _run_smoke_pipeline(self, use_sliding_window: bool) -> None:
         """Run Stages 1-12 smoke test with standardization enabled."""
-        cfg = utility.load_config("config/config.yaml")
+        cfg = utility.load_config("config/base/config.yaml")
         cfg["data_generation"]["measurements_per_tool"] = {"J4": 6, "J5": 6}
         cfg["data_generation"]["measurements_per_t7_code"] = 6
         cfg["data_generation"]["regions"] = ["Ti2p", "O1s"]

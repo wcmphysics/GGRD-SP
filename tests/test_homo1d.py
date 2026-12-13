@@ -197,12 +197,12 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
     """Test YAML config loading, Ax BO search, and OOD scale recovery."""
 
     def test_dedicated_yaml_and_pipeline_resolution(self) -> None:
-        """Verify config/1homo.yaml parses and resolves in PipelineConfig."""
+        """Verify config/base/1homo.yaml parses and resolves in PipelineConfig."""
         self.assertIn("1homo", MODEL_CONFIG_MAP)
-        raw_model = load_yaml("config/1homo.yaml")
+        raw_model = load_yaml("config/base/1homo.yaml")
         BayesianOptConfig.model_validate(raw_model["bayesian_opt"])
 
-        raw = load_yaml("config/config.yaml")
+        raw = load_yaml("config/base/config.yaml")
         raw["global"]["model_type"] = "1homo"
         raw["global"]["use_sliding_window"] = False
         raw["global"]["use_energy_input_channels"] = False

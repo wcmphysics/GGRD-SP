@@ -539,7 +539,7 @@ class TestResNetPipelineIntegration(unittest.TestCase):
         raw_cfg: dict = {"global": {"model_type": "resnet"}}
         merge_dedicated_model_config(raw_cfg, "config")
         from utility.config_loader import load_yaml, merge_dedicated_model_config
-        resnet_yaml = load_yaml("config/resnet.yaml")
+        resnet_yaml = load_yaml("config/base/resnet.yaml")
         self.assertEqual(
             raw_cfg["bayesian_opt"]["search_space"]["num_layers"],
             resnet_yaml["bayesian_opt"]["search_space"]["num_layers"],

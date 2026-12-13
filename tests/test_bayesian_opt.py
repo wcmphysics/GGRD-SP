@@ -45,7 +45,7 @@ class TestBayesianSearchSpaceSchema(unittest.TestCase):
                 continue
             seen_files.add(filename)
             with self.subTest(model_type=model_type, file=filename):
-                raw = load_yaml(Path("config") / filename)
+                raw = load_yaml(Path("config/base") / filename)
                 bo_cfg = BayesianOptConfig.model_validate(raw["bayesian_opt"])
                 self.assertEqual(bo_cfg.output_directory, "output")
                 space = bo_cfg.search_space.model_dump(exclude_none=True)
@@ -149,11 +149,11 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
             json_path = Path(res["log_paths"]["json"])
             self.assertRegex(
                 json_path.name,
-                r"^\d{8}_\d{6}(?:_\d+)?_bo_results_inception_time_all\.json$",
+                r"^bo_results_inception_time_all(?:_\d+)?\.json$",
             )
             self.assertRegex(
                 csv_path.name,
-                r"^\d{8}_\d{6}(?:_\d+)?_bo_trials_inception_time_all\.csv$",
+                r"^bo_trials_inception_time_all(?:_\d+)?\.csv$",
             )
             with open(csv_path, "r", encoding="utf-8", newline="") as f:
                 rows = list(csv.DictReader(f))

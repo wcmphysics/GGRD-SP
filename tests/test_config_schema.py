@@ -27,7 +27,7 @@ class TestConfigSchema(unittest.TestCase):
 
     def test_pipeline_config_from_default_yaml(self) -> None:
         """Verify default config.yaml passes full Pydantic validation."""
-        config_path = "config/config.yaml"
+        config_path = "config/base/config.yaml"
         cfg = PipelineConfig.from_yaml(config_path)
 
         self.assertIsInstance(cfg, PipelineConfig)
@@ -284,7 +284,7 @@ class TestConfigSchema(unittest.TestCase):
                     use_energy_input_channels=False,
                 )
 
-        with open("config/config.yaml", "r", encoding="utf-8") as f:
+        with open("config/base/config.yaml", "r", encoding="utf-8") as f:
             raw_data: dict[str, Any] = yaml.safe_load(f)
         raw_data["global"]["model_type"] = "tcn"
         raw_data["global"]["use_energy_input_channels"] = False
@@ -305,7 +305,7 @@ class TestConfigSchema(unittest.TestCase):
             "by_mean_intensity_single_die",
             "no_normalization",
         ]
-        with open("config/config.yaml", "r", encoding="utf-8") as f:
+        with open("config/base/config.yaml", "r", encoding="utf-8") as f:
             raw_data: dict[str, Any] = yaml.safe_load(f)
 
         for mode in valid_modes:
@@ -339,7 +339,7 @@ class TestConfigSchema(unittest.TestCase):
 
     def test_negative_values_rejected(self) -> None:
         """Verify positive/non-negative constraints on numeric parameters."""
-        with open("config/config.yaml", "r", encoding="utf-8") as f:
+        with open("config/base/config.yaml", "r", encoding="utf-8") as f:
             raw_data: dict[str, Any] = yaml.safe_load(f)
 
         # Negative time_threshold_hours
@@ -349,14 +349,14 @@ class TestConfigSchema(unittest.TestCase):
 
     def test_load_config_with_validation_success(self) -> None:
         """Verify load_config executes schema validation by default."""
-        cfg = load_config("config/config.yaml", validate=True)
+        cfg = load_config("config/base/config.yaml", validate=True)
         self.assertIsInstance(cfg, dict)
         self.assertIn("global", cfg)
         self.assertIn("film", cfg)
 
     def test_load_config_validation_failure_on_corrupted_data(self) -> None:
         """Verify load_config raises ValidationError on invalid data."""
-        with open("config/config.yaml", "r", encoding="utf-8") as f:
+        with open("config/base/config.yaml", "r", encoding="utf-8") as f:
             raw_data: dict[str, Any] = yaml.safe_load(f)
 
         raw_data["training"]["train_config"]["kernel_size"] = 4  # Even number!

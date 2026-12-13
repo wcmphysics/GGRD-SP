@@ -543,7 +543,7 @@ class TestASPPWithTransformerPipelineIntegration(unittest.TestCase):
 
     def test_dedicated_yaml_loading_and_merge(self) -> None:
         """Verify aspp_with_transformer.yaml parses and merges defaults."""
-        raw_yaml = load_yaml("config/aspp_with_transformer.yaml")
+        raw_yaml = load_yaml("config/base/aspp_with_transformer.yaml")
         self.assertEqual(raw_yaml["train_config"]["fov_transformer_layers"], 1)
         self.assertEqual(
             raw_yaml["train_config"]["energy_transformer_layers"], 2

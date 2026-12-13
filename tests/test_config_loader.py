@@ -45,7 +45,7 @@ class TestConfigLoader(unittest.TestCase):
 
     def test_load_config_pipeline(self) -> None:
         """Verify config.yaml loads with all required stages."""
-        cfg = load_config("config/config.yaml")
+        cfg = load_config("config/base/config.yaml")
         required_stages = [
             "global",
             "data_generation",
@@ -142,7 +142,7 @@ class TestConfigLoader(unittest.TestCase):
 
     def test_quantification_settings_reach_metrics_report(self) -> None:
         """Forward nondefault quantification settings and preserve overrides."""
-        raw = load_yaml("config/config.yaml")
+        raw = load_yaml("config/base/config.yaml")
         raw["global"]["material"] = "PMG"
         raw["quantification"].update({
             "default_endpoint_strategy": "direct",
@@ -168,7 +168,7 @@ class TestConfigLoader(unittest.TestCase):
 
     def test_single_source_of_truth_propagation(self) -> None:
         """Verify train_config.use_film, global.material, and cost.l2_weight."""
-        raw = load_yaml("config/config.yaml")
+        raw = load_yaml("config/base/config.yaml")
         raw["training"] = {"train_config": {"use_film": True}}
         raw["global"]["apply_denoise"] = True
         raw["global"]["material"] = "PMG"
@@ -192,7 +192,7 @@ class TestConfigLoader(unittest.TestCase):
             ]
         )
 
-        raw_bad = load_yaml("config/config.yaml")
+        raw_bad = load_yaml("config/base/config.yaml")
         raw_bad["global"]["model_type"] = "tcn"
         raw_bad["global"]["use_energy_input_channels"] = True
         with self.assertRaisesRegex(ValueError, "use_energy_input_channels=True"):
@@ -207,7 +207,7 @@ class TestConfigLoader(unittest.TestCase):
         import tempfile
         import yaml
 
-        raw = load_yaml("config/config.yaml")
+        raw = load_yaml("config/base/config.yaml")
         raw["global"]["source_tool"] = "K1"
         raw["global"]["target_tool"] = "K4"
         raw["global"]["material"] = "HfO2"
