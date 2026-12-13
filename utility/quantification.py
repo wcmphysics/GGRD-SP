@@ -58,10 +58,10 @@ def load_rsf_table(
             raw = yaml.safe_load(f)
         if not isinstance(raw, dict):
             raise ValueError(f"YAML content in '{p}' must be a dictionary.")
-        quant = raw.get("quantification", {})
+        quant = raw.get("quantification")
         tbl = (
             quant.get("rsf_table")
-            if isinstance(quant, dict)
+            if isinstance(quant, dict) and "rsf_table" in quant
             else raw.get("rsf_table")
         )
         if tbl and isinstance(tbl, dict):
@@ -315,10 +315,14 @@ def calculate_atomic_percentages(
             )
 
         mat_val = getattr(row, "material", None)
+        try:
+            die_val: int | str = int(row.die)
+        except (ValueError, TypeError):
+            die_val = str(row.die)
         rec: dict[str, Any] = {
             "measurement_id": str(row.measurement_id),
             "material": "" if mat_val is None else str(mat_val),
-            "die": int(row.die),
+            "die": die_val,
             "region": region,
             "scaled_area": max(0.0, net_area) / rsf,
         }
@@ -337,6 +341,13 @@ def calculate_atomic_percentages(
 
     # Normalize scaled areas row-wise to 100% per measurement session and die
     totals = df_calc.groupby(id_cols)["scaled_area"].transform("sum")
+    if (totals <= 0.0).any():
+        warnings.warn(
+            "One or more dies have total scaled peak area <= 0.0; "
+            "atomic percentages for those dies are set to 0.0%.",
+            UserWarning,
+            stacklevel=2,
+        )
     df_calc["at_pct"] = np.where(
         totals > 0.0, (df_calc["scaled_area"] / totals) * 100.0, 0.0
     ).round(4)

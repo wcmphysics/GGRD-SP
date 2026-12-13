@@ -178,6 +178,14 @@ def _resolve_direct_endpoints(
             f"spectral energy range [{e_min:.2f}, {e_max:.2f}] for region "
             f"'{region}'."
         )
+    if p1 < e_min or p1 > e_max or p2 < e_min or p2 > e_max:
+        warnings.warn(
+            f"Direct energy_endpoints ({p1}, {p2}) for region '{region}' "
+            f"extend beyond spectral energy range [{e_min:.2f}, {e_max:.2f}]; "
+            "out-of-bounds endpoint(s) will be clamped to boundary.",
+            UserWarning,
+            stacklevel=2,
+        )
 
     idx_a = int(np.argmin(np.abs(energy - p1)))
     idx_b = int(np.argmin(np.abs(energy - p2)))
@@ -329,6 +337,8 @@ def calculate_shirley_background(
             f"energy and intensity arrays must have matching lengths, "
             f"got {len(energy)} vs {len(intensity)}"
         )
+    if not np.all(np.isfinite(energy)) or not np.all(np.isfinite(intensity)):
+        raise ValueError("energy and intensity arrays must contain only finite values.")
 
     cfg = config or {}
     max_iter = int(cfg.get("max_iter", 50))
@@ -357,10 +367,12 @@ def calculate_shirley_background(
         b_sub = i_1 + (i_2 - i_1) * (e_sub - e_sub[0]) / e_span
         dx = np.diff(e_sub)
 
+        converged = False
         for _ in range(max_iter):
             peak = np.maximum(0.0, i_sub - b_sub)
             total_peak_area = float(trapezoid_integral(peak, e_sub))
             if total_peak_area <= 0.0:
+                converged = True
                 break
 
             trap_steps = 0.5 * (peak[:-1] + peak[1:]) * dx
@@ -369,7 +381,15 @@ def calculate_shirley_background(
             max_change = float(np.max(np.abs(b_new - b_sub)))
             b_sub = b_new
             if max_change < tol:
+                converged = True
                 break
+        if not converged:
+            warnings.warn(
+                f"Shirley background failed to converge within {max_iter} "
+                f"iterations (max_change={max_change:.3e} >= tol={tol:.3e}).",
+                UserWarning,
+                stacklevel=2,
+            )
 
         # Physical safeguard: background cannot exceed measured intensity
         b_sub = np.minimum(b_sub, i_sub)
