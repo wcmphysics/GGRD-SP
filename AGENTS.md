@@ -28,6 +28,12 @@ Python 3.12 (CPU-only) · PyTorch · GPyTorch · Ax/BoTorch · Pydantic · NumPy
 - `ary_intensity`, `ary_energy`: 2D NumPy arrays with shape (`N_rows`, `N_points`). Row *n* of `ary_intensity` is one regional spectrum from a die of a measurement of a material. The corresponding binding energy is located also at row *n* in `ary_energy` (in eV, ascending). `N_rows` = sum over measurements of `N_die × N_region`.
 - `df_meta`: a dataframe served as informatio carrier for spectra. One row per regional spectrum. It holds material, tool, measurement time, die, region, `N_points`, and `spectrum_index` (row in the intensity and energy arrays). Later stages add columns to it to enrich more information.
 
+## Data Regimes & Generalization (QC vs. EXP)
+Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, or `NMG` vs. `NMG_E`):
+- **QC (Quality Confirmation) data** (e.g., `PMG`): wafers deposited under one fixed process recipe with nearly constant thickness and chemical composition. Typically used for `train` and `val`.
+- **EXP (Experimental) data** (e.g., `PMG_E`): wafers deposited under varied process conditions (thickness, oxidation degree, temperature), producing large shifts in peak ratios and atomic percentages (up to 10–20 at.%). Typically held out as an out-of-distribution `test` set to verify that the model learned the hardware-level tool difference rather than memorizing QC spectra.
+- **1-Homogeneity (`f(c·x) = c·f(x)` for `c > 0`):** essential for generalizing from QC-only training to unseen EXP conditions. Models that rely on additive biases, QC-frozen BatchNorm statistics, or stoichiometry-coupled FiLM features (`encode_relative_intensity`, raw `encode_flux`) memorize QC templates and fail on large EXP shifts. Prefer strictly 1-homogeneous operators (e.g., `model_type: 1homo`, bias-free/BatchNorm-free layers, and hardware-only conditioning) when targeting QC-to-EXP transfer.
+
 ## Pipeline Stages
 Each stage has its own config section in `config/config.yaml`.
 
@@ -123,6 +129,7 @@ Build `ary_intensity`, `ary_energy`, and `df_meta` as defined above.
   | `resnet` | `num_layers` conv layers (default 3) + shortcut; reflection padding keeps the length; kernel size and stride are tunable; supports `film_shortcut: true` |
   | `unet` | `y = x + UNet(x)` when `shortcut: true` (default) or `y = UNet(x)` when `shortcut: false`, depth 3 by default |
   | `aspp` | 1-D ASPP (parallel dilated convolutions) |
+  | `1homo` | Strictly 1-homogeneous physical operator (energy warp, physical-eV resolution stencil, smooth IERF gain + inelastic tail, optional bias-free micro-CNN) |
 
 - **FiLM** (`train_config.use_film`): `h' = γ(c)·h + β(c)`.
   - The condition `c` contains: die index, source/target tool index, `time_standardized`, standardized source die flux, region index, relative intensity, energy bounds / `energy_scale_ev`, and a material element multi-hot vector. None of these may leak target information.
