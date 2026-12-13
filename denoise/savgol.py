@@ -43,6 +43,11 @@ def _resolve_savgol_config(config: dict[str, Any] | None) -> dict[str, Any]:
         raise ValueError(
             f"window_length must be an odd integer >= 3, got {cfg['window_length']!r}."
         )
+    if cfg["boundary_mode"] not in _VALID_BOUNDARY_MODES:
+        raise ValueError(
+            f"Invalid boundary_mode {cfg['boundary_mode']!r}. "
+            f"Expected one of {_VALID_BOUNDARY_MODES}."
+        )
     cfg["_resolved"] = True
     return cfg
 
@@ -54,7 +59,12 @@ def _compute_odd_window_points(
 ) -> int:
     """Resolve an odd window length bounded by spectrum length and order."""
     if cfg["window_length_ev"] is not None:
-        raw_points = int(round(float(cfg["window_length_ev"]) / point_spacing))
+        win_ev = float(cfg["window_length_ev"])
+        if not np.isfinite(win_ev) or win_ev <= 0.0:
+            raise ValueError(
+                f"window_length_ev must be finite and > 0, got {win_ev!r}."
+            )
+        raw_points = int(round(win_ev / point_spacing))
         window_points = max(3, raw_points)
         if window_points % 2 == 0:
             window_points += 1

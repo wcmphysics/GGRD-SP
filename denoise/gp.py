@@ -2,6 +2,7 @@
 
 import copy
 from typing import Any
+import warnings
 
 import gpytorch
 import numpy as np
@@ -606,11 +607,13 @@ def denoise_batch_gp(
     try:
         result = _fit_and_summarize_batch_gp(energies, intensities, metas, cfg)
     except RuntimeError as exc:
-        _analyse_sequential_gp(energies, intensities, metas, cfg)
-        raise RuntimeError(
-            f"Batched GP fit failed for a chunk of {len(metas)} spectra "
-            f"although each fits individually: {exc}"
-        ) from exc
+        warnings.warn(
+            f"Batched GP fit failed for chunk of {len(metas)} spectra ({exc}); "
+            "falling back to sequential GP fits.",
+            UserWarning,
+            stacklevel=2,
+        )
+        return _analyse_sequential_gp(energies, intensities, metas, cfg)
     rtol = cfg["batch_verify_rtol"]
     if rtol is not None:
         reference = _analyse_sequential_gp(

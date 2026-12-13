@@ -5,7 +5,7 @@ from typing import Any
 
 import numpy as np
 from scipy.fft import dct, idct
-from scipy.signal import butter, filtfilt
+from scipy.signal import butter, sosfiltfilt
 
 from denoise.common import (
     _SNR_DEFINITIONS,
@@ -88,19 +88,19 @@ def _apply_butterworth_filtfilt(
     cfg: dict[str, Any],
 ) -> np.ndarray:
     """Apply zero-phase forward-backward Butterworth low-pass filtering."""
-    num_coefficients, den_coefficients = butter(
+    sos = butter(
         N=int(cfg["filter_order"]),
         Wn=float(cfg["cutoff_ratio"]),
         btype="low",
         analog=False,
+        output="sos",
     )
     pad_length = min(
-        intensity_arr.size - 1, 3 * max(len(num_coefficients), len(den_coefficients))
+        intensity_arr.size - 1, 3 * (2 * len(sos) + 1)
     )
     return np.asarray(
-        filtfilt(
-            num_coefficients,
-            den_coefficients,
+        sosfiltfilt(
+            sos,
             intensity_arr,
             padtype=cfg["padding_mode"],
             padlen=pad_length,
@@ -140,16 +140,33 @@ def denoise_spectrum_fourier(
         energy, intensity, label
     )
 
-    if cfg["filter_type"] == "dct":
-        denoised_signal = _apply_dct_lowpass(intensity_arr, cfg)
+    effective_cfg = cfg
+    if cfg.get("cutoff_ev") is not None:
+        cutoff_ev = float(cfg["cutoff_ev"])
+        computed_ratio = (2.0 * point_spacing) / cutoff_ev
+        if not np.isfinite(computed_ratio) or not (0.0 < computed_ratio < 1.0):
+            raise ValueError(
+                f"cutoff_ev={cutoff_ev} yields out-of-range cutoff_ratio="
+                f"{computed_ratio:.4f} (expected in (0, 1) for point_spacing="
+                f"{point_spacing:.4f} eV)."
+            )
+        effective_cfg = {**cfg, "cutoff_ratio": computed_ratio}
+
+    if effective_cfg["filter_type"] == "dct":
+        denoised_signal = _apply_dct_lowpass(intensity_arr, effective_cfg)
     else:
-        denoised_signal = _apply_butterworth_filtfilt(intensity_arr, cfg)
+        denoised_signal = _apply_butterworth_filtfilt(intensity_arr, effective_cfg)
+
+    if not np.all(np.isfinite(denoised_signal)):
+        raise ValueError(
+            f"Fourier denoising produced non-finite values for {label}."
+        )
 
     confidence_curve, noise_sigma, snr = summarize_denoised_spectrum(
-        intensity_arr, denoised_signal, cfg
+        intensity_arr, denoised_signal, effective_cfg
     )
     cutoff_wavelength_ev = float(
-        (2.0 * point_spacing) / float(cfg["cutoff_ratio"])
+        (2.0 * point_spacing) / float(effective_cfg["cutoff_ratio"])
     )
     return (
         denoised_signal,
