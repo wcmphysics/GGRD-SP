@@ -1916,6 +1916,11 @@
           "default": "Ti2p",
           "title": "Example Region",
           "type": "string"
+        },
+        "output_directory": {
+          "default": "output",
+          "title": "Output Directory",
+          "type": "string"
         }
       },
       "title": "GlobalConfig",

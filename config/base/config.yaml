@@ -31,6 +31,7 @@ global:
   example_region: Ti2p
   material: all
   model_type: resnet
+  output_directory: output
   source_tool: K4
   target_tool: J5
   unified_model: true

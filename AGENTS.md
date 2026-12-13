@@ -8,7 +8,8 @@ GGRD-SP is a sequence-to-sequence machine-learning project for **cross-tool XPS 
 |------|----------|
 | `main.py` | End-to-end pipeline orchestration (stages 1–13 below) |
 | `main_notebook.ipynb` | Exploration |
-| `config/config.yaml` | Single pipeline config (`# yaml-language-server: $schema=config.schema.json`) |
+| `config/*.yaml` | Experiment overlays (`pmg_pmg_e.yaml`, `nmg_nmg_e.yaml`, `pmg.yaml`, `nmg.yaml`) |
+| `config/base/` | Shared pipeline defaults, stage configs (`data_generation`, `denoise`, `gp_flux`), and per-model YAMLs |
 | `config/config.schema.json` | JSON schema for editor autocomplete/hover docs |
 | `models/` | Datasets, loss, networks, FiLM, training, Bayesian optimization, GP flux, inference |
 | `denoise/` | Noise analysis and de-noising (`savgol`, `wavelet`, `fourier`, `gp`) |
@@ -203,7 +204,8 @@ Plots should go here and controlled by the dispatcher with one boolean toggle pe
 - **Parameter packaging:** a public function with > 6 parameters takes a config `dict` instead. `_`-prefixed helpers are exempt.
 
 ### 6. Configuration
-- **Single source of truth:** these shared settings are defined once under `global:` in `config/config.yaml` and passed to the stages via `resolve_pipeline_config`:
+- **Per-run outputs:** Each `main.py` run writes all outputs (resolved config with git commit label, `terminal_output.log`, metric CSVs, BO files, and enabled plots when `show_plots` is active) into `output/YYYYMMDD_HHMMSS_<experiment>/`.
+- **Single source of truth:** these shared settings are defined once under `global:` in `config/base/config.yaml` (and overridden per experiment in `config/<experiment>.yaml`) and passed to the stages via `resolve_pipeline_config`:
   - `material`, `model_type`, `use_sliding_window`, `apply_denoise`, `unified_model`
   - `source_tool`, `target_tool`, `example_region`
 - **Validation:**

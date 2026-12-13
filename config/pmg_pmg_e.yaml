@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=config.schema.json
+# Paired PMG (train/val) -> PMG_E (test) cross-material experiment
+data_generation:
+  material_recipes:
+    PMG:
+      TiN_RCP:
+        K4: 30
+        J5: 28
+    PMG_E:
+      TiN_RCP:
+        K4: 16
+        J5: 14
+
+pairing:
+  material_time_threshold_hours:
+    PMG: 12.0
+    PMG_E: 12.0
+
+splitting:
+  method: material
+  material_splits:
+    PMG:
+      train: 0.7
+      val: 0.3
+    PMG_E:
+      test: 1.0
+
+denoise:
+  denoise_comparison:
+    spectrum:
+      region: Si2p
