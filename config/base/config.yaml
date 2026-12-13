@@ -124,4 +124,11 @@ visualization:
     split_spectrum_distribution: false
     tool_comparison: false
     training_history: true
+  prediction_comparison:
+    die: 0
+    measurement_id: null
+    measurement_ids:
+      train: null
+      val: null
+      test: null
   show_plots: true

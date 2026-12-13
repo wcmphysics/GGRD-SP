@@ -342,6 +342,7 @@ def _run_pipeline_stages(
             "denoise_atomic_summary": df_denoise_atomic_summary,
             "gp_flux_metrics": df_gp_metrics,
             "prediction_metrics": df_prediction_metrics,
+            "atomic_percentage_samples": df_atomic_percentage_samples,
             "atomic_percentage_summary": df_atomic_percentage_summary,
         },
     )

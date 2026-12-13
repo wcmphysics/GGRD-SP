@@ -1259,11 +1259,25 @@ class QuantificationConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+class PredictionComparisonPlotConfig(BaseModel):
+    """Session and die selection for prediction_comparison plots."""
+
+    die: int = Field(0, ge=0)
+    measurement_id: str | None = None
+    measurement_ids: dict[str, str | None] = Field(
+        default_factory=lambda: {"train": None, "val": None, "test": None}
+    )
+    model_config = ConfigDict(extra="allow")
+
+
 class VisualizationConfig(BaseModel):
     """Diagnostic plotting switches and global display options."""
 
     show_plots: bool = True
     plots: dict[str, bool] = Field(default_factory=dict)
+    prediction_comparison: PredictionComparisonPlotConfig = Field(
+        default_factory=PredictionComparisonPlotConfig
+    )
     model_config = ConfigDict(extra="allow")
 
 

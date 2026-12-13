@@ -2279,6 +2279,46 @@
       "title": "PairingConfig",
       "type": "object"
     },
+    "PredictionComparisonPlotConfig": {
+      "additionalProperties": true,
+      "description": "Session and die selection for prediction_comparison plots.",
+      "properties": {
+        "die": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Die",
+          "type": "integer"
+        },
+        "measurement_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Measurement Id"
+        },
+        "measurement_ids": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Measurement Ids",
+          "type": "object"
+        }
+      },
+      "title": "PredictionComparisonPlotConfig",
+      "type": "object"
+    },
     "PredictionConfig": {
       "additionalProperties": true,
       "description": "Post-training spectral inference configuration.",
@@ -2984,6 +3024,9 @@
           },
           "title": "Plots",
           "type": "object"
+        },
+        "prediction_comparison": {
+          "$ref": "#/$defs/PredictionComparisonPlotConfig"
         }
       },
       "title": "VisualizationConfig",
