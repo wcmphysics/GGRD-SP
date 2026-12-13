@@ -42,6 +42,7 @@ class UNetConvBlock1D(nn.Module):
         use_batch_norm = bool(cfg.get("use_batch_norm", True))
         activation = str(cfg.get("activation", "relu"))
         padding_mode = str(cfg.get("padding_mode", "zeros"))
+        conv_bias = bool(cfg.get("conv_bias", True))
         padding = kernel_size // 2
 
         def _make_act() -> nn.Module:
@@ -56,10 +57,15 @@ class UNetConvBlock1D(nn.Module):
                     (ch_in, out_channels),
                     kernel_size=kernel_size,
                     padding_mode=padding_mode,
+                    bias=conv_bias,
                 )
                 if padding_mode == "reflect"
                 else nn.Conv1d(
-                    ch_in, out_channels, kernel_size=kernel_size, padding=padding
+                    ch_in,
+                    out_channels,
+                    kernel_size=kernel_size,
+                    padding=padding,
+                    bias=conv_bias,
                 )
             )
             layers.append(conv)
@@ -111,6 +117,9 @@ class UNet1D(BaseSpectralModel1D):
           bottleneck (default False).
     """
 
+    _conv_bias: bool = True
+    _film_scale_only: bool = False
+
     def __init__(self, n_points: int, config: dict[str, Any] | None = None) -> None:
         super().__init__()
         cfg = config or {}
@@ -154,6 +163,7 @@ class UNet1D(BaseSpectralModel1D):
             "use_batch_norm": self.use_batch_norm,
             "activation": self.activation,
             "padding_mode": self.padding_mode,
+            "conv_bias": self._conv_bias,
         }
 
         # Encoder stages
@@ -191,7 +201,9 @@ class UNet1D(BaseSpectralModel1D):
         dec_current = bottleneck_ch
 
         for skip_ch in reversed(ch_list):
-            self.up_convs.append(nn.Conv1d(dec_current, skip_ch, kernel_size=1))
+            self.up_convs.append(
+                nn.Conv1d(dec_current, skip_ch, kernel_size=1, bias=self._conv_bias)
+            )
             self.decoders.append(
                 UNetConvBlock1D(
                     in_channels=skip_ch * 2, out_channels=skip_ch, config=block_cfg
@@ -199,7 +211,9 @@ class UNet1D(BaseSpectralModel1D):
             )
             dec_current = skip_ch
 
-        self.final_conv = nn.Conv1d(dec_current, 1, kernel_size=1)
+        self.final_conv = nn.Conv1d(
+            dec_current, 1, kernel_size=1, bias=self._conv_bias
+        )
 
     def forward(
         self,
@@ -248,7 +262,10 @@ class UNet1D(BaseSpectralModel1D):
         feat = self.bottleneck(feat)
         if self.use_film and cond is not None and self.film_gen is not None:
             gamma, beta = self.film_gen(cond)[0]
-            feat = gamma.unsqueeze(-1) * feat + beta.unsqueeze(-1)
+            if self._film_scale_only:
+                feat = gamma.unsqueeze(-1) * feat
+            else:
+                feat = gamma.unsqueeze(-1) * feat + beta.unsqueeze(-1)
 
         for skip, up_conv, decoder in zip(
             reversed(skips), self.up_convs, self.decoders

@@ -49,6 +49,7 @@ def _build_hidden_conv_and_norm_layers(
     padding_mode: str,
     use_batch_norm: bool,
     in_channels: int = 1,
+    bias: bool = True,
 ) -> tuple[nn.ModuleList, nn.ModuleList]:
     """Build paired lists of 1D conv layers and BatchNorm/Identity modules.
 
@@ -59,7 +60,8 @@ def _build_hidden_conv_and_norm_layers(
     # CNN layers (1st layer input channel matches 1-channel or 3-channel stem)
     hidden_convs = [build_conv1d_layer(channels = (in_channels if i == 0 else resnet_channel, resnet_channel),
                                        kernel_size = kernel_size,
-                                       padding_mode = padding_mode,) 
+                                       padding_mode = padding_mode,
+                                       bias = bias,) 
                     for i in range(num_hidden)]
     hidden_convs = nn.ModuleList(hidden_convs)
     
@@ -118,6 +120,9 @@ class ResNet1D(BaseSpectralModel1D):
           internal conv layers when film_shortcut=True (default True).
     """
 
+    _conv_bias: bool = True
+    _film_scale_only: bool = False
+
     def __init__(self, n_points_generalized: int, config: dict[str, Any] | None = None) -> None:
         
         super().__init__()
@@ -159,9 +164,13 @@ class ResNet1D(BaseSpectralModel1D):
             cfg["padding_mode"],
             cfg["use_batch_norm"],
             in_channels=stem_in_channels,
+            bias=self._conv_bias,
         )
         self.conv_out = build_conv1d_layer(
-            (cfg["resnet_channel"], 1), cfg["kernel_size"], padding_mode=cfg["padding_mode"]
+            (cfg["resnet_channel"], 1),
+            cfg["kernel_size"],
+            padding_mode=cfg["padding_mode"],
+            bias=self._conv_bias,
         )
         self.activation = nn.ReLU(inplace=True)
         self.dropout = nn.Dropout(cfg["dropout"]) if cfg["dropout"] > 0.0 else nn.Identity()
@@ -188,7 +197,10 @@ class ResNet1D(BaseSpectralModel1D):
             hidden_features = batch_norm_layer(conv_layer(hidden_features))
             if film_modulations is not None:
                 gamma, beta = film_modulations[layer_index]
-                hidden_features = (gamma.unsqueeze(-1) * hidden_features + beta.unsqueeze(-1))
+                if self._film_scale_only:
+                    hidden_features = gamma.unsqueeze(-1) * hidden_features
+                else:
+                    hidden_features = (gamma.unsqueeze(-1) * hidden_features + beta.unsqueeze(-1))
             hidden_features = self.dropout(self.activation(hidden_features))
 
         return self.conv_out(hidden_features)

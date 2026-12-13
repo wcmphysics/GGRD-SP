@@ -212,6 +212,7 @@ def build_conv1d_layer(
     kernel_size: int,
     dilation: int = 1,
     padding_mode: str = "reflect",
+    bias: bool = True,
 ) -> nn.Module:
     """Build a 1D conv layer with safe symmetric padding."""
     in_channels, out_channels = channels
@@ -222,10 +223,17 @@ def build_conv1d_layer(
     if pad > 0 and padding_mode == "reflect":
         return nn.Sequential(
             SafeReflectionPad1d(pad),
-            nn.Conv1d(in_channels, out_channels, kernel_size, dilation=dilation),
+            nn.Conv1d(
+                in_channels, out_channels, kernel_size, dilation=dilation, bias=bias
+            ),
         )
     return nn.Conv1d(
-        in_channels, out_channels, kernel_size, dilation=dilation, padding=pad
+        in_channels,
+        out_channels,
+        kernel_size,
+        dilation=dilation,
+        padding=pad,
+        bias=bias,
     )
 
 

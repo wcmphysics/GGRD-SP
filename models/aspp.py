@@ -49,7 +49,11 @@ def _conv_block(
         nn.Conv1d(in_channels, out_channels, 1, bias=bias)
         if kernel_size == 1
         else build_conv1d_layer(
-            (in_channels, out_channels), kernel_size, dilation, padding_mode
+            (in_channels, out_channels),
+            kernel_size,
+            dilation,
+            padding_mode,
+            bias=bias,
         )
     )
     bn = SafeBatchNorm1d(out_channels) if use_batch_norm else nn.Identity()
@@ -68,14 +72,15 @@ class ResidualBlock1D(nn.Module):
         use_batch_norm: bool = True,
         dropout: float = 0.0,
         padding_mode: str = "reflect",
+        bias: bool = True,
     ) -> None:
         super().__init__()
         self.conv1 = build_conv1d_layer(
-            (channels, channels), kernel_size, dilation, padding_mode
+            (channels, channels), kernel_size, dilation, padding_mode, bias=bias
         )
         self.bn1 = SafeBatchNorm1d(channels) if use_batch_norm else nn.Identity()
         self.conv2 = build_conv1d_layer(
-            (channels, channels), kernel_size, dilation, padding_mode
+            (channels, channels), kernel_size, dilation, padding_mode, bias=bias
         )
         self.bn2 = SafeBatchNorm1d(channels) if use_batch_norm else nn.Identity()
         self.relu1 = nn.ReLU(inplace=True)
@@ -103,12 +108,19 @@ class ResNet1DBackbone(nn.Module):
         use_batch_norm: bool = True,
         dropout: float = 0.0,
         padding_mode: str = "reflect",
+        bias: bool = True,
     ) -> None:
         super().__init__()
         if not multi_grid:
             raise ValueError("multi_grid sequence must not be empty.")
         self.stem = _conv_block(
-            in_channels, out_channels, kernel_size, 1, padding_mode, use_batch_norm
+            in_channels,
+            out_channels,
+            kernel_size,
+            1,
+            padding_mode,
+            use_batch_norm,
+            bias=bias,
         )
         self.blocks = nn.ModuleList(
             [
@@ -119,6 +131,7 @@ class ResNet1DBackbone(nn.Module):
                     use_batch_norm,
                     dropout,
                     padding_mode,
+                    bias=bias,
                 )
                 for r in multi_grid
             ]
@@ -151,6 +164,7 @@ class ASPPModule1D(nn.Module):
         use_batch_norm: bool = True,
         dropout: float = 0.1,
         padding_mode: str = "reflect",
+        bias: bool = True,
     ) -> None:
         super().__init__()
         if len(aspp_rates) != 3:
@@ -170,6 +184,7 @@ class ASPPModule1D(nn.Module):
                     int(r),
                     padding_mode,
                     use_batch_norm,
+                    bias=bias,
                 )
                 for r in aspp_rates
             ]
@@ -194,6 +209,7 @@ class ASPPModule1D(nn.Module):
         self,
         x: torch.Tensor,
         project_film: tuple[torch.Tensor, torch.Tensor] | None = None,
+        scale_only: bool = False,
     ) -> torch.Tensor:
         feat_1x1 = self.branch_1x1(x)
         atrous_feats = [branch(x) for branch in self.atrous_branches]
@@ -203,7 +219,10 @@ class ASPPModule1D(nn.Module):
         )
         if project_film is not None:
             gamma, beta = project_film
-            projected = gamma.unsqueeze(-1) * projected + beta.unsqueeze(-1)
+            if scale_only:
+                projected = gamma.unsqueeze(-1) * projected
+            else:
+                projected = gamma.unsqueeze(-1) * projected + beta.unsqueeze(-1)
         return self.project_dropout(self.project_relu(projected))
 
 
@@ -237,6 +256,9 @@ class ASPP1D(BaseSpectralModel1D):
         - 'shortcut' (bool): Apply global residual shortcut (def True).
         - 'padding_mode' (str): Padding mode 'reflect' (default).
     """
+
+    _conv_bias: bool = True
+    _film_scale_only: bool = False
 
     def __init__(self, n_points: int, config: dict[str, Any] | None = None) -> None:
         super().__init__()
@@ -288,6 +310,7 @@ class ASPP1D(BaseSpectralModel1D):
             "use_batch_norm": use_batch_norm,
             "dropout": dropout,
             "padding_mode": padding_mode,
+            "bias": self._conv_bias,
         }
         self.backbone = ResNet1DBackbone(
             stem_in_channels, backbone_channels, multi_grid, **shared_kwargs
@@ -303,7 +326,9 @@ class ASPP1D(BaseSpectralModel1D):
             else None
         )
         self._init_film_shortcut(cfg)
-        self.head = nn.Conv1d(aspp_channels, 1, kernel_size=1)
+        self.head = nn.Conv1d(
+            aspp_channels, 1, kernel_size=1, bias=self._conv_bias
+        )
 
     def forward(
         self,
@@ -346,9 +371,18 @@ class ASPP1D(BaseSpectralModel1D):
         if self.use_film and cond is not None and self.film_gen is not None:
             film_params = self.film_gen(cond)
             gamma_pre, beta_pre = film_params[0]
-            feat = gamma_pre.unsqueeze(-1) * feat + beta_pre.unsqueeze(-1)
+            if self._film_scale_only:
+                feat = gamma_pre.unsqueeze(-1) * feat
+            else:
+                feat = gamma_pre.unsqueeze(-1) * feat + beta_pre.unsqueeze(-1)
             project_film = film_params[1]
-        delta = self.head(self.aspp(feat, project_film=project_film))
+        delta = self.head(
+            self.aspp(
+                feat,
+                project_film=project_film,
+                scale_only=self._film_scale_only,
+            )
+        )
         return self._apply_shortcut(
             x, delta, cond=cond, shortcut_cond=shortcut_cond
         )
