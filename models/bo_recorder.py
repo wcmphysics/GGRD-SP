@@ -41,27 +41,25 @@ def _csv_cell_value(value: Any) -> str:
 def _allocate_run_paths(
     output_dir: Path, model_token: str, region_token: str
 ) -> tuple[str, Path, Path]:
-    """Allocate non-colliding timestamped JSON and CSV paths."""
-    base_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    suffix = ""
+    """Allocate non-colliding BO JSON and CSV paths without filename timestamp."""
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    suffix_name = f"{model_token}_{region_token}"
     counter = 0
     while True:
-        ts = f"{base_ts}{suffix}"
-        suffix_name = f"{model_token}_{region_token}"
-        json_path = output_dir / f"{ts}_bo_results_{suffix_name}.json"
-        csv_path = output_dir / f"{ts}_bo_trials_{suffix_name}.csv"
+        idx_suffix = f"_{counter}" if counter > 0 else ""
+        json_path = output_dir / f"bo_results_{suffix_name}{idx_suffix}.json"
+        csv_path = output_dir / f"bo_trials_{suffix_name}{idx_suffix}.csv"
         if not json_path.exists() and not csv_path.exists():
             return ts, json_path, csv_path
         counter += 1
-        suffix = f"_{counter}"
 
 
 class BayesianOptTrialRecorder:
-    """Persist BO trial results to timestamped JSON and CSV after each trial.
+    """Persist BO trial results to JSON and CSV after each trial.
 
-    Creates two timestamped files inside `output_directory`:
-    - `<timestamp>_bo_results_<model>_<region>.json` (atomic replace)
-    - `<timestamp>_bo_trials_<model>_<region>.csv` (flushed and fsynced)
+    Creates two files inside `output_directory`:
+    - `bo_results_<model>_<region>.json` (atomic replace)
+    - `bo_trials_<model>_<region>.csv` (flushed and fsynced)
     """
 
     def __init__(

@@ -1,5 +1,6 @@
 """Posterior mean contributions of the die-flux GP covariance kernels."""
 
+from pathlib import Path
 from typing import Any
 
 import gpytorch
@@ -86,4 +87,8 @@ def plot_gp_flux_kernel_contributions(
         axis.legend(fontsize=8)
     fig.suptitle("GP posterior mean kernel contributions")
     fig.tight_layout()
+    if config.get("save_path"):
+        out_path = Path(str(config["save_path"]))
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(str(out_path), dpi=int(config.get("dpi") or 150))
     return fig, axes

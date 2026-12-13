@@ -132,6 +132,7 @@ def _render_pairing_and_flux_plots(
         and ary_energy is not None
         and df_meta is not None
     ):
+        output_dir = str(cfg.get("output_directory", "output"))
         plot_flux_and_averaged_intensity_vs_time(
             ary_intensity,
             ary_energy,
@@ -139,6 +140,7 @@ def _render_pairing_and_flux_plots(
             plot_config={
                 "source_tool": source_tool,
                 "target_tool": target_tool,
+                "save_path": f"{output_dir}/flux_and_averaged_intensity.png",
             },
         )
         rendered.append("flux_and_averaged_intensity")
@@ -159,6 +161,7 @@ def _render_intensity_vs_time_plots(
     ary_intensity = pipeline_data.get("ary_intensity")
     ary_energy = pipeline_data.get("ary_energy")
 
+    output_dir = str(cfg.get("output_directory", "output"))
     if (
         plot_toggles.get("max_intensity")
         and ary_intensity is not None
@@ -171,6 +174,7 @@ def _render_intensity_vs_time_plots(
                 "region": example_region,
                 "die": die,
                 "hue": "tool",
+                "save_path": f"{output_dir}/max_intensity.png",
             },
         )
         rendered.append("max_intensity")
@@ -189,6 +193,7 @@ def _render_intensity_vs_time_plots(
                 "die": die,
                 "hue": "tool",
                 "normalization_mode": "die_total_flux",
+                "save_path": f"{output_dir}/normalized_max_intensity.png",
             },
         )
         rendered.append("normalized_max_intensity")
@@ -226,8 +231,15 @@ def _render_gp_flux_timelines(
             plot_toggles.get("gp_die_flux_timeline", False),
         ),
     )
+    output_dir = str(cfg.get("output_directory", "output"))
     if should_plot_flux_timeline and gp_bundle:
-        plot_gp_die_flux_timeline(gp_bundle, gp_flux_cfg)
+        plot_gp_die_flux_timeline(
+            gp_bundle,
+            {
+                **gp_flux_cfg,
+                "save_path": f"{output_dir}/gp_die_flux_timeline.png",
+            },
+        )
         rendered.append("gp_die_flux_timeline")
 
     should_plot_kernel = explicit_plots.get(
@@ -238,7 +250,14 @@ def _render_gp_flux_timelines(
         ),
     )
     if should_plot_kernel and gp_bundle:
-        plot_gp_flux_kernel_contributions(gp_bundle, gp_flux_cfg)
+        plot_gp_flux_kernel_contributions(
+            gp_bundle,
+            {
+                "save_path": (
+                    f"{output_dir}/gp_die_flux_kernel_contributions.png"
+                ),
+            },
+        )
         rendered.append("gp_die_flux_kernel_contributions")
 
 
@@ -275,6 +294,7 @@ def _render_tool_and_shirley_plots(
         df_meta, die=die
     )
 
+    output_dir = str(cfg.get("output_directory", "output"))
     if (
         plot_toggles.get("tool_comparison")
         and ary_intensity is not None
@@ -289,6 +309,7 @@ def _render_tool_and_shirley_plots(
                 "tools": (source_tool, target_tool),
                 "region": example_region,
                 "die": die,
+                "save_path": f"{output_dir}/tool_comparison.png",
             },
         )
         rendered.append("tool_comparison")
@@ -307,6 +328,7 @@ def _render_tool_and_shirley_plots(
             plot_config={
                 "measurement_id": selected_measurement_id,
                 "die": die,
+                "save_path": f"{output_dir}/shirley_background.png",
             },
         )
         rendered.append("shirley_background")
@@ -343,6 +365,7 @@ def _render_noise_and_convergence_plots(
     ary_energy = pipeline_data.get("ary_energy")
     data_orig = pipeline_data.get("data_original")
 
+    output_dir = str(cfg.get("output_directory", "output"))
     if plot_toggles.get("spectral_noise_analysis"):
         noise_tuple = pipeline_data.get("noise_analysis")
         if (
@@ -353,6 +376,7 @@ def _render_noise_and_convergence_plots(
         ):
             sig, noise = noise_tuple
             noise_plot_cfg = _resolve_noise_plot_config(cfg, df_meta)
+            noise_plot_cfg.setdefault("save_dir", output_dir)
             plot_spectral_noise_analysis(
                 (ary_intensity, ary_energy, df_meta, sig, noise),
                 noise_plot_cfg,
@@ -373,7 +397,9 @@ def _render_noise_and_convergence_plots(
                 plot_config={
                     "measurement_id": meas_id,
                     "die": die,
-                    "save_path": "gp_hyperparameter_convergence.png",
+                    "save_path": (
+                        f"{output_dir}/gp_hyperparameter_convergence.png"
+                    ),
                 },
             )
             rendered.append("gp_hyperparameter_convergence")
@@ -435,6 +461,8 @@ def _render_sliding_window_plots(
             sw_plot_cfg = _build_sliding_window_plot_config(
                 cfg.get("dataset_config") or {}, example_region
             )
+            output_dir = str(cfg.get("output_directory", "output"))
+            sw_plot_cfg["save_path"] = f"{output_dir}/sliding_window_slices.png"
             plot_sliding_window_slices(
                 ary_intensity[spec_idx],
                 ary_energy[spec_idx],
@@ -455,6 +483,7 @@ def _render_denoise_spectra_and_mae_plots(
     ary_energy = pipeline_data.get("ary_energy")
     denoise_pair = pipeline_data.get("denoise_intensity_pair")
 
+    output_dir = str(cfg.get("output_directory", "output"))
     if (
         plot_toggles.get("denoise_spectrum_comparison")
         and denoise_pair is not None
@@ -466,7 +495,11 @@ def _render_denoise_spectra_and_mae_plots(
             ary_energy,
             denoise_pair,
             df_meta,
-            plot_config={"die": die, **denoise_plot_cfg},
+            plot_config={
+                "die": die,
+                "save_path": f"{output_dir}/denoise_spectrum_comparison.png",
+                **denoise_plot_cfg,
+            },
         )
         rendered.append("denoise_spectrum_comparison")
 
@@ -476,7 +509,12 @@ def _render_denoise_spectra_and_mae_plots(
         and df_denoise_at is not None
         and not df_denoise_at.empty
     ):
-        plot_denoise_atomic_percentage_mae(df_denoise_at)
+        plot_denoise_atomic_percentage_mae(
+            df_denoise_at,
+            plot_config={
+                "save_path": f"{output_dir}/denoise_atomic_percentage_mae.png",
+            },
+        )
         rendered.append("denoise_atomic_percentage_mae")
 
 
@@ -533,6 +571,9 @@ def _render_denoise_comparison_sweep_plot(
         resolved_comp_cfg = _resolve_denoise_comparison_config(
             denoise_comp_cfg, df_meta
         )
+        resolved_comp_cfg["output_directory"] = str(
+            cfg.get("output_directory", resolved_comp_cfg.get("output_directory", "output"))
+        )
         plot_denoise_comparison(
             (ary_intensity, ary_energy, df_meta), resolved_comp_cfg
         )
@@ -578,8 +619,12 @@ def _render_evaluation_plots(
     training_results = pipeline_data.get("training_results") or {}
 
     # Render training loss history curves when available.
+    output_dir = str(cfg.get("output_directory", "output"))
     if plot_toggles.get("training_history") and "histories" in training_results:
-        plot_training_history(training_results["histories"])
+        plot_training_history(
+            training_results["histories"],
+            plot_config={"save_path": f"{output_dir}/training_history.png"},
+        )
         rendered.append("training_history")
 
     # Render one source/target/predicted comparison figure per available split.
@@ -648,17 +693,27 @@ def _render_evaluation_plots(
 def _render_quantification_plots(
     plot_toggles: dict[str, bool],
     pipeline_data: dict[str, Any],
+    cfg: dict[str, Any],
     rendered: list[str],
 ) -> None:
     """Render atomic percentage distribution boxplots and MAE bar charts."""
     df_atomic = pipeline_data.get("df_atomic_percentage_samples")
+    output_dir = str(cfg.get("output_directory", "output"))
 
     if plot_toggles.get("atomic_percentage_distributions") and df_atomic is not None:
-        plot_atomic_percentage_distributions(df_atomic)
+        plot_atomic_percentage_distributions(
+            df_atomic,
+            plot_config={
+                "save_path": f"{output_dir}/atomic_percentage_distributions.png",
+            },
+        )
         rendered.append("atomic_percentage_distributions")
 
     if plot_toggles.get("atomic_percentage_mae") and df_atomic is not None:
-        plot_atomic_percentage_mae(df_atomic)
+        plot_atomic_percentage_mae(
+            df_atomic,
+            plot_config={"save_path": f"{output_dir}/atomic_percentage_mae.png"},
+        )
         rendered.append("atomic_percentage_mae")
 
 
@@ -670,7 +725,7 @@ def _dispatch_evaluation_and_quant_plots(
 ) -> None:
     """Render model training history, predictions, and quantification plots."""
     _render_evaluation_plots(plot_toggles, pipeline_data, cfg, rendered)
-    _render_quantification_plots(plot_toggles, pipeline_data, rendered)
+    _render_quantification_plots(plot_toggles, pipeline_data, cfg, rendered)
 
 
 def dispatch_visualizations(

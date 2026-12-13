@@ -83,6 +83,10 @@ def _finalize_plot(
         )
     if fig is not None:
         fig.tight_layout()
+        if cfg.get("save_path"):
+            out_path = Path(str(cfg["save_path"]))
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(str(out_path), dpi=int(cfg.get("dpi") or 150))
     if cfg.get("show", show):
         plt.show()
 

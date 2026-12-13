@@ -41,7 +41,12 @@ def main() -> None:
     # =========================================================================
     # GLOBAL SETUP & CONFIGURATIONS (Loaded and resolved from YAML)
     # =========================================================================
-    config = utility.load_config("config/config.yaml")
+    # Explicit active experiment (overridden when --experiment is passed)
+    experiment_config = "config/pmg_pmg_e.yaml"
+    experiment_path = utility.resolve_experiment_path(
+        experiment_config, cli_args=sys.argv[1:]
+    )
+    config = utility.load_config(experiment_path)
     cli_allows_plots = "--no-plots" not in sys.argv and "--headless" not in sys.argv
     show_plots = cli_allows_plots and bool(
         config["visualization"]["show_plots"]
@@ -49,6 +54,37 @@ def main() -> None:
 
     if hasattr(torch.sparse, "check_sparse_tensor_invariants"):
         torch.sparse.check_sparse_tensor_invariants.enable()
+
+    base_output_dir = str(config["global"].get("output_directory", "output"))
+    run_dir, run_timestamp = utility.create_run_output_directory(
+        base_output_dir, experiment_path
+    )
+    utility.bind_run_output_directory(config, run_dir)
+    git_info = utility.get_git_revision_info()
+    run_metadata = {
+        "experiment": experiment_path.stem,
+        "experiment_file": experiment_path.as_posix(),
+        "timestamp": run_timestamp,
+        "cli_args": sys.argv[1:],
+        **git_info,
+    }
+    utility.save_resolved_config_snapshot(config, run_dir, run_metadata)
+
+    with utility.TeeTerminalLogger(run_dir / "terminal_output.log"):
+        print(
+            f"Run initialized: experiment={experiment_path.stem}, "
+            f"version={git_info['version_label']}, "
+            f"output_dir={run_dir.as_posix()}"
+        )
+        _run_pipeline_stages(config, run_dir, show_plots)
+
+
+def _run_pipeline_stages(
+    config: dict,
+    run_dir,
+    show_plots: bool,
+) -> None:
+    """Execute pipeline stages 1-13 and archive summary tables."""
 
     # =========================================================================
     # STAGE 1: SPECTRUM DATA READING OR GENERATION
@@ -298,6 +334,16 @@ def main() -> None:
         utility.format_side_by_side_atomic_percentages(
             df_atomic_percentage_summary, config=config["metrics_report"]
         ).to_string(index=False),
+    )
+
+    utility.save_run_metric_tables(
+        run_dir,
+        {
+            "denoise_atomic_summary": df_denoise_atomic_summary,
+            "gp_flux_metrics": df_gp_metrics,
+            "prediction_metrics": df_prediction_metrics,
+            "atomic_percentage_summary": df_atomic_percentage_summary,
+        },
     )
 
     # =========================================================================
