@@ -186,7 +186,7 @@ def _resolve_best_ax_result(
     best_searched: dict[str, Any] = {}
     best_val_loss = float("inf")
     try:
-        best_p, metrics = ax_client.get_best_parameters()
+        best_p, metrics = ax_client.get_best_parameters(use_model_predictions=False)
         if best_p is not None:
             best_searched = decode_fn(best_p)
         if (
@@ -496,6 +496,12 @@ def run_ax_search(
             },
         )
         executed_trials += 1
+
+    if executed_trials > 0 and not trials_data:
+        raise RuntimeError(
+            f"All {executed_trials} Bayesian optimization trials failed; "
+            "cannot resolve best parameters."
+        )
 
     # Extract final best parameters and finalize disk summary.
     best_params, best_val_loss = _resolve_best_ax_result(

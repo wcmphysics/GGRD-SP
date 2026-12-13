@@ -88,7 +88,7 @@ class SpectralLoss(nn.Module):
                 raw_scale = raw_scale.unsqueeze(-1)
 
         scale_ref = float(torch.amax(torch.abs(raw_scale)).item())
-        eps = max(1e-12, 1e-7 * float(scale_ref))
+        eps = max(self.eps, 1e-7 * float(scale_ref))
         if bool((raw_scale <= eps).any()):
             warnings.warn(
                 f"Denominator scale <= eps ({eps:.4e}) encountered in loss "
@@ -134,6 +134,11 @@ class SpectralLoss(nn.Module):
         """
         validate_3d_spectrum_tensor(y_pred, "y_pred")
         validate_3d_spectrum_tensor(y_true, "y_true")
+        if y_pred.shape != y_true.shape:
+            raise ValueError(
+                f"Shape mismatch in SpectralLoss: y_pred {tuple(y_pred.shape)} "
+                f"!= y_true {tuple(y_true.shape)}."
+            )
 
         if isinstance(loss_context, dict):
             max_val = loss_context.get("max_val")
@@ -165,7 +170,7 @@ class SpectralLoss(nn.Module):
             total_loss = total_loss + self.w_shape * torch.mean(1.0 - cosine_sim)
 
         # 3. Intensity gradient MSE component (central difference)
-        if self.w_gradient > 0.0:
+        if self.w_gradient > 0.0 and norm_pred.shape[-1] >= 2:
             grad_pred = torch.gradient(norm_pred, dim=-1)[0]
             grad_true = torch.gradient(norm_true, dim=-1)[0]
             total_loss = total_loss + self.w_gradient * torch.mean(

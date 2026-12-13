@@ -180,6 +180,12 @@ def partition_search_space(
     searched_candidates: dict[str, list[Any]] = {}
     for key, values in validated.items():
         if key not in active_keys:
+            warnings.warn(
+                f"Ignoring unsupported search_space key {key!r} for "
+                f"model_type={model_type!r}, use_sliding_window={use_sw}.",
+                UserWarning,
+                stacklevel=2,
+            )
             continue
         if len(values) == 1:
             fixed_overrides[key] = values[0]

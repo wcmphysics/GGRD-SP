@@ -512,11 +512,26 @@ class FiLMGenerator(nn.Module):
         extra_config: dict[str, Any] | None = None,
     ) -> dict[str, torch.Tensor]:
         """Pack conditioning tensors using this generator's configuration."""
-        n_samples = (
-            len(metadata)
-            if isinstance(metadata, (list, tuple, pd.DataFrame)) and len(metadata) > 0
-            else 1
-        )
+        if isinstance(metadata, (list, tuple, pd.DataFrame)) and len(metadata) > 0:
+            n_samples = len(metadata)
+        elif isinstance(metadata, dict):
+            nested_lens = [
+                len(v)
+                for v in metadata.values()
+                if (
+                    isinstance(v, (list, tuple))
+                    and len(v) > 1
+                    and isinstance(v[0], (list, tuple, np.ndarray, torch.Tensor))
+                )
+                or (
+                    isinstance(v, (np.ndarray, torch.Tensor))
+                    and v.ndim >= 2
+                    and v.shape[0] > 1
+                )
+            ]
+            n_samples = nested_lens[0] if nested_lens else 1
+        else:
+            n_samples = 1
         cfg = self.get_condition_config(
             num_samples=n_samples,
             energy_scale_ev=energy_scale_ev,

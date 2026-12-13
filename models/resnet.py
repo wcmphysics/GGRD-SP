@@ -135,7 +135,12 @@ class ResNet1D(BaseSpectralModel1D):
         self.energy_scale_ev = validate_positive_finite_float(
             cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev"
         )
-        self.num_layers = cfg.get("num_layers", 3)
+        num_layers = int(cfg.get("num_layers", 3))
+        if num_layers < 2:
+            raise ValueError(
+                f"ResNet1D requires num_layers >= 2, got {num_layers}."
+            )
+        self.num_layers = num_layers
         self.shortcut = bool(cfg.get("shortcut", True))
         self.use_film = cfg["use_film"]
         self.use_energy_input_channels = resolve_optional_bool(

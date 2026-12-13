@@ -52,8 +52,13 @@ def predict_sliding_window_spectrum(
     windows, start_indices = extract_sliding_windows(
         spectrum_1d, window_size=w_size, stride=s_step
     )
-    film_gen = getattr(model, "film_gen", None) or getattr(model, "shortcut_film_gen", None)
-    encode_energy = bool(getattr(film_gen, "encode_energy", False))
+    film_gen = getattr(model, "film_gen", None)
+    shortcut_film_gen = getattr(model, "shortcut_film_gen", None)
+    encode_energy = any(
+        bool(getattr(g, "encode_energy", False))
+        for g in (film_gen, shortcut_film_gen)
+        if g is not None
+    )
     energy_scale_ev = float(getattr(model, "energy_scale_ev", 1000.0))
 
     energy_np = None

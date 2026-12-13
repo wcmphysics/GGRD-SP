@@ -866,7 +866,12 @@ def _execute_training_epochs(
     }
     best_loss, best_epoch, best_state, pat_count = float("inf"), 0, None, 0
     run_cfg = {"device": device}
-    eval_cfg = {"device": device, "window_size": w_size, "stride": s_step}
+    eval_cfg = {
+        "device": device,
+        "window_size": w_size,
+        "stride": s_step,
+        "clamp_non_negative": bool(exec_cfg.get("clamp_non_negative", True)),
+    }
 
     # Train and evaluate over epochs with dynamic LR and early stopping.
     for epoch in range(1, epochs + 1):
@@ -1061,6 +1066,7 @@ def _prepare_training_execution(
         "verbose": bool(cfg.get("verbose", train_defaults.verbose)),
         "w_size": w_size,
         "s_step": s_step,
+        "clamp_non_negative": bool(cfg.get("clamp_non_negative", True)),
     }
     exec_meta = {
         "epochs": cfg.get("epochs", train_defaults.epochs),
