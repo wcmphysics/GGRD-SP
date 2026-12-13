@@ -95,11 +95,15 @@ def _finish_fig(
     fig: plt.Figure,
     cfg: dict[str, Any],
     title: str | None = None,
+    tight_layout_rect: tuple[float, float, float, float] | None = None,
 ) -> None:
     """Apply figure suptitle, tight layout, optional save, and optional show."""
     if t := (title if title is not None else cfg.get("title")):
         fig.suptitle(t, fontsize=12, fontweight="bold")
-    fig.tight_layout()
+    if tight_layout_rect is not None:
+        fig.tight_layout(rect=tight_layout_rect)
+    else:
+        fig.tight_layout()
     if cfg.get("save_path"):
         out_path = Path(str(cfg["save_path"]))
         out_path.parent.mkdir(parents=True, exist_ok=True)

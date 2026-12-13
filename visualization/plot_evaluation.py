@@ -380,6 +380,7 @@ def _finish_comparison_figure(
     cfg: dict[str, Any],
 ) -> None:
     """Apply supertitle and finish figure configuration."""
+    tight_rect: tuple[float, float, float, float] | None = None
     if not is_single:
         meas_id, die = info["meas_id"], info["die"]
         tgt_m = str(info.get("tgt_m", ""))
@@ -389,7 +390,11 @@ def _finish_comparison_figure(
             f"Source: {meas_id} -> Target: {tgt_m}"
         )
         fig.suptitle(cfg.get("title", default_title), fontsize=11)
-    _finish_fig(fig, cfg)
+        # Reserve constant physical header height so suptitle never overlaps row 0.
+        fig_height = float(fig.get_size_inches()[1])
+        top = max(0.5, 1.0 - 0.75 / max(fig_height, 1.0))
+        tight_rect = (0.0, 0.0, 1.0, top)
+    _finish_fig(fig, cfg, tight_layout_rect=tight_rect)
 
 
 def _row_norm_scale(row: Any) -> float:
