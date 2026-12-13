@@ -515,21 +515,25 @@ class FiLMGenerator(nn.Module):
         if isinstance(metadata, (list, tuple, pd.DataFrame)) and len(metadata) > 0:
             n_samples = len(metadata)
         elif isinstance(metadata, dict):
-            nested_lens = [
+            batch_lens = [
                 len(v)
                 for v in metadata.values()
                 if (
                     isinstance(v, (list, tuple))
                     and len(v) > 1
-                    and isinstance(v[0], (list, tuple, np.ndarray, torch.Tensor))
+                    and (
+                        isinstance(v[0], (list, tuple, np.ndarray, torch.Tensor))
+                        or len(metadata) > 1
+                    )
                 )
                 or (
                     isinstance(v, (np.ndarray, torch.Tensor))
-                    and v.ndim >= 2
+                    and v.ndim >= 1
                     and v.shape[0] > 1
+                    and (v.ndim >= 2 or _has_matching_scalar_batch(metadata, v.shape[0]))
                 )
             ]
-            n_samples = nested_lens[0] if nested_lens else 1
+            n_samples = batch_lens[0] if batch_lens else 1
         else:
             n_samples = 1
         cfg = self.get_condition_config(

@@ -460,8 +460,10 @@ def _extract_film_condition(
     """Extract unified FiLM condition dictionary for model conditioning."""
     if not getattr(m, "use_film", False):
         return None
-    film_gen = getattr(m, "film_gen", None) or getattr(m, "shortcut_film_gen", None)
-    if film_gen is None:
+    film_gen = getattr(m, "film_gen", None)
+    shortcut_film_gen = getattr(m, "shortcut_film_gen", None)
+    primary_gen = film_gen or shortcut_film_gen
+    if primary_gen is None:
         return None
 
     # Use target_tool_one_hot from sub_df or derive from tool_index_mapping
@@ -483,16 +485,32 @@ def _extract_film_condition(
             r_copy["target_tool_one_hot"] = vec
         records.append(r_copy)
 
-    if energy_bounds is None and getattr(film_gen, "encode_energy", False):
+    encode_energy = any(
+        bool(getattr(g, "encode_energy", False))
+        for g in (film_gen, shortcut_film_gen)
+        if g is not None
+    )
+    if energy_bounds is None and encode_energy:
         energy_bounds = np.zeros((len(records), 2), dtype=np.float32)
 
-    return film_gen.prepare_condition_tensor(
+    energy_scale_ev = float(getattr(m, "energy_scale_ev", 1000.0))
+    cond = primary_gen.prepare_condition_tensor(
         metadata=records,
         device=dev,
         energy_bounds=energy_bounds,
-        energy_scale_ev=float(getattr(m, "energy_scale_ev", 1000.0)),
+        energy_scale_ev=energy_scale_ev,
         extra_config={"num_samples": len(records)},
     )
+    if shortcut_film_gen is not None and shortcut_film_gen is not primary_gen:
+        shortcut_cond = shortcut_film_gen.prepare_condition_tensor(
+            metadata=records,
+            device=dev,
+            energy_bounds=energy_bounds,
+            energy_scale_ev=energy_scale_ev,
+            extra_config={"num_samples": len(records)},
+        )
+        cond = {**shortcut_cond, **cond}
+    return cond
 
 
 def _filter_source_metadata(

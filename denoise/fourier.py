@@ -141,6 +141,10 @@ def denoise_spectrum_fourier(
     effective_cfg = cfg
     if cfg.get("cutoff_ev") is not None:
         cutoff_ev = float(cfg["cutoff_ev"])
+        if not np.isfinite(cutoff_ev) or cutoff_ev <= 0.0:
+            raise ValueError(
+                f"cutoff_ev must be finite and > 0.0, got {cutoff_ev!r}."
+            )
         computed_ratio = (2.0 * point_spacing) / cutoff_ev
         if not np.isfinite(computed_ratio) or not (0.0 < computed_ratio < 1.0):
             raise ValueError(

@@ -69,8 +69,10 @@ def _batch_cond(
         return None
     num_samples = n if n is not None else len(batch["x"])
     energy_scale_ev = float(getattr(model, "energy_scale_ev", 1000.0))
-    film_gen = getattr(model, "film_gen", None) or getattr(model, "shortcut_film_gen", None)
-    if film_gen is None:
+    film_gen = getattr(model, "film_gen", None)
+    shortcut_film_gen = getattr(model, "shortcut_film_gen", None)
+    primary_gen = film_gen or shortcut_film_gen
+    if primary_gen is None:
         return None
 
     energy_bounds = batch.get("energy_bounds")
@@ -84,13 +86,22 @@ def _batch_cond(
             energy_bounds = torch.stack([e_flat[:, 0], e_flat[:, -1]], dim=-1)
 
     meta = batch.get("meta")
-    cond = film_gen.prepare_condition_tensor(
+    cond = primary_gen.prepare_condition_tensor(
         meta,
         device=dev,
         energy_bounds=energy_bounds,
         energy_scale_ev=energy_scale_ev,
         extra_config={"num_samples": num_samples},
     )
+    if shortcut_film_gen is not None and shortcut_film_gen is not primary_gen:
+        shortcut_cond = shortcut_film_gen.prepare_condition_tensor(
+            meta,
+            device=dev,
+            energy_bounds=energy_bounds,
+            energy_scale_ev=energy_scale_ev,
+            extra_config={"num_samples": num_samples},
+        )
+        cond = {**shortcut_cond, **cond}
 
     # Attach regional energy bounds if provided by patch dataset or full energy
     reg_bounds = batch.get("region_energy_bounds")

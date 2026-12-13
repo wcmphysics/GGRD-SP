@@ -55,6 +55,10 @@ class SigmoidStepKernel(gpytorch.kernels.Kernel):
         else:
             self.register_buffer("raw_step_time", step_tensor)
         s_val = float(steepness)
+        if not math.isfinite(s_val) or s_val <= 0.0:
+            raise ValueError(
+                f"SigmoidStepKernel steepness must be finite and > 0.0, got {steepness!r}."
+            )
         raw_steep_init = math.log(math.expm1(s_val)) if s_val < 20.0 else s_val
         self.register_parameter(
             name="raw_steepness",
@@ -392,6 +396,18 @@ def predict_gp_die_flux(
         empty = np.empty((0,), dtype=np.float32)
         return empty, empty, empty
 
+    if eval_x.numel() > 0:
+        for mod in model.covar_module.modules():
+            if isinstance(mod, gpytorch.kernels.IndexKernel):
+                num_tasks = int(mod.covar_factor.shape[0])
+                die_indices = eval_x[:, 1].long()
+                if (die_indices < 0).any() or (die_indices >= num_tasks).any():
+                    raise ValueError(
+                        f"eval_x die indices must be in [0, {num_tasks - 1}] for "
+                        f"IndexKernel, got min={int(die_indices.min())}, "
+                        f"max={int(die_indices.max())}."
+                    )
+                break
     model.eval()
     likelihood.eval()
     with torch.no_grad(), gpytorch.settings.fast_pred_var(), gpytorch.settings.debug(False):
