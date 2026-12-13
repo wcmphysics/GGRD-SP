@@ -384,10 +384,10 @@ def _finish_comparison_figure(
         tgt_m = str(info.get("tgt_m", ""))
         split_tag = f"[{cfg['split']}] " if cfg.get("split") else ""
         default_title = (
-            f"Spectral Transfer Comparison | {split_tag}"
-            f"Source: {meas_id} -> Target: {tgt_m} (Die {die})"
+            f"Spectral Transfer Comparison | {split_tag}Die {die}\n"
+            f"Source: {meas_id} -> Target: {tgt_m}"
         )
-        fig.suptitle(cfg.get("title", default_title), fontsize=12)
+        fig.suptitle(cfg.get("title", default_title), fontsize=11)
     _finish_fig(fig, cfg)
 
 
