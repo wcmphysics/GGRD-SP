@@ -5,6 +5,7 @@ including continuous time kernels, learnable sigmoid abrupt-jump kernels,
 and categorical die index kernels using GPyTorch.
 """
 
+import math
 from typing import Any
 import warnings
 
@@ -53,9 +54,11 @@ class SigmoidStepKernel(gpytorch.kernels.Kernel):
             )
         else:
             self.register_buffer("raw_step_time", step_tensor)
+        s_val = float(steepness)
+        raw_steep_init = math.log(math.expm1(s_val)) if s_val < 20.0 else s_val
         self.register_parameter(
             name="raw_steepness",
-            parameter=torch.nn.Parameter(torch.tensor([float(steepness)])),
+            parameter=torch.nn.Parameter(torch.tensor([raw_steep_init])),
         )
 
     @property
@@ -147,7 +150,12 @@ def build_composite_kernel(
         return k_time + k_die
     if comp == "product":
         return k_time_cont * k_die
-    return k_time * k_die
+    if comp in ("product_with_jump", "composite", "time_times_die"):
+        return k_time * k_die
+    raise ValueError(
+        f"Unknown GP flux kernel composition {comp!r}. "
+        "Expected 'additive', 'product', or 'product_with_jump'."
+    )
 
 
 class DieFluxExactGPModel(gpytorch.models.ExactGP):
@@ -319,9 +327,20 @@ def train_gp_die_flux_model(
     num_iter = int(train_cfg.get("num_iterations", 150))
     lr = float(train_cfg.get("learning_rate", 0.05))
 
+    kernel_cfg = cfg.get("kernel", {})
+    die_cfg = kernel_cfg.get("die", {}) if isinstance(kernel_cfg, dict) else {}
+    if str(die_cfg.get("type", "index")).lower() == "index" and train_x.numel() > 0:
+        num_dies = int(die_cfg.get("num_dies", 9))
+        die_indices = train_x[:, 1].long()
+        if (die_indices < 0).any() or (die_indices >= num_dies).any():
+            raise ValueError(
+                f"Die indices must be in [0, {num_dies - 1}] for IndexKernel, "
+                f"got min={int(die_indices.min())}, max={int(die_indices.max())}."
+            )
+
     likelihood = gpytorch.likelihoods.GaussianLikelihood()
     model = DieFluxExactGPModel(
-        train_x, train_y, likelihood, kernel_config=cfg.get("kernel", {})
+        train_x, train_y, likelihood, kernel_config=kernel_cfg
     )
 
     model.train()
@@ -329,11 +348,16 @@ def train_gp_die_flux_model(
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
     mll = gpytorch.mlls.ExactMarginalLogLikelihood(likelihood, model)
 
-    for _ in range(num_iter):
-        optimizer.zero_grad()
-        loss = -mll(model(train_x), train_y)
-        loss.backward()
-        optimizer.step()
+    with gpytorch.settings.cholesky_jitter(1e-4):
+        for step_idx in range(num_iter):
+            optimizer.zero_grad()
+            loss = -mll(model(train_x), train_y)
+            if not torch.isfinite(loss):
+                raise RuntimeError(
+                    f"Non-finite GP flux MLL loss ({loss.item()}) at iteration {step_idx}."
+                )
+            loss.backward()
+            optimizer.step()
 
     model.eval()
     likelihood.eval()
@@ -498,7 +522,7 @@ def evaluate_gp_die_flux_models(
         )
         die_df["predicted_flux"] = pred_mean
         die_df["abs_err"] = (die_df["predicted_flux"] - die_df[target_col]).abs()
-        safe_true = np.maximum(die_df[target_col].to_numpy(), 1e-8)
+        safe_true = np.maximum(np.abs(die_df[target_col].to_numpy()), 1e-8)
         die_df["ape"] = (die_df["abs_err"] / safe_true) * 100.0
 
         for die_id in sorted(die_df["die_idx"].unique()):
