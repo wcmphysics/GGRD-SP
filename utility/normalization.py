@@ -75,6 +75,8 @@ def normalize_spectral_data(
         cfg.get("normalization_mode", "by_total_flux_single_die")
     ).lower()
     eps = float(cfg.get("eps", 1e-6))
+    if not np.isfinite(eps) or eps <= 0.0:
+        raise ValueError(f"normalization.eps must be a finite positive float, got {eps}.")
 
     if norm_mode not in _VALID_NORMALIZATION_MODES:
         raise ValueError(
@@ -156,7 +158,11 @@ def normalize_spectral_data(
             scales_record[tgt_idx] = scales.ravel()
 
     df_meta["normalization_scale"] = df_meta["spectrum_index"].map(
-        lambda si: scales_record[int(si)] if 0 <= int(si) < n_total else 1.0
+        lambda si: (
+            scales_record[int(si)]
+            if pd.notna(si) and 0 <= int(si) < n_total
+            else 1.0
+        )
     ).astype(np.float64)
     df_meta.attrs["normalization_mode"] = norm_mode
 

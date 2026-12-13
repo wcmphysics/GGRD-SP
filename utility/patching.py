@@ -193,6 +193,10 @@ def reconstruct_from_patches(
     patches_np = np.atleast_2d(patches_np)
 
     w_size = int(cfg.get("window_size", patches_np.shape[1]))
+    if w_size != patches_np.shape[1]:
+        raise ValueError(
+            f"window_size ({w_size}) does not match patch width ({patches_np.shape[1]})."
+        )
     clamp_non_negative = bool(cfg.get("clamp_non_negative", False))
 
     accum = np.zeros(original_length, dtype=np.float32)

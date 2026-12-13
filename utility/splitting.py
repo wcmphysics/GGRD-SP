@@ -496,7 +496,9 @@ def _execute_random_split(
             raise ValueError(
                 f"Need >= 3 distinct sessions for train/val/test splits, found {n_sessions}."
             )
-        n_tr = max(1, min(n_sessions - 2, int(round(n_sessions * train_ratio))))
+        n_tr = min(n_sessions - 2, int(round(n_sessions * train_ratio)))
+        if train_ratio > 0.0:
+            n_tr = max(1, n_tr)
         n_va = max(1, min(n_sessions - n_tr - 1, int(round(n_sessions * val_ratio))))
         return set(shuffled[:n_tr]), set(shuffled[n_tr : n_tr + n_va]), set(shuffled[n_tr + n_va :])
 
@@ -505,6 +507,8 @@ def _execute_random_split(
             f"Need >= 2 distinct sessions to split, found {n_sessions}."
         )
     eval_ratio = val_ratio if val_ratio > 0.0 else test_ratio
+    if eval_ratio <= 0.0:
+        return set(shuffled), set(), set()
     n_eval = max(1, min(n_sessions - 1, int(round(n_sessions * eval_ratio))))
     set_train = set(shuffled[: n_sessions - n_eval])
     eval_set = set(shuffled[n_sessions - n_eval :])

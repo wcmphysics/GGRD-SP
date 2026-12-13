@@ -501,9 +501,7 @@ def compute_die_total_flux(
                 "numerical total_flux_single_die if the column is present."
             )
         return {
-            (str(r.measurement_id), int(r.die)): max(
-                float(r.total_flux_single_die), 1e-4
-            )
+            (str(r.measurement_id), int(r.die)): float(r.total_flux_single_die)
             for r in sub.itertuples()
         }
 
