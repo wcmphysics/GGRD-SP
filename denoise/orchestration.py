@@ -20,31 +20,34 @@ from denoise.common import (
 from denoise.fourier import (
     _resolve_fourier_config,
     denoise_batch_fourier,
-    denoise_spectrum_fourier,
     get_default_fourier_config,
 )
 from denoise.gp import (
     _resolve_gp_config,
     denoise_batch_gp,
-    denoise_spectrum_gp,
     get_default_gp_denoise_config,
 )
 from denoise.savgol import (
     _resolve_savgol_config,
     denoise_batch_savgol,
-    denoise_spectrum_savgol,
     get_default_savgol_config,
 )
 from denoise.wavelet import (
     _resolve_wavelet_config,
     denoise_batch_wavelet,
-    denoise_spectrum_wavelet,
     get_default_wavelet_config,
 )
 from utility.quantification import (
     DEFAULT_SCOFIELD_RSF,
     calculate_atomic_percentages,
 )
+
+_BATCH_DENOISE_REGISTRY = {
+    "savgol": denoise_batch_savgol,
+    "wavelet": denoise_batch_wavelet,
+    "fourier": denoise_batch_fourier,
+    "gp": denoise_batch_gp,
+}
 
 _NEW_META_COLUMNS: tuple[str, ...] = (
     "noise_analysis_index",
@@ -136,17 +139,14 @@ def _analyse_chunk_by_method(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Dispatch a chunk of spectra to the configured noise analysis method."""
     method = cfg["method"]
+    runner = _BATCH_DENOISE_REGISTRY[method]
     if method == "gp":
-        return denoise_batch_gp(energies, intensities, metas, cfg)
+        return runner(energies, intensities, metas, cfg)
     sub_cfg = dict(cfg.get(method, {}))
     sub_cfg.pop("_resolved", None)
     sub_cfg.setdefault("snr_definition", cfg["snr_definition"])
     sub_cfg.setdefault("confidence_z", cfg["confidence_z"])
-    if method == "savgol":
-        return denoise_batch_savgol(energies, intensities, metas, sub_cfg)
-    if method == "wavelet":
-        return denoise_batch_wavelet(energies, intensities, metas, sub_cfg)
-    return denoise_batch_fourier(energies, intensities, metas, sub_cfg)
+    return runner(energies, intensities, metas, sub_cfg)
 
 
 def perform_spectral_noise_analysis(
@@ -497,28 +497,37 @@ def denoise_regional_spectra(
             f"({ary_intensity.shape[0]} rows)."
         )
 
-    batch_dispatch = {
-        "savgol": denoise_batch_savgol,
-        "wavelet": denoise_batch_wavelet,
-        "fourier": denoise_batch_fourier,
-        "gp": denoise_batch_gp,
-    }
-
     for region_name, df_region in selected.groupby("region", sort=False):
         method, method_cfg = _resolve_region_denoise_spec(
             str(region_name), cfg
         )
         reg_indices = df_region["spectrum_index"].to_numpy(dtype=int)
         reg_metas = df_region.to_dict("records")
-        denoised_signals, _, _ = batch_dispatch[method](
-            ary_energy[reg_indices],
-            ary_intensity_non_denoised[reg_indices],
-            reg_metas,
-            method_cfg,
-        )
-        ary_intensity_denoised[reg_indices] = denoised_signals.astype(
-            ary_intensity_denoised.dtype
-        )
+        runner = _BATCH_DENOISE_REGISTRY[method]
+        batch_sz = int(method_cfg.get("batch_size", 0)) if method == "gp" else 0
+        if batch_sz > 0 and len(reg_indices) > batch_sz:
+            for start in range(0, len(reg_indices), batch_sz):
+                sl = slice(start, start + batch_sz)
+                chunk_idx = reg_indices[sl]
+                denoised_chunk, _, _ = runner(
+                    ary_energy[chunk_idx],
+                    ary_intensity_non_denoised[chunk_idx],
+                    reg_metas[sl],
+                    method_cfg,
+                )
+                ary_intensity_denoised[chunk_idx] = denoised_chunk.astype(
+                    ary_intensity_denoised.dtype
+                )
+        else:
+            denoised_signals, _, _ = runner(
+                ary_energy[reg_indices],
+                ary_intensity_non_denoised[reg_indices],
+                reg_metas,
+                method_cfg,
+            )
+            ary_intensity_denoised[reg_indices] = denoised_signals.astype(
+                ary_intensity_denoised.dtype
+            )
 
     if cfg["apply_denoise"]:
         ary_intensity_active = copy.deepcopy(ary_intensity_denoised)
