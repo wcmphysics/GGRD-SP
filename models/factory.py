@@ -5,6 +5,7 @@ import torch.nn as nn
 
 from models.aspp import ASPP1D
 from models.aspp_transformer import ASPPWithTransformer1D
+from models.cnn_1homo import ASPP1Homo1D, ResNet1Homo1D, UNet1Homo1D
 from models.fpn import FPN1D
 from models.homo1d import Homo1D
 from models.inception import InceptionTime1D
@@ -14,8 +15,11 @@ from models.unet import UNet1D
 
 MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "resnet": ResNet1D,
+    "resnet_1homo": ResNet1Homo1D,
     "unet": UNet1D,
+    "unet_1homo": UNet1Homo1D,
     "aspp": ASPP1D,
+    "aspp_1homo": ASPP1Homo1D,
     "inception_time": InceptionTime1D,
     "tcn": TCN1D,
     "fpn": FPN1D,
@@ -61,8 +65,9 @@ def instantiate_model(
     Parameters
     ----------
     model_type : str
-        Architecture name: 'resnet', 'unet', 'aspp', 'inception_time', 'tcn',
-        'fpn', 'aspp_with_transformer', or '1homo'.
+        Architecture name: 'resnet', 'resnet_1homo', 'unet', 'unet_1homo',
+        'aspp', 'aspp_1homo', 'inception_time', 'tcn', 'fpn',
+        'aspp_with_transformer', or '1homo'.
     seq_len : int
         Input sequence length in data points (full regional spectrum or
         patch length).
@@ -88,7 +93,7 @@ def instantiate_model(
     if model_class is None:
         raise ValueError(
             f"Unknown model_type '{model_type}'. Choose 'resnet', "
-            "'unet', 'aspp', 'inception_time', 'tcn', 'fpn', "
-            "'aspp_with_transformer', or '1homo'."
+            "'resnet_1homo', 'unet', 'unet_1homo', 'aspp', 'aspp_1homo', "
+            "'inception_time', 'tcn', 'fpn', 'aspp_with_transformer', or '1homo'."
         )
     return model_class(seq_len, config=config or {})
