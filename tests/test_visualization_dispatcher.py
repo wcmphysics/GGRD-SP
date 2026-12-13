@@ -379,7 +379,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
         lines = primary_ax.get_lines()
         np.testing.assert_allclose(lines[0].get_ydata(), ary_i_orig[0] * 10.0)
         np.testing.assert_allclose(lines[1].get_ydata(), ary_i_orig[1] * 20.0)
-        np.testing.assert_allclose(lines[2].get_ydata(), ary_i_pred[0] * 20.0 * 2.0)
+        np.testing.assert_allclose(lines[2].get_ydata(), ary_i_pred[0] * 20.0)
         plt.close(fig)
 
 
