@@ -13,8 +13,11 @@ import yaml
 
 MODEL_CONFIG_MAP: dict[str, str] = {
     "resnet": "resnet.yaml",
+    "resnet_1homo": "resnet_1homo.yaml",
     "unet": "unet.yaml",
+    "unet_1homo": "unet_1homo.yaml",
     "aspp": "aspp.yaml",
+    "aspp_1homo": "aspp_1homo.yaml",
     "inception_time": "inception_time.yaml",
     "tcn": "tcn.yaml",
     "fpn": "fpn.yaml",
@@ -26,7 +29,15 @@ NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
     {"inception_time", "tcn", "fpn", "aspp_with_transformer", "1homo"}
 )
 NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
-    {"inception_time", "tcn", "fpn", "1homo"}
+    {
+        "inception_time",
+        "tcn",
+        "fpn",
+        "1homo",
+        "resnet_1homo",
+        "unet_1homo",
+        "aspp_1homo",
+    }
 )
 
 DEFAULT_CONFIG_DIR: Path = Path("config")

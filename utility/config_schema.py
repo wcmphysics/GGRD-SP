@@ -741,7 +741,18 @@ NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
     {"inception_time", "tcn", "fpn", "aspp_with_transformer", "1homo"}
 )
 NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
-    {"inception_time", "tcn", "fpn", "1homo"}
+    {
+        "inception_time",
+        "tcn",
+        "fpn",
+        "1homo",
+        "resnet_1homo",
+        "unet_1homo",
+        "aspp_1homo",
+    }
+)
+CNN_1HOMO_MODEL_TYPES: frozenset[str] = frozenset(
+    {"resnet_1homo", "unet_1homo", "aspp_1homo"}
 )
 
 
@@ -1360,6 +1371,41 @@ class PipelineConfig(BaseModel):
                 f"not supported for model_type={self.global_.model_type!r}. "
                 "Expected use_energy_input_channels=False."
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_cnn_1homo_constraints(self) -> Self:
+        """Enforce BatchNorm and intensity-FiLM bans on *_1homo CNN models."""
+        model_type = self.global_.model_type.lower()
+        if model_type not in CNN_1HOMO_MODEL_TYPES:
+            return self
+        t_cfg = self.training.train_config
+        if t_cfg.use_batch_norm:
+            raise ValueError(
+                f"use_batch_norm=True is forbidden for model_type={model_type!r}; "
+                "expected use_batch_norm=False."
+            )
+        for reg_name, reg_cfg in self.training.region_configs.items():
+            if isinstance(reg_cfg, dict) and reg_cfg.get("use_batch_norm") is True:
+                raise ValueError(
+                    f"region_configs[{reg_name!r}].use_batch_norm=True is forbidden "
+                    f"for model_type={model_type!r}; expected False."
+                )
+        any_film = t_cfg.use_film or any(
+            isinstance(rc, dict) and rc.get("use_film") is True
+            for rc in self.training.region_configs.values()
+        )
+        if any_film:
+            forbidden = [
+                k
+                for k in ("encode_flux", "encode_relative_intensity")
+                if getattr(self.film, k)
+            ]
+            if forbidden:
+                raise ValueError(
+                    f"model_type={model_type!r} with use_film=True forbids "
+                    f"intensity-coupled FiLM features {forbidden}; expected False."
+                )
         return self
 
     @classmethod

@@ -48,10 +48,33 @@ _MODEL_ACTIVE_SEARCH_KEYS: dict[str, frozenset[str]] = {
             "shortcut",
         }
     ),
+    "resnet_1homo": frozenset(
+        {
+            *_SHARED_SEARCH_KEYS,
+            "kernel_size",
+            "resnet_channel",
+            "num_layers",
+            "shortcut",
+        }
+    ),
     "unet": frozenset(
         {*_SHARED_SEARCH_KEYS, "kernel_size", "unet_channel", "depth", "shortcut"}
     ),
+    "unet_1homo": frozenset(
+        {*_SHARED_SEARCH_KEYS, "kernel_size", "unet_channel", "depth", "shortcut"}
+    ),
     "aspp": frozenset(
+        {
+            *_SHARED_SEARCH_KEYS,
+            "kernel_size",
+            "aspp_backbone_channel",
+            "aspp_channel",
+            "multi_grid",
+            "aspp_rates",
+            "shortcut",
+        }
+    ),
+    "aspp_1homo": frozenset(
         {
             *_SHARED_SEARCH_KEYS,
             "kernel_size",
@@ -330,13 +353,22 @@ def check_trial_compatibility(
             return "film_shortcut=True requires shortcut=True."
         if not bool(trial_cfg.get("use_film", False)):
             return "film_shortcut=True requires use_film=True."
-    if model_type == "1homo" and bool(trial_cfg.get("use_film", False)):
+    if model_type in {"resnet_1homo", "unet_1homo", "aspp_1homo"} and bool(
+        trial_cfg.get("use_batch_norm", False)
+    ):
+        return f"{model_type} forbids use_batch_norm=True."
+    if model_type in {
+        "1homo",
+        "resnet_1homo",
+        "unet_1homo",
+        "aspp_1homo",
+    } and bool(trial_cfg.get("use_film", False)):
         if bool(trial_cfg.get("encode_relative_intensity", False)) or bool(
             trial_cfg.get("encode_flux", False)
         ):
             return (
-                "1homo with use_film=True forbids encode_relative_intensity "
-                "and encode_flux."
+                f"{model_type} with use_film=True forbids "
+                "encode_relative_intensity and encode_flux."
             )
     return (
         _check_seq_len_constraints(trial_cfg, full_len, use_sw)

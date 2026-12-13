@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=experiment.schema.json
+# Paired NMG (train/val) -> NMG_E (test) cross-material experiment (ASPP 1-homogeneous)
+global:
+  model_type: aspp_1homo
+
+data_generation:
+  material_recipes:
+    NMG:
+      NMG_RCP:
+        K4: 30
+        J5: 28
+    NMG_E:
+      NMG_RCP:
+        K4: 16
+        J5: 14
+
+pairing:
+  material_time_threshold_hours:
+    NMG: 12.0
+    NMG_E: 12.0
+
+splitting:
+  method: material
+  material_splits:
+    NMG:
+      train: 0.7
+      val: 0.3
+    NMG_E:
+      test: 1.0
+
+denoise:
+  denoise_comparison:
+    spectrum:
+      region: C1s
+
+visualization:
+  plots:
+    gp_die_flux_kernel_contributions: true
+    gp_die_flux_timeline: true
+    split_spectrum_distribution: true
