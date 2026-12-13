@@ -207,8 +207,8 @@ def _run_pipeline_stages(
     )
     if config["standardization"]["enabled"]:
         std_rms = float(
-            df_meta.loc[
-                df_meta["split"] == "train", "intensity_standardization_rms"
+            df_meta_model.loc[
+                df_meta_model["split"] == "train", "intensity_standardization_rms"
             ].iloc[0]
         )
         print(
