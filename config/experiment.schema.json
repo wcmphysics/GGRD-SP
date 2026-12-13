@@ -1,0 +1,3020 @@
+{
+  "$defs": {
+    "BayesianOptConfig": {
+      "additionalProperties": true,
+      "description": "Ax Bayesian optimization trial budget, logging, and search space.",
+      "properties": {
+        "use_bayesian_opt": {
+          "default": false,
+          "title": "Use Bayesian Opt",
+          "type": "boolean"
+        },
+        "num_trials": {
+          "default": 5,
+          "exclusiveMinimum": 0,
+          "title": "Num Trials",
+          "type": "integer"
+        },
+        "max_attempts": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Attempts"
+        },
+        "epochs_per_trial": {
+          "default": 15,
+          "exclusiveMinimum": 0,
+          "title": "Epochs Per Trial",
+          "type": "integer"
+        },
+        "early_stopping_patience": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Early Stopping Patience"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
+        },
+        "verbose": {
+          "default": true,
+          "title": "Verbose",
+          "type": "boolean"
+        },
+        "output_directory": {
+          "default": "output",
+          "title": "Output Directory",
+          "type": "string"
+        },
+        "search_space": {
+          "$ref": "#/$defs/BayesianSearchSpaceConfig"
+        }
+      },
+      "title": "BayesianOptConfig",
+      "type": "object"
+    },
+    "BayesianSearchSpaceConfig": {
+      "additionalProperties": false,
+      "description": "Per-parameter candidate lists for Bayesian optimization.",
+      "properties": {
+        "learning_rate": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Learning Rate"
+        },
+        "l2_weight": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "L2 Weight"
+        },
+        "batch_size": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Batch Size"
+        },
+        "dropout": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dropout"
+        },
+        "use_film": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Film"
+        },
+        "window_size": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window Size"
+        },
+        "stride": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stride"
+        },
+        "shortcut": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shortcut"
+        },
+        "film_shortcut": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Film Shortcut"
+        },
+        "kernel_size": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kernel Size"
+        },
+        "kernel_sizes": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kernel Sizes"
+        },
+        "depth": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Depth"
+        },
+        "num_layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Num Layers"
+        },
+        "resnet_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resnet Channel"
+        },
+        "film_internal_layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Film Internal Layers"
+        },
+        "unet_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unet Channel"
+        },
+        "aspp_backbone_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aspp Backbone Channel"
+        },
+        "aspp_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aspp Channel"
+        },
+        "multi_grid": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Multi Grid"
+        },
+        "aspp_rates": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aspp Rates"
+        },
+        "fpn_base_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fpn Base Channel"
+        },
+        "fpn_pyramid_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fpn Pyramid Channel"
+        },
+        "inception_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inception Channel"
+        },
+        "bottleneck_channels": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bottleneck Channels"
+        },
+        "num_blocks": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Num Blocks"
+        },
+        "modules_per_block": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Modules Per Block"
+        },
+        "use_bottleneck": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Bottleneck"
+        },
+        "tcn_channel": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tcn Channel"
+        },
+        "dilations": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dilations"
+        },
+        "fov_transformer_layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fov Transformer Layers"
+        },
+        "energy_transformer_layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Energy Transformer Layers"
+        },
+        "transformer_heads": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transformer Heads"
+        },
+        "transformer_feedforward_multiplier": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transformer Feedforward Multiplier"
+        },
+        "transformer_dropout": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transformer Dropout"
+        },
+        "use_channel_attention": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Channel Attention"
+        },
+        "channel_attention_reduction": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Channel Attention Reduction"
+        },
+        "energy_curve_mode": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "chebyshev",
+                  "mlp"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Energy Curve Mode"
+        },
+        "shift_polynomial_degree": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shift Polynomial Degree"
+        },
+        "gain_polynomial_degree": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gain Polynomial Degree"
+        },
+        "energy_mlp_hidden_dim": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Energy Mlp Hidden Dim"
+        },
+        "max_shift_ev": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Shift Ev"
+        },
+        "resolution_kernel_points": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolution Kernel Points"
+        },
+        "resolution_span_ev": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolution Span Ev"
+        },
+        "use_inelastic_tail": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Inelastic Tail"
+        },
+        "use_micro_refinement": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Micro Refinement"
+        },
+        "micro_refinement_channels": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Micro Refinement Channels"
+        },
+        "micro_refinement_layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Micro Refinement Layers"
+        },
+        "micro_refinement_kernel_size": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Micro Refinement Kernel Size"
+        }
+      },
+      "title": "BayesianSearchSpaceConfig",
+      "type": "object"
+    },
+    "ComparisonSavgolConfig": {
+      "description": "Savgol settings for one comparison curve.",
+      "properties": {
+        "window_length": {
+          "minimum": 3,
+          "title": "Window Length",
+          "type": "integer"
+        },
+        "polynomial_order": {
+          "minimum": 1,
+          "title": "Polynomial Order",
+          "type": "integer"
+        }
+      },
+      "title": "ComparisonSavgolConfig",
+      "type": "object"
+    },
+    "ComparisonSpectrumConfig": {
+      "description": "Identify a spectrum for the denoising comparison.",
+      "properties": {
+        "measurement_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Measurement Id"
+        },
+        "die": {
+          "title": "Die",
+          "type": "integer"
+        },
+        "region": {
+          "title": "Region",
+          "type": "string"
+        }
+      },
+      "title": "ComparisonSpectrumConfig",
+      "type": "object"
+    },
+    "ComparisonWaveletConfig": {
+      "description": "Stationary wavelet settings for one comparison curve.",
+      "properties": {
+        "wavelet_name": {
+          "title": "Wavelet Name",
+          "type": "string"
+        },
+        "decomposition_level": {
+          "minimum": 1,
+          "title": "Decomposition Level",
+          "type": "integer"
+        },
+        "threshold_mode": {
+          "enum": [
+            "soft",
+            "hard"
+          ],
+          "title": "Threshold Mode",
+          "type": "string"
+        },
+        "threshold_rule": {
+          "enum": [
+            "universal",
+            "bayes"
+          ],
+          "title": "Threshold Rule",
+          "type": "string"
+        },
+        "threshold_scale": {
+          "exclusiveMinimum": 0,
+          "title": "Threshold Scale",
+          "type": "number"
+        }
+      },
+      "title": "ComparisonWaveletConfig",
+      "type": "object"
+    },
+    "CostConfig": {
+      "additionalProperties": true,
+      "description": "Multi-component spectral transfer loss function weights.",
+      "properties": {
+        "w_mse": {
+          "default": 1.0,
+          "minimum": 0.0,
+          "title": "W Mse",
+          "type": "number"
+        },
+        "w_shape": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "W Shape",
+          "type": "number"
+        },
+        "w_gradient": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "W Gradient",
+          "type": "number"
+        },
+        "l2_weight": {
+          "default": 1e-06,
+          "minimum": 0.0,
+          "title": "L2 Weight",
+          "type": "number"
+        },
+        "normalized_by_target_max": {
+          "default": true,
+          "title": "Normalized By Target Max",
+          "type": "boolean"
+        }
+      },
+      "title": "CostConfig",
+      "type": "object"
+    },
+    "DataGenerationConfig": {
+      "additionalProperties": true,
+      "description": "Synthetic multi-material and recipe-driven generation parameters.",
+      "properties": {
+        "materials": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MaterialGenerationSpec"
+          },
+          "minProperties": 1,
+          "title": "Materials",
+          "type": "object"
+        },
+        "recipes": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          "minProperties": 1,
+          "title": "Recipes",
+          "type": "object"
+        },
+        "material_recipes": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "minProperties": 1,
+          "title": "Material Recipes",
+          "type": "object"
+        },
+        "n_points": {
+          "default": 100,
+          "exclusiveMinimum": 1,
+          "title": "N Points",
+          "type": "integer"
+        },
+        "measurements_per_t7_code": {
+          "default": 10,
+          "exclusiveMinimum": 0,
+          "title": "Measurements Per T7 Code",
+          "type": "integer"
+        },
+        "interval_hours_range": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            }
+          ],
+          "default": [
+            4.0,
+            24.0
+          ],
+          "title": "Interval Hours Range"
+        },
+        "die_variation_std": {
+          "default": 0.03,
+          "minimum": 0.0,
+          "title": "Die Variation Std",
+          "type": "number"
+        },
+        "noise_relative_std": {
+          "default": 0.015,
+          "minimum": 0.0,
+          "title": "Noise Relative Std",
+          "type": "number"
+        },
+        "background_relative_strength": {
+          "default": 0.5,
+          "exclusiveMinimum": 0.0,
+          "title": "Background Relative Strength",
+          "type": "number"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
+        },
+        "tool_offsets": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ToolOffsetConfig"
+          },
+          "title": "Tool Offsets",
+          "type": "object"
+        },
+        "shirley_background": {
+          "$ref": "#/$defs/ShirleyGenerationConfig"
+        }
+      },
+      "title": "DataGenerationConfig",
+      "type": "object"
+    },
+    "DatasetConfig": {
+      "additionalProperties": true,
+      "description": "Dataset assembly and sliding window patch slicing options.",
+      "properties": {
+        "window_size_ev": {
+          "default": 6.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Window Size Ev",
+          "type": "number"
+        },
+        "sliding_stride_ev": {
+          "default": 2.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Sliding Stride Ev",
+          "type": "number"
+        },
+        "unified_window_size_ev": {
+          "default": 6.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Unified Window Size Ev",
+          "type": "number"
+        },
+        "unified_window_stride_ev": {
+          "default": 2.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Unified Window Stride Ev",
+          "type": "number"
+        },
+        "region_configs": {
+          "additionalProperties": true,
+          "title": "Region Configs",
+          "type": "object"
+        },
+        "source_tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Tool"
+        },
+        "target_tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Tool"
+        },
+        "use_sliding_window": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Sliding Window"
+        },
+        "regions": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Regions"
+        },
+        "unified_model": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unified Model"
+        }
+      },
+      "title": "DatasetConfig",
+      "type": "object"
+    },
+    "DenoiseComparisonConfig": {
+      "description": "Settings for the standalone denoising comparison.",
+      "properties": {
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "spectrum": {
+          "$ref": "#/$defs/ComparisonSpectrumConfig"
+        },
+        "output_directory": {
+          "title": "Output Directory",
+          "type": "string"
+        },
+        "fourier": {
+          "items": {
+            "$ref": "#/$defs/FourierComparisonFilterConfig"
+          },
+          "minItems": 1,
+          "title": "Fourier",
+          "type": "array"
+        },
+        "savgol": {
+          "items": {
+            "$ref": "#/$defs/ComparisonSavgolConfig"
+          },
+          "minItems": 1,
+          "title": "Savgol",
+          "type": "array"
+        },
+        "wavelet": {
+          "items": {
+            "$ref": "#/$defs/ComparisonWaveletConfig"
+          },
+          "minItems": 1,
+          "title": "Wavelet",
+          "type": "array"
+        }
+      },
+      "title": "DenoiseComparisonConfig",
+      "type": "object"
+    },
+    "DenoiseConfig": {
+      "additionalProperties": true,
+      "description": "Regional de-noising execution configuration.",
+      "properties": {
+        "method": {
+          "default": "savgol",
+          "enum": [
+            "savgol",
+            "wavelet",
+            "fourier",
+            "gp"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "regions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Regions",
+          "type": "array"
+        },
+        "apply_to": {
+          "default": "both",
+          "enum": [
+            "both",
+            "source",
+            "target"
+          ],
+          "title": "Apply To",
+          "type": "string"
+        },
+        "savgol": {
+          "$ref": "#/$defs/DenoiseSavgolConfig"
+        },
+        "wavelet": {
+          "$ref": "#/$defs/DenoiseWaveletConfig"
+        },
+        "fourier": {
+          "$ref": "#/$defs/DenoiseFourierConfig"
+        },
+        "denoise_comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DenoiseComparisonConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "gp": {
+          "$ref": "#/$defs/DenoiseGPConfig"
+        },
+        "region_configs": {
+          "additionalProperties": true,
+          "title": "Region Configs",
+          "type": "object"
+        },
+        "quantification": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quantification"
+        },
+        "rsf_table": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rsf Table"
+        }
+      },
+      "title": "DenoiseConfig",
+      "type": "object"
+    },
+    "DenoiseFourierConfig": {
+      "additionalProperties": true,
+      "description": "Frequency-domain filtering hyperparameters.",
+      "properties": {
+        "filter_type": {
+          "default": "dct",
+          "enum": [
+            "dct",
+            "butterworth"
+          ],
+          "title": "Filter Type",
+          "type": "string"
+        },
+        "cutoff_ratio": {
+          "default": 0.25,
+          "exclusiveMaximum": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Cutoff Ratio",
+          "type": "number"
+        },
+        "cutoff_ev": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cutoff Ev"
+        },
+        "filter_order": {
+          "default": 4,
+          "minimum": 1,
+          "title": "Filter Order",
+          "type": "integer"
+        },
+        "rolloff_type": {
+          "default": "butterworth",
+          "title": "Rolloff Type",
+          "type": "string"
+        },
+        "padding_mode": {
+          "default": "even",
+          "title": "Padding Mode",
+          "type": "string"
+        },
+        "snr_definition": {
+          "default": "range",
+          "enum": [
+            "range",
+            "std"
+          ],
+          "title": "Snr Definition",
+          "type": "string"
+        },
+        "confidence_z": {
+          "default": 1.96,
+          "exclusiveMinimum": 0.0,
+          "title": "Confidence Z",
+          "type": "number"
+        }
+      },
+      "title": "DenoiseFourierConfig",
+      "type": "object"
+    },
+    "DenoiseGPConfig": {
+      "additionalProperties": true,
+      "description": "Gaussian process filtering hyperparameters.",
+      "properties": {
+        "kernel": {
+          "$ref": "#/$defs/NoiseKernelConfig"
+        },
+        "noise_model": {
+          "default": "homoscedastic",
+          "title": "Noise Model",
+          "type": "string"
+        },
+        "poisson_weight_floor": {
+          "default": 0.01,
+          "title": "Poisson Weight Floor",
+          "type": "number"
+        },
+        "training": {
+          "$ref": "#/$defs/NoiseTrainingConfig"
+        },
+        "confidence_type": {
+          "default": "observation",
+          "title": "Confidence Type",
+          "type": "string"
+        },
+        "confidence_z": {
+          "default": 1.96,
+          "title": "Confidence Z",
+          "type": "number"
+        },
+        "snr_definition": {
+          "default": "range",
+          "title": "Snr Definition",
+          "type": "string"
+        },
+        "device": {
+          "default": "cpu",
+          "title": "Device",
+          "type": "string"
+        },
+        "show_progress": {
+          "default": true,
+          "title": "Show Progress",
+          "type": "boolean"
+        },
+        "batch_size": {
+          "default": 64,
+          "exclusiveMinimum": 0,
+          "title": "Batch Size",
+          "type": "integer"
+        },
+        "num_workers": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Num Workers",
+          "type": "integer"
+        },
+        "batch_verify_rtol": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Batch Verify Rtol"
+        }
+      },
+      "title": "DenoiseGPConfig",
+      "type": "object"
+    },
+    "DenoiseSavgolConfig": {
+      "additionalProperties": true,
+      "description": "Savitzky-Golay polynomial filtering hyperparameters.",
+      "properties": {
+        "window_length": {
+          "default": 11,
+          "exclusiveMinimum": 2,
+          "title": "Window Length",
+          "type": "integer"
+        },
+        "polynomial_order": {
+          "default": 3,
+          "minimum": 1,
+          "title": "Polynomial Order",
+          "type": "integer"
+        },
+        "boundary_mode": {
+          "default": "interp",
+          "title": "Boundary Mode",
+          "type": "string"
+        },
+        "window_length_ev": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window Length Ev"
+        },
+        "snr_definition": {
+          "default": "range",
+          "enum": [
+            "range",
+            "std"
+          ],
+          "title": "Snr Definition",
+          "type": "string"
+        },
+        "confidence_z": {
+          "default": 1.96,
+          "exclusiveMinimum": 0.0,
+          "title": "Confidence Z",
+          "type": "number"
+        }
+      },
+      "title": "DenoiseSavgolConfig",
+      "type": "object"
+    },
+    "DenoiseWaveletConfig": {
+      "additionalProperties": true,
+      "description": "Wavelet shrinkage decomposition hyperparameters.",
+      "properties": {
+        "transform_type": {
+          "default": "stationary",
+          "enum": [
+            "stationary",
+            "discrete"
+          ],
+          "title": "Transform Type",
+          "type": "string"
+        },
+        "wavelet_name": {
+          "default": "sym4",
+          "title": "Wavelet Name",
+          "type": "string"
+        },
+        "decomposition_level": {
+          "default": 2,
+          "minimum": 1,
+          "title": "Decomposition Level",
+          "type": "integer"
+        },
+        "threshold_mode": {
+          "default": "soft",
+          "enum": [
+            "soft",
+            "hard"
+          ],
+          "title": "Threshold Mode",
+          "type": "string"
+        },
+        "threshold_rule": {
+          "default": "universal",
+          "enum": [
+            "universal",
+            "bayes"
+          ],
+          "title": "Threshold Rule",
+          "type": "string"
+        },
+        "threshold_scale": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Threshold Scale",
+          "type": "number"
+        },
+        "boundary_mode": {
+          "default": "symmetric",
+          "title": "Boundary Mode",
+          "type": "string"
+        },
+        "snr_definition": {
+          "default": "range",
+          "enum": [
+            "range",
+            "std"
+          ],
+          "title": "Snr Definition",
+          "type": "string"
+        },
+        "confidence_z": {
+          "default": 1.96,
+          "exclusiveMinimum": 0.0,
+          "title": "Confidence Z",
+          "type": "number"
+        }
+      },
+      "title": "DenoiseWaveletConfig",
+      "type": "object"
+    },
+    "FiLMConfig": {
+      "additionalProperties": true,
+      "description": "Feature-wise Linear Modulation conditioning parameters.",
+      "properties": {
+        "encode_die": {
+          "default": true,
+          "title": "Encode Die",
+          "type": "boolean"
+        },
+        "encode_tool": {
+          "default": true,
+          "title": "Encode Tool",
+          "type": "boolean"
+        },
+        "encode_flux": {
+          "default": true,
+          "title": "Encode Flux",
+          "type": "boolean"
+        },
+        "encode_time": {
+          "default": true,
+          "title": "Encode Time",
+          "type": "boolean"
+        },
+        "encode_energy": {
+          "default": true,
+          "title": "Encode Energy",
+          "type": "boolean"
+        },
+        "encode_region": {
+          "default": true,
+          "title": "Encode Region",
+          "type": "boolean"
+        },
+        "encode_relative_intensity": {
+          "default": true,
+          "title": "Encode Relative Intensity",
+          "type": "boolean"
+        },
+        "encode_elements": {
+          "default": true,
+          "title": "Encode Elements",
+          "type": "boolean"
+        },
+        "energy_scale_ev": {
+          "default": 1000.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Energy Scale Ev",
+          "type": "number"
+        },
+        "hidden_dim": {
+          "default": 32,
+          "exclusiveMinimum": 0,
+          "title": "Hidden Dim",
+          "type": "integer"
+        },
+        "relative_learning_rate": {
+          "default": 0.1,
+          "exclusiveMinimum": 0.0,
+          "title": "Relative Learning Rate",
+          "type": "number"
+        }
+      },
+      "title": "FiLMConfig",
+      "type": "object"
+    },
+    "FourierComparisonFilterConfig": {
+      "description": "One filter shown in the Fourier comparison.",
+      "properties": {
+        "filter_type": {
+          "enum": [
+            "dct",
+            "butterworth"
+          ],
+          "title": "Filter Type",
+          "type": "string"
+        },
+        "cutoff_ratio": {
+          "exclusiveMaximum": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Cutoff Ratio",
+          "type": "number"
+        },
+        "filter_order": {
+          "minimum": 1,
+          "title": "Filter Order",
+          "type": "integer"
+        }
+      },
+      "title": "FourierComparisonFilterConfig",
+      "type": "object"
+    },
+    "GPFluxConfig": {
+      "additionalProperties": true,
+      "description": "Gaussian Process die flux drift and aging modeling parameters.",
+      "properties": {
+        "reference_date": {
+          "default": "2026-01-01",
+          "title": "Reference Date",
+          "type": "string"
+        },
+        "unpaired_split": {
+          "default": "train",
+          "title": "Unpaired Split",
+          "type": "string"
+        },
+        "target_column": {
+          "default": "total_flux_single_die",
+          "title": "Target Column",
+          "type": "string"
+        },
+        "kernel": {
+          "$ref": "#/$defs/GPFluxKernel"
+        },
+        "training": {
+          "$ref": "#/$defs/GPFluxTraining"
+        },
+        "plot": {
+          "$ref": "#/$defs/GPFluxPlot"
+        }
+      },
+      "title": "GPFluxConfig",
+      "type": "object"
+    },
+    "GPFluxDie": {
+      "additionalProperties": true,
+      "description": "Die spatial index covariance component.",
+      "properties": {
+        "type": {
+          "default": "index",
+          "title": "Type",
+          "type": "string"
+        },
+        "num_dies": {
+          "default": 9,
+          "exclusiveMinimum": 0,
+          "title": "Num Dies",
+          "type": "integer"
+        },
+        "rank": {
+          "default": 2,
+          "exclusiveMinimum": 0,
+          "title": "Rank",
+          "type": "integer"
+        }
+      },
+      "title": "GPFluxDie",
+      "type": "object"
+    },
+    "GPFluxKernel": {
+      "additionalProperties": true,
+      "description": "Composite covariance kernel specification for die flux.",
+      "properties": {
+        "time_continuous": {
+          "items": {
+            "$ref": "#/$defs/GPFluxTimeContinuous"
+          },
+          "minItems": 1,
+          "title": "Time Continuous",
+          "type": "array"
+        },
+        "time_jump": {
+          "items": {
+            "$ref": "#/$defs/GPFluxTimeJump"
+          },
+          "title": "Time Jump",
+          "type": "array"
+        },
+        "die": {
+          "$ref": "#/$defs/GPFluxDie"
+        },
+        "composition": {
+          "default": "product_with_jump",
+          "title": "Composition",
+          "type": "string"
+        }
+      },
+      "title": "GPFluxKernel",
+      "type": "object"
+    },
+    "GPFluxPlot": {
+      "additionalProperties": true,
+      "description": "Diagnostic visualization options for die flux drift.",
+      "properties": {
+        "plot_die": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Plot Die",
+          "type": "integer"
+        }
+      },
+      "title": "GPFluxPlot",
+      "type": "object"
+    },
+    "GPFluxTimeContinuous": {
+      "additionalProperties": true,
+      "description": "Continuous temporal covariance component.",
+      "properties": {
+        "type": {
+          "default": "rbf",
+          "title": "Type",
+          "type": "string"
+        },
+        "initial_lengthscale": {
+          "default": 5.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Initial Lengthscale",
+          "type": "number"
+        }
+      },
+      "title": "GPFluxTimeContinuous",
+      "type": "object"
+    },
+    "GPFluxTimeJump": {
+      "additionalProperties": true,
+      "description": "Learnable sigmoid maintenance baseline shift kernel.",
+      "properties": {
+        "initial_step_time_days": {
+          "default": 10.0,
+          "title": "Initial Step Time Days",
+          "type": "number"
+        },
+        "initial_steepness": {
+          "default": 2.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Initial Steepness",
+          "type": "number"
+        },
+        "learn_step_time": {
+          "default": true,
+          "title": "Learn Step Time",
+          "type": "boolean"
+        }
+      },
+      "title": "GPFluxTimeJump",
+      "type": "object"
+    },
+    "GPFluxTraining": {
+      "additionalProperties": true,
+      "description": "Optimization hyperparameters for exact GP flux regression.",
+      "properties": {
+        "num_iterations": {
+          "default": 150,
+          "exclusiveMinimum": 0,
+          "title": "Num Iterations",
+          "type": "integer"
+        },
+        "learning_rate": {
+          "default": 0.05,
+          "exclusiveMinimum": 0.0,
+          "title": "Learning Rate",
+          "type": "number"
+        }
+      },
+      "title": "GPFluxTraining",
+      "type": "object"
+    },
+    "GlobalConfig": {
+      "additionalProperties": true,
+      "description": "Global experiment and pipeline execution parameters.",
+      "properties": {
+        "material": {
+          "default": "all",
+          "title": "Material",
+          "type": "string"
+        },
+        "model_type": {
+          "default": "resnet",
+          "title": "Model Type",
+          "type": "string"
+        },
+        "use_sliding_window": {
+          "default": false,
+          "title": "Use Sliding Window",
+          "type": "boolean"
+        },
+        "use_energy_input_channels": {
+          "default": false,
+          "title": "Use Energy Input Channels",
+          "type": "boolean"
+        },
+        "apply_denoise": {
+          "default": false,
+          "title": "Apply Denoise",
+          "type": "boolean"
+        },
+        "unified_model": {
+          "default": true,
+          "title": "Unified Model",
+          "type": "boolean"
+        },
+        "source_tool": {
+          "default": "J4",
+          "title": "Source Tool",
+          "type": "string"
+        },
+        "target_tool": {
+          "default": "J5",
+          "title": "Target Tool",
+          "type": "string"
+        },
+        "example_region": {
+          "default": "Ti2p",
+          "title": "Example Region",
+          "type": "string"
+        },
+        "output_directory": {
+          "default": "output",
+          "title": "Output Directory",
+          "type": "string"
+        }
+      },
+      "title": "GlobalConfig",
+      "type": "object"
+    },
+    "MaterialGenerationSpec": {
+      "additionalProperties": true,
+      "description": "Active spectral regions and optional physics overrides for a material.",
+      "properties": {
+        "regions": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Regions",
+          "type": "array"
+        },
+        "relative_strengths": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Relative Strengths",
+          "type": "object"
+        },
+        "region_profiles": {
+          "additionalProperties": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Region Profiles",
+          "type": "object"
+        }
+      },
+      "title": "MaterialGenerationSpec",
+      "type": "object"
+    },
+    "MaterialSplitRatios": {
+      "additionalProperties": false,
+      "description": "Per-material train/val/test split ratios summing to 1.0.",
+      "properties": {
+        "train": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Train",
+          "type": "number"
+        },
+        "val": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Val",
+          "type": "number"
+        },
+        "test": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Test",
+          "type": "number"
+        }
+      },
+      "title": "MaterialSplitRatios",
+      "type": "object"
+    },
+    "MetricsReportConfig": {
+      "additionalProperties": true,
+      "description": "Quantitative performance reporting configuration.",
+      "properties": {
+        "splits": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Splits",
+          "type": "array"
+        },
+        "metrics": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Metrics",
+          "type": "array"
+        }
+      },
+      "title": "MetricsReportConfig",
+      "type": "object"
+    },
+    "NoiseAnalysisConfig": {
+      "additionalProperties": true,
+      "description": "Spectral noise estimation and SNR quantification configuration.",
+      "properties": {
+        "method": {
+          "default": "gp",
+          "enum": [
+            "gp",
+            "savgol",
+            "wavelet",
+            "fourier"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "splits": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Splits"
+        },
+        "dies": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dies"
+        },
+        "batch_size": {
+          "default": 64,
+          "exclusiveMinimum": 0,
+          "title": "Batch Size",
+          "type": "integer"
+        },
+        "unpaired_split": {
+          "default": "train",
+          "title": "Unpaired Split",
+          "type": "string"
+        },
+        "kernel": {
+          "$ref": "#/$defs/NoiseKernelConfig"
+        },
+        "noise_model": {
+          "default": "homoscedastic",
+          "title": "Noise Model",
+          "type": "string"
+        },
+        "confidence_type": {
+          "default": "observation",
+          "title": "Confidence Type",
+          "type": "string"
+        },
+        "training": {
+          "$ref": "#/$defs/NoiseTrainingConfig"
+        }
+      },
+      "title": "NoiseAnalysisConfig",
+      "type": "object"
+    },
+    "NoiseKernelConfig": {
+      "additionalProperties": true,
+      "description": "Kernel covariance options for spectral noise decomposition.",
+      "properties": {
+        "type": {
+          "default": "matern52",
+          "title": "Type",
+          "type": "string"
+        },
+        "initial_lengthscale_ev": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Initial Lengthscale Ev",
+          "type": "number"
+        },
+        "min_lengthscale_ev": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Lengthscale Ev"
+        },
+        "min_lengthscale_points": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 3.0,
+          "title": "Min Lengthscale Points"
+        },
+        "max_lengthscale_ev": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Lengthscale Ev"
+        }
+      },
+      "title": "NoiseKernelConfig",
+      "type": "object"
+    },
+    "NoisePlotConfig": {
+      "additionalProperties": true,
+      "description": "Diagnostic noise visualization configuration.",
+      "properties": {
+        "plots": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Plots",
+          "type": "array"
+        }
+      },
+      "title": "NoisePlotConfig",
+      "type": "object"
+    },
+    "NoiseTrainingConfig": {
+      "additionalProperties": true,
+      "description": "Training iterations for Gaussian Process noise estimation.",
+      "properties": {
+        "num_iterations": {
+          "default": 100,
+          "exclusiveMinimum": 0,
+          "title": "Num Iterations",
+          "type": "integer"
+        },
+        "learning_rate": {
+          "default": 0.1,
+          "exclusiveMinimum": 0.0,
+          "title": "Learning Rate",
+          "type": "number"
+        }
+      },
+      "title": "NoiseTrainingConfig",
+      "type": "object"
+    },
+    "NormalizationConfig": {
+      "additionalProperties": true,
+      "description": "Physical spectral flux and intensity normalization options.",
+      "properties": {
+        "normalization_mode": {
+          "default": "by_total_flux_single_die",
+          "enum": [
+            "by_total_flux_single_die",
+            "by_regional_max_intensity",
+            "by_regional_max_intensity_of_source",
+            "by_mean_intensity_single_die",
+            "no_normalization"
+          ],
+          "title": "Normalization Mode",
+          "type": "string"
+        },
+        "eps": {
+          "default": 1e-06,
+          "exclusiveMinimum": 0.0,
+          "title": "Eps",
+          "type": "number"
+        }
+      },
+      "title": "NormalizationConfig",
+      "type": "object"
+    },
+    "PairingConfig": {
+      "additionalProperties": true,
+      "description": "Source-to-target temporal bipartite matching parameters.",
+      "properties": {
+        "time_threshold_hours": {
+          "default": 12.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Time Threshold Hours",
+          "type": "number"
+        },
+        "material_time_threshold_hours": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Material Time Threshold Hours",
+          "type": "object"
+        },
+        "method": {
+          "default": "optimal",
+          "enum": [
+            "optimal",
+            "greedy"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "source_tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Tool"
+        },
+        "target_tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Tool"
+        },
+        "material": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material"
+        },
+        "match_t7_code": {
+          "default": true,
+          "title": "Match T7 Code",
+          "type": "boolean"
+        },
+        "match_recipe": {
+          "default": true,
+          "title": "Match Recipe",
+          "type": "boolean"
+        }
+      },
+      "title": "PairingConfig",
+      "type": "object"
+    },
+    "PredictionConfig": {
+      "additionalProperties": true,
+      "description": "Post-training spectral inference configuration.",
+      "properties": {
+        "clamp_non_negative": {
+          "default": true,
+          "title": "Clamp Non Negative",
+          "type": "boolean"
+        }
+      },
+      "title": "PredictionConfig",
+      "type": "object"
+    },
+    "QuantificationConfig": {
+      "additionalProperties": true,
+      "description": "Shirley background subtraction and atomic percentage calculation.",
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material"
+        },
+        "measurement_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Measurement Id"
+        },
+        "rsf_table": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rsf Table"
+        },
+        "default_endpoint_strategy": {
+          "default": "minima",
+          "title": "Default Endpoint Strategy",
+          "type": "string"
+        },
+        "default_endpoint_average_ev": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Default Endpoint Average Ev",
+          "type": "number"
+        },
+        "region_endpoint_config": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region Endpoint Config"
+        },
+        "smooth_search": {
+          "default": false,
+          "title": "Smooth Search",
+          "type": "boolean"
+        },
+        "max_iter": {
+          "default": 50,
+          "exclusiveMinimum": 0,
+          "title": "Max Iter",
+          "type": "integer"
+        },
+        "tol": {
+          "default": 1e-05,
+          "exclusiveMinimum": 0.0,
+          "title": "Tol",
+          "type": "number"
+        }
+      },
+      "title": "QuantificationConfig",
+      "type": "object"
+    },
+    "ShirleyGenerationConfig": {
+      "additionalProperties": true,
+      "description": "Configuration for synthetic Shirley background generation.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "step_ratio": {
+          "default": 0.1,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Step Ratio",
+          "type": "number"
+        }
+      },
+      "title": "ShirleyGenerationConfig",
+      "type": "object"
+    },
+    "SplittingConfig": {
+      "additionalProperties": true,
+      "description": "Session-level train-val-test partitioning parameters.",
+      "properties": {
+        "method": {
+          "default": "random",
+          "enum": [
+            "random",
+            "direct",
+            "code_name",
+            "material"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "train_ratio": {
+          "default": 0.5,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Train Ratio",
+          "type": "number"
+        },
+        "val_ratio": {
+          "default": 0.2,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Val Ratio",
+          "type": "number"
+        },
+        "test_ratio": {
+          "default": 0.3,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Test Ratio",
+          "type": "number"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
+        },
+        "source_tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Tool"
+        },
+        "target_tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Tool"
+        },
+        "direct_assignment": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Direct Assignment"
+        },
+        "code_name_level": {
+          "default": "material_recipe",
+          "enum": [
+            "material_recipe",
+            "material",
+            "recipe"
+          ],
+          "title": "Code Name Level",
+          "type": "string"
+        },
+        "code_name_assignment": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "propertyNames": {
+                "enum": [
+                  "train",
+                  "val",
+                  "test"
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code Name Assignment"
+        },
+        "material_splits": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/MaterialSplitRatios"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material Splits"
+        }
+      },
+      "title": "SplittingConfig",
+      "type": "object"
+    },
+    "StandardizationConfig": {
+      "additionalProperties": true,
+      "description": "Source-tool train-only spectral intensity RMS standardization options.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "eps": {
+          "default": 1e-06,
+          "exclusiveMinimum": 0.0,
+          "title": "Eps",
+          "type": "number"
+        },
+        "source_tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Tool"
+        }
+      },
+      "title": "StandardizationConfig",
+      "type": "object"
+    },
+    "ToolOffsetConfig": {
+      "additionalProperties": true,
+      "description": "Synthetic spectral drift and scale offsets per measurement tool.",
+      "properties": {
+        "shift_ev": {
+          "default": 0.0,
+          "title": "Shift Ev",
+          "type": "number"
+        },
+        "scale": {
+          "default": 10000.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Scale",
+          "type": "number"
+        }
+      },
+      "title": "ToolOffsetConfig",
+      "type": "object"
+    },
+    "TrainConfig": {
+      "additionalProperties": true,
+      "description": "Deep neural network training hyperparameters.",
+      "properties": {
+        "epochs": {
+          "default": 100,
+          "exclusiveMinimum": 0,
+          "title": "Epochs",
+          "type": "integer"
+        },
+        "batch_size": {
+          "default": 16,
+          "exclusiveMinimum": 0,
+          "title": "Batch Size",
+          "type": "integer"
+        },
+        "learning_rate": {
+          "default": 0.0001,
+          "exclusiveMinimum": 0.0,
+          "title": "Learning Rate",
+          "type": "number"
+        },
+        "depth": {
+          "default": 3,
+          "exclusiveMinimum": 0,
+          "title": "Depth",
+          "type": "integer"
+        },
+        "kernel_size": {
+          "default": 9,
+          "exclusiveMinimum": 0,
+          "title": "Kernel Size",
+          "type": "integer"
+        },
+        "use_learning_rate_scheduler": {
+          "default": true,
+          "title": "Use Learning Rate Scheduler",
+          "type": "boolean"
+        },
+        "learning_rate_reduce_factor": {
+          "default": 0.9,
+          "exclusiveMaximum": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Learning Rate Reduce Factor",
+          "type": "number"
+        },
+        "learning_rate_scheduler_patience": {
+          "default": 10,
+          "minimum": 1,
+          "title": "Learning Rate Scheduler Patience",
+          "type": "integer"
+        },
+        "early_stopping_patience": {
+          "default": 20,
+          "minimum": 1,
+          "title": "Early Stopping Patience",
+          "type": "integer"
+        },
+        "verbose": {
+          "default": true,
+          "title": "Verbose",
+          "type": "boolean"
+        },
+        "resnet_channel": {
+          "default": 32,
+          "exclusiveMinimum": 0,
+          "title": "Resnet Channel",
+          "type": "integer"
+        },
+        "unet_channel": {
+          "default": 16,
+          "exclusiveMinimum": 0,
+          "title": "Unet Channel",
+          "type": "integer"
+        },
+        "shortcut": {
+          "default": true,
+          "title": "Shortcut",
+          "type": "boolean"
+        },
+        "film_shortcut": {
+          "default": false,
+          "title": "Film Shortcut",
+          "type": "boolean"
+        },
+        "use_film": {
+          "default": false,
+          "title": "Use Film",
+          "type": "boolean"
+        },
+        "aspp_backbone_channel": {
+          "default": 32,
+          "exclusiveMinimum": 0,
+          "title": "Aspp Backbone Channel",
+          "type": "integer"
+        },
+        "aspp_channel": {
+          "default": 32,
+          "exclusiveMinimum": 0,
+          "title": "Aspp Channel",
+          "type": "integer"
+        },
+        "dropout": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Dropout",
+          "type": "number"
+        },
+        "use_batch_norm": {
+          "default": true,
+          "title": "Use Batch Norm",
+          "type": "boolean"
+        },
+        "padding_mode": {
+          "default": "reflect",
+          "title": "Padding Mode",
+          "type": "string"
+        },
+        "energy_scale_ev": {
+          "default": 1000.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Energy Scale Ev",
+          "type": "number"
+        },
+        "num_layers": {
+          "default": 3,
+          "minimum": 2,
+          "title": "Num Layers",
+          "type": "integer"
+        },
+        "film_internal_layers": {
+          "default": true,
+          "title": "Film Internal Layers",
+          "type": "boolean"
+        },
+        "inception_channel": {
+          "default": 16,
+          "exclusiveMinimum": 0,
+          "title": "Inception Channel",
+          "type": "integer"
+        },
+        "bottleneck_channels": {
+          "default": 16,
+          "exclusiveMinimum": 0,
+          "title": "Bottleneck Channels",
+          "type": "integer"
+        },
+        "kernel_sizes": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Kernel Sizes",
+          "type": "array"
+        },
+        "num_blocks": {
+          "default": 3,
+          "exclusiveMinimum": 0,
+          "title": "Num Blocks",
+          "type": "integer"
+        },
+        "modules_per_block": {
+          "default": 2,
+          "exclusiveMinimum": 0,
+          "title": "Modules Per Block",
+          "type": "integer"
+        },
+        "use_bottleneck": {
+          "default": true,
+          "title": "Use Bottleneck",
+          "type": "boolean"
+        },
+        "tcn_channel": {
+          "default": 32,
+          "exclusiveMinimum": 0,
+          "title": "Tcn Channel",
+          "type": "integer"
+        },
+        "dilations": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Dilations",
+          "type": "array"
+        },
+        "fpn_base_channel": {
+          "default": 16,
+          "exclusiveMinimum": 0,
+          "title": "Fpn Base Channel",
+          "type": "integer"
+        },
+        "fpn_pyramid_channel": {
+          "default": 32,
+          "exclusiveMinimum": 0,
+          "title": "Fpn Pyramid Channel",
+          "type": "integer"
+        },
+        "fov_transformer_layers": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "title": "Fov Transformer Layers",
+          "type": "integer"
+        },
+        "energy_transformer_layers": {
+          "default": 2,
+          "exclusiveMinimum": 0,
+          "title": "Energy Transformer Layers",
+          "type": "integer"
+        },
+        "transformer_heads": {
+          "default": 4,
+          "exclusiveMinimum": 0,
+          "title": "Transformer Heads",
+          "type": "integer"
+        },
+        "transformer_feedforward_multiplier": {
+          "default": 2,
+          "exclusiveMinimum": 0,
+          "title": "Transformer Feedforward Multiplier",
+          "type": "integer"
+        },
+        "transformer_dropout": {
+          "default": 0.1,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Transformer Dropout",
+          "type": "number"
+        },
+        "use_channel_attention": {
+          "default": false,
+          "title": "Use Channel Attention",
+          "type": "boolean"
+        },
+        "channel_attention_reduction": {
+          "default": 4,
+          "exclusiveMinimum": 0,
+          "title": "Channel Attention Reduction",
+          "type": "integer"
+        },
+        "use_energy_input_channels": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Energy Input Channels"
+        },
+        "energy_pos_encoding_mode": {
+          "default": "rope_and_macro",
+          "enum": [
+            "rope_and_macro",
+            "grid"
+          ],
+          "title": "Energy Pos Encoding Mode",
+          "type": "string"
+        },
+        "rope_wavelength_bounds_ev": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Rope Wavelength Bounds Ev",
+          "type": "array"
+        },
+        "macro_wavelength_bounds_ev": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Macro Wavelength Bounds Ev",
+          "type": "array"
+        },
+        "energy_curve_mode": {
+          "default": "chebyshev",
+          "enum": [
+            "chebyshev",
+            "mlp"
+          ],
+          "title": "Energy Curve Mode",
+          "type": "string"
+        },
+        "shift_polynomial_degree": {
+          "default": 1,
+          "maximum": 8,
+          "minimum": 0,
+          "title": "Shift Polynomial Degree",
+          "type": "integer"
+        },
+        "gain_polynomial_degree": {
+          "default": 3,
+          "maximum": 12,
+          "minimum": 0,
+          "title": "Gain Polynomial Degree",
+          "type": "integer"
+        },
+        "energy_mlp_hidden_dim": {
+          "default": 16,
+          "exclusiveMinimum": 0,
+          "title": "Energy Mlp Hidden Dim",
+          "type": "integer"
+        },
+        "max_shift_ev": {
+          "default": 2.5,
+          "exclusiveMinimum": 0.0,
+          "title": "Max Shift Ev",
+          "type": "number"
+        },
+        "resolution_kernel_points": {
+          "default": 7,
+          "minimum": 3,
+          "title": "Resolution Kernel Points",
+          "type": "integer"
+        },
+        "resolution_span_ev": {
+          "default": 1.2,
+          "exclusiveMinimum": 0.0,
+          "title": "Resolution Span Ev",
+          "type": "number"
+        },
+        "use_inelastic_tail": {
+          "default": true,
+          "title": "Use Inelastic Tail",
+          "type": "boolean"
+        },
+        "inelastic_scale_ev": {
+          "default": 10.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Inelastic Scale Ev",
+          "type": "number"
+        },
+        "use_micro_refinement": {
+          "default": false,
+          "title": "Use Micro Refinement",
+          "type": "boolean"
+        },
+        "micro_refinement_channels": {
+          "default": 16,
+          "exclusiveMinimum": 0,
+          "title": "Micro Refinement Channels",
+          "type": "integer"
+        },
+        "micro_refinement_layers": {
+          "default": 2,
+          "minimum": 2,
+          "title": "Micro Refinement Layers",
+          "type": "integer"
+        },
+        "micro_refinement_kernel_size": {
+          "default": 5,
+          "minimum": 3,
+          "title": "Micro Refinement Kernel Size",
+          "type": "integer"
+        }
+      },
+      "title": "TrainConfig",
+      "type": "object"
+    },
+    "TrainingSectionConfig": {
+      "additionalProperties": true,
+      "description": "Training stage configuration section.",
+      "properties": {
+        "train_config": {
+          "$ref": "#/$defs/TrainConfig"
+        },
+        "region_configs": {
+          "additionalProperties": true,
+          "title": "Region Configs",
+          "type": "object"
+        }
+      },
+      "title": "TrainingSectionConfig",
+      "type": "object"
+    },
+    "VisualizationConfig": {
+      "additionalProperties": true,
+      "description": "Diagnostic plotting switches and global display options.",
+      "properties": {
+        "show_plots": {
+          "default": true,
+          "title": "Show Plots",
+          "type": "boolean"
+        },
+        "plots": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "title": "Plots",
+          "type": "object"
+        }
+      },
+      "title": "VisualizationConfig",
+      "type": "object"
+    }
+  },
+  "additionalProperties": true,
+  "description": "Root configuration schema for the GGRD-SP spectral transfer pipeline.",
+  "properties": {
+    "global": {
+      "$ref": "#/$defs/GlobalConfig"
+    },
+    "data_generation": {
+      "$ref": "#/$defs/DataGenerationConfig"
+    },
+    "pairing": {
+      "$ref": "#/$defs/PairingConfig"
+    },
+    "normalization": {
+      "$ref": "#/$defs/NormalizationConfig"
+    },
+    "standardization": {
+      "$ref": "#/$defs/StandardizationConfig"
+    },
+    "splitting": {
+      "$ref": "#/$defs/SplittingConfig"
+    },
+    "gp_flux": {
+      "$ref": "#/$defs/GPFluxConfig"
+    },
+    "dataset": {
+      "$ref": "#/$defs/DatasetConfig"
+    },
+    "cost": {
+      "$ref": "#/$defs/CostConfig"
+    },
+    "noise_analysis": {
+      "$ref": "#/$defs/NoiseAnalysisConfig"
+    },
+    "denoise": {
+      "$ref": "#/$defs/DenoiseConfig"
+    },
+    "noise_plot": {
+      "$ref": "#/$defs/NoisePlotConfig"
+    },
+    "film": {
+      "$ref": "#/$defs/FiLMConfig"
+    },
+    "bayesian_opt": {
+      "$ref": "#/$defs/BayesianOptConfig"
+    },
+    "training": {
+      "$ref": "#/$defs/TrainingSectionConfig"
+    },
+    "prediction": {
+      "$ref": "#/$defs/PredictionConfig"
+    },
+    "metrics_report": {
+      "$ref": "#/$defs/MetricsReportConfig"
+    },
+    "quantification": {
+      "$ref": "#/$defs/QuantificationConfig"
+    },
+    "visualization": {
+      "$ref": "#/$defs/VisualizationConfig"
+    }
+  },
+  "title": "PipelineConfig",
+  "type": "object"
+}

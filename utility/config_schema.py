@@ -1371,6 +1371,31 @@ class PipelineConfig(BaseModel):
             json.dump(schema_dict, f, indent=2)
         return path
 
+    @classmethod
+    def export_experiment_json_schema(
+        cls, output_path: str | Path = "config/experiment.schema.json"
+    ) -> Path:
+        """Export partial-overlay JSON Schema (no required keys) for editor."""
+        path = Path(output_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        schema_dict = _strip_required_recursive(cls.model_json_schema())
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(schema_dict, f, indent=2)
+        return path
+
+
+def _strip_required_recursive(node: Any) -> Any:
+    """Recursively remove 'required' keys from a JSON Schema dict."""
+    if isinstance(node, dict):
+        return {
+            k: _strip_required_recursive(v)
+            for k, v in node.items()
+            if k != "required"
+        }
+    if isinstance(node, list):
+        return [_strip_required_recursive(item) for item in node]
+    return node
+
 
 def resolve_subconfig(
     model_class: type[BaseModel],

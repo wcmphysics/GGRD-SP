@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=config.schema.json
+# yaml-language-server: $schema=experiment.schema.json
 # Paired NMG (train/val) -> NMG_E (test) cross-material experiment
 data_generation:
   material_recipes:

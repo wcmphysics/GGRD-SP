@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=config.schema.json
+# yaml-language-server: $schema=experiment.schema.json
 # Standalone PMG experiment (train=0.5, val=0.2, test=0.3)
 data_generation:
   material_recipes:
