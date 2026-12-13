@@ -126,6 +126,7 @@ visualization:
     training_history: true
   prediction_comparison:
     die: 0
+    error_ylim_min: 10.0
     measurement_id: null
     measurement_ids:
       train: null

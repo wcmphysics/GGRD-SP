@@ -1263,6 +1263,7 @@ class PredictionComparisonPlotConfig(BaseModel):
     """Session and die selection for prediction_comparison plots."""
 
     die: int = Field(0, ge=0)
+    error_ylim_min: float = Field(10.0, gt=0.0)
     measurement_id: str | None = None
     measurement_ids: dict[str, str | None] = Field(
         default_factory=lambda: {"train": None, "val": None, "test": None}

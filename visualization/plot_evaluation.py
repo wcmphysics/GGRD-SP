@@ -85,15 +85,15 @@ def _setup_comparison_canvas(
         if not show_res:
             axes = np.array([axes])
         return fig, axes, axes_to_use, ax_res
-    n_cols = max(1, len(regions))
+    n_rows = max(1, len(regions))
     fig, axes = plt.subplots(
+        n_rows,
         1,
-        n_cols,
-        figsize=cfg.get("figsize", (4.5 * n_cols, 4.6)),
+        figsize=cfg.get("figsize", (8.0, 2.8 * n_rows + 1.2)),
         squeeze=False,
     )
-    axes_row = axes[0]
-    return fig, axes_row, list(axes_row), None
+    axes_col = axes[:, 0]
+    return fig, axes_col, list(axes_col), None
 
 
 def _render_comparison_curves(
@@ -134,9 +134,9 @@ def _render_comparison_curves(
         ),
     ]
     for e, i, lbl, c, ls, lw in curves:
-        ax.plot(e, i, label=lbl, color=c, ls=ls, lw=lw)
+        ax.plot(e, i, label=lbl, color=c, ls=ls, lw=lw, zorder=3)
 
-    # Plot absolute error (% of target max) on right y-axis.
+    # Plot absolute error (% of target max) on right y-axis behind primary curves.
     err_color = str(conf.get("error_color", "#EFC934"))
     tgt_arr = np.asarray(ary_i_orig[i_t], dtype=np.float64)
     pred_arr = np.asarray(ary_i_pred[i_p], dtype=np.float64)
@@ -151,10 +151,15 @@ def _render_comparison_curves(
         ls="-",
         lw=1.4,
         label="Abs Error (%)",
+        zorder=1,
     )
     ax_err.set_ylabel("Absolute Error (%)", color="black", fontsize=8)
     ax_err.tick_params(axis="y", labelcolor="black", labelsize=7.5)
-    ax_err.set_ylim(bottom=0.0)
+    min_err_top = float(conf.get("error_ylim_min", 10.0))
+    _, cur_top = ax_err.get_ylim()
+    ax_err.set_ylim(bottom=0.0, top=max(cur_top, min_err_top))
+    ax.set_zorder(ax_err.get_zorder() + 1)
+    ax.patch.set_visible(False)
 
     # Combine primary and secondary y-axis handles into one legend.
     h1, l1 = ax.get_legend_handles_labels()

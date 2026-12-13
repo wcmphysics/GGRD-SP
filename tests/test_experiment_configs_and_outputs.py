@@ -284,15 +284,18 @@ class TestRunOutputAndVisualizationArchiving(unittest.TestCase):
                 },
             )
             self.assertEqual(axes.shape, (4,))
+            self.assertEqual(fig.axes[0].get_subplotspec().get_gridspec().get_geometry(), (4, 1))
             suptitle_txt = fig._suptitle.get_text() if fig._suptitle else ""
             self.assertIn("SRC_01", suptitle_txt)
             self.assertIn("TGT_01", suptitle_txt)
             self.assertIn("Die 2", suptitle_txt)
-            # Each region panel must have a secondary y-axis with Absolute Error (%).
+            # Each region panel must have a secondary y-axis with >=10% top and lower zorder.
             self.assertEqual(len(fig.axes), 8)
-            self.assertTrue(
-                any(ax.get_ylabel() == "Absolute Error (%)" for ax in fig.axes)
-            )
+            err_axes = [ax for ax in fig.axes if ax.get_ylabel() == "Absolute Error (%)"]
+            self.assertEqual(len(err_axes), 4)
+            self.assertTrue(all(ax.get_ylim()[1] >= 10.0 for ax in err_axes))
+            self.assertTrue(all(ax.get_zorder() < fig.axes[0].get_zorder() for ax in err_axes))
+            self.assertFalse(fig.axes[0].patch.get_visible())
             self.assertTrue((Path(tmpdir) / "cmp.png").is_file())
 
             toggles = {k: False for k in DEFAULT_PLOT_TOGGLES}

@@ -643,6 +643,9 @@ def _render_evaluation_plots(
                 "session_splits": session_splits,
                 "die": cmp_die,
                 "split": split_name,
+                "error_ylim_min": float(
+                    pred_cmp_cfg.get("error_ylim_min", 10.0)
+                ),
                 "save_path": (
                     f"{output_dir}/prediction_comparison_{split_name}.png"
                 ),

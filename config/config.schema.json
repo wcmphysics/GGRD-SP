@@ -2289,6 +2289,12 @@
           "title": "Die",
           "type": "integer"
         },
+        "error_ylim_min": {
+          "default": 10.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Error Ylim Min",
+          "type": "number"
+        },
         "measurement_id": {
           "anyOf": [
             {
