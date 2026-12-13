@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=experiment.schema.json
+# Paired ALO (train/val) -> ALO_E (test) cross-material experiment
+global:
+  model_type: 1homo
+  example_region: Al2p
+
+data_generation:
+  material_recipes:
+    ALO:
+      ALO_RCP:
+        K4: 30
+        J5: 28
+    ALO_E:
+      ALO_RCP:
+        K4: 16
+        J5: 14
+
+pairing:
+  material_time_threshold_hours:
+    ALO: 12.0
+    ALO_E: 12.0
+
+splitting:
+  method: material
+  material_splits:
+    ALO:
+      train: 0.7
+      val: 0.3
+    ALO_E:
+      test: 1.0
+
+denoise:
+  denoise_comparison:
+    spectrum:
+      region: Al2p

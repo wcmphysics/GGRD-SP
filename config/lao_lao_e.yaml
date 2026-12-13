@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=experiment.schema.json
+# Paired LAO (train/val) -> LAO_E (test) cross-material experiment
+global:
+  model_type: 1homo
+  example_region: La3d
+
+data_generation:
+  material_recipes:
+    LAO:
+      LAO_RCP:
+        K4: 30
+        J5: 28
+    LAO_E:
+      LAO_RCP:
+        K4: 16
+        J5: 14
+
+pairing:
+  material_time_threshold_hours:
+    LAO: 12.0
+    LAO_E: 12.0
+
+splitting:
+  method: material
+  material_splits:
+    LAO:
+      train: 0.7
+      val: 0.3
+    LAO_E:
+      test: 1.0
+
+denoise:
+  regions:
+    - "N1s"
+  denoise_comparison:
+    spectrum:
+      region: La3d

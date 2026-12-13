@@ -122,7 +122,21 @@ class TestConfigCliAndNotebookHelpers(unittest.TestCase):
     def test_list_show_diff_and_validate(self) -> None:
         """list, show, diff (vs base and vs exp), and validate work via Python API."""
         exps = list_experiments(print_output=False)
-        self.assertEqual(exps, ["nmg", "nmg_nmg_e", "pmg", "pmg_pmg_e"])
+        self.assertEqual(
+            exps,
+            [
+                "alo",
+                "alo_alo_e",
+                "hfo",
+                "hfo_hfo_e",
+                "lao",
+                "lao_lao_e",
+                "nmg",
+                "nmg_nmg_e",
+                "pmg",
+                "pmg_pmg_e",
+            ],
+        )
 
         resolved = show_config("pmg", print_output=False)
         self.assertEqual(resolved["splitting"]["material_splits"]["PMG"]["test"], 0.3)
