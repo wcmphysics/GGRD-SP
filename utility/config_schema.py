@@ -1319,7 +1319,7 @@ class PipelineConfig(BaseModel):
         if isinstance(data, dict):
             cleaned = dict(data)
             if not cleaned.pop("_stage_configs_merged", False):
-                from utility.config_loader import (
+                from utility.config_io import (
                     merge_dedicated_model_config,
                     merge_stage_configs,
                 )
@@ -1364,7 +1364,7 @@ class PipelineConfig(BaseModel):
     @classmethod
     def from_yaml(cls, file_path: str | Path) -> Self:
         """Load and validate pipeline configuration directly from YAML."""
-        from utility.config_loader import _load_layered_raw_config
+        from utility.config_io import _load_layered_raw_config
 
         raw, _ = _load_layered_raw_config(file_path)
         raw["_stage_configs_merged"] = True
