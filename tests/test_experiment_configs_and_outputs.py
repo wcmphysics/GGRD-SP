@@ -29,6 +29,7 @@ from utility.run_output import (
     save_run_metric_tables,
 )
 from visualization.dispatcher import DEFAULT_PLOT_TOGGLES, dispatch_visualizations
+from visualization.plot_evaluation import plot_prediction_comparison
 
 
 class TestExperimentConfigsAndOverlays(unittest.TestCase):
@@ -217,6 +218,101 @@ class TestRunOutputAndVisualizationArchiving(unittest.TestCase):
             self.assertEqual(set(rendered_on), {"pairing_timeline", "training_history"})
             saved_names = {p.name for p in Path(tmpdir).glob("*.png")}
             self.assertEqual(saved_names, {"pairing_timeline.png", "training_history.png"})
+
+    def test_prediction_comparison_single_row_title_error_axis_and_config(self) -> None:
+        """Verify single-row layout, source+target title, twinx % error, and config."""
+        rows_orig = []
+        rows_pred = []
+        idx_o = 0
+        idx_p = 0
+        for reg in ("Ti2p", "N1s", "O1s", "Cl2p"):
+            rows_orig.append(
+                {
+                    "measurement_id": "SRC_01",
+                    "tool": "K4",
+                    "target_tool": "J5",
+                    "target_measurement_id": "TGT_01",
+                    "die": 2,
+                    "region": reg,
+                    "split": "test",
+                    "spectrum_index": idx_o,
+                }
+            )
+            idx_o += 1
+            rows_orig.append(
+                {
+                    "measurement_id": "TGT_01",
+                    "tool": "J5",
+                    "target_tool": np.nan,
+                    "target_measurement_id": np.nan,
+                    "die": 2,
+                    "region": reg,
+                    "split": "test",
+                    "spectrum_index": idx_o,
+                }
+            )
+            idx_o += 1
+            rows_pred.append(
+                {
+                    "measurement_id": "PRED_01",
+                    "source_measurement_id": "SRC_01",
+                    "die": 2,
+                    "region": reg,
+                    "split": "test",
+                    "spectrum_index": idx_p,
+                }
+            )
+            idx_p += 1
+
+        ary_e_o = np.tile(np.linspace(100.0, 110.0, 16), (idx_o, 1))
+        ary_i_o = np.full((idx_o, 16), 100.0)
+        ary_e_p = np.tile(np.linspace(100.0, 110.0, 16), (idx_p, 1))
+        ary_i_p = np.full((idx_p, 16), 110.0)
+
+        data_orig = (ary_i_o, ary_e_o, pd.DataFrame(rows_orig))
+        data_pred = (ary_i_p, ary_e_p, pd.DataFrame(rows_pred))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fig, axes = plot_prediction_comparison(
+                data_orig,
+                data_pred,
+                config={
+                    "measurement_id": "SRC_01",
+                    "die": 2,
+                    "split": "test",
+                    "save_path": f"{tmpdir}/cmp.png",
+                },
+            )
+            self.assertEqual(axes.shape, (4,))
+            suptitle_txt = fig._suptitle.get_text() if fig._suptitle else ""
+            self.assertIn("SRC_01", suptitle_txt)
+            self.assertIn("TGT_01", suptitle_txt)
+            self.assertIn("Die 2", suptitle_txt)
+            # Each region panel must have a secondary y-axis with Absolute Error (%).
+            self.assertEqual(len(fig.axes), 8)
+            self.assertTrue(
+                any(ax.get_ylabel() == "Absolute Error (%)" for ax in fig.axes)
+            )
+            self.assertTrue((Path(tmpdir) / "cmp.png").is_file())
+
+            toggles = {k: False for k in DEFAULT_PLOT_TOGGLES}
+            toggles["prediction_comparison"] = True
+            rendered = dispatch_visualizations(
+                {"data_original": data_orig, "data_predicted": data_pred},
+                config={
+                    "show_plots": True,
+                    "output_directory": tmpdir,
+                    "plots": toggles,
+                    "prediction_comparison": {
+                        "die": 2,
+                        "measurement_ids": {"test": "SRC_01"},
+                    },
+                },
+            )
+            self.assertEqual(rendered, ["prediction_comparison"])
+            self.assertTrue(
+                (Path(tmpdir) / "prediction_comparison_test.png").is_file()
+            )
 
 
 if __name__ == "__main__":

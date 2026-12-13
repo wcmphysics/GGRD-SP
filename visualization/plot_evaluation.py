@@ -85,10 +85,15 @@ def _setup_comparison_canvas(
         if not show_res:
             axes = np.array([axes])
         return fig, axes, axes_to_use, ax_res
-    fig, axes, axes_to_use = _setup_subplot_grid(
-        len(regions), max_cols=3, figsize=cfg.get("figsize")
+    n_cols = max(1, len(regions))
+    fig, axes = plt.subplots(
+        1,
+        n_cols,
+        figsize=cfg.get("figsize", (4.5 * n_cols, 4.6)),
+        squeeze=False,
     )
-    return fig, axes, axes_to_use, None
+    axes_row = axes[0]
+    return fig, axes_row, list(axes_row), None
 
 
 def _render_comparison_curves(
@@ -131,8 +136,35 @@ def _render_comparison_curves(
     for e, i, lbl, c, ls, lw in curves:
         ax.plot(e, i, label=lbl, color=c, ls=ls, lw=lw)
 
-    # Format panel legend, descriptive title, and axis labels
-    ax.legend(loc="best", fontsize="small" if is_single else "x-small")
+    # Plot absolute error (% of target max) on right y-axis.
+    err_color = str(conf.get("error_color", "#EFC934"))
+    tgt_arr = np.asarray(ary_i_orig[i_t], dtype=np.float64)
+    pred_arr = np.asarray(ary_i_pred[i_p], dtype=np.float64)
+    tgt_max = float(np.max(tgt_arr)) if tgt_arr.size else 0.0
+    denom = tgt_max if (tgt_max > 0.0 and np.isfinite(tgt_max)) else 1e-12
+    abs_err_pct = (np.abs(pred_arr - tgt_arr) / denom) * 100.0
+    ax_err = ax.twinx()
+    ax_err.plot(
+        ary_e_orig[i_t],
+        abs_err_pct,
+        color=err_color,
+        ls="-",
+        lw=1.4,
+        label="Abs Error (%)",
+    )
+    ax_err.set_ylabel("Absolute Error (%)", color="black", fontsize=8)
+    ax_err.tick_params(axis="y", labelcolor="black", labelsize=7.5)
+    ax_err.set_ylim(bottom=0.0)
+
+    # Combine primary and secondary y-axis handles into one legend.
+    h1, l1 = ax.get_legend_handles_labels()
+    h2, l2 = ax_err.get_legend_handles_labels()
+    ax.legend(
+        h1 + h2,
+        l1 + l2,
+        loc="best",
+        fontsize="small" if is_single else "x-small",
+    )
     meas_id = str(info.get("meas_id", ""))
     die = int(info.get("die", 0))
     tgt_m = str(info.get("tgt_m", ""))
@@ -344,11 +376,13 @@ def _finish_comparison_figure(
     """Apply supertitle and finish figure configuration."""
     if not is_single:
         meas_id, die = info["meas_id"], info["die"]
+        tgt_m = str(info.get("tgt_m", ""))
         split_tag = f"[{cfg['split']}] " if cfg.get("split") else ""
         default_title = (
-            f"Spectral Transfer Comparison | {split_tag}Session: {meas_id} (Die {die})"
+            f"Spectral Transfer Comparison | {split_tag}"
+            f"Source: {meas_id} -> Target: {tgt_m} (Die {die})"
         )
-        fig.suptitle(cfg.get("title", default_title), fontsize=13)
+        fig.suptitle(cfg.get("title", default_title), fontsize=12)
     _finish_fig(fig, cfg)
 
 

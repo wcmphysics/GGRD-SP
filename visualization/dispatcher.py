@@ -634,21 +634,27 @@ def _render_evaluation_plots(
         and data_pred is not None
     ):
         output_dir = str(cfg.get("output_directory", "output"))
+        pred_cmp_cfg = cfg.get("prediction_comparison") or {}
+        cmp_die = int(pred_cmp_cfg.get("die", die))
+        meas_ids_map = pred_cmp_cfg.get("measurement_ids") or {}
         plotted_any = False
         for split_name in ("train", "val", "test"):
+            cmp_plot_cfg: dict[str, Any] = {
+                "session_splits": session_splits,
+                "die": cmp_die,
+                "split": split_name,
+                "save_path": (
+                    f"{output_dir}/prediction_comparison_{split_name}.png"
+                ),
+            }
+            chosen_meas = meas_ids_map.get(split_name) or pred_cmp_cfg.get(
+                "measurement_id"
+            )
+            if chosen_meas is not None:
+                cmp_plot_cfg["measurement_id"] = str(chosen_meas)
             try:
                 plot_prediction_comparison(
-                    data_orig,
-                    data_pred,
-                    config={
-                        "session_splits": session_splits,
-                        "die": die,
-                        "split": split_name,
-                        "save_path": (
-                            f"{output_dir}/prediction_comparison_"
-                            f"{split_name}.png"
-                        ),
-                    },
+                    data_orig, data_pred, config=cmp_plot_cfg
                 )
                 plotted_any = True
             except ValueError as exc:
