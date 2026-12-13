@@ -759,6 +759,8 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
         physical binding-energy encoding, and optional FiLM hyperparameters.
     """
 
+    supports_sliding_window = False
+
     def __init__(
         self, n_points: int, config: dict[str, Any] | None = None
     ) -> None:

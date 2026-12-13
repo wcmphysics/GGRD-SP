@@ -12,13 +12,6 @@ from models.resnet import ResNet1D
 from models.tcn import TCN1D
 from models.unet import UNet1D
 
-NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
-    {"inception_time", "tcn", "fpn", "aspp_with_transformer", "1homo"}
-)
-NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
-    {"inception_time", "tcn", "fpn", "1homo"}
-)
-
 MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "resnet": ResNet1D,
     "unet": UNet1D,
@@ -30,6 +23,17 @@ MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "1homo": Homo1D,
 }
 MODEL_CLASS_MAP = MODEL_REGISTRY
+
+NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
+    name
+    for name, cls in MODEL_REGISTRY.items()
+    if not getattr(cls, "supports_sliding_window", True)
+)
+NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
+    name
+    for name, cls in MODEL_REGISTRY.items()
+    if not getattr(cls, "supports_energy_input_channels", True)
+)
 
 __all__ = [
     "MODEL_CLASS_MAP",

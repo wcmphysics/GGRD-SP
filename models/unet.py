@@ -263,7 +263,3 @@ class UNet1D(BaseSpectralModel1D):
         return self._apply_shortcut(
             x, delta, cond=cond, shortcut_cond=shortcut_cond
         )
-
-    def get_l2_regularization(self) -> torch.Tensor:
-        """Compute the sum of squared weights of convolutional layers."""
-        return compute_conv1d_l2_reg(self)

@@ -89,6 +89,9 @@ class FPNConvBlock1D(nn.Module):
 class FPN1D(BaseSpectralModel1D):
     """1D Feature Pyramid Network with multi-scale fusion head for XPS."""
 
+    supports_sliding_window = False
+    supports_energy_input_channels = False
+
     def __init__(
         self,
         n_points: int,
@@ -230,11 +233,13 @@ class FPN1D(BaseSpectralModel1D):
         self,
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
+        energy: torch.Tensor | None = None,
         shortcut_cond: dict[str, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """Forward pass through bottom-up encoder, lateral FPN, and
         fusion head.
         """
+        _ = energy
         validate_3d_spectrum_tensor(x)
         features = self._bottom_up_pass(x)
         pyramid = self._top_down_pass(features)
@@ -263,10 +268,6 @@ class FPN1D(BaseSpectralModel1D):
         return self._apply_shortcut(
             x, delta, cond=cond, shortcut_cond=shortcut_cond
         )
-
-    def get_l2_regularization(self) -> torch.Tensor:
-        """Compute the sum of squared weights of convolutional layers."""
-        return compute_conv1d_l2_reg(self)
 
 
 __all__ = [

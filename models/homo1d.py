@@ -499,6 +499,9 @@ class Homo1D(BaseSpectralModel1D):
         points/span, inelastic tail, optional micro-refinement, and hardware FiLM).
     """
 
+    supports_sliding_window = False
+    supports_energy_input_channels = False
+
     def __init__(
         self, n_points: int, config: dict[str, Any] | None = None
     ) -> None:

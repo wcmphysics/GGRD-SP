@@ -87,6 +87,11 @@ def _extract_and_clamp_shortcut_gain(
 class BaseSpectralModel1D(nn.Module):
     """Base class for 1D sequence-to-sequence spectral neural network models."""
 
+    supports_sliding_window: bool = True
+    supports_energy_input_channels: bool = True
+    accepts_energy: bool = False
+    requires_energy: bool = False
+
     def _init_film_shortcut(self, cfg: dict[str, Any]) -> None:
         """Initialize optional FiLM-scaled global shortcut generator."""
         self.film_shortcut = bool(cfg.get("film_shortcut", False))

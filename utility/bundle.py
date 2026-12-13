@@ -46,9 +46,14 @@ class SpectralDataBundle(NamedTuple):
             np.diff(self.ary_energy, axis=1) > 0
         ):
             raise ValueError("ary_energy must be strictly ascending along axis 1")
-        if len(self.df_meta) != self.ary_intensity.shape[0]:
+        if len(self.df_meta) > self.ary_intensity.shape[0]:
             raise ValueError(
-                f"Metadata rows {len(self.df_meta)} do not match intensity rows "
+                f"Metadata rows {len(self.df_meta)} exceed intensity rows "
+                f"{self.ary_intensity.shape[0]}"
+            )
+        if len(self.df_meta) < self.ary_intensity.shape[0]:
+            raise ValueError(
+                f"Metadata rows {len(self.df_meta)} fewer than intensity rows "
                 f"{self.ary_intensity.shape[0]}"
             )
         required_cols = {"measurement_id", "die", "region", "spectrum_index"}

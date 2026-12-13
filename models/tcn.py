@@ -141,6 +141,9 @@ class TCNResidualBlock1D(nn.Module):
 class TCN1D(BaseSpectralModel1D):
     """Dilated Temporal Convolutional Network 1D with symmetric padding."""
 
+    supports_sliding_window = False
+    supports_energy_input_channels = False
+
     def __init__(
         self,
         n_points: int,
@@ -197,9 +200,11 @@ class TCN1D(BaseSpectralModel1D):
         self,
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
+        energy: torch.Tensor | None = None,
         shortcut_cond: dict[str, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """Forward pass through stacked dilated blocks and projection head."""
+        _ = energy
         validate_3d_spectrum_tensor(x)
         h = x
         for block in self.blocks:
@@ -213,10 +218,6 @@ class TCN1D(BaseSpectralModel1D):
         return self._apply_shortcut(
             x, delta, cond=cond, shortcut_cond=shortcut_cond
         )
-
-    def get_l2_regularization(self) -> torch.Tensor:
-        """Compute the sum of squared weights of convolutional layers."""
-        return compute_conv1d_l2_reg(self)
 
 
 __all__ = [
