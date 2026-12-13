@@ -3,6 +3,7 @@ and distribution plots."""
 
 from pathlib import Path
 from typing import Any
+import warnings
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -391,6 +392,73 @@ def _finish_comparison_figure(
     _finish_fig(fig, cfg)
 
 
+def _row_intensity_scale(row: Any) -> float:
+    """Compute combined normalization and standardization factor for a row."""
+    if row is None:
+        return 1.0
+    norm_s = getattr(row, "normalization_scale", 1.0)
+    rms_s = getattr(row, "intensity_standardization_rms", 1.0)
+    norm_val = 1.0 if norm_s is None or pd.isna(norm_s) else float(norm_s)
+    rms_val = 1.0 if rms_s is None or pd.isna(rms_s) else float(rms_s)
+    return norm_val * rms_val
+
+
+def _rescale_comparison_to_original(
+    data_orig: tuple[np.ndarray, np.ndarray, pd.DataFrame],
+    data_pred: tuple[np.ndarray, np.ndarray, pd.DataFrame],
+    matched: dict[str, list[tuple[int, int, int]]],
+) -> tuple[
+    tuple[np.ndarray, np.ndarray, pd.DataFrame],
+    tuple[np.ndarray, np.ndarray, pd.DataFrame],
+]:
+    """Rescale matched source, target, and predicted spectra to original counts."""
+    ary_i_orig, ary_e_orig, meta_orig = data_orig
+    ary_i_pred, ary_e_pred, meta_pred = data_pred
+    if "normalization_scale" not in meta_orig.columns:
+        warnings.warn(
+            "use_original_intensity=True requested, but 'normalization_scale' "
+            "is missing from data_original metadata; plotting unscaled values.",
+            UserWarning,
+            stacklevel=2,
+        )
+        return data_orig, data_pred
+
+    orig_scaled = np.array(ary_i_orig, dtype=np.float64, copy=True)
+    pred_scaled = np.array(ary_i_pred, dtype=np.float64, copy=True)
+    orig_by_idx = {int(r.spectrum_index): r for r in meta_orig.itertuples()}
+    pred_by_idx = {int(r.spectrum_index): r for r in meta_pred.itertuples()}
+
+    scaled_orig_indices: set[int] = set()
+    scaled_pred_indices: set[int] = set()
+    for triplets in matched.values():
+        for i_s, i_t, i_p in triplets:
+            if i_s not in scaled_orig_indices:
+                orig_scaled[i_s] *= _row_intensity_scale(orig_by_idx.get(i_s))
+                scaled_orig_indices.add(i_s)
+            tgt_row = orig_by_idx.get(i_t)
+            tgt_norm = getattr(tgt_row, "normalization_scale", 1.0) if tgt_row else 1.0
+            tgt_norm_val = (
+                1.0 if tgt_norm is None or pd.isna(tgt_norm) else float(tgt_norm)
+            )
+            if i_t not in scaled_orig_indices:
+                orig_scaled[i_t] *= _row_intensity_scale(tgt_row)
+                scaled_orig_indices.add(i_t)
+            if i_p not in scaled_pred_indices:
+                pred_row = pred_by_idx.get(i_p)
+                pred_rms = (
+                    getattr(pred_row, "intensity_standardization_rms", 1.0)
+                    if pred_row
+                    else 1.0
+                )
+                pred_rms_val = (
+                    1.0 if pred_rms is None or pd.isna(pred_rms) else float(pred_rms)
+                )
+                pred_scaled[i_p] *= tgt_norm_val * pred_rms_val
+                scaled_pred_indices.add(i_p)
+
+    return (orig_scaled, ary_e_orig, meta_orig), (pred_scaled, ary_e_pred, meta_pred)
+
+
 def plot_prediction_comparison(
     data_original: tuple[np.ndarray, np.ndarray, pd.DataFrame],
     data_predicted: tuple[np.ndarray, np.ndarray, pd.DataFrame],
@@ -453,6 +521,10 @@ def plot_prediction_comparison(
     matched = _match_comparison_indices(
         meta_orig, meta_pred, meas_id, die, regions
     )
+    if bool(cfg.get("use_original_intensity", False)):
+        data_original, data_predicted = _rescale_comparison_to_original(
+            data_original, data_predicted, matched
+        )
     info = {
         "meas_id": meas_id, "die": die, "tgt_m": tgt_m, "is_single": is_single
     }

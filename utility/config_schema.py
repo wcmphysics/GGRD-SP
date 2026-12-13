@@ -1272,6 +1272,7 @@ class PredictionComparisonPlotConfig(BaseModel):
     measurement_ids: dict[str, str | None] = Field(
         default_factory=lambda: {"train": None, "val": None, "test": None}
     )
+    use_original_intensity: bool = False
     model_config = ConfigDict(extra="allow")
 
 

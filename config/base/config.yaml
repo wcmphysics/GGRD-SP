@@ -134,4 +134,5 @@ visualization:
       train: null
       val: null
       test: null
+    use_original_intensity: false
   show_plots: true

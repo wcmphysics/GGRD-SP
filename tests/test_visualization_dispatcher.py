@@ -289,6 +289,98 @@ class TestVisualizationDispatcher(unittest.TestCase):
                 "output/prediction_comparison_test.png",
             ],
         )
+        self.assertFalse(any(c["use_original_intensity"] for c in calls))
+
+    @patch("visualization.dispatcher.plot_prediction_comparison")
+    def test_prediction_comparison_forwards_use_original_intensity(
+        self, mock_pred_comp: unittest.mock.MagicMock
+    ) -> None:
+        """Verify prediction_comparison forwards use_original_intensity flag."""
+        cfg = {
+            "show_plots": True,
+            "die": 0,
+            "plots": {
+                k: (k == "prediction_comparison") for k in DEFAULT_PLOT_TOGGLES
+            },
+            "prediction_comparison": {"use_original_intensity": True},
+        }
+        dispatch_visualizations(self.pipeline_data, config=cfg)
+        calls = [c.kwargs["config"] for c in mock_pred_comp.call_args_list]
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(c["use_original_intensity"] for c in calls))
+
+    def test_plot_prediction_comparison_use_original_intensity(self) -> None:
+        """Verify plot_prediction_comparison rescales curves when enabled."""
+        import matplotlib.pyplot as plt
+        from visualization.plot_evaluation import plot_prediction_comparison
+
+        ary_e = np.tile(np.linspace(100.0, 110.0, 5), (3, 1))
+        ary_i_orig = np.array(
+            [
+                [1.0, 2.0, 3.0, 2.0, 1.0],
+                [0.5, 1.0, 1.5, 1.0, 0.5],
+                [0.0, 0.0, 0.0, 0.0, 0.0],
+            ],
+            dtype=np.float64,
+        )
+        ary_i_pred = np.array([[0.6, 1.1, 1.6, 1.1, 0.6]], dtype=np.float64)
+        df_orig = pd.DataFrame(
+            [
+                {
+                    "measurement_id": "M1",
+                    "target_measurement_id": "M2",
+                    "tool": "K4",
+                    "target_tool": "J5",
+                    "die": 0,
+                    "region": "Ti2p",
+                    "split": "test",
+                    "spectrum_index": 0,
+                    "normalization_scale": 10.0,
+                    "intensity_standardization_rms": 1.0,
+                },
+                {
+                    "measurement_id": "M2",
+                    "target_measurement_id": None,
+                    "tool": "J5",
+                    "target_tool": None,
+                    "die": 0,
+                    "region": "Ti2p",
+                    "split": "test",
+                    "spectrum_index": 1,
+                    "normalization_scale": 20.0,
+                    "intensity_standardization_rms": 1.0,
+                },
+            ]
+        )
+        df_pred = pd.DataFrame(
+            [
+                {
+                    "source_measurement_id": "M1",
+                    "die": 0,
+                    "region": "Ti2p",
+                    "split": "test",
+                    "spectrum_index": 0,
+                    "intensity_standardization_rms": 2.0,
+                }
+            ]
+        )
+        fig, axes = plot_prediction_comparison(
+            (ary_i_orig[:2], ary_e[:2], df_orig),
+            (ary_i_pred, ary_e[:1], df_pred),
+            config={
+                "measurement_id": "M1",
+                "die": 0,
+                "region": "Ti2p",
+                "show_residual": False,
+                "use_original_intensity": True,
+            },
+        )
+        primary_ax = np.asarray(axes).ravel()[0]
+        lines = primary_ax.get_lines()
+        np.testing.assert_allclose(lines[0].get_ydata(), ary_i_orig[0] * 10.0)
+        np.testing.assert_allclose(lines[1].get_ydata(), ary_i_orig[1] * 20.0)
+        np.testing.assert_allclose(lines[2].get_ydata(), ary_i_pred[0] * 20.0 * 2.0)
+        plt.close(fig)
 
 
 if __name__ == "__main__":

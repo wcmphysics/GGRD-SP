@@ -646,6 +646,9 @@ def _render_evaluation_plots(
                 "error_ylim_min": float(
                     pred_cmp_cfg.get("error_ylim_min", 10.0)
                 ),
+                "use_original_intensity": bool(
+                    pred_cmp_cfg.get("use_original_intensity", False)
+                ),
                 "save_path": (
                     f"{output_dir}/prediction_comparison_{split_name}.png"
                 ),
