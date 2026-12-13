@@ -48,7 +48,7 @@ def load_rsf_table(
         If 'rsf_table' content is invalid.
     """
     if config_or_path is None:
-        config_or_path = Path("config/config.yaml")
+        config_or_path = Path("config/base/config.yaml")
 
     if isinstance(config_or_path, (str, Path)):
         p = Path(config_or_path)

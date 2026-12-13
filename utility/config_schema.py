@@ -26,6 +26,7 @@ class GlobalConfig(BaseModel):
     source_tool: str = "J4"
     target_tool: str = "J5"
     example_region: str = "Ti2p"
+    output_directory: str = "output"
     model_config = ConfigDict(extra="allow")
 
     @model_validator(mode="after")
@@ -1344,16 +1345,9 @@ class PipelineConfig(BaseModel):
     @classmethod
     def from_yaml(cls, file_path: str | Path) -> Self:
         """Load and validate pipeline configuration directly from YAML."""
-        path = Path(file_path)
-        with open(path, "r", encoding="utf-8") as f:
-            raw = yaml.safe_load(f)
-        from utility.config_loader import (
-            merge_dedicated_model_config,
-            merge_stage_configs,
-        )
+        from utility.config_loader import _load_layered_raw_config
 
-        merge_stage_configs(raw, path.parent)
-        merge_dedicated_model_config(raw, path.parent)
+        raw, _ = _load_layered_raw_config(file_path)
         raw["_stage_configs_merged"] = True
         return cls.model_validate(raw)
 

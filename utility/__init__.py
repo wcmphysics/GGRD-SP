@@ -5,10 +5,20 @@ from utility.bundle import SpectralDataBundle
 from utility.config_loader import (
     MODEL_CONFIG_MAP,
     NO_SLIDING_WINDOW_MODEL_TYPES,
+    list_available_experiments,
     load_config,
     load_yaml,
     merge_dedicated_model_config,
+    resolve_experiment_path,
     resolve_pipeline_config,
+)
+from utility.run_output import (
+    TeeTerminalLogger,
+    bind_run_output_directory,
+    create_run_output_directory,
+    get_git_revision_info,
+    save_resolved_config_snapshot,
+    save_run_metric_tables,
 )
 from utility.config_schema import PipelineConfig
 from utility.evaluation import (
@@ -74,9 +84,23 @@ __all__ = [
     "load_yaml",
     "load_config",
     "resolve_pipeline_config",
+    "resolve_experiment_path",
+    "list_available_experiments",
     "merge_dedicated_model_config",
     "MODEL_CONFIG_MAP",
     "NO_SLIDING_WINDOW_MODEL_TYPES",
+    # Config inspection / notebook helpers
+    "list_experiments",
+    "show_config",
+    "diff_configs",
+    "validate_experiments",
+    # Per-run output management
+    "TeeTerminalLogger",
+    "bind_run_output_directory",
+    "create_run_output_directory",
+    "get_git_revision_info",
+    "save_resolved_config_snapshot",
+    "save_run_metric_tables",
     # Data generation
     "BUILTIN_MATERIAL_PROFILES",
     "BUILTIN_MATERIAL_STRENGTHS",
@@ -121,5 +145,17 @@ __all__ = [
     # Metrics
     "calculate_prediction_metrics",
     "format_side_by_side_metrics",
-    "match_prediction_source_target_indices",
 ]
+
+_CONFIG_CLI_EXPORTS = frozenset(
+    {"list_experiments", "show_config", "diff_configs", "validate_experiments"}
+)
+
+
+def __getattr__(name: str):
+    """Lazily expose config_cli helpers to avoid RuntimeWarning on -m."""
+    if name in _CONFIG_CLI_EXPORTS:
+        from utility import config_cli
+
+        return getattr(config_cli, name)
+    raise AttributeError(f"module 'utility' has no attribute {name!r}")

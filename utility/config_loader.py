@@ -75,6 +75,20 @@ NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
 )
 
 
+DEFAULT_CONFIG_DIR: Path = Path("config")
+DEFAULT_BASE_CONFIG_DIR: Path = Path("config/base")
+
+_REPLACE_DICT_PATHS: frozenset[tuple[str, ...]] = frozenset(
+    {
+        ("pairing", "material_time_threshold_hours"),
+        ("splitting", "material_splits"),
+        ("splitting", "direct_assignment"),
+        ("splitting", "code_name_assignment"),
+        ("data_generation", "material_recipes"),
+    }
+)
+
+
 def _merge_subdict_defaults(
     container: dict[str, Any],
     key: str,
@@ -87,6 +101,41 @@ def _merge_subdict_defaults(
     if isinstance(dest, dict):
         for k, v in source_subdict.items():
             dest.setdefault(k, v)
+
+
+def _deep_merge_override(
+    base: dict[str, Any],
+    override: dict[str, Any],
+    path: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Recursively merge override onto base, replacing lists and map sections."""
+    merged = copy.deepcopy(base)
+    for key, val in override.items():
+        next_path = (*path, str(key))
+        if (
+            isinstance(val, dict)
+            and isinstance(merged.get(key), dict)
+            and next_path not in _REPLACE_DICT_PATHS
+        ):
+            merged[key] = _deep_merge_override(merged[key], val, next_path)
+        else:
+            merged[key] = copy.deepcopy(val)
+    return merged
+
+
+def _resolve_candidate_file(
+    file_name: str, config_dir: str | Path | None = None
+) -> Path | None:
+    """Find first existing file across config_dir and DEFAULT_BASE_CONFIG_DIR."""
+    candidates: list[Path] = []
+    if config_dir is not None:
+        cfg_path = Path(config_dir)
+        candidates.append(cfg_path / file_name)
+        if (cfg_path / "base").is_dir():
+            candidates.append(cfg_path / "base" / file_name)
+    candidates.append(DEFAULT_BASE_CONFIG_DIR / file_name)
+    candidates.append(DEFAULT_CONFIG_DIR / file_name)
+    return next((p for p in candidates if p.is_file()), None)
 
 
 def merge_stage_configs(
@@ -102,11 +151,7 @@ def merge_stage_configs(
         "denoise": "denoise.yaml",
     }
     for section_key, file_name in stage_files.items():
-        candidates: list[Path] = []
-        if config_dir is not None:
-            candidates.append(Path(config_dir) / file_name)
-        candidates.append(Path("config") / file_name)
-        stage_path = next((p for p in candidates if p.is_file()), None)
+        stage_path = _resolve_candidate_file(file_name, config_dir)
         if stage_path is None:
             continue
         stage_raw = load_yaml(stage_path)
@@ -129,12 +174,7 @@ def merge_dedicated_model_config(
     if not config_file_name:
         return
 
-    candidates: list[Path] = []
-    if config_dir is not None:
-        candidates.append(Path(config_dir) / config_file_name)
-    candidates.append(Path("config") / config_file_name)
-
-    model_path = next((p for p in candidates if p.is_file()), None)
+    model_path = _resolve_candidate_file(config_file_name, config_dir)
     if model_path is None:
         return
 
@@ -162,15 +202,9 @@ def merge_dedicated_model_config(
             "search_space",
             model_bo.get("search_space"),
         )
-    # Merge model film defaults first, then fall back to config.yaml defaults.
+    # Merge model film defaults first, then fall back to base config.yaml.
     _merge_subdict_defaults(raw_config, "film", model_raw.get("film"))
-    config_yaml_candidates = [
-        Path(config_dir) / "config.yaml" if config_dir else None,
-        Path("config") / "config.yaml",
-    ]
-    base_yaml_path = next(
-        (p for p in config_yaml_candidates if p and p.is_file()), None
-    )
+    base_yaml_path = _resolve_candidate_file("config.yaml", config_dir)
     if base_yaml_path is not None:
         base_cfg = load_yaml(base_yaml_path)
         _merge_subdict_defaults(raw_config, "film", base_cfg.get("film"))
@@ -677,9 +711,156 @@ def resolve_pipeline_config(
     return resolved
 
 
-def load_config(
-    file_path: str | Path = "config/config.yaml",
+def _filter_catalog_section(
+    catalog: Any,
+    active_keys: set[str],
+    section_name: str,
+) -> dict[str, Any] | None:
+    """Validate active_keys exist in catalog and return filtered copy."""
+    if not isinstance(catalog, dict):
+        return None
+    missing = sorted(active_keys - set(catalog.keys()))
+    if missing:
+        raise ValueError(
+            f"Unknown {section_name}(s) in data_generation.material_recipes: "
+            f"{missing}. Available: {sorted(catalog.keys())}."
+        )
+    return {k: v for k, v in catalog.items() if k in active_keys}
+
+
+def _scope_active_data_generation_catalog(
+    raw_config: dict[str, Any],
+    overlay_raw: dict[str, Any],
+) -> None:
+    """Filter data_generation materials and recipes to active selections."""
+    data_gen = raw_config.get("data_generation")
+    if not isinstance(data_gen, dict):
+        return
+    mat_recipes = data_gen.get("material_recipes")
+    if not isinstance(mat_recipes, dict) or not mat_recipes:
+        return
+
+    # Collect active material and recipe names from material_recipes.
+    active_mats = set(mat_recipes.keys())
+    active_recipes = {
+        rcp
+        for rcp_map in mat_recipes.values()
+        if isinstance(rcp_map, dict)
+        for rcp in rcp_map.keys()
+    }
+
+    overlay_dg = overlay_raw.get("data_generation")
+    if isinstance(overlay_dg, dict):
+        active_mats.update((overlay_dg.get("materials") or {}).keys())
+        active_recipes.update((overlay_dg.get("recipes") or {}).keys())
+
+    filtered_mats = _filter_catalog_section(
+        data_gen.get("materials"), active_mats, "material"
+    )
+    if filtered_mats is not None:
+        data_gen["materials"] = filtered_mats
+
+    filtered_recipes = _filter_catalog_section(
+        data_gen.get("recipes"), active_recipes, "recipe"
+    )
+    if filtered_recipes is not None:
+        data_gen["recipes"] = filtered_recipes
+
+
+def list_available_experiments(
+    config_dir: str | Path = DEFAULT_CONFIG_DIR,
+) -> list[str]:
+    """Return sorted experiment names (YAML stems) in config_dir."""
+    cfg_path = Path(config_dir)
+    if not cfg_path.is_dir():
+        return []
+    return sorted(p.stem for p in cfg_path.glob("*.yaml") if p.is_file())
+
+
+def resolve_experiment_path(
+    default_path: str | Path = "config/pmg_pmg_e.yaml",
+    cli_args: list[str] | None = None,
     *,
+    config_dir: str | Path = DEFAULT_CONFIG_DIR,
+) -> Path:
+    """Resolve active experiment YAML path from CLI --experiment or default."""
+    args = list(cli_args) if cli_args is not None else []
+    selected: str | None = None
+    for idx, arg in enumerate(args):
+        if arg.startswith("--experiment="):
+            selected = arg.split("=", 1)[1].strip()
+            if not selected:
+                raise ValueError(
+                    "--experiment requires a non-empty experiment name or path."
+                )
+        elif arg == "--experiment":
+            if idx + 1 >= len(args) or args[idx + 1].startswith("-"):
+                raise ValueError(
+                    "--experiment requires an experiment name or YAML path."
+                )
+            selected = args[idx + 1].strip()
+
+    if not selected:
+        return Path(default_path)
+
+    cfg_dir = Path(config_dir)
+    candidates = [
+        Path(selected),
+        cfg_dir / selected,
+        cfg_dir / f"{selected}.yaml",
+    ]
+    resolved = next((p for p in candidates if p.is_file()), None)
+    if resolved is None:
+        avail = list_available_experiments(cfg_dir)
+        raise FileNotFoundError(
+            f"Experiment config '{selected}' not found. "
+            f"Available experiments in '{cfg_dir}': {avail}."
+        )
+    return resolved
+
+
+def _load_layered_raw_config(
+    file_path: str | Path,
+    base_dir: str | Path | None = None,
+) -> tuple[dict[str, Any], Path]:
+    """Load base + model defaults + optional experiment overlay into raw dict."""
+    target_path = Path(file_path)
+    raw_target = load_yaml(target_path)
+
+    sibling_base = target_path.parent / "base"
+    resolved_base_dir: Path | None = (
+        Path(base_dir)
+        if base_dir is not None
+        else (sibling_base if (sibling_base / "config.yaml").is_file() else None)
+    )
+
+    if resolved_base_dir is not None:
+        base_config_path = resolved_base_dir / "config.yaml"
+        if base_config_path.resolve() != target_path.resolve():
+            # Compose: base config -> base stage files -> model YAML -> overlay.
+            merged = load_yaml(base_config_path)
+            merge_stage_configs(merged, resolved_base_dir)
+            overlay_global = raw_target.get("global")
+            if isinstance(overlay_global, dict) and "model_type" in overlay_global:
+                merged.setdefault("global", {})["model_type"] = overlay_global[
+                    "model_type"
+                ]
+            merge_dedicated_model_config(merged, resolved_base_dir)
+            merged = _deep_merge_override(merged, raw_target)
+            _scope_active_data_generation_catalog(merged, raw_target)
+            return merged, resolved_base_dir
+
+    effective_dir = target_path.parent
+    merge_stage_configs(raw_target, effective_dir)
+    merge_dedicated_model_config(raw_target, effective_dir)
+    _scope_active_data_generation_catalog(raw_target, {})
+    return raw_target, effective_dir
+
+
+def load_config(
+    file_path: str | Path = "config/base/config.yaml",
+    *,
+    base_dir: str | Path | None = None,
     validate: bool = True,
 ) -> dict[str, Any]:
     """Load, validate, and resolve pipeline configuration.
@@ -687,8 +868,10 @@ def load_config(
     Parameters
     ----------
     file_path : str | Path, optional
-        Path to configuration YAML (default:
-        'config/config.yaml').
+        Path to experiment or base configuration YAML (default:
+        'config/base/config.yaml').
+    base_dir : str | Path | None, optional
+        Optional directory containing base defaults when loading an overlay.
     validate : bool, optional
         Whether to validate configuration using Pydantic schema
         (default: True).
@@ -698,10 +881,7 @@ def load_config(
     dict[str, Any]
         Fully resolved top-level pipeline configuration dictionary.
     """
-    raw = load_yaml(file_path)
-    config_dir = Path(file_path).parent
-    merge_stage_configs(raw, config_dir)
-    merge_dedicated_model_config(raw, config_dir)
+    raw, effective_dir = _load_layered_raw_config(file_path, base_dir=base_dir)
     raw["_stage_configs_merged"] = True
     if validate:
         from utility.config_schema import PipelineConfig
@@ -709,4 +889,4 @@ def load_config(
         validated = PipelineConfig.model_validate(raw)
         raw = validated.to_dict()
         raw["_stage_configs_merged"] = True
-    return resolve_pipeline_config(raw, config_dir=config_dir)
+    return resolve_pipeline_config(raw, config_dir=effective_dir)
