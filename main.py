@@ -190,16 +190,16 @@ def _run_pipeline_stages(
         bundle.ary_intensity, bundle.ary_energy, df_meta, config["normalization"]
     )
     ary_intensity_norm = ary_intensity
-    ary_intensity_model, ary_energy, df_meta = (
+    ary_intensity_model, ary_energy, df_meta_model = (
         utility.standardize_spectral_intensity(
-            ary_intensity_norm, ary_energy, df_meta, config["standardization"]
+            ary_intensity_norm, ary_energy, df_meta.copy(), config["standardization"]
         )
     )
     bundle = SpectralDataBundle(
         ary_intensity_norm, ary_energy, df_meta
     ).validate()
     bundle_model = SpectralDataBundle(
-        ary_intensity_model, ary_energy, df_meta.copy()
+        ary_intensity_model, ary_energy, df_meta_model
     ).validate()
     print(
         f"Normalized intensity by {config['normalization']['normalization_mode']}; "
@@ -268,7 +268,6 @@ def _run_pipeline_stages(
     # =========================================================================
     print("\n=== Stage 10: Transformed Spectrum Prediction ===")
     prediction_cfg = {**config["prediction"], "session_splits": session_splits}
-    data_original = bundle
     pred_intensities, pred_energies, df_meta_pred = models.predict_spectra(
         models=training_results["models"],
         data=bundle_model,

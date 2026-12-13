@@ -584,7 +584,7 @@ class DenoiseSavgolConfig(BaseModel):
     window_length: int = Field(11, gt=2)
     polynomial_order: int = Field(3, ge=1)
     boundary_mode: str = "interp"
-    window_length_ev: float | None = None
+    window_length_ev: float | None = Field(None, gt=0.0)
     snr_definition: Literal["range", "std"] = "range"
     confidence_z: float = Field(1.96, gt=0.0)
     model_config = ConfigDict(extra="allow")
@@ -683,7 +683,7 @@ class DenoiseGPConfig(BaseModel):
 
     kernel: NoiseKernelConfig = Field(default_factory=NoiseKernelConfig)
     noise_model: str = "homoscedastic"
-    poisson_weight_floor: float = 1e-2
+    poisson_weight_floor: float = Field(1e-2, gt=0.0)
     training: NoiseTrainingConfig = Field(default_factory=NoiseTrainingConfig)
     confidence_type: str = "observation"
     confidence_z: float = 1.96
@@ -1098,6 +1098,7 @@ class TrainConfig(BaseModel):
     epochs: int = Field(100, gt=0)
     batch_size: int = Field(16, gt=0)
     learning_rate: float = Field(0.0001, gt=0.0)
+    min_learning_rate: float = Field(1e-6, gt=0.0)
     depth: int = Field(3, gt=0)
     kernel_size: int = Field(9, gt=0)
     use_learning_rate_scheduler: bool = True
@@ -1112,6 +1113,9 @@ class TrainConfig(BaseModel):
     use_film: bool = False
     aspp_backbone_channel: int = Field(32, gt=0)
     aspp_channel: int = Field(32, gt=0)
+    multi_grid: list[int] = Field(default_factory=lambda: [1, 2, 4])
+    aspp_rates: list[int] = Field(default_factory=lambda: [2, 4, 6])
+    activation: str = "relu"
     dropout: float = Field(0.0, ge=0.0, le=1.0)
     use_batch_norm: bool = True
     padding_mode: str = "reflect"
@@ -1369,10 +1373,10 @@ class PipelineConfig(BaseModel):
     def to_dict(self) -> dict[str, Any]:
         """Convert validated schema back into a native Python dictionary.
 
-        Uses by_alias=True to restore 'global' as the dictionary key and
-        exclude_none=True so unresolved optional keys fallback cleanly.
+        Uses by_alias=True to restore 'global' as the dictionary key while
+        preserving explicit None values declared in configuration.
         """
-        return self.model_dump(by_alias=True, exclude_none=True)
+        return self.model_dump(by_alias=True)
 
     @classmethod
     def export_json_schema(

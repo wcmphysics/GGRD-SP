@@ -164,6 +164,8 @@ def merge_stage_configs(
 def merge_dedicated_model_config(
     raw_config: dict[str, Any],
     config_dir: str | Path | None = None,
+    *,
+    override: bool = False,
 ) -> None:
     """Merge dedicated per-model YAML configuration defaults into raw config."""
     global_cfg = raw_config.get("global", {})
@@ -182,28 +184,44 @@ def merge_dedicated_model_config(
     if not isinstance(model_raw, dict):
         return
 
+    def _apply_subdict(container: dict[str, Any], key: str, sub: Any) -> None:
+        if not isinstance(sub, dict):
+            return
+        if override:
+            existing = container.get(key)
+            if isinstance(existing, dict):
+                container[key] = _deep_merge_override(existing, sub)
+            else:
+                container[key] = copy.deepcopy(sub)
+        else:
+            _merge_subdict_defaults(container, key, sub)
+
     # Merge model-specific training, Bayesian opt, and FiLM settings.
     training = raw_config.setdefault("training", {})
     if isinstance(training, dict):
-        _merge_subdict_defaults(
-            training, "train_config", model_raw.get("train_config")
-        )
-        _merge_subdict_defaults(
-            training, "region_configs", model_raw.get("region_configs")
-        )
+        _apply_subdict(training, "train_config", model_raw.get("train_config"))
+        _apply_subdict(training, "region_configs", model_raw.get("region_configs"))
 
     model_bo = model_raw.get("bayesian_opt")
-    _merge_subdict_defaults(raw_config, "bayesian_opt", model_bo)
-    if isinstance(model_bo, dict) and isinstance(
-        raw_config.get("bayesian_opt"), dict
-    ):
-        _merge_subdict_defaults(
-            raw_config["bayesian_opt"],
-            "search_space",
-            model_bo.get("search_space"),
-        )
-    # Merge model film defaults first, then fall back to base config.yaml.
-    _merge_subdict_defaults(raw_config, "film", model_raw.get("film"))
+    if override and isinstance(model_bo, dict):
+        existing_bo = raw_config.get("bayesian_opt")
+        if isinstance(existing_bo, dict):
+            raw_config["bayesian_opt"] = _deep_merge_override(existing_bo, model_bo)
+        else:
+            raw_config["bayesian_opt"] = copy.deepcopy(model_bo)
+    else:
+        _merge_subdict_defaults(raw_config, "bayesian_opt", model_bo)
+        if isinstance(model_bo, dict) and isinstance(
+            raw_config.get("bayesian_opt"), dict
+        ):
+            _merge_subdict_defaults(
+                raw_config["bayesian_opt"],
+                "search_space",
+                model_bo.get("search_space"),
+            )
+
+    # Merge model film defaults (overriding base/config.yaml when override=True).
+    _apply_subdict(raw_config, "film", model_raw.get("film"))
     base_yaml_path = _resolve_candidate_file("config.yaml", config_dir)
     if base_yaml_path is not None:
         base_cfg = load_yaml(base_yaml_path)
@@ -475,8 +493,8 @@ def _inject_evaluation_settings(
 
     noise_plot = resolved.setdefault("noise_plot", {})
     vis = resolved.setdefault("visualization", {})
-    if isinstance(vis, dict):
-        vis.setdefault("noise_plot_config", noise_plot)
+    if isinstance(vis, dict) and vis.get("noise_plot_config") is None:
+        vis["noise_plot_config"] = noise_plot
 
     quant = resolved.setdefault("quantification", {})
     denoise_cfg = resolved.get("denoise", {})
@@ -484,8 +502,10 @@ def _inject_evaluation_settings(
         _set_if_none(quant, "material", material)
         rsf_tbl = quant.get("rsf_table")
         if rsf_tbl and isinstance(denoise_cfg, dict):
-            denoise_cfg.setdefault("rsf_table", rsf_tbl)
-            denoise_cfg.setdefault("quantification", copy.deepcopy(quant))
+            if denoise_cfg.get("rsf_table") is None:
+                denoise_cfg["rsf_table"] = rsf_tbl
+            if denoise_cfg.get("quantification") is None:
+                denoise_cfg["quantification"] = copy.deepcopy(quant)
         if isinstance(metrics_rep, dict):
             _merge_subdict_defaults(metrics_rep, "quantification_config", quant)
 
@@ -845,7 +865,9 @@ def _load_layered_raw_config(
                 merged.setdefault("global", {})["model_type"] = overlay_global[
                     "model_type"
                 ]
-            merge_dedicated_model_config(merged, resolved_base_dir)
+            merge_dedicated_model_config(
+                merged, resolved_base_dir, override=True
+            )
             merged = _deep_merge_override(merged, raw_target)
             _scope_active_data_generation_catalog(merged, raw_target)
             return merged, resolved_base_dir

@@ -24,7 +24,7 @@ class SpectralDataBundle(NamedTuple):
     df_meta: pd.DataFrame
 
     def validate(self) -> Self:
-        """Validate tensor shapes and index alignment."""
+        """Validate tensor shapes, finiteness, energy monotonicity, and indices."""
         if self.ary_intensity.ndim != 2:
             raise ValueError(
                 f"ary_intensity must be 2D, got shape {self.ary_intensity.shape}"
@@ -38,9 +38,32 @@ class SpectralDataBundle(NamedTuple):
                 f"Shape mismatch: ary_intensity {self.ary_intensity.shape} "
                 f"vs ary_energy {self.ary_energy.shape}"
             )
-        if len(self.df_meta) > self.ary_intensity.shape[0]:
+        if not np.all(np.isfinite(self.ary_intensity)):
+            raise ValueError("ary_intensity contains non-finite (NaN/Inf) values")
+        if not np.all(np.isfinite(self.ary_energy)):
+            raise ValueError("ary_energy contains non-finite (NaN/Inf) values")
+        if self.ary_energy.shape[1] >= 2 and not np.all(
+            np.diff(self.ary_energy, axis=1) > 0
+        ):
+            raise ValueError("ary_energy must be strictly ascending along axis 1")
+        if len(self.df_meta) != self.ary_intensity.shape[0]:
             raise ValueError(
-                f"Metadata rows {len(self.df_meta)} exceed intensity rows "
+                f"Metadata rows {len(self.df_meta)} do not match intensity rows "
                 f"{self.ary_intensity.shape[0]}"
             )
+        required_cols = {"measurement_id", "die", "region", "spectrum_index"}
+        missing_cols = required_cols - set(self.df_meta.columns)
+        if missing_cols:
+            raise ValueError(
+                f"df_meta missing required columns: {sorted(missing_cols)}"
+            )
+        if len(self.df_meta) > 0:
+            idx = self.df_meta["spectrum_index"]
+            if idx.isna().any():
+                raise ValueError("df_meta['spectrum_index'] contains NaN values")
+            idx_vals = idx.to_numpy()
+            if (idx_vals < 0).any() or (idx_vals >= self.ary_intensity.shape[0]).any():
+                raise ValueError(
+                    "df_meta['spectrum_index'] contains out-of-range indices"
+                )
         return self
