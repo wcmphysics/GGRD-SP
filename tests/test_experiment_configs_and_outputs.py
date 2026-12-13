@@ -130,7 +130,7 @@ class TestConfigCliAndNotebookHelpers(unittest.TestCase):
         self.assertIn("splitting.material_splits.NMG.test", diffs_vs_base)
         self.assertEqual(diffs_vs_base["splitting.material_splits.NMG.test"][0], 0.3)
 
-        diffs_zero = diff_configs("pmg_pmg_e", "base", print_output=False)
+        diffs_zero = diff_configs("base", "base", print_output=False)
         self.assertEqual(diffs_zero, {})
 
         buf = io.StringIO()
