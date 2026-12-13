@@ -302,7 +302,6 @@ def _assemble_paired_columns(
     source_tool: str,
     target_tool: str,
     threshold_hours: float,
-    has_t7: bool,
     material_thresholds: dict[str, float] | None = None,
 ) -> pd.DataFrame:
     """Populate and append paired target columns to the result DataFrame.
@@ -545,6 +544,5 @@ def pair_source_target_spectra(
         source_tool,
         target_tool,
         threshold_hours,
-        has_t7,
         material_thresholds=material_thresholds,
     )

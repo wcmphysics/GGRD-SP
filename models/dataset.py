@@ -182,11 +182,11 @@ class SpectrumPatchDataset(Dataset):
         """Dynamic stacked view of target patches for backwards compatibility."""
         return torch.stack([self[i]["y"] for i in range(len(self))], dim=0)
 
-    @classmethod
-    def concatenate(
-        cls, datasets: list[Self]
-    ) -> Self:
-        """Merge patch datasets that share one window size and stride."""
+    @staticmethod
+    def _validate_concatenate_inputs(
+        datasets: list[Self],
+    ) -> tuple[int, int]:
+        """Validate shared geometry, metadata, and energy presence."""
         if not datasets:
             raise ValueError("Cannot concatenate an empty list of patch datasets.")
         geometries = {(d.window_size, d.stride) for d in datasets}
@@ -210,8 +210,38 @@ class SpectrumPatchDataset(Dataset):
                 "Cannot concatenate patch datasets where only some carry "
                 f"energy grids (has_energy per dataset: {has_energy})."
             )
+        return geometries.pop()
+
+    @staticmethod
+    def _build_merged_full_dataset(
+        full_datasets: list[SpectrumPairDataset],
+    ) -> SpectrumPairDataset:
+        """Build a combined SpectrumPairDataset when sequence lengths match."""
+        lengths = {int(fd.x.shape[-1]) for fd in full_datasets}
+        if len(lengths) != 1:
+            return full_datasets[0]
+        merged_x = torch.cat([fd.x for fd in full_datasets], dim=0)
+        merged_y = torch.cat([fd.y for fd in full_datasets], dim=0)
+        has_all_e = all(fd.energy is not None for fd in full_datasets)
+        merged_e = (
+            torch.cat([fd.energy for fd in full_datasets], dim=0)
+            if has_all_e
+            else None
+        )
+        merged_m = [m for fd in full_datasets for m in fd.metadata]
+        return SpectrumPairDataset(
+            merged_x, merged_y, energy=merged_e, metadata=merged_m
+        )
+
+    @classmethod
+    def concatenate(
+        cls, datasets: list[Self]
+    ) -> Self:
+        """Merge patch datasets that share one window size and stride."""
+        window_size, stride = cls._validate_concatenate_inputs(datasets)
         merged = cls.__new__(cls)
-        merged.window_size, merged.stride = geometries.pop()
+        merged.window_size = window_size
+        merged.stride = stride
 
         merged.full_datasets = [
             fd for d in datasets for fd in d.full_datasets
@@ -222,24 +252,7 @@ class SpectrumPatchDataset(Dataset):
             total += len(fd)
             cum_sizes.append(total)
         merged.cum_dataset_sizes = cum_sizes
-
-        # Provide full_dataset attribute when sequence lengths match
-        lengths = {int(fd.x.shape[-1]) for fd in merged.full_datasets}
-        if len(lengths) == 1:
-            merged_x = torch.cat([fd.x for fd in merged.full_datasets], dim=0)
-            merged_y = torch.cat([fd.y for fd in merged.full_datasets], dim=0)
-            has_all_e = all(fd.energy is not None for fd in merged.full_datasets)
-            merged_e = (
-                torch.cat([fd.energy for fd in merged.full_datasets], dim=0)
-                if has_all_e
-                else None
-            )
-            merged_m = [m for fd in merged.full_datasets for m in fd.metadata]
-            merged.full_dataset = SpectrumPairDataset(
-                merged_x, merged_y, energy=merged_e, metadata=merged_m
-            )
-        else:
-            merged.full_dataset = merged.full_datasets[0]
+        merged.full_dataset = cls._build_merged_full_dataset(merged.full_datasets)
 
         merged_indices: list[tuple[int, int, int]] = []
         offset = 0

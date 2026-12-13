@@ -1,6 +1,5 @@
 """Fourier and zero-phase low-pass filtering (DCT and Butterworth filtfilt)."""
 
-import copy
 from typing import Any
 
 import numpy as np
@@ -8,7 +7,6 @@ from scipy.fft import dct, idct
 from scipy.signal import butter, sosfiltfilt
 
 from denoise.common import (
-    _SNR_DEFINITIONS,
     _validate_spectrum,
     run_batch_denoise,
     summarize_denoised_spectrum,

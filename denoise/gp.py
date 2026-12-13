@@ -1,6 +1,5 @@
 """Exact Gaussian Process noise decomposition and denoising for regional XPS."""
 
-import copy
 from typing import Any
 import warnings
 

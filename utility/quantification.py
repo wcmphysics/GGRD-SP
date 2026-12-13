@@ -185,6 +185,36 @@ def get_default_quantification_config() -> dict[str, Any]:
     return cfg
 
 
+def _filter_quantification_rows(
+    df_meta: pd.DataFrame, cfg: dict[str, Any]
+) -> pd.DataFrame:
+    """Validate required columns and filter metadata for quantification."""
+    required_cols = {"spectrum_index", "measurement_id", "die", "region"}
+    missing = required_cols - set(df_meta.columns)
+    if missing:
+        raise ValueError(f"df_meta is missing required columns: {sorted(missing)}")
+
+    filtered_df = df_meta.copy()
+    target_meas: str | None = cfg.get("measurement_id")
+    material: str | None = cfg.get("material")
+    recipe_filter: str | None = cfg.get("recipe")
+    if target_meas is not None:
+        filtered_df = filtered_df[filtered_df["measurement_id"] == target_meas]
+    if (
+        material is not None
+        and str(material).lower() != "all"
+        and "material" in filtered_df.columns
+    ):
+        filtered_df = filtered_df[filtered_df["material"] == material]
+    if (
+        recipe_filter is not None
+        and str(recipe_filter).lower() != "all"
+        and "recipe" in filtered_df.columns
+    ):
+        filtered_df = filtered_df[filtered_df["recipe"] == recipe_filter]
+    return filtered_df
+
+
 def calculate_atomic_percentages(
     ary_energy: np.ndarray,
     ary_intensity: np.ndarray,
@@ -234,34 +264,11 @@ def calculate_atomic_percentages(
     if config is not None:
         cfg = resolve_subconfig(QuantificationConfig, {**cfg, **config})
 
-    target_meas: str | None = cfg.get("measurement_id")
-    material: str | None = cfg.get("material")
-    recipe_filter: str | None = cfg.get("recipe")
-
     rsf_table = cfg.get("rsf_table")
     if not isinstance(rsf_table, dict):
         raise KeyError("Configuration missing required 'rsf_table' dictionary.")
 
-    required_cols = {"spectrum_index", "measurement_id", "die", "region"}
-    missing = required_cols - set(df_meta.columns)
-    if missing:
-        raise ValueError(f"df_meta is missing required columns: {sorted(missing)}")
-
-    filtered_df = df_meta.copy()
-    if target_meas is not None:
-        filtered_df = filtered_df[filtered_df["measurement_id"] == target_meas]
-    if (
-        material is not None
-        and str(material).lower() != "all"
-        and "material" in filtered_df.columns
-    ):
-        filtered_df = filtered_df[filtered_df["material"] == material]
-    if (
-        recipe_filter is not None
-        and str(recipe_filter).lower() != "all"
-        and "recipe" in filtered_df.columns
-    ):
-        filtered_df = filtered_df[filtered_df["recipe"] == recipe_filter]
+    filtered_df = _filter_quantification_rows(df_meta, cfg)
 
     if filtered_df.empty:
         raise ValueError(

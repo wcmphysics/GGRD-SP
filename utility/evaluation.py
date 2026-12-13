@@ -461,8 +461,6 @@ def format_side_by_side_metrics(
         return pd.DataFrame()
 
     cfg = config or {}
-    format_str = bool(cfg.get("format_str", True))
-    preferred_splits = list(cfg.get("splits", ["train", "test"]))
     is_normalized = cfg.get("normalized_by_target_max")
     if is_normalized is None:
         is_normalized = (
