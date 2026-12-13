@@ -331,6 +331,87 @@ class TestRunOutputAndVisualizationArchiving(unittest.TestCase):
                 (Path(tmpdir) / "prediction_comparison_test.png").is_file()
             )
 
+    def test_prediction_comparison_suptitle_does_not_overlap_first_panel(
+        self,
+    ) -> None:
+        """Verify suptitle stays above row-0 title across varying row counts."""
+        import matplotlib.pyplot as plt
+        from visualization.plot_evaluation import plot_prediction_comparison
+
+        for n_regions in (1, 7):
+            regions = [f"Reg{i}" for i in range(n_regions)]
+            rows_orig, rows_pred = [], []
+            idx_o, idx_p = 0, 0
+            for reg in regions:
+                rows_orig.append(
+                    {
+                        "measurement_id": "LAO_E-LAO_RCP-M-K4-00009",
+                        "target_measurement_id": "LAO_E-LAO_RCP-M-J5-00008",
+                        "tool": "K4",
+                        "target_tool": "J5",
+                        "die": 0,
+                        "region": reg,
+                        "split": "test",
+                        "spectrum_index": idx_o,
+                    }
+                )
+                src_idx = idx_o
+                idx_o += 1
+                rows_orig.append(
+                    {
+                        "measurement_id": "LAO_E-LAO_RCP-M-J5-00008",
+                        "target_measurement_id": None,
+                        "tool": "J5",
+                        "target_tool": None,
+                        "die": 0,
+                        "region": reg,
+                        "split": "test",
+                        "spectrum_index": idx_o,
+                    }
+                )
+                tgt_idx = idx_o
+                idx_o += 1
+                rows_pred.append(
+                    {
+                        "source_measurement_id": "LAO_E-LAO_RCP-M-K4-00009",
+                        "source_spectrum_index": src_idx,
+                        "target_spectrum_index": tgt_idx,
+                        "die": 0,
+                        "region": reg,
+                        "split": "test",
+                        "spectrum_index": idx_p,
+                    }
+                )
+                idx_p += 1
+
+            ary_e_o = np.tile(np.linspace(100.0, 110.0, 16), (idx_o, 1))
+            ary_i_o = np.full((idx_o, 16), 100.0)
+            ary_e_p = np.tile(np.linspace(100.0, 110.0, 16), (idx_p, 1))
+            ary_i_p = np.full((idx_p, 16), 102.0)
+
+            fig, axes = plot_prediction_comparison(
+                (ary_i_o, ary_e_o, pd.DataFrame(rows_orig)),
+                (ary_i_p, ary_e_p, pd.DataFrame(rows_pred)),
+                config={"die": 0, "split": "test"},
+            )
+            try:
+                fig.canvas.draw()
+                renderer = fig.canvas.get_renderer()
+                sup_bbox = fig._suptitle.get_window_extent(renderer=renderer)
+                ax0_title_bbox = axes[0].title.get_window_extent(
+                    renderer=renderer
+                )
+                self.assertGreater(
+                    sup_bbox.y0,
+                    ax0_title_bbox.y1,
+                    msg=(
+                        f"Suptitle overlapped first panel title for "
+                        f"n_regions={n_regions}"
+                    ),
+                )
+            finally:
+                plt.close(fig)
+
 
 if __name__ == "__main__":
     unittest.main()
