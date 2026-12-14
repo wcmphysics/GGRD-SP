@@ -9,20 +9,20 @@ The architecture chains:
 1. EnergyCalibrationWarp1D: smooth binding-energy shift dE(E, cond).
 2. PhysicalResolutionKernel1D: unit-sum physical-eV stencil kernel K.
 3. TransmissionAndInelasticBlock1D: cumulative tail + smooth gain G(E).
-4. BiasFreeMicroRefinement1D (optional): bias-free, BatchNorm-free Conv1d+ReLU
-   residual branch for subtle asymmetric analyzer distortion.
+4. BiasFreeMicroRefinement1D / BiasFreeMicroUNet1D (optional): bias-free,
+   BatchNorm-free residual branch ('cnn' or 'unet') for subtle distortion.
 """
 
 from typing import Any
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from models.film import FiLMGenerator
 from models.layers import (
     BaseSpectralModel1D,
     SafeReflectionPad1d,
-    build_conv1d_layer,
     compute_conv1d_l2_reg,
     resolve_optional_bool,
     validate_3d_spectrum_tensor,
@@ -31,6 +31,7 @@ from models.layers import (
     validate_positive_finite_float,
     validate_positive_int,
 )
+from models.unet import UNetConvBlock1D
 
 
 def _reflect_coordinates(
@@ -377,8 +378,21 @@ class TransmissionAndInelasticBlock1D(nn.Module):
         return torch.exp(bounded_log_gain) * signal
 
 
+def _make_homo_activation(activation: str) -> nn.Module:
+    """Return a positively 1-homogeneous activation module."""
+    act_name = activation.lower()
+    if act_name == "relu":
+        return nn.ReLU(inplace=True)
+    if act_name == "leaky_relu":
+        return nn.LeakyReLU(0.1, inplace=True)
+    raise ValueError(
+        f"Micro-refinement activation must be 'relu' or 'leaky_relu' to "
+        f"preserve 1-homogeneity, got {activation!r}."
+    )
+
+
 class BiasFreeMicroRefinement1D(nn.Module):
-    """Block 4 (optional): Bias-free, BatchNorm-free Conv1d + ReLU branch.
+    """Block 4 ('cnn'): Bias-free, BatchNorm-free Conv1d + activation branch.
 
     Zero-initialized output projection preserves identity at epoch 0 while
     maintaining exact 1-homogeneity f(c * x) == c * f(x) for all c > 0.
@@ -391,6 +405,7 @@ class BiasFreeMicroRefinement1D(nn.Module):
         num_layers: int,
         kernel_size: int,
         padding_mode: str,
+        activation: str = "relu",
     ) -> None:
         super().__init__()
         ch = validate_positive_int(channels, "micro_refinement_channels")
@@ -428,7 +443,8 @@ class BiasFreeMicroRefinement1D(nn.Module):
             out_conv = nn.Conv1d(ch, 1, k_size, padding=pad, bias=False)
             nn.init.zeros_(out_conv.weight)
             self.out_conv = out_conv
-        self.activation = nn.ReLU(inplace=True)
+        self.activation = _make_homo_activation(activation)
+        self.film_channels: list[int] = [ch] * (n_layers - 1)
 
     def forward(
         self,
@@ -443,6 +459,158 @@ class BiasFreeMicroRefinement1D(nn.Module):
                 h = gammas[idx].unsqueeze(-1) * h
             h = self.activation(h)
         return self.out_conv(h)
+
+
+class BiasFreeMicroUNet1D(nn.Module):
+    """Block 4 ('unet'): Bias-free, BatchNorm-free 1D U-Net residual branch.
+
+    Zero-initialized 1x1 output projection preserves identity at epoch 0 while
+    maintaining exact 1-homogeneity f(c * x) == c * f(x) for all c > 0.
+    """
+
+    def __init__(
+        self,
+        *,
+        channels: int,
+        depth: int,
+        kernel_size: int,
+        padding_mode: str = "reflect",
+        activation: str = "relu",
+    ) -> None:
+        super().__init__()
+        base_ch = validate_positive_int(channels, "micro_refinement_channels")
+        unet_depth = validate_positive_int(depth, "micro_refinement_depth")
+        k_size = validate_odd_kernel_size(kernel_size)
+        if k_size < 3:
+            raise ValueError(
+                f"micro_refinement_kernel_size must be an odd integer >= 3, "
+                f"got {k_size}."
+            )
+        mode = _validate_homo_padding_mode(padding_mode)
+        _make_homo_activation(activation)
+
+        block_cfg = {
+            "kernel_size": k_size,
+            "dropout": 0.0,
+            "use_batch_norm": False,
+            "activation": activation.lower(),
+            "padding_mode": mode,
+            "conv_bias": False,
+        }
+
+        # Build contracting encoder path with channel doubling and MaxPool1d.
+        self.encoders = nn.ModuleList()
+        self.pools = nn.ModuleList()
+        current_ch = 1
+        ch_list: list[int] = []
+        for level in range(unet_depth):
+            out_ch = base_ch * (2**level)
+            self.encoders.append(
+                UNetConvBlock1D(current_ch, out_ch, config=block_cfg)
+            )
+            self.pools.append(nn.MaxPool1d(kernel_size=2, stride=2))
+            ch_list.append(out_ch)
+            current_ch = out_ch
+
+        # Build bottleneck and expanding decoder path with zero-init 1x1 head.
+        bottleneck_ch = base_ch * (2**unet_depth)
+        self.bottleneck = UNetConvBlock1D(
+            current_ch, bottleneck_ch, config=block_cfg
+        )
+        self.film_channels: list[int] = [bottleneck_ch]
+
+        self.up_convs = nn.ModuleList()
+        self.decoders = nn.ModuleList()
+        dec_ch = bottleneck_ch
+        for skip_ch in reversed(ch_list):
+            self.up_convs.append(
+                nn.Conv1d(dec_ch, skip_ch, kernel_size=1, bias=False)
+            )
+            self.decoders.append(
+                UNetConvBlock1D(skip_ch * 2, skip_ch, config=block_cfg)
+            )
+            dec_ch = skip_ch
+
+        self.final_conv = nn.Conv1d(dec_ch, 1, kernel_size=1, bias=False)
+        nn.init.zeros_(self.final_conv.weight)
+
+    def forward(
+        self,
+        x_3d: torch.Tensor,
+        gammas: list[torch.Tensor] | None = None,
+    ) -> torch.Tensor:
+        """Compute strictly 1-homogeneous U-Net residual correction Delta(x)."""
+        skips: list[torch.Tensor] = []
+        feat = x_3d
+        for encoder, pool in zip(self.encoders, self.pools):
+            feat = encoder(feat)
+            skips.append(feat)
+            feat = pool(feat)
+
+        feat = self.bottleneck(feat)
+        if gammas:
+            feat = gammas[0].unsqueeze(-1) * feat
+
+        for skip, up_conv, decoder in zip(
+            reversed(skips), self.up_convs, self.decoders
+        ):
+            feat = F.interpolate(
+                feat, size=skip.shape[-1], mode="linear", align_corners=False
+            )
+            feat = up_conv(feat)
+            feat = decoder(torch.cat([feat, skip], dim=1))
+        return self.final_conv(feat)
+
+
+def _build_micro_refinement(
+    cfg: dict[str, Any],
+    n_points: int,
+    padding_mode: str,
+) -> tuple[str, BiasFreeMicroRefinement1D | BiasFreeMicroUNet1D | None]:
+    """Validate and instantiate Block 4 micro-refinement branch."""
+    micro_type = str(cfg.get("micro_refinement_type", "none")).lower()
+    if micro_type not in ("none", "cnn", "unet"):
+        raise ValueError(
+            f"micro_refinement_type must be 'none', 'cnn', or 'unet', "
+            f"got {micro_type!r}."
+        )
+    if micro_type == "none":
+        return micro_type, None
+
+    # Validate shared micro-refinement parameters and dispatch by type.
+    micro_channels = int(cfg.get("micro_refinement_channels", 16))
+    micro_kernel = int(cfg.get("micro_refinement_kernel_size", 5))
+    activation = str(cfg.get("activation", "relu"))
+    if micro_kernel > n_points:
+        raise ValueError(
+            f"micro_refinement_kernel_size ({micro_kernel}) cannot exceed "
+            f"n_points ({n_points})."
+        )
+    if micro_type == "cnn":
+        return micro_type, BiasFreeMicroRefinement1D(
+            channels=micro_channels,
+            num_layers=int(cfg.get("micro_refinement_layers", 2)),
+            kernel_size=micro_kernel,
+            padding_mode=padding_mode,
+            activation=activation,
+        )
+
+    micro_depth = validate_positive_int(
+        cfg.get("micro_refinement_depth", 2), "micro_refinement_depth"
+    )
+    min_points = 2**micro_depth
+    if n_points < min_points:
+        raise ValueError(
+            f"n_points ({n_points}) is too small for micro_refinement_depth "
+            f"{micro_depth}; requires at least {min_points} points."
+        )
+    return micro_type, BiasFreeMicroUNet1D(
+        channels=micro_channels,
+        depth=micro_depth,
+        kernel_size=micro_kernel,
+        padding_mode=padding_mode,
+        activation=activation,
+    )
 
 
 def _validate_homo_film_config(cfg: dict[str, Any]) -> None:
@@ -562,34 +730,19 @@ class Homo1D(BaseSpectralModel1D):
         )
 
         # Block 4 (optional): Bias-free residual micro-refinement.
-        self.use_micro_refinement = bool(cfg.get("use_micro_refinement", False))
-        micro_channels = int(cfg.get("micro_refinement_channels", 16))
-        micro_layers = int(cfg.get("micro_refinement_layers", 2))
-        micro_kernel = int(cfg.get("micro_refinement_kernel_size", 5))
-        if self.use_micro_refinement and micro_kernel > self.n_points:
-            raise ValueError(
-                f"micro_refinement_kernel_size ({micro_kernel}) cannot exceed "
-                f"n_points ({self.n_points})."
-            )
-        self.micro_refinement: BiasFreeMicroRefinement1D | None = (
-            BiasFreeMicroRefinement1D(
-                channels=micro_channels,
-                num_layers=micro_layers,
-                kernel_size=micro_kernel,
-                padding_mode=self.padding_mode,
-            )
-            if self.use_micro_refinement
-            else None
+        self.micro_refinement_type, self.micro_refinement = (
+            _build_micro_refinement(cfg, self.n_points, self.padding_mode)
         )
 
         # Optional hardware-only FiLM generator (multiplicative on intensity).
         if self.use_film:
             _validate_homo_film_config(cfg)
-            film_channels = [1, 1, 1] + (
-                [micro_channels] * (micro_layers - 1)
-                if self.use_micro_refinement
+            micro_film_channels = (
+                self.micro_refinement.film_channels
+                if self.micro_refinement is not None
                 else []
             )
+            film_channels = [1, 1, 1] + micro_film_channels
             self.film_gen: FiLMGenerator | None = FiLMGenerator(
                 film_channels, config=cfg
             )
@@ -657,6 +810,7 @@ class Homo1D(BaseSpectralModel1D):
 
 __all__ = [
     "BiasFreeMicroRefinement1D",
+    "BiasFreeMicroUNet1D",
     "EnergyCalibrationWarp1D",
     "EnergyCurveEvaluator1D",
     "Homo1D",

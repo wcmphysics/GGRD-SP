@@ -39,6 +39,7 @@ from models.film import FiLMGenerator, prepare_film_condition_tensor
 from models.fpn import FPN1D, FPNConvBlock1D
 from models.homo1d import (
     BiasFreeMicroRefinement1D,
+    BiasFreeMicroUNet1D,
     EnergyCalibrationWarp1D,
     EnergyCurveEvaluator1D,
     Homo1D,
@@ -107,6 +108,7 @@ __all__ = [
     "FPNConvBlock1D",
     "Homo1D",
     "BiasFreeMicroRefinement1D",
+    "BiasFreeMicroUNet1D",
     "EnergyCalibrationWarp1D",
     "EnergyCurveEvaluator1D",
     "PhysicalResolutionKernel1D",
