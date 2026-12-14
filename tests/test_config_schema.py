@@ -12,6 +12,7 @@ import yaml
 from utility.config_loader import load_config
 from utility.config_schema import (
     BayesianOptConfig,
+    BayesianSearchSpaceConfig,
     DataGenerationConfig,
     DenoiseSavgolConfig,
     GlobalConfig,
@@ -441,6 +442,41 @@ class TestConfigSchema(unittest.TestCase):
             with self.subTest(case=label):
                 with self.assertRaises(ValidationError):
                     DataGenerationConfig(**kwargs)
+
+    def test_micro_refinement_schema_validation(self) -> None:
+        """Verify TrainConfig and search_space validate micro_refinement_*."""
+        default_tc = TrainConfig()
+        self.assertEqual(default_tc.micro_refinement_type, "none")
+        self.assertEqual(default_tc.micro_refinement_depth, 2)
+
+        for micro_type in ("none", "cnn", "unet"):
+            tc = TrainConfig(micro_refinement_type=micro_type)
+            self.assertEqual(tc.micro_refinement_type, micro_type)
+
+        with self.assertRaises(ValidationError):
+            TrainConfig(micro_refinement_type="resnet")
+        for bad_depth in (0, -1, "bad"):
+            with self.assertRaises(ValidationError):
+                TrainConfig(micro_refinement_depth=bad_depth)
+
+        ss = BayesianSearchSpaceConfig(
+            micro_refinement_type=["none", "cnn", "unet"],
+            micro_refinement_depth=[1, 2, 3],
+        )
+        self.assertEqual(ss.micro_refinement_type, ["none", "cnn", "unet"])
+        self.assertEqual(ss.micro_refinement_depth, [1, 2, 3])
+
+        for bad_ss in (
+            {"micro_refinement_type": []},
+            {"micro_refinement_type": ["cnn", "cnn"]},
+            {"micro_refinement_type": ["invalid"]},
+            {"micro_refinement_depth": [0, 1]},
+            {"micro_refinement_depth": [1, 1]},
+            {"use_micro_refinement": [False, True]},
+        ):
+            with self.subTest(search_space=bad_ss):
+                with self.assertRaises(ValidationError):
+                    BayesianSearchSpaceConfig(**bad_ss)
 
 
 if __name__ == "__main__":
