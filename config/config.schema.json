@@ -756,11 +756,16 @@
           "default": null,
           "title": "Use Inelastic Tail"
         },
-        "use_micro_refinement": {
+        "micro_refinement_type": {
           "anyOf": [
             {
               "items": {
-                "type": "boolean"
+                "enum": [
+                  "none",
+                  "cnn",
+                  "unet"
+                ],
+                "type": "string"
               },
               "type": "array"
             },
@@ -769,7 +774,7 @@
             }
           ],
           "default": null,
-          "title": "Use Micro Refinement"
+          "title": "Micro Refinement Type"
         },
         "micro_refinement_channels": {
           "anyOf": [
@@ -800,6 +805,21 @@
           ],
           "default": null,
           "title": "Micro Refinement Layers"
+        },
+        "micro_refinement_depth": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Micro Refinement Depth"
         },
         "micro_refinement_kernel_size": {
           "anyOf": [
@@ -1423,6 +1443,7 @@
         },
         "poisson_weight_floor": {
           "default": 0.01,
+          "exclusiveMinimum": 0.0,
           "title": "Poisson Weight Floor",
           "type": "number"
         },
@@ -1506,6 +1527,7 @@
         "window_length_ev": {
           "anyOf": [
             {
+              "exclusiveMinimum": 0.0,
               "type": "number"
             },
             {
@@ -2320,6 +2342,11 @@
           },
           "title": "Measurement Ids",
           "type": "object"
+        },
+        "use_original_intensity": {
+          "default": false,
+          "title": "Use Original Intensity",
+          "type": "boolean"
         }
       },
       "title": "PredictionComparisonPlotConfig",
@@ -2662,6 +2689,12 @@
           "title": "Learning Rate",
           "type": "number"
         },
+        "min_learning_rate": {
+          "default": 1e-06,
+          "exclusiveMinimum": 0.0,
+          "title": "Min Learning Rate",
+          "type": "number"
+        },
         "depth": {
           "default": 3,
           "exclusiveMinimum": 0,
@@ -2741,6 +2774,25 @@
           "exclusiveMinimum": 0,
           "title": "Aspp Channel",
           "type": "integer"
+        },
+        "multi_grid": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Multi Grid",
+          "type": "array"
+        },
+        "aspp_rates": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Aspp Rates",
+          "type": "array"
+        },
+        "activation": {
+          "default": "relu",
+          "title": "Activation",
+          "type": "string"
         },
         "dropout": {
           "default": 0.0,
@@ -2972,10 +3024,15 @@
           "title": "Inelastic Scale Ev",
           "type": "number"
         },
-        "use_micro_refinement": {
-          "default": false,
-          "title": "Use Micro Refinement",
-          "type": "boolean"
+        "micro_refinement_type": {
+          "default": "none",
+          "enum": [
+            "none",
+            "cnn",
+            "unet"
+          ],
+          "title": "Micro Refinement Type",
+          "type": "string"
         },
         "micro_refinement_channels": {
           "default": 16,
@@ -2987,6 +3044,12 @@
           "default": 2,
           "minimum": 2,
           "title": "Micro Refinement Layers",
+          "type": "integer"
+        },
+        "micro_refinement_depth": {
+          "default": 2,
+          "minimum": 1,
+          "title": "Micro Refinement Depth",
           "type": "integer"
         },
         "micro_refinement_kernel_size": {

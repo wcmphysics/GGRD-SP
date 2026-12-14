@@ -803,9 +803,10 @@ class BayesianSearchSpaceConfig(BaseModel):
     resolution_kernel_points: list[int] | None = None
     resolution_span_ev: list[float] | None = None
     use_inelastic_tail: list[bool] | None = None
-    use_micro_refinement: list[bool] | None = None
+    micro_refinement_type: list[Literal["none", "cnn", "unet"]] | None = None
     micro_refinement_channels: list[int] | None = None
     micro_refinement_layers: list[int] | None = None
+    micro_refinement_depth: list[int] | None = None
     micro_refinement_kernel_size: list[int] | None = None
     model_config = ConfigDict(extra="forbid")
 
@@ -850,6 +851,7 @@ class BayesianSearchSpaceConfig(BaseModel):
         "channel_attention_reduction",
         "energy_mlp_hidden_dim",
         "micro_refinement_channels",
+        "micro_refinement_depth",
     )
     @classmethod
     def validate_positive_int_lists(
@@ -1004,7 +1006,6 @@ class BayesianSearchSpaceConfig(BaseModel):
         "use_bottleneck",
         "use_channel_attention",
         "use_inelastic_tail",
-        "use_micro_refinement",
     )
     @classmethod
     def validate_bool_lists(
@@ -1015,15 +1016,15 @@ class BayesianSearchSpaceConfig(BaseModel):
             return None
         return cls._ensure_non_empty_unique(info.field_name, val)
 
-    @field_validator("energy_curve_mode")
+    @field_validator("energy_curve_mode", "micro_refinement_type")
     @classmethod
-    def validate_energy_curve_mode_list(
-        cls, val: list[Literal["chebyshev", "mlp"]] | None
-    ) -> list[Literal["chebyshev", "mlp"]] | None:
-        """Ensure energy_curve_mode candidates are non-empty and unique."""
+    def validate_enum_choice_lists(
+        cls, val: list[Any] | None, info: Any
+    ) -> list[Any] | None:
+        """Ensure enum string candidate lists are non-empty and unique."""
         if val is None:
             return None
-        return cls._ensure_non_empty_unique("energy_curve_mode", val)
+        return cls._ensure_non_empty_unique(info.field_name, val)
 
     @field_validator("kernel_sizes")
     @classmethod
@@ -1169,9 +1170,10 @@ class TrainConfig(BaseModel):
     resolution_span_ev: float = Field(1.2, gt=0.0)
     use_inelastic_tail: bool = True
     inelastic_scale_ev: float = Field(10.0, gt=0.0)
-    use_micro_refinement: bool = False
+    micro_refinement_type: Literal["none", "cnn", "unet"] = "none"
     micro_refinement_channels: int = Field(16, gt=0)
     micro_refinement_layers: int = Field(2, ge=2)
+    micro_refinement_depth: int = Field(2, ge=1)
     micro_refinement_kernel_size: int = Field(5, ge=3)
     model_config = ConfigDict(extra="allow")
 

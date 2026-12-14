@@ -17,10 +17,12 @@ train_config:
   resolution_span_ev: 1.2
   use_inelastic_tail: true
   inelastic_scale_ev: 10.0
-  use_micro_refinement: false
+  micro_refinement_type: "none"
   micro_refinement_channels: 16
   micro_refinement_layers: 2
+  micro_refinement_depth: 2
   micro_refinement_kernel_size: 5
+  activation: "relu"
   padding_mode: "reflect"
   energy_scale_ev: 1000.0
   use_film: false
@@ -47,9 +49,10 @@ bayesian_opt:
     resolution_kernel_points: [3, 7, 11]
     resolution_span_ev: [0.4, 1.2, 2.2]
     use_inelastic_tail: [true]
-    use_micro_refinement: [false, true]
+    micro_refinement_type: ["none", "cnn", "unet"]
     micro_refinement_channels: [8, 16, 32, 64]
     micro_refinement_layers: [2, 3, 4, 5]
+    micro_refinement_depth: [1, 2, 3]
     micro_refinement_kernel_size: [3, 5, 7, 9]
     use_film: [false]
 
