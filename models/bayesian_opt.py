@@ -16,6 +16,7 @@ from torch.utils.data import Dataset
 from models.bo_recorder import BayesianOptTrialRecorder
 from models.bo_search_space import (
     build_ax_search_space,
+    build_canonical_defaults,
     canonical_param_key,
     canonicalize_hierarchy_params,
     check_trial_compatibility,
@@ -170,6 +171,7 @@ def _build_base_train_cfg(
         "_encode_fn",
         "_valid_pool",
         "_tracked_keys",
+        "_canon_defaults",
         "_compatibility_fn",
         "_recorder",
     }
@@ -181,6 +183,7 @@ def _resolve_best_ax_result(
     trials_data: list[dict[str, Any]],
     decode_fn: Callable[[dict[str, Any]], dict[str, Any]],
     fixed_overrides: dict[str, Any],
+    canon_defaults: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], float]:
     """Extract and decode best parameters and validation loss after search."""
     best_searched: dict[str, Any] = {}
@@ -209,7 +212,9 @@ def _resolve_best_ax_result(
     fixed_keys = frozenset(fixed_overrides.keys())
     return (
         canonicalize_hierarchy_params(
-            {**fixed_overrides, **best_searched}, fixed_keys=fixed_keys
+            {**fixed_overrides, **best_searched},
+            fixed_keys=fixed_keys,
+            canon_defaults=canon_defaults,
         ),
         best_val_loss,
     )
@@ -320,10 +325,18 @@ def _acquire_unique_valid_trial(
     seen_keys = ctx["seen_keys"]
     compatibility_fn = ctx["compatibility_fn"]
 
+    canon_defaults = ctx.get("canon_defaults")
     merged_params = canonicalize_hierarchy_params(
-        {**fixed_overrides, **decode_fn(raw_params)}, fixed_keys=fixed_keys
+        {**fixed_overrides, **decode_fn(raw_params)},
+        fixed_keys=fixed_keys,
+        canon_defaults=canon_defaults,
     )
-    key = canonical_param_key(merged_params, tracked_keys, fixed_keys=fixed_keys)
+    key = canonical_param_key(
+        merged_params,
+        tracked_keys,
+        fixed_keys=fixed_keys,
+        canon_defaults=canon_defaults,
+    )
     trial_probe = {**ctx["base_train_cfg"], **merged_params}
     incompat = (
         compatibility_fn(trial_probe) if compatibility_fn is not None else None
@@ -339,15 +352,27 @@ def _acquire_unique_valid_trial(
     if not valid_pool:
         return None
     fallback = pick_unseen_valid_combo(
-        valid_pool, seen_keys, tracked_keys, ctx["rng"], fixed_keys=fixed_keys
+        valid_pool,
+        seen_keys,
+        tracked_keys,
+        ctx["rng"],
+        fixed_keys=fixed_keys,
+        canon_defaults=canon_defaults,
     )
     if fallback is None:
         return None
 
     merged_fb = canonicalize_hierarchy_params(
-        {**fixed_overrides, **fallback}, fixed_keys=fixed_keys
+        {**fixed_overrides, **fallback},
+        fixed_keys=fixed_keys,
+        canon_defaults=canon_defaults,
     )
-    fb_key = canonical_param_key(merged_fb, tracked_keys, fixed_keys=fixed_keys)
+    fb_key = canonical_param_key(
+        merged_fb,
+        tracked_keys,
+        fixed_keys=fixed_keys,
+        canon_defaults=canon_defaults,
+    )
     ax_encoded = ctx["encode_fn"](merged_fb)
     _, attached_id = ax_client.attach_trial(parameters=ax_encoded)
     return attached_id, merged_fb, fb_key
@@ -416,6 +441,7 @@ def run_ax_search(
         )
     )
     compatibility_fn = cfg.get("_compatibility_fn")
+    canon_defaults = cfg.get("_canon_defaults")
     recorder: BayesianOptTrialRecorder | None = cfg.get("_recorder")
     base_train_cfg = _build_base_train_cfg(cfg, search_params, fixed_overrides)
     raw_patience = cfg.get("early_stopping_patience")
@@ -444,6 +470,7 @@ def run_ax_search(
         "fixed_overrides": fixed_overrides,
         "fixed_keys": frozenset(fixed_overrides.keys()),
         "tracked_keys": tracked_keys,
+        "canon_defaults": canon_defaults,
         "seen_keys": seen_keys,
         "compatibility_fn": compatibility_fn,
         "base_train_cfg": base_train_cfg,
@@ -505,7 +532,11 @@ def run_ax_search(
 
     # Extract final best parameters and finalize disk summary.
     best_params, best_val_loss = _resolve_best_ax_result(
-        ax_client, trials_data, decode_fn, fixed_overrides
+        ax_client,
+        trials_data,
+        decode_fn,
+        fixed_overrides,
+        canon_defaults=canon_defaults,
     )
     result: dict[str, Any] = {
         "best_parameters": best_params,
@@ -613,6 +644,9 @@ def optimize_model_hyperparameters(
         (effective_trials, epochs_per_trial, valid_combos),
     )
 
+    canon_defaults = build_canonical_defaults(
+        cfg, fixed_overrides, searched_candidates
+    )
     if not parameters:
         warnings.warn(
             "All active parameters in search_space have a single value; "
@@ -621,7 +655,9 @@ def optimize_model_hyperparameters(
             stacklevel=2,
         )
         canon_fixed = canonicalize_hierarchy_params(
-            fixed_overrides, fixed_keys=frozenset(fixed_overrides.keys())
+            fixed_overrides,
+            fixed_keys=frozenset(fixed_overrides.keys()),
+            canon_defaults=canon_defaults,
         )
         result: dict[str, Any] = {
             "best_parameters": canon_fixed,
@@ -662,6 +698,7 @@ def optimize_model_hyperparameters(
         "_encode_fn": encode_fn,
         "_valid_pool": valid_pool,
         "_tracked_keys": tracked_keys,
+        "_canon_defaults": canon_defaults,
         "_recorder": recorder,
         "_compatibility_fn": lambda t_cfg: check_trial_compatibility(
             t_cfg, model_type, full_len, use_sw

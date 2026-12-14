@@ -148,9 +148,10 @@ _MODEL_ACTIVE_SEARCH_KEYS: dict[str, frozenset[str]] = {
             "resolution_kernel_points",
             "resolution_span_ev",
             "use_inelastic_tail",
-            "use_micro_refinement",
+            "micro_refinement_type",
             "micro_refinement_channels",
             "micro_refinement_layers",
+            "micro_refinement_depth",
             "micro_refinement_kernel_size",
         }
     ),
@@ -217,11 +218,66 @@ def partition_search_space(
     return fixed_overrides, searched_candidates
 
 
+_MICRO_REFINEMENT_DEFAULTS: dict[str, Any] = {
+    "micro_refinement_channels": 16,
+    "micro_refinement_layers": 2,
+    "micro_refinement_depth": 2,
+    "micro_refinement_kernel_size": 5,
+}
+_MICRO_REFINEMENT_INACTIVE_KEYS: dict[str, tuple[str, ...]] = {
+    "none": tuple(_MICRO_REFINEMENT_DEFAULTS.keys()),
+    "cnn": ("micro_refinement_depth",),
+    "unet": ("micro_refinement_layers",),
+}
+
+
+def build_canonical_defaults(
+    base_cfg: dict[str, Any],
+    fixed_overrides: dict[str, Any],
+    searched_candidates: dict[str, list[Any]],
+) -> dict[str, Any]:
+    """Compute canonical placeholder values for inactive micro parameters."""
+    defaults: dict[str, Any] = {
+        "micro_refinement_type": str(
+            fixed_overrides.get(
+                "micro_refinement_type",
+                base_cfg.get("micro_refinement_type", "none"),
+            )
+        ).lower()
+    }
+    for key, fallback in _MICRO_REFINEMENT_DEFAULTS.items():
+        if key in searched_candidates:
+            defaults[key] = min(searched_candidates[key])
+        elif key in fixed_overrides:
+            defaults[key] = fixed_overrides[key]
+        else:
+            defaults[key] = base_cfg.get(key, fallback)
+    return defaults
+
+
+def _canonicalize_micro_refinement_params(
+    out: dict[str, Any],
+    locked: frozenset[str] | set[str],
+    canon_defaults: dict[str, Any] | None,
+) -> None:
+    """Collapse inactive micro_refinement_* parameters to canonical defaults."""
+    defaults = canon_defaults or _MICRO_REFINEMENT_DEFAULTS
+    raw_type = out.get(
+        "micro_refinement_type",
+        defaults.get("micro_refinement_type", "none"),
+    )
+    eff_type = str(raw_type).lower()
+    for key in _MICRO_REFINEMENT_INACTIVE_KEYS.get(eff_type, ()):
+        if key not in locked and key in out:
+            out[key] = defaults.get(key, _MICRO_REFINEMENT_DEFAULTS[key])
+
+
 def canonicalize_hierarchy_params(
     params: dict[str, Any],
     fixed_keys: frozenset[str] | set[str] | None = None,
+    canon_defaults: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Collapse inactive conditional FiLM parameters to canonical defaults."""
+    """Collapse inactive conditional FiLM and micro parameters to defaults."""
     out = dict(params)
     locked = fixed_keys or frozenset()
     shortcut_on = bool(out.get("shortcut", True))
@@ -232,6 +288,7 @@ def canonicalize_hierarchy_params(
         out.get("film_shortcut", False)
     ):
         out["film_internal_layers"] = True
+    _canonicalize_micro_refinement_params(out, locked, canon_defaults)
     return out
 
 
@@ -239,9 +296,12 @@ def canonical_param_key(
     params: dict[str, Any],
     tracked_keys: Sequence[str],
     fixed_keys: frozenset[str] | set[str] | None = None,
+    canon_defaults: dict[str, Any] | None = None,
 ) -> str:
     """Return deterministic JSON key for deduplicating parameter combinations."""
-    canon = canonicalize_hierarchy_params(params, fixed_keys=fixed_keys)
+    canon = canonicalize_hierarchy_params(
+        params, fixed_keys=fixed_keys, canon_defaults=canon_defaults
+    )
     subset = {k: canon.get(k) for k in sorted(tracked_keys)}
     return json.dumps(subset, sort_keys=True)
 
@@ -262,6 +322,29 @@ def _check_sw_bounds(
             f"stride ({stride}) must be between 1 and window_size ({seq_len})."
         )
     return seq_len, None
+
+
+def _check_micro_refinement_constraints(
+    trial_cfg: dict[str, Any], seq_len: int
+) -> str | None:
+    """Check micro_refinement_kernel_size and depth against sequence length."""
+    micro_type = str(trial_cfg.get("micro_refinement_type", "none")).lower()
+    if micro_type == "none":
+        return None
+    mk = int(trial_cfg.get("micro_refinement_kernel_size", 5))
+    if mk > seq_len:
+        return (
+            f"micro_refinement_kernel_size ({mk}) exceeds "
+            f"sequence length ({seq_len})."
+        )
+    if micro_type == "unet":
+        depth = int(trial_cfg.get("micro_refinement_depth", 2))
+        if (2**depth) > seq_len:
+            return (
+                f"2**micro_refinement_depth ({2**depth}) exceeds "
+                f"sequence length ({seq_len})."
+            )
+    return None
 
 
 def _check_seq_len_constraints(
@@ -292,14 +375,7 @@ def _check_seq_len_constraints(
             f"2**depth ({2 ** int(trial_cfg['depth'])}) exceeds "
             f"sequence length ({seq_len})."
         )
-    if bool(trial_cfg.get("use_micro_refinement", False)):
-        mk = int(trial_cfg.get("micro_refinement_kernel_size", 5))
-        if mk > seq_len:
-            return (
-                f"micro_refinement_kernel_size ({mk}) exceeds "
-                f"sequence length ({seq_len})."
-            )
-    return None
+    return _check_micro_refinement_constraints(trial_cfg, seq_len)
 
 
 def _check_transformer_constraints(
@@ -596,6 +672,7 @@ def _make_hierarchy_codecs(
     decoders: dict[str, Callable[[Any], Any]],
     encoders: dict[str, Callable[[Any], Any]],
     fixed_keys: frozenset[str],
+    canon_defaults: dict[str, Any] | None = None,
 ) -> tuple[Callable[[dict[str, Any]], dict[str, Any]], Callable[[dict[str, Any]], dict[str, Any]]]:
     """Create Ax->model decoder and model->Ax encoder for Tree 1."""
 
@@ -610,10 +687,14 @@ def _make_hierarchy_codecs(
                 out[k] = decoders[k](v)
             else:
                 out[k] = v
-        return canonicalize_hierarchy_params(out, fixed_keys=fixed_keys)
+        return canonicalize_hierarchy_params(
+            out, fixed_keys=fixed_keys, canon_defaults=canon_defaults
+        )
 
     def encode_to_ax(params: dict[str, Any]) -> dict[str, Any]:
-        canon = canonicalize_hierarchy_params(params, fixed_keys=fixed_keys)
+        canon = canonicalize_hierarchy_params(
+            params, fixed_keys=fixed_keys, canon_defaults=canon_defaults
+        )
         encoded: dict[str, Any] = {
             k: enc_fn(canon[k]) for k, enc_fn in encoders.items()
         }
@@ -682,8 +763,15 @@ def build_ax_search_space(
         base_cfg, fixed_overrides, searched_candidates
     )
     h_meta = _attach_hierarchy_nodes(parameters, h_info)
+    canon_defaults = build_canonical_defaults(
+        base_cfg, fixed_overrides, searched_candidates
+    )
     decode_fn, encode_fn = _make_hierarchy_codecs(
-        h_meta, decoders, encoders, frozenset(fixed_overrides.keys())
+        h_meta,
+        decoders,
+        encoders,
+        frozenset(fixed_overrides.keys()),
+        canon_defaults=canon_defaults,
     )
     return parameters, decode_fn, encode_fn
 
@@ -698,9 +786,14 @@ def enumerate_valid_combinations(
 ) -> tuple[list[dict[str, Any]], int, int]:
     """Enumerate distinct canonical valid combinations and return counts."""
     fixed_keys = frozenset(fixed_overrides.keys())
+    canon_defaults = build_canonical_defaults(
+        base_cfg, fixed_overrides, searched_candidates
+    )
     if not searched_candidates:
         merged = canonicalize_hierarchy_params(
-            {**base_cfg, **fixed_overrides}, fixed_keys=fixed_keys
+            {**base_cfg, **fixed_overrides},
+            fixed_keys=fixed_keys,
+            canon_defaults=canon_defaults,
         )
         err = check_trial_compatibility(merged, model_type, full_len, use_sw)
         if err is not None:
@@ -717,10 +810,13 @@ def enumerate_valid_combinations(
     for combo in itertools.product(*lists):
         raw_params = {**fixed_overrides, **dict(zip(keys, combo))}
         canon_params = canonicalize_hierarchy_params(
-            raw_params, fixed_keys=fixed_keys
+            raw_params, fixed_keys=fixed_keys, canon_defaults=canon_defaults
         )
         key = canonical_param_key(
-            canon_params, tracked_keys, fixed_keys=fixed_keys
+            canon_params,
+            tracked_keys,
+            fixed_keys=fixed_keys,
+            canon_defaults=canon_defaults,
         )
         if key in seen_canon:
             continue
@@ -738,12 +834,15 @@ def pick_unseen_valid_combo(
     tracked_keys: Sequence[str],
     rng: random.Random,
     fixed_keys: frozenset[str] | set[str] | None = None,
+    canon_defaults: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Select a random unseen valid parameter dict, or None if exhausted."""
     unseen = [
         p
         for p in valid_pool
-        if canonical_param_key(p, tracked_keys, fixed_keys=fixed_keys)
+        if canonical_param_key(
+            p, tracked_keys, fixed_keys=fixed_keys, canon_defaults=canon_defaults
+        )
         not in seen_keys
     ]
     if not unseen:
