@@ -242,6 +242,10 @@ def get_default_measurement_config() -> dict[str, Any]:
         "noise_relative_std": 0.015,
         "background_relative_strength": 0.5,
         "shirley_background": {"enabled": True, "step_ratio": 0.10},
+        "wafer_properties": {
+            "thickness_range": (3.0, 3.0),
+            "temperature_range": (350.0, 350.0),
+        },
         "seed": 42,
     }
 
@@ -292,6 +296,9 @@ def _validate_materials_config(materials: Any) -> None:
                 f"list, got {regions!r}."
             )
         _validate_regional_shirley(spec.get("region_profiles"))
+        _validate_wafer_properties_dict(
+            spec.get("wafer_properties"), f"materials['{mat_name}'].wafer_properties"
+        )
 
 
 def _validate_single_recipe_regions(
@@ -440,6 +447,9 @@ def _validate_config(config: dict[str, Any]) -> None:
     for tool_name in (config.get("tool_offsets") or {}):
         _validate_identifier(tool_name, "Tool", forbid_underscore=True)
     _validate_shirley_config(config)
+    _validate_wafer_properties_dict(
+        config.get("wafer_properties"), "wafer_properties"
+    )
 
 
 def _validate_step_ratio(value: Any, name: str) -> None:
@@ -495,6 +505,53 @@ def _validate_shirley_config(config: dict[str, Any]) -> None:
             _validate_step_ratio(
                 shirley_cfg["step_ratio"], "'shirley_background.step_ratio'"
             )
+
+
+def _validate_wafer_property_range(
+    bounds: Any, name: str, *, strictly_positive: bool = False
+) -> None:
+    """Validate a [min, max] wafer property range (allowing min == max)."""
+    if not isinstance(bounds, (tuple, list)) or len(bounds) != 2:
+        raise ValueError(
+            f"{name} must be a 2-element [min, max] range, got {bounds!r}."
+        )
+    if isinstance(bounds[0], bool) or isinstance(bounds[1], bool):
+        raise ValueError(
+            f"{name} bounds must be numeric, got {bounds!r}."
+        )
+    try:
+        lo, hi = float(bounds[0]), float(bounds[1])
+    except (TypeError, ValueError) as err:
+        raise ValueError(
+            f"{name} bounds must be numeric, got {bounds!r}."
+        ) from err
+    if not (np.isfinite(lo) and np.isfinite(hi)) or hi < lo:
+        raise ValueError(
+            f"{name} must satisfy finite min <= max, got ({lo}, {hi})."
+        )
+    if strictly_positive and lo <= 0.0:
+        raise ValueError(f"{name} must satisfy min > 0, got ({lo}, {hi}).")
+
+
+def _validate_wafer_properties_dict(wafer_cfg: Any, context: str) -> None:
+    """Validate optional wafer_properties dictionary."""
+    if wafer_cfg is None:
+        return
+    cfg = _as_dict(wafer_cfg) if hasattr(wafer_cfg, "model_dump") else wafer_cfg
+    if not isinstance(cfg, dict):
+        raise ValueError(
+            f"'{context}' must be a dictionary, got {type(wafer_cfg).__name__}."
+        )
+    if cfg.get("thickness_range") is not None:
+        _validate_wafer_property_range(
+            cfg["thickness_range"],
+            f"{context}.thickness_range",
+            strictly_positive=True,
+        )
+    if cfg.get("temperature_range") is not None:
+        _validate_wafer_property_range(
+            cfg["temperature_range"], f"{context}.temperature_range"
+        )
 
 
 def generate_tool_timeline(
@@ -698,6 +755,55 @@ def _build_material_resources(
     return active_regions, profiles, strengths, norm_factors
 
 
+def _resolve_material_wafer_ranges(
+    materials: dict[str, Any], default_wafer_cfg: Any
+) -> dict[str, tuple[tuple[float, float], tuple[float, float]]]:
+    """Resolve (thickness_range, temperature_range) per material."""
+    base_cfg = _as_dict(default_wafer_cfg)
+    base_thick = tuple(
+        float(v) for v in (base_cfg.get("thickness_range") or (3.0, 3.0))
+    )
+    base_temp = tuple(
+        float(v) for v in (base_cfg.get("temperature_range") or (350.0, 350.0))
+    )
+    resolved: dict[str, tuple[tuple[float, float], tuple[float, float]]] = {}
+    for mat_name, raw_spec in materials.items():
+        mat_wafer = _as_dict(_as_dict(raw_spec).get("wafer_properties"))
+        thick_raw = mat_wafer.get("thickness_range")
+        temp_raw = mat_wafer.get("temperature_range")
+        thick = (
+            (float(thick_raw[0]), float(thick_raw[1]))
+            if thick_raw is not None
+            else (base_thick[0], base_thick[1])
+        )
+        temp = (
+            (float(temp_raw[0]), float(temp_raw[1]))
+            if temp_raw is not None
+            else (base_temp[0], base_temp[1])
+        )
+        resolved[mat_name] = (thick, temp)
+    return resolved
+
+
+def _sample_wafer_properties(
+    thickness_range: tuple[float, float],
+    temperature_range: tuple[float, float],
+    rng: np.random.Generator,
+) -> tuple[float, float]:
+    """Sample wafer-level thickness and deposition temperature."""
+    t_lo, t_hi = thickness_range
+    thickness = (
+        float(t_lo) if t_lo == t_hi else float(rng.uniform(t_lo, t_hi))
+    )
+    temp_lo, temp_hi = temperature_range
+    temperature = (
+        float(temp_lo)
+        if temp_lo == temp_hi
+        else float(rng.uniform(temp_lo, temp_hi))
+    )
+    return thickness, temperature
+
+
 def _count_total_spectra(
     material_recipes: dict[str, dict[str, dict[str, int]]],
     recipes: dict[str, dict[str, Any]],
@@ -833,7 +939,11 @@ def generate_pseudo_measurements(
     meas_per_t7 = int(merged_config.get("measurements_per_t7_code", 10))
     tool_offsets = merged_config.get("tool_offsets", {})
 
-    rng = np.random.default_rng(merged_config.get("seed"))
+    seed = merged_config.get("seed")
+    rng = np.random.default_rng(seed)
+    wafer_rng = np.random.default_rng(
+        None if seed is None else np.random.SeedSequence([int(seed), 1])
+    )
     base_time = _parse_start_time(
         merged_config.get("start_time", "2026-01-01 00:00:00")
     )
@@ -845,6 +955,9 @@ def generate_pseudo_measurements(
     recipe_grids = _build_recipe_energy_grids(recipes, n_points)
     active_regions, mat_profiles, mat_strengths, mat_norm_factors = (
         _build_material_resources(materials)
+    )
+    mat_wafer_ranges = _resolve_material_wafer_ranges(
+        materials, merged_config.get("wafer_properties")
     )
     synth_ctx = {
         "mat_profiles": mat_profiles,
@@ -890,6 +1003,9 @@ def generate_pseudo_measurements(
                 for meas_num, meas_time in enumerate(timelines[tool]):
                     meas_id = f"{mat_name}-{rcp_name}-M-{tool}-{meas_num:05d}"
                     t7_code = f"T7_{(meas_num // meas_per_t7) + 1:03d}"
+                    thickness, temperature = _sample_wafer_properties(
+                        *mat_wafer_ranges[mat_name], wafer_rng
+                    )
                     time_scale = calculate_time_decay_factor(
                         meas_time=meas_time,
                         base_time=base_time,
@@ -929,6 +1045,8 @@ def generate_pseudo_measurements(
                                     "die": die_idx,
                                     "region": reg_name,
                                     "n_points": n_points,
+                                    "thickness": thickness,
+                                    "temperature": temperature,
                                     "relative_strength": rel_strength,
                                     "scale_tool": tool_scale,
                                     "scale_time": time_scale,
