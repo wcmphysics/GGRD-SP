@@ -141,13 +141,18 @@ class ResNet1D(BaseSpectralModel1D):
             cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev"
         )
         num_layers = int(cfg.get("num_layers", 3))
-        if num_layers < 2:
+        if num_layers < 1:
             raise ValueError(
-                f"ResNet1D requires num_layers >= 2, got {num_layers}."
+                f"ResNet1D requires num_layers >= 1, got {num_layers}."
             )
         self.num_layers = num_layers
         self.shortcut = bool(cfg.get("shortcut", True))
         self.use_film = cfg["use_film"]
+        if self.use_film and self.num_layers < 2:
+            raise ValueError(
+                "ResNet1D with use_film=True requires num_layers >= 2 "
+                "(FiLM modulates hidden conv layers)."
+            )
         self.use_energy_input_channels = resolve_optional_bool(
             cfg, "use_energy_input_channels", False
         )
@@ -166,8 +171,11 @@ class ResNet1D(BaseSpectralModel1D):
             in_channels=stem_in_channels,
             bias=self._conv_bias,
         )
+        out_in_channels = (
+            stem_in_channels if self.num_layers == 1 else cfg["resnet_channel"]
+        )
         self.conv_out = build_conv1d_layer(
-            (cfg["resnet_channel"], 1),
+            (out_in_channels, 1),
             cfg["kernel_size"],
             padding_mode=cfg["padding_mode"],
             bias=self._conv_bias,

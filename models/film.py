@@ -149,6 +149,50 @@ def _extract_continuous_condition_tensors(
     return ret
 
 
+def _extract_wafer_condition_tensors(
+    meta: Any,
+    n: int,
+    device: torch.device | None,
+    config: dict[str, Any],
+) -> dict[str, torch.Tensor]:
+    """Extract and physically scale wafer thickness and temperature tensors."""
+    ret: dict[str, torch.Tensor] = {}
+    if bool(config.get("encode_thickness", False)):
+        scale_nm = float(config.get("thickness_scale_nm", 10.0))
+        if not np.isfinite(scale_nm) or scale_nm <= 0.0:
+            raise ValueError(
+                f"thickness_scale_nm must be finite and > 0, got {scale_nm}."
+            )
+        vals = [
+            _parse_required_float(x, "thickness") / scale_nm
+            for x in _extract_meta_column(meta, "thickness", n)
+        ]
+        ret["thickness_scaled"] = torch.tensor(
+            vals, dtype=torch.float32, device=device
+        ).unsqueeze(-1)
+
+    if bool(config.get("encode_temperature", False)):
+        offset_c = float(config.get("temperature_offset_c", 400.0))
+        scale_c = float(config.get("temperature_scale_c", 1000.0))
+        if not np.isfinite(offset_c):
+            raise ValueError(
+                f"temperature_offset_c must be finite, got {offset_c}."
+            )
+        if not np.isfinite(scale_c) or scale_c <= 0.0:
+            raise ValueError(
+                f"temperature_scale_c must be finite and > 0, got {scale_c}."
+            )
+        vals = [
+            (_parse_required_float(x, "temperature") - offset_c) / scale_c
+            for x in _extract_meta_column(meta, "temperature", n)
+        ]
+        ret["temperature_scaled"] = torch.tensor(
+            vals, dtype=torch.float32, device=device
+        ).unsqueeze(-1)
+
+    return ret
+
+
 def _extract_energy_bounds_tensor(
     meta: Any,
     n: int,
@@ -187,6 +231,8 @@ def _has_matching_scalar_batch(d: dict[str, Any], n: int) -> bool:
         "time_standardized",
         "total_flux_single_die_standardized",
         "relative_intensity_single_region",
+        "thickness",
+        "temperature",
     )
     return any(
         isinstance(d.get(k), (list, tuple, np.ndarray, torch.Tensor))
@@ -323,6 +369,7 @@ def prepare_film_condition_tensor(
         encode_time=bool(config["encode_time"]),
         encode_rel_int=bool(config["encode_relative_intensity"]),
     )
+    wafer_tensors = _extract_wafer_condition_tensors(meta, n, dev, config)
 
     elem_energy_tensors: dict[str, torch.Tensor] = {}
     if bool(config["encode_elements"]):
@@ -341,7 +388,7 @@ def prepare_film_condition_tensor(
     if eb is not None:
         elem_energy_tensors["energy_bounds"] = eb
 
-    return {**cat_tensors, **cont_tensors, **elem_energy_tensors}
+    return {**cat_tensors, **cont_tensors, **wafer_tensors, **elem_energy_tensors}
 
 
 class FiLMGenerator(nn.Module):
@@ -367,6 +414,8 @@ class FiLMGenerator(nn.Module):
         self.encode_relative_intensity = bool(config["encode_relative_intensity"])
         self.encode_elements = bool(config["encode_elements"])
         self.encode_energy = bool(config["encode_energy"])
+        self.encode_thickness = bool(config.get("encode_thickness", False))
+        self.encode_temperature = bool(config.get("encode_temperature", False))
 
         all_encodings = [
             self.encode_die,
@@ -377,12 +426,12 @@ class FiLMGenerator(nn.Module):
             self.encode_relative_intensity,
             self.encode_elements,
             self.encode_energy,
+            self.encode_thickness,
+            self.encode_temperature,
         ]
         if not any(all_encodings):
             raise ValueError(
-                "FiLM is enabled, but all feature encodings are disabled "
-                "(encode_die, encode_tool, encode_flux, encode_time, encode_region, "
-                "encode_relative_intensity, encode_elements, encode_energy are all False). "
+                "FiLM is enabled, but all feature encodings are disabled. "
                 "At least one feature encoding must be enabled when FiLM is active."
             )
 
@@ -400,6 +449,8 @@ class FiLMGenerator(nn.Module):
         time_dim = 1 if self.encode_time else 0
         rel_int_dim = 1 if self.encode_relative_intensity else 0
         energy_dim = 2 if self.encode_energy else 0
+        thickness_dim = 1 if self.encode_thickness else 0
+        temperature_dim = 1 if self.encode_temperature else 0
 
         in_dim = (
             die_dim
@@ -410,6 +461,8 @@ class FiLMGenerator(nn.Module):
             + time_dim
             + rel_int_dim
             + energy_dim
+            + thickness_dim
+            + temperature_dim
         )
         self.in_dim = in_dim
         self.channels_list = list(channels_list)
@@ -443,6 +496,8 @@ class FiLMGenerator(nn.Module):
             (self.encode_flux, ("total_flux_single_die_standardized",)),
             (self.encode_time, ("time_standardized",)),
             (self.encode_relative_intensity, ("relative_intensity_single_region",)),
+            (self.encode_thickness, ("thickness_scaled",)),
+            (self.encode_temperature, ("temperature_scaled",)),
             (self.encode_energy, ("energy_bounds",)),
         )
         feat_list: list[torch.Tensor] = []
@@ -497,6 +552,8 @@ class FiLMGenerator(nn.Module):
             "encode_relative_intensity": self.encode_relative_intensity,
             "encode_elements": self.encode_elements,
             "encode_energy": self.encode_energy,
+            "encode_thickness": self.encode_thickness,
+            "encode_temperature": self.encode_temperature,
         }
         if extra_config:
             base.update(extra_config)

@@ -398,6 +398,9 @@ def assemble_prediction_metadata(
     extra_metric_cols = [
         "recipe",
         "t7_code",
+        "thickness",
+        "temperature",
+        "split_2nd_model",
         "relative_strength",
         "mean_intensity_single_region",
         "mean_intensity_single_die",
