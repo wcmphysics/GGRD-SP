@@ -196,6 +196,22 @@ def _add_shared_code_legend(
     )
 
 
+def _apply_delta_e_ylim_and_zero_line(
+    ax: plt.Axes, delta_e: pd.Series
+) -> None:
+    """Scale y-axis to data range and draw y=0 only if within limits."""
+    vals = delta_e.to_numpy(dtype=float)
+    finite = vals[np.isfinite(vals)]
+    if finite.size == 0:
+        return
+    y_min, y_max = float(np.min(finite)), float(np.max(finite))
+    pad = max(0.02, 0.1 * (y_max - y_min))
+    y_lo, y_hi = y_min - pad, y_max + pad
+    ax.set_ylim(y_lo, y_hi)
+    if y_lo <= 0.0 <= y_hi:
+        ax.axhline(0.0, color="black", linestyle="--", linewidth=1.0, alpha=0.7)
+
+
 def plot_energy_shift_vs_time(
     df_shifts: pd.DataFrame,
     plot_config: dict[str, Any] | None = None,
@@ -212,7 +228,6 @@ def plot_energy_shift_vs_time(
     fig, _, flat_axes = _setup_subplot_grid(len(regions), col_w=5.4, row_h=3.8)
     for ax, region in zip(flat_axes, regions):
         sub = df_shifts[df_shifts["region"].astype(str) == region]
-        ax.axhline(0.0, color="black", linestyle="--", linewidth=1.0, alpha=0.7)
         for code in codes:
             c_sub = sub[sub["material"].astype(str) == code].sort_values("time")
             if c_sub.empty:
@@ -225,6 +240,7 @@ def plot_energy_shift_vs_time(
                 alpha=0.8,
                 edgecolors="none",
             )
+        _apply_delta_e_ylim_and_zero_line(ax, sub["delta_e"])
         ax.set_title(region, fontsize=11, fontweight="bold")
         ax.set_ylabel("Delta E (eV) [target - source]")
         ax.xaxis.set_major_formatter(mdates.DateFormatter("%m-%d"))
@@ -261,7 +277,6 @@ def plot_energy_shift_vs_die(
     fig, _, flat_axes = _setup_subplot_grid(len(regions), col_w=5.2, row_h=3.8)
     for ax, region in zip(flat_axes, regions):
         sub = df_shifts[df_shifts["region"].astype(str) == region]
-        ax.axhline(0.0, color="black", linestyle="--", linewidth=1.0, alpha=0.7)
         for code, dx in zip(codes, offsets):
             c_sub = sub[sub["material"].astype(str) == code]
             if c_sub.empty:
@@ -284,6 +299,7 @@ def plot_energy_shift_vs_die(
                 linewidth=1.3,
                 alpha=0.95,
             )
+        _apply_delta_e_ylim_and_zero_line(ax, sub["delta_e"])
         ax.set_title(region, fontsize=11, fontweight="bold")
         ax.set_xlabel("Die Index")
         ax.set_ylabel("Delta E (eV) [target - source]")
@@ -344,6 +360,7 @@ def plot_target_vs_source_peak_energy(
             ax.plot(lims, lims, color="black", linestyle="--", linewidth=1.0)
             ax.set_xlim(lims)
             ax.set_ylim(lims)
+        _apply_delta_e_ylim_and_zero_line(ax, sub["delta_e"])
         ax.set_title(region, fontsize=11, fontweight="bold")
         ax.set_xlabel("Source Peak Energy (eV)")
         ax.set_ylabel("Target Peak Energy (eV)")

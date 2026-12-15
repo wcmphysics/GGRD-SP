@@ -176,6 +176,27 @@ class TestEnergyShiftPlots(unittest.TestCase):
             )
             self.assertIn("energy_shift_diagnostics", rendered)
 
+    def test_ylim_does_not_include_zero_when_shifts_far_from_zero(self) -> None:
+        """Y-axis stays tight around data instead of stretching to 0.0."""
+        df_offset = pd.DataFrame(
+            [
+                {
+                    "material": "PMG",
+                    "region": "Ti2p",
+                    "time": pd.Timestamp(f"2026-01-0{i + 1}"),
+                    "die": i,
+                    "delta_e": 1.50 + 0.02 * i,
+                }
+                for i in range(4)
+            ]
+        )
+        fig_die = plot_energy_shift_vs_die(df_offset)
+        fig_time = plot_energy_shift_vs_time(df_offset)
+        for fig in (fig_die, fig_time):
+            y_lo, y_hi = fig.axes[0].get_ylim()
+            self.assertGreater(y_lo, 1.3)
+            self.assertLess(y_hi, 1.7)
+
 
 if __name__ == "__main__":
     unittest.main()
