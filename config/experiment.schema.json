@@ -1,5 +1,27 @@
 {
   "$defs": {
+    "AtomicPercentagePlotConfig": {
+      "additionalProperties": true,
+      "description": "Split selection for atomic percentage diagnostic plots.",
+      "properties": {
+        "splits": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Splits"
+        }
+      },
+      "title": "AtomicPercentagePlotConfig",
+      "type": "object"
+    },
     "BayesianOptConfig": {
       "additionalProperties": true,
       "description": "Ax Bayesian optimization trial budget, logging, and search space.",
@@ -1094,6 +1116,9 @@
         },
         "shirley_background": {
           "$ref": "#/$defs/ShirleyGenerationConfig"
+        },
+        "wafer_properties": {
+          "$ref": "#/$defs/WaferPropertiesConfig"
         }
       },
       "title": "DataGenerationConfig",
@@ -1644,6 +1669,33 @@
           "title": "Encode Elements",
           "type": "boolean"
         },
+        "encode_thickness": {
+          "default": false,
+          "title": "Encode Thickness",
+          "type": "boolean"
+        },
+        "encode_temperature": {
+          "default": false,
+          "title": "Encode Temperature",
+          "type": "boolean"
+        },
+        "thickness_scale_nm": {
+          "default": 10.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Thickness Scale Nm",
+          "type": "number"
+        },
+        "temperature_offset_c": {
+          "default": 400.0,
+          "title": "Temperature Offset C",
+          "type": "number"
+        },
+        "temperature_scale_c": {
+          "default": 1000.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Temperature Scale C",
+          "type": "number"
+        },
         "energy_scale_ev": {
           "default": 1000.0,
           "exclusiveMinimum": 0.0,
@@ -1941,6 +1993,17 @@
           },
           "title": "Region Profiles",
           "type": "object"
+        },
+        "wafer_properties": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaferPropertiesOverrideConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "title": "MaterialGenerationSpec",
@@ -2415,6 +2478,147 @@
         }
       },
       "title": "QuantificationConfig",
+      "type": "object"
+    },
+    "SecondStageConfig": {
+      "additionalProperties": true,
+      "description": "Configuration for optional Stage 9B residual correction modeling.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "unified_model": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unified Model"
+        },
+        "splitting": {
+          "additionalProperties": true,
+          "title": "Splitting",
+          "type": "object"
+        },
+        "train_config": {
+          "$ref": "#/$defs/SecondStageTrainConfig"
+        },
+        "film": {
+          "$ref": "#/$defs/FiLMConfig"
+        },
+        "cost": {
+          "$ref": "#/$defs/CostConfig"
+        },
+        "prediction": {
+          "$ref": "#/$defs/PredictionConfig"
+        },
+        "metrics_report": {
+          "$ref": "#/$defs/MetricsReportConfig"
+        }
+      },
+      "title": "SecondStageConfig",
+      "type": "object"
+    },
+    "SecondStageTrainConfig": {
+      "additionalProperties": true,
+      "description": "Training hyperparameters for the 2nd-stage residual CNN.",
+      "properties": {
+        "resnet_channel": {
+          "default": 16,
+          "exclusiveMinimum": 0,
+          "title": "Resnet Channel",
+          "type": "integer"
+        },
+        "num_layers": {
+          "default": 2,
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Num Layers",
+          "type": "integer"
+        },
+        "kernel_size": {
+          "default": 5,
+          "exclusiveMinimum": 0,
+          "title": "Kernel Size",
+          "type": "integer"
+        },
+        "dropout": {
+          "default": 0.0,
+          "exclusiveMaximum": 1.0,
+          "minimum": 0.0,
+          "title": "Dropout",
+          "type": "number"
+        },
+        "use_batch_norm": {
+          "default": false,
+          "title": "Use Batch Norm",
+          "type": "boolean"
+        },
+        "padding_mode": {
+          "default": "reflect",
+          "enum": [
+            "reflect",
+            "zeros"
+          ],
+          "title": "Padding Mode",
+          "type": "string"
+        },
+        "use_film": {
+          "default": true,
+          "title": "Use Film",
+          "type": "boolean"
+        },
+        "use_energy_input_channels": {
+          "default": false,
+          "title": "Use Energy Input Channels",
+          "type": "boolean"
+        },
+        "learning_rate": {
+          "default": 0.001,
+          "exclusiveMinimum": 0.0,
+          "title": "Learning Rate",
+          "type": "number"
+        },
+        "epochs": {
+          "default": 100,
+          "exclusiveMinimum": 0,
+          "title": "Epochs",
+          "type": "integer"
+        },
+        "batch_size": {
+          "default": 32,
+          "exclusiveMinimum": 0,
+          "title": "Batch Size",
+          "type": "integer"
+        },
+        "patience": {
+          "default": 20,
+          "minimum": 0,
+          "title": "Patience",
+          "type": "integer"
+        },
+        "scheduler_type": {
+          "default": "plateau",
+          "enum": [
+            "plateau",
+            "cosine"
+          ],
+          "title": "Scheduler Type",
+          "type": "string"
+        },
+        "verbose": {
+          "default": true,
+          "title": "Verbose",
+          "type": "boolean"
+        }
+      },
+      "title": "SecondStageTrainConfig",
       "type": "object"
     },
     "ShirleyGenerationConfig": {
@@ -3058,11 +3262,142 @@
           "title": "Plots",
           "type": "object"
         },
+        "atomic_percentage": {
+          "$ref": "#/$defs/AtomicPercentagePlotConfig"
+        },
         "prediction_comparison": {
           "$ref": "#/$defs/PredictionComparisonPlotConfig"
         }
       },
       "title": "VisualizationConfig",
+      "type": "object"
+    },
+    "WaferPropertiesConfig": {
+      "additionalProperties": true,
+      "description": "Wafer-level thickness (nm) and deposition temperature (C) ranges.",
+      "properties": {
+        "thickness_range": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            }
+          ],
+          "default": [
+            3.0,
+            3.0
+          ],
+          "title": "Thickness Range"
+        },
+        "temperature_range": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            }
+          ],
+          "default": [
+            350.0,
+            350.0
+          ],
+          "title": "Temperature Range"
+        }
+      },
+      "title": "WaferPropertiesConfig",
+      "type": "object"
+    },
+    "WaferPropertiesOverrideConfig": {
+      "additionalProperties": true,
+      "description": "Optional per-material override for wafer property ranges.",
+      "properties": {
+        "thickness_range": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Thickness Range"
+        },
+        "temperature_range": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Temperature Range"
+        }
+      },
+      "title": "WaferPropertiesOverrideConfig",
       "type": "object"
     }
   },
@@ -3122,6 +3457,9 @@
     },
     "quantification": {
       "$ref": "#/$defs/QuantificationConfig"
+    },
+    "second_stage": {
+      "$ref": "#/$defs/SecondStageConfig"
     },
     "visualization": {
       "$ref": "#/$defs/VisualizationConfig"

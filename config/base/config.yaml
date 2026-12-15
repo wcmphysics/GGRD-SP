@@ -150,6 +150,7 @@ second_stage:
     use_batch_norm: false
     use_energy_input_channels: false
     use_film: true
+    verbose: true
   unified_model: null
 splitting:
   material_splits:
@@ -165,6 +166,10 @@ standardization:
   eps: 1.0e-06
 training: {}
 visualization:
+  atomic_percentage:
+    splits:
+    - train
+    - test
   plots:
     atomic_percentage_distributions: false
     atomic_percentage_mae: true

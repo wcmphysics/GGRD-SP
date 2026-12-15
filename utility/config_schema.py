@@ -1377,6 +1377,7 @@ class SecondStageTrainConfig(BaseModel):
     batch_size: int = Field(32, gt=0)
     patience: int = Field(20, ge=0)
     scheduler_type: Literal["plateau", "cosine"] = "plateau"
+    verbose: bool = True
     model_config = ConfigDict(extra="allow")
 
     @field_validator("kernel_size")
@@ -1468,11 +1469,21 @@ class PredictionComparisonPlotConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+class AtomicPercentagePlotConfig(BaseModel):
+    """Split selection for atomic percentage diagnostic plots."""
+
+    splits: list[str] | None = Field(default_factory=lambda: ["train", "test"])
+    model_config = ConfigDict(extra="allow")
+
+
 class VisualizationConfig(BaseModel):
     """Diagnostic plotting switches and global display options."""
 
     show_plots: bool = True
     plots: dict[str, bool] = Field(default_factory=dict)
+    atomic_percentage: AtomicPercentagePlotConfig = Field(
+        default_factory=AtomicPercentagePlotConfig
+    )
     prediction_comparison: PredictionComparisonPlotConfig = Field(
         default_factory=PredictionComparisonPlotConfig
     )

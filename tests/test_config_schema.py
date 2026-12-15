@@ -516,6 +516,18 @@ class TestConfigSchema(unittest.TestCase):
                         wafer_properties=bad_wp,
                     )
 
+    def test_atomic_percentage_and_second_stage_verbose_defaults(self) -> None:
+        """Schema defaults set atomic_percentage.splits and verbose=True."""
+        from utility.config_schema import (
+            SecondStageTrainConfig,
+            VisualizationConfig,
+        )
+
+        self.assertTrue(SecondStageTrainConfig().verbose)
+        self.assertEqual(
+            VisualizationConfig().atomic_percentage.splits, ["train", "test"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
