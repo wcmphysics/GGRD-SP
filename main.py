@@ -123,6 +123,24 @@ def _run_pipeline_stages(
         f"Session splits: train={len(session_splits['train'])}, "
         f"val={len(session_splits['val'])}, test={len(session_splits['test'])}"
     )
+    second_stage_cfg = config.get("second_stage", {})
+    second_stage_enabled = bool(second_stage_cfg.get("enabled", False))
+    if second_stage_enabled:
+        split_2nd_cfg = {
+            **second_stage_cfg["splitting"],
+            "split_column": "split_2nd_model",
+            "allow_unassigned": True,
+        }
+        df_meta, _, session_splits_2nd = utility.split_measurement_sessions(
+            bundle.df_meta, split_2nd_cfg
+        )
+        bundle = SpectralDataBundle(
+            bundle.ary_intensity, bundle.ary_energy, df_meta
+        ).validate()
+        print(
+            f"2nd-stage session splits: train={len(session_splits_2nd['train'])}, "
+            f"val={len(session_splits_2nd['val'])}, test={len(session_splits_2nd['test'])}"
+        )
 
     # =========================================================================
     # STAGE 4: NOISE ANALYSIS AND DE-NOISING
@@ -177,6 +195,12 @@ def _run_pipeline_stages(
     for sec_key in ("training", "prediction", "film"):
         if sec_key in config and isinstance(config[sec_key], dict):
             config[sec_key].update(dataset_metadata.to_dict())
+    if second_stage_enabled:
+        for sec_key in ("train_config", "film"):
+            if sec_key in second_stage_cfg and isinstance(
+                second_stage_cfg[sec_key], dict
+            ):
+                second_stage_cfg[sec_key].update(dataset_metadata.to_dict())
 
     print(
         f"Calculated spectral metrics: "
@@ -293,6 +317,47 @@ def _run_pipeline_stages(
     )
 
     # =========================================================================
+    # STAGE 9B: OPTIONAL 2ND-STAGE RESIDUAL CORRECTION MODELING
+    # =========================================================================
+    second_stage_tables: dict = {}
+    if second_stage_enabled:
+        print("\n=== Stage 9B: 2nd-Stage Residual Correction Modeling ===")
+        datasets_2nd = models.build_second_stage_datasets(
+            bundle, bundle_pred, config=second_stage_cfg
+        )
+        for grp_name, ds_b in datasets_2nd.items():
+            n_val = len(ds_b["dataset_val"]) if ds_b["dataset_val"] is not None else 0
+            n_test = len(ds_b["dataset_test"]) if ds_b["dataset_test"] is not None else 0
+            print(
+                f"  [2nd:{grp_name}] train={len(ds_b['dataset_train'])}, "
+                f"val={n_val}, test={n_test}"
+            )
+        criterion_2nd = models.SpectralLoss(config=second_stage_cfg["cost"])
+        results_2nd = models.train_second_stage_models(
+            datasets_2nd, criterion_2nd, config=second_stage_cfg
+        )
+        bundle_pred_2nd, _ = models.predict_second_stage_spectra(
+            results_2nd["models"], bundle_pred, config=second_stage_cfg["prediction"]
+        )
+        second_stage_tables = models.evaluate_second_stage_comparison(
+            bundle, bundle_pred, bundle_pred_2nd, config=second_stage_cfg
+        )
+        if not second_stage_tables["spectral_comparison_2nd_model"].empty:
+            print(
+                "\nStage 9B Spectral Metrics (1st Model vs. 2-Layer Model):\n",
+                second_stage_tables["spectral_comparison_2nd_model"].to_string(
+                    index=False
+                ),
+            )
+        if not second_stage_tables["atomic_comparison_2nd_model"].empty:
+            print(
+                "\nStage 9B Atomic % MAE (1st Model vs. 2-Layer Model):\n",
+                second_stage_tables["atomic_comparison_2nd_model"].to_string(
+                    index=False
+                ),
+            )
+
+    # =========================================================================
     # STAGE 11: QUANTITATIVE MODEL EVALUATION
     # =========================================================================
     print("\n=== Stage 11: Quantitative Model Evaluation ===")
@@ -343,6 +408,7 @@ def _run_pipeline_stages(
             "prediction_metrics": df_prediction_metrics,
             "atomic_percentage_samples": df_atomic_percentage_samples,
             "atomic_percentage_summary": df_atomic_percentage_summary,
+            **second_stage_tables,
         },
     )
 

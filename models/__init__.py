@@ -74,6 +74,13 @@ from models.inference import (
 from models.orchestration import (
     perform_model_training_and_bayesian_optimization,
 )
+from models.residual_stage import (
+    ResidualCorrectionWrapper,
+    build_second_stage_datasets,
+    evaluate_second_stage_comparison,
+    predict_second_stage_spectra,
+    train_second_stage_models,
+)
 from models.resnet import ResNet1D
 from models.tcn import TCN1D, TCNResidualBlock1D
 from models.trainer import (
@@ -159,4 +166,10 @@ __all__ = [
     "run_gp_flux_pipeline",
     # Orchestration pipelines
     "perform_model_training_and_bayesian_optimization",
+    # Stage 9B residual modeling
+    "ResidualCorrectionWrapper",
+    "build_second_stage_datasets",
+    "train_second_stage_models",
+    "predict_second_stage_spectra",
+    "evaluate_second_stage_comparison",
 ]
