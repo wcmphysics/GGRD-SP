@@ -1109,6 +1109,9 @@
         },
         "shirley_background": {
           "$ref": "#/$defs/ShirleyGenerationConfig"
+        },
+        "wafer_properties": {
+          "$ref": "#/$defs/WaferPropertiesConfig"
         }
       },
       "required": [
@@ -1974,6 +1977,17 @@
           },
           "title": "Region Profiles",
           "type": "object"
+        },
+        "wafer_properties": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaferPropertiesOverrideConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -3099,6 +3113,134 @@
         }
       },
       "title": "VisualizationConfig",
+      "type": "object"
+    },
+    "WaferPropertiesConfig": {
+      "additionalProperties": true,
+      "description": "Wafer-level thickness (nm) and deposition temperature (C) ranges.",
+      "properties": {
+        "thickness_range": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            }
+          ],
+          "default": [
+            3.0,
+            3.0
+          ],
+          "title": "Thickness Range"
+        },
+        "temperature_range": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            }
+          ],
+          "default": [
+            350.0,
+            350.0
+          ],
+          "title": "Temperature Range"
+        }
+      },
+      "title": "WaferPropertiesConfig",
+      "type": "object"
+    },
+    "WaferPropertiesOverrideConfig": {
+      "additionalProperties": true,
+      "description": "Optional per-material override for wafer property ranges.",
+      "properties": {
+        "thickness_range": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Thickness Range"
+        },
+        "temperature_range": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Temperature Range"
+        }
+      },
+      "title": "WaferPropertiesOverrideConfig",
       "type": "object"
     }
   },

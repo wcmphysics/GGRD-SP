@@ -60,12 +60,89 @@ class ShirleyGenerationConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+def _validate_wafer_range(
+    bounds: tuple[float, float] | list[float],
+    name: str,
+    *,
+    strictly_positive: bool = False,
+) -> None:
+    """Validate a [min, max] wafer property range (allowing min == max)."""
+    if len(bounds) != 2:
+        raise ValueError(f"{name} must have 2 bounds [min, max], got {bounds!r}.")
+    lo, hi = float(bounds[0]), float(bounds[1])
+    if not (math.isfinite(lo) and math.isfinite(hi)) or hi < lo:
+        raise ValueError(
+            f"{name} must satisfy finite min <= max, got ({lo}, {hi})."
+        )
+    if strictly_positive and lo <= 0.0:
+        raise ValueError(f"{name} must satisfy min > 0, got ({lo}, {hi}).")
+
+
+class WaferPropertiesConfig(BaseModel):
+    """Wafer-level thickness (nm) and deposition temperature (C) ranges."""
+
+    thickness_range: tuple[float, float] | list[float] = (3.0, 3.0)
+    temperature_range: tuple[float, float] | list[float] = (350.0, 350.0)
+    model_config = ConfigDict(extra="allow")
+
+    @field_validator("thickness_range", "temperature_range", mode="before")
+    @classmethod
+    def reject_bool_bounds(cls, val: Any) -> Any:
+        """Reject boolean elements before Pydantic float coercion."""
+        if isinstance(val, (tuple, list)) and any(
+            isinstance(x, bool) for x in val
+        ):
+            raise ValueError(f"Wafer property bounds must be numeric, got {val!r}.")
+        return val
+
+    @model_validator(mode="after")
+    def validate_ranges(self) -> Self:
+        """Validate thickness_range > 0 and temperature_range min <= max."""
+        _validate_wafer_range(
+            self.thickness_range, "thickness_range", strictly_positive=True
+        )
+        _validate_wafer_range(self.temperature_range, "temperature_range")
+        return self
+
+
+class WaferPropertiesOverrideConfig(BaseModel):
+    """Optional per-material override for wafer property ranges."""
+
+    thickness_range: tuple[float, float] | list[float] | None = None
+    temperature_range: tuple[float, float] | list[float] | None = None
+    model_config = ConfigDict(extra="allow")
+
+    @field_validator("thickness_range", "temperature_range", mode="before")
+    @classmethod
+    def reject_bool_bounds(cls, val: Any) -> Any:
+        """Reject boolean elements before Pydantic float coercion."""
+        if isinstance(val, (tuple, list)) and any(
+            isinstance(x, bool) for x in val
+        ):
+            raise ValueError(f"Wafer property bounds must be numeric, got {val!r}.")
+        return val
+
+    @model_validator(mode="after")
+    def validate_ranges(self) -> Self:
+        """Validate any provided wafer property range overrides."""
+        if self.thickness_range is not None:
+            _validate_wafer_range(
+                self.thickness_range,
+                "thickness_range",
+                strictly_positive=True,
+            )
+        if self.temperature_range is not None:
+            _validate_wafer_range(self.temperature_range, "temperature_range")
+        return self
+
+
 class MaterialGenerationSpec(BaseModel):
     """Active spectral regions and optional physics overrides for a material."""
 
     regions: list[str] = Field(..., min_length=1)
     relative_strengths: dict[str, float] = Field(default_factory=dict)
     region_profiles: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    wafer_properties: WaferPropertiesOverrideConfig | None = None
     model_config = ConfigDict(extra="allow")
 
 
@@ -199,6 +276,9 @@ class DataGenerationConfig(BaseModel):
     tool_offsets: dict[str, ToolOffsetConfig] = Field(default_factory=dict)
     shirley_background: ShirleyGenerationConfig = Field(
         default_factory=ShirleyGenerationConfig
+    )
+    wafer_properties: WaferPropertiesConfig = Field(
+        default_factory=WaferPropertiesConfig
     )
     model_config = ConfigDict(extra="allow")
 
