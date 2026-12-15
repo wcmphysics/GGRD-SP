@@ -1,0 +1,145 @@
+# yaml-language-server: $schema=experiment.schema.json
+# Paired PMG (1st train/val) -> PMG_E1 (2nd train) -> PMG_E2 (2nd val/test)
+global:
+  model_type: resnet
+  seed: 42
+
+data_generation:
+  seed: 42
+  materials:
+    PMG_E1:
+      regions: ["Ti2p", "N1s", "O1s", "Cl2p", "Si2p"]
+      wafer_properties:
+        thickness_range: [0.5, 3.0]
+        temperature_range: [250.0, 380.0]
+      relative_strengths:
+        Ti2p: 8.5
+        N1s: 5.5
+        O1s: 7.0
+        Cl2p: 0.8
+        Si2p: 2.0
+      region_profiles:
+        Ti2p:
+          baseline: 24.0
+          peaks:
+            - {center: 455.2, amplitude: 195.0, fwhm: 1.2, eta: 0.35}
+            - {center: 461.1, amplitude: 97.5, fwhm: 1.7, eta: 0.35}
+            - {center: 456.9, amplitude: 135.0, fwhm: 1.5, eta: 0.4}
+            - {center: 462.6, amplitude: 67.5, fwhm: 1.9, eta: 0.4}
+            - {center: 458.5, amplitude: 155.0, fwhm: 1.4, eta: 0.35}
+            - {center: 464.2, amplitude: 77.5, fwhm: 2.0, eta: 0.35}
+        N1s:
+          baseline: 18.0
+          peaks:
+            - {center: 396.2, amplitude: 105.0, fwhm: 1.2, eta: 0.3}
+            - {center: 397.2, amplitude: 185.0, fwhm: 1.1, eta: 0.3}
+            - {center: 399.5, amplitude: 48.0, fwhm: 1.5, eta: 0.3}
+        O1s:
+          baseline: 20.0
+          peaks:
+            - {center: 530.1, amplitude: 230.0, fwhm: 1.3, eta: 0.3}
+            - {center: 531.4, amplitude: 125.0, fwhm: 1.5, eta: 0.3}
+            - {center: 532.6, amplitude: 82.0, fwhm: 1.6, eta: 0.3}
+        Cl2p:
+          baseline: 12.0
+          peaks:
+            - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+            - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+        Si2p:
+          baseline: 14.0
+          peaks:
+            - {center: 99.3, amplitude: 92.0, fwhm: 0.9, eta: 0.25}
+            - {center: 99.9, amplitude: 46.0, fwhm: 0.9, eta: 0.25}
+            - {center: 102.8, amplitude: 72.0, fwhm: 1.5, eta: 0.3}
+    PMG_E2:
+      regions: ["Ti2p", "N1s", "O1s", "Cl2p", "Si2p"]
+      wafer_properties:
+        thickness_range: [3.5, 6.0]
+        temperature_range: [400.0, 500.0]
+      relative_strengths:
+        Ti2p: 8.5
+        N1s: 5.5
+        O1s: 7.0
+        Cl2p: 0.8
+        Si2p: 2.0
+      region_profiles:
+        Ti2p:
+          baseline: 24.0
+          peaks:
+            - {center: 455.2, amplitude: 185.0, fwhm: 1.2, eta: 0.35}
+            - {center: 461.1, amplitude: 92.5, fwhm: 1.7, eta: 0.35}
+            - {center: 456.9, amplitude: 145.0, fwhm: 1.5, eta: 0.4}
+            - {center: 462.6, amplitude: 72.5, fwhm: 1.9, eta: 0.4}
+            - {center: 458.5, amplitude: 175.0, fwhm: 1.4, eta: 0.35}
+            - {center: 464.2, amplitude: 87.5, fwhm: 2.0, eta: 0.35}
+        N1s:
+          baseline: 18.0
+          peaks:
+            - {center: 396.2, amplitude: 115.0, fwhm: 1.2, eta: 0.3}
+            - {center: 397.2, amplitude: 175.0, fwhm: 1.1, eta: 0.3}
+            - {center: 399.5, amplitude: 52.0, fwhm: 1.5, eta: 0.3}
+        O1s:
+          baseline: 20.0
+          peaks:
+            - {center: 530.1, amplitude: 250.0, fwhm: 1.3, eta: 0.3}
+            - {center: 531.4, amplitude: 135.0, fwhm: 1.5, eta: 0.3}
+            - {center: 532.6, amplitude: 88.0, fwhm: 1.6, eta: 0.3}
+        Cl2p:
+          baseline: 12.0
+          peaks:
+            - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+            - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+        Si2p:
+          baseline: 14.0
+          peaks:
+            - {center: 99.3, amplitude: 88.0, fwhm: 0.9, eta: 0.25}
+            - {center: 99.9, amplitude: 44.0, fwhm: 0.9, eta: 0.25}
+            - {center: 102.8, amplitude: 78.0, fwhm: 1.5, eta: 0.3}
+  material_recipes:
+    PMG:
+      TiN_RCP:
+        K4: 24
+        J5: 22
+    PMG_E1:
+      TiN_RCP:
+        K4: 12
+        J5: 10
+    PMG_E2:
+      TiN_RCP:
+        K4: 12
+        J5: 10
+
+pairing:
+  material_time_threshold_hours:
+    PMG: 12.0
+    PMG_E1: 12.0
+    PMG_E2: 12.0
+
+splitting:
+  method: material
+  seed: 42
+  material_splits:
+    PMG:
+      train: 0.7
+      val: 0.3
+    PMG_E1:
+      test: 1.0
+    PMG_E2:
+      test: 1.0
+
+second_stage:
+  enabled: true
+  splitting:
+    method: material
+    seed: 42
+    material_splits:
+      PMG_E1:
+        train: 1.0
+      PMG_E2:
+        val: 0.5
+        test: 0.5
+
+denoise:
+  denoise_comparison:
+    spectrum:
+      region: Si2p

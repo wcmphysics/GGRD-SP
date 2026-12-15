@@ -811,6 +811,11 @@ class FiLMConfig(BaseModel):
     encode_region: bool = True
     encode_relative_intensity: bool = True
     encode_elements: bool = True
+    encode_thickness: bool = False
+    encode_temperature: bool = False
+    thickness_scale_nm: float = Field(10.0, gt=0.0)
+    temperature_offset_c: float = 400.0
+    temperature_scale_c: float = Field(1000.0, gt=0.0)
     energy_scale_ev: float = Field(1000.0, gt=0.0)
     hidden_dim: int = Field(32, gt=0)
     relative_learning_rate: float = Field(0.1, gt=0.0)
@@ -1356,6 +1361,100 @@ class QuantificationConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+class SecondStageTrainConfig(BaseModel):
+    """Training hyperparameters for the 2nd-stage residual CNN."""
+
+    resnet_channel: int = Field(16, gt=0)
+    num_layers: int = Field(2, ge=1, le=3)
+    kernel_size: int = Field(5, gt=0)
+    dropout: float = Field(0.0, ge=0.0, lt=1.0)
+    use_batch_norm: bool = False
+    padding_mode: Literal["reflect", "zeros"] = "reflect"
+    use_film: bool = True
+    use_energy_input_channels: bool = False
+    learning_rate: float = Field(0.001, gt=0.0)
+    epochs: int = Field(100, gt=0)
+    batch_size: int = Field(32, gt=0)
+    patience: int = Field(20, ge=0)
+    scheduler_type: Literal["plateau", "cosine"] = "plateau"
+    model_config = ConfigDict(extra="allow")
+
+    @field_validator("kernel_size")
+    @classmethod
+    def validate_odd_kernel_size(cls, val: int) -> int:
+        """Ensure convolution kernel size is an odd integer."""
+        if val % 2 == 0:
+            raise ValueError(
+                f"second_stage.train_config.kernel_size must be odd, got {val}."
+            )
+        return val
+
+    @model_validator(mode="after")
+    def validate_film_layer_count(self) -> Self:
+        """Require num_layers >= 2 when FiLM conditioning is enabled."""
+        if self.use_film and self.num_layers < 2:
+            raise ValueError(
+                "second_stage.train_config.num_layers must be >= 2 when "
+                "use_film=True (FiLM modulates hidden conv layers)."
+            )
+        return self
+
+
+def _default_second_stage_film() -> FiLMConfig:
+    """Build default FiLM config for Stage 9B (thickness & temperature only)."""
+    return FiLMConfig(
+        encode_die=False,
+        encode_tool=False,
+        encode_flux=False,
+        encode_time=False,
+        encode_energy=False,
+        encode_region=False,
+        encode_relative_intensity=False,
+        encode_elements=False,
+        encode_thickness=True,
+        encode_temperature=True,
+        hidden_dim=16,
+    )
+
+
+def _default_second_stage_metrics_report() -> MetricsReportConfig:
+    """Build default metrics report config for Stage 9B."""
+    return MetricsReportConfig(splits=["train", "val", "test"])
+
+
+class SecondStageConfig(BaseModel):
+    """Configuration for optional Stage 9B residual correction modeling."""
+
+    enabled: bool = False
+    unified_model: bool | None = None
+    splitting: dict[str, Any] = Field(
+        default_factory=lambda: {
+            "method": "material",
+            "material_splits": {},
+            "seed": None,
+        }
+    )
+    train_config: SecondStageTrainConfig = Field(
+        default_factory=SecondStageTrainConfig
+    )
+    film: FiLMConfig = Field(default_factory=_default_second_stage_film)
+    cost: CostConfig = Field(
+        default_factory=lambda: CostConfig(l2_weight=1e-5)
+    )
+    prediction: PredictionConfig = Field(default_factory=PredictionConfig)
+    metrics_report: MetricsReportConfig = Field(
+        default_factory=_default_second_stage_metrics_report
+    )
+    model_config = ConfigDict(extra="allow")
+
+    @model_validator(mode="after")
+    def validate_enabled_splitting(self) -> Self:
+        """Validate splitting config using SplittingConfig when enabled."""
+        if self.enabled:
+            SplittingConfig.model_validate(self.splitting)
+        return self
+
+
 class PredictionComparisonPlotConfig(BaseModel):
     """Session and die selection for prediction_comparison plots."""
 
@@ -1401,6 +1500,7 @@ class PipelineConfig(BaseModel):
     prediction: PredictionConfig = Field(default_factory=PredictionConfig)
     metrics_report: MetricsReportConfig = Field(default_factory=MetricsReportConfig)
     quantification: QuantificationConfig
+    second_stage: SecondStageConfig = Field(default_factory=SecondStageConfig)
     visualization: VisualizationConfig = Field(default_factory=VisualizationConfig)
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -1611,6 +1711,8 @@ __all__ = [
     "PipelineConfig",
     "PredictionConfig",
     "QuantificationConfig",
+    "SecondStageConfig",
+    "SecondStageTrainConfig",
     "ShirleyGenerationConfig",
     "SplittingConfig",
     "StandardizationConfig",

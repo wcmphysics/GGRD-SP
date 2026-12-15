@@ -338,6 +338,35 @@ def _extract_data_gen_material_elements(
     return parsed
 
 
+def _inject_second_stage_settings(
+    resolved: dict[str, Any], context: dict[str, Any]
+) -> None:
+    """Inject global tool, region, and layout defaults into second_stage."""
+    sec = resolved.get("second_stage")
+    if not isinstance(sec, dict):
+        return
+    _set_if_none(sec, "unified_model", context["unified_model"])
+
+    splitting = sec.setdefault("splitting", {})
+    if isinstance(splitting, dict):
+        _set_if_none(splitting, "source_tool", context["source_tool"])
+        _set_if_none(splitting, "target_tool", context["target_tool"])
+
+    prediction = sec.setdefault("prediction", {})
+    if isinstance(prediction, dict):
+        _set_if_none(prediction, "source_tool", context["source_tool"])
+        _set_if_none(prediction, "target_tool", context["target_tool"])
+
+    train_cfg = sec.setdefault("train_config", {})
+    film_cfg = sec.setdefault("film", {})
+    if isinstance(film_cfg, dict) and isinstance(train_cfg, dict):
+        film_cfg.setdefault("num_regions", len(context["regions"]))
+        use_film = bool(train_cfg.get("use_film", True))
+        film_cfg["use_film"] = use_film
+        for k, v in film_cfg.items():
+            train_cfg.setdefault(k, v)
+
+
 def _resolve_materials_and_vocab(resolved: dict[str, Any]) -> None:
     """Populate material elements and vocabulary in film config if present."""
     if "materials" in resolved and isinstance(resolved["materials"], dict):
@@ -525,6 +554,7 @@ def resolve_pipeline_config(
         use_energy_input_channels,
     )
     _inject_evaluation_settings(resolved, material)
+    _inject_second_stage_settings(resolved, context)
     _resolve_materials_and_vocab(resolved)
 
     return resolved

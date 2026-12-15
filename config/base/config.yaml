@@ -21,11 +21,16 @@ film:
   encode_flux: true
   encode_region: true
   encode_relative_intensity: true
+  encode_temperature: false
+  encode_thickness: false
   encode_time: true
   encode_tool: true
   energy_scale_ev: 1000.0
   hidden_dim: 32
   relative_learning_rate: 0.1
+  temperature_offset_c: 400.0
+  temperature_scale_c: 1000.0
+  thickness_scale_nm: 10.0
 global:
   apply_denoise: false
   example_region: Ti2p
@@ -92,6 +97,60 @@ quantification:
     Si2s: 0.955
     Ti2p: 7.91
   tol: 1.0e-05
+second_stage:
+  cost:
+    l2_weight: 1.0e-05
+    normalized_by_target_max: true
+    w_gradient: 0.0
+    w_mse: 1.0
+    w_shape: 0.0
+  enabled: false
+  film:
+    encode_die: false
+    encode_elements: false
+    encode_energy: false
+    encode_flux: false
+    encode_region: false
+    encode_relative_intensity: false
+    encode_temperature: true
+    encode_thickness: true
+    encode_time: false
+    encode_tool: false
+    energy_scale_ev: 1000.0
+    hidden_dim: 16
+    relative_learning_rate: 0.1
+    temperature_offset_c: 400.0
+    temperature_scale_c: 1000.0
+    thickness_scale_nm: 10.0
+  metrics_report:
+    metrics:
+    - peak_error_percentage
+    - chebyshev_error_peak_normalized_percentage
+    splits:
+    - train
+    - val
+    - test
+  prediction:
+    clamp_non_negative: true
+  splitting:
+    material_splits: {}
+    method: material
+    seed: null
+  train_config:
+    batch_size: 32
+    dropout: 0.0
+    epochs: 100
+    kernel_size: 5
+    learning_rate: 0.001
+    num_layers: 2
+    padding_mode: reflect
+    patience: 20
+    resnet_channel: 16
+    scheduler_type: plateau
+    use_batch_norm: false
+    use_energy_input_channels: false
+    use_film: true
+  unified_model: null
 splitting:
   material_splits:
     PMG:
