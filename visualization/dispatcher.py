@@ -292,6 +292,7 @@ def _render_energy_shift_plots(
         plot_config={
             "source_tool": source_tool,
             "output_dir": output_dir,
+            "df_shifts": pipeline_data.get("df_peak_energy_shifts"),
         },
     )
     if figs:
@@ -799,10 +800,17 @@ def _render_model_quantification_plots(
         return
     output_dir = str(cfg.get("output_directory", "output"))
 
+    atomic_cfg = cfg.get("atomic_percentage") or {}
+    splits = atomic_cfg.get("splits")
+    base_cfg: dict[str, Any] = (
+        {"splits": list(splits)} if splits is not None else {}
+    )
+
     if plot_toggles.get("atomic_percentage_distributions"):
         plot_atomic_percentage_distributions(
             df_atomic,
             plot_config={
+                **base_cfg,
                 "save_path": (
                     f"{output_dir}/atomic_percentage_distributions{suffix}.png"
                 ),
@@ -814,6 +822,7 @@ def _render_model_quantification_plots(
         plot_atomic_percentage_mae(
             df_atomic,
             plot_config={
+                **base_cfg,
                 "save_path": f"{output_dir}/atomic_percentage_mae{suffix}.png",
             },
         )

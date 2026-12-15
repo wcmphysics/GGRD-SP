@@ -454,6 +454,43 @@ class TestVisualizationDispatcher(unittest.TestCase):
             self.assertIs(call.args[0], data_orig_2nd)
             self.assertEqual(call.kwargs["config"]["session_splits"], splits_2nd)
 
+    @patch("visualization.dispatcher.plot_atomic_percentage_mae")
+    @patch("visualization.dispatcher.plot_atomic_percentage_distributions")
+    def test_atomic_percentage_splits_forwarded(
+        self,
+        mock_atom_dist: unittest.mock.MagicMock,
+        mock_atom_mae: unittest.mock.MagicMock,
+    ) -> None:
+        """Verify atomic_percentage.splits filters both 1st and 2nd models."""
+        data = {
+            **self.pipeline_data,
+            "df_atomic_percentage_samples_2nd": pd.DataFrame(
+                {"Al": [50.0], "O": [50.0]}
+            ),
+        }
+        cfg = {
+            "show_plots": True,
+            "output_directory": "out_test",
+            "atomic_percentage": {"splits": ["train", "test"]},
+            "plots": {
+                k: k in {"atomic_percentage_distributions", "atomic_percentage_mae"}
+                for k in DEFAULT_PLOT_TOGGLES
+            },
+        }
+        dispatch_visualizations(data, config=cfg)
+        self.assertEqual(mock_atom_dist.call_count, 2)
+        self.assertEqual(mock_atom_mae.call_count, 2)
+        for call in mock_atom_dist.call_args_list + mock_atom_mae.call_args_list:
+            self.assertEqual(call.kwargs["plot_config"]["splits"], ["train", "test"])
+
+        mock_atom_dist.reset_mock()
+        mock_atom_mae.reset_mock()
+        dispatch_visualizations(
+            data, config={**cfg, "atomic_percentage": {"splits": None}}
+        )
+        for call in mock_atom_dist.call_args_list + mock_atom_mae.call_args_list:
+            self.assertNotIn("splits", call.kwargs["plot_config"])
+
 
 if __name__ == "__main__":
     unittest.main()

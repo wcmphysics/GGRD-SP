@@ -214,6 +214,76 @@ class TestEnergyShiftPlots(unittest.TestCase):
         self.assertGreater(ti2p_ylim[0], 450.0)
         self.assertLess(ti2p_ylim[1], 466.0)
 
+    def test_compute_paired_shifts_includes_path_and_trace_metadata(self) -> None:
+        """Peak shift DataFrame carries path, trace metadata, and saves to CSV."""
+        from utility.run_output import save_run_metric_tables
+
+        df_with_meta = self.df_meta.copy()
+        df_with_meta["path"] = [
+            f"/data/spec_{i}.vms" for i in range(len(df_with_meta))
+        ]
+        df_with_meta["measurement_id"] = [
+            f"M_{i // 2}" for i in range(len(df_with_meta))
+        ]
+        df_with_meta["target_measurement_id"] = [
+            f"M_{i // 2}_T" if pd.notna(v) else None
+            for i, v in enumerate(df_with_meta["target_spectrum_index"])
+        ]
+        df_with_meta["split"] = "train"
+
+        df_shifts = compute_paired_energy_shifts(
+            self.ary_intensity,
+            self.ary_energy,
+            df_with_meta,
+            config={"source_tool": "K4"},
+        )
+        for col in (
+            "path",
+            "measurement_id",
+            "target_measurement_id",
+            "source_tool",
+            "target_tool",
+            "split",
+            "source_peak_energy",
+            "target_peak_energy",
+            "delta_e",
+        ):
+            self.assertIn(col, df_shifts.columns)
+        self.assertTrue(df_shifts["path"].str.endswith(".vms").all())
+
+        # Missing 'path' in df_meta still yields a 'path' column (None values).
+        df_no_path = compute_paired_energy_shifts(
+            self.ary_intensity,
+            self.ary_energy,
+            self.df_meta,
+            config={"source_tool": "K4"},
+        )
+        self.assertIn("path", df_no_path.columns)
+        self.assertTrue(df_no_path["path"].isna().all())
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            written = save_run_metric_tables(
+                Path(tmpdir), {"peak_energy_shifts": df_shifts}
+            )
+            csv_path = Path(tmpdir) / "peak_energy_shifts.csv"
+            self.assertIn(csv_path, written)
+            loaded = pd.read_csv(csv_path)
+            self.assertEqual(len(loaded), len(df_shifts))
+            self.assertIn("path", loaded.columns)
+
+            # Reuse precomputed df_shifts inside plot_energy_shift_diagnostics.
+            figs = plot_energy_shift_diagnostics(
+                self.ary_intensity,
+                self.ary_energy,
+                df_with_meta,
+                plot_config={
+                    "source_tool": "K4",
+                    "output_dir": tmpdir,
+                    "df_shifts": df_shifts,
+                },
+            )
+            self.assertEqual(len(figs), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

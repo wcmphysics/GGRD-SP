@@ -452,6 +452,13 @@ def _run_pipeline_stages(
             df_atomic_percentage_summary_2nd
         )
 
+    df_peak_energy_shifts = visualization.compute_paired_energy_shifts(
+        bundle.ary_intensity,
+        bundle.ary_energy,
+        bundle.df_meta,
+        config={"source_tool": source_tool},
+    )
+
     utility.save_run_metric_tables(
         run_dir,
         {
@@ -460,6 +467,7 @@ def _run_pipeline_stages(
             "prediction_metrics": df_prediction_metrics,
             "atomic_percentage_samples": df_atomic_percentage_samples,
             "atomic_percentage_summary": df_atomic_percentage_summary,
+            "peak_energy_shifts": df_peak_energy_shifts,
             **second_stage_tables,
         },
     )
@@ -494,6 +502,7 @@ def _run_pipeline_stages(
                 ary_intensity_denoised,
             ),
             "df_denoise_atomic_samples": df_denoise_atomic_samples,
+            "df_peak_energy_shifts": df_peak_energy_shifts,
         }
         dispatch_cfg = {
             **config["visualization"],

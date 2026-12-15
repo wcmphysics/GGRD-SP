@@ -107,6 +107,24 @@ def estimate_peak_energy(
     return float(np.sum(e[peak_slice] * weights) / w_sum)
 
 
+def _extract_optional_shift_metadata(
+    row: Any, columns: set[str]
+) -> dict[str, Any]:
+    """Extract optional trace metadata columns from a paired row."""
+    extra: dict[str, Any] = {"path": getattr(row, "path", None)}
+    col_mapping = (
+        ("measurement_id", "measurement_id"),
+        ("target_measurement_id", "target_measurement_id"),
+        ("tool", "source_tool"),
+        ("target_tool", "target_tool"),
+        ("split", "split"),
+    )
+    for src_col, out_col in col_mapping:
+        if src_col in columns:
+            extra[out_col] = getattr(row, src_col, None)
+    return extra
+
+
 def compute_paired_energy_shifts(
     ary_intensity: np.ndarray,
     ary_energy: np.ndarray,
@@ -131,6 +149,7 @@ def compute_paired_energy_shifts(
         return pd.DataFrame()
 
     # Estimate sub-grid peak energies for each paired source/target spectrum.
+    cols = set(paired.columns)
     rows: list[dict[str, Any]] = []
     for row in paired.itertuples(index=False):
         src_idx = int(row.spectrum_index)
@@ -151,6 +170,7 @@ def compute_paired_energy_shifts(
         code = str(mat_val) if pd.notna(mat_val) and str(mat_val) else "Unknown"
         rows.append(
             {
+                **_extract_optional_shift_metadata(row, cols),
                 "material": code,
                 "region": str(row.region),
                 "time": pd.to_datetime(row.time),
@@ -383,8 +403,13 @@ def plot_energy_shift_diagnostics(
 ) -> list[plt.Figure]:
     """Compute paired peak shifts and render all three diagnostic figures."""
     cfg = plot_config or {}
-    df_shifts = compute_paired_energy_shifts(
-        ary_intensity, ary_energy, df_meta, config=cfg
+    precomputed = cfg.get("df_shifts")
+    df_shifts = (
+        precomputed
+        if isinstance(precomputed, pd.DataFrame)
+        else compute_paired_energy_shifts(
+            ary_intensity, ary_energy, df_meta, config=cfg
+        )
     )
     if df_shifts.empty:
         return []
