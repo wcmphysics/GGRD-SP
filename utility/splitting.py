@@ -197,7 +197,7 @@ def _execute_grouped_split(
             f"not found in paired measurements. Available: {sorted(data_groups)}."
         )
     unassigned_groups = sorted(data_groups - configured_groups)
-    if unassigned_groups:
+    if unassigned_groups and not cfg.get("allow_unassigned", False):
         raise ValueError(
             f"Paired measurements contain unassigned {item_label}(s): "
             f"{unassigned_groups}. All paired {item_label}s must be assigned "
@@ -207,7 +207,7 @@ def _execute_grouped_split(
     # Partition each group across its assigned splits with shared RNG.
     rng = np.random.default_rng(cfg.get("seed"))
     split_sets: dict[str, set[str]] = {"train": set(), "val": set(), "test": set()}
-    for group_name in sorted(grouped.keys()):
+    for group_name in sorted(data_groups & configured_groups):
         partitioned = _partition_session_group(
             group_name,
             grouped[group_name],
@@ -380,7 +380,7 @@ def _execute_material_split(
             f"Available: {sorted(data_mats)}."
         )
     unassigned_mats = sorted(data_mats - configured_mats)
-    if unassigned_mats:
+    if unassigned_mats and not cfg.get("allow_unassigned", False):
         raise ValueError(
             f"Paired measurements contain unassigned material name(s): "
             f"{unassigned_mats}. All paired material names must be "
@@ -390,7 +390,7 @@ def _execute_material_split(
     # Partition each material independently using its own explicit ratios.
     rng = np.random.default_rng(cfg.get("seed"))
     split_sets: dict[str, set[str]] = {"train": set(), "val": set(), "test": set()}
-    for mat in sorted(grouped.keys()):
+    for mat in sorted(data_mats & configured_mats):
         ratios = material_ratios[mat]
         eligible = [s for s in _VALID_SPLIT_NAMES if ratios[s] > 0.0]
         partitioned = _partition_session_group(
@@ -410,6 +410,8 @@ def _execute_material_split(
 def _execute_direct_split(
     source_sessions: np.ndarray,
     direct_cfg: Any,
+    *,
+    allow_unassigned: bool = False,
 ) -> tuple[set[str], set[str], set[str]]:
     """Validate and return session split sets for direct assignment.
 
@@ -443,12 +445,12 @@ def _execute_direct_split(
             f"train&val={overlap_tv}, train&test={overlap_tt}, val&test={overlap_vt}"
         )
 
-    # Verification 2: The 3 groups take all paired measurements
+    # Verification 2: Assigned sessions must be paired (and complete unless subset allowed)
     all_assigned = set_train | set_val | set_test
     all_paired = set(source_sessions)
-    if all_assigned != all_paired:
-        missing = all_paired - all_assigned
-        extra = all_assigned - all_paired
+    extra = all_assigned - all_paired
+    missing = set() if allow_unassigned else (all_paired - all_assigned)
+    if missing or extra:
         raise ValueError(
             f"Direct assignment must cover all paired measurements. Missing: {missing}, Extra: {extra}"
         )
@@ -544,13 +546,14 @@ def _populate_split_column(
     df_meta: pd.DataFrame,
     session_splits: dict[str, set[str]],
     mapping: dict[str, str],
+    split_column: str = "split",
 ) -> None:
-    """Populate the 'split' column in df_meta for each split group."""
-    df_meta["split"] = "none"
+    """Populate the target split column in df_meta for each split group."""
+    df_meta[split_column] = "none"
     for split_name, src_set in session_splits.items():
         tgt_set = {mapping[s] for s in src_set if s in mapping}
         df_meta.loc[
-            df_meta["measurement_id"].isin(src_set | tgt_set), "split"
+            df_meta["measurement_id"].isin(src_set | tgt_set), split_column
         ] = split_name
 
 
@@ -564,7 +567,9 @@ def _resolve_session_split_sets(
     method = str(cfg.get("method", "random")).lower()
     if method in ("direct", "direct_assignment"):
         train_s, val_s, test_s = _execute_direct_split(
-            source_sessions, cfg.get("direct_assignment")
+            source_sessions,
+            cfg.get("direct_assignment"),
+            allow_unassigned=bool(cfg.get("allow_unassigned", False)),
         )
     elif method == "code_name":
         train_s, val_s, test_s = _execute_code_name_split(
@@ -632,9 +637,12 @@ def split_measurement_sessions(
     """
     cfg = config or {}
     df_meta = df_meta.copy()
+    split_column = str(cfg.get("split_column", "split"))
     mapping, source_sessions = _build_session_mapping(df_meta, cfg)
     session_splits = _resolve_session_split_sets(
         source_sessions, cfg, df_meta=df_meta
     )
-    _populate_split_column(df_meta, session_splits, mapping)
+    _populate_split_column(
+        df_meta, session_splits, mapping, split_column=split_column
+    )
     return df_meta, mapping, session_splits
