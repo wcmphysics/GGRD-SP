@@ -382,6 +382,64 @@ class TestVisualizationDispatcher(unittest.TestCase):
         np.testing.assert_allclose(lines[2].get_ydata(), ary_i_pred[0] * 20.0)
         plt.close(fig)
 
+    @patch("visualization.dispatcher.plot_atomic_percentage_mae")
+    @patch("visualization.dispatcher.plot_atomic_percentage_distributions")
+    @patch("visualization.dispatcher.plot_regional_spectrum_distribution")
+    @patch("visualization.dispatcher.plot_prediction_comparison")
+    @patch("visualization.dispatcher.plot_training_history")
+    def test_second_stage_plots_rendered_alongside_first_stage(
+        self,
+        mock_train_hist: unittest.mock.MagicMock,
+        mock_pred_cmp: unittest.mock.MagicMock,
+        mock_reg_dist: unittest.mock.MagicMock,
+        mock_atom_dist: unittest.mock.MagicMock,
+        mock_atom_mae: unittest.mock.MagicMock,
+    ) -> None:
+        """Both 1st-model and 2nd-model evaluation/quantification plots render."""
+        data_2nd = (self.ary_intensity, self.ary_energy, self.df_meta)
+        pipeline_data = {
+            **self.pipeline_data,
+            "data_predicted_2nd": data_2nd,
+            "training_results_2nd": {
+                "histories": {"Al2p": {"train_loss": [0.5], "val_loss": [0.4]}}
+            },
+            "df_atomic_percentage_samples_2nd": pd.DataFrame(
+                {"Al": [50.0], "O": [50.0]}
+            ),
+        }
+        cfg = {
+            "show_plots": True,
+            "output_directory": "out_test",
+            "plots": {
+                k: k
+                in {
+                    "training_history",
+                    "prediction_comparison",
+                    "regional_spectrum_distribution",
+                    "atomic_percentage_distributions",
+                    "atomic_percentage_mae",
+                }
+                for k in DEFAULT_PLOT_TOGGLES
+            },
+        }
+        rendered = dispatch_visualizations(pipeline_data, config=cfg)
+
+        for base_key in (
+            "training_history",
+            "prediction_comparison",
+            "regional_spectrum_distribution",
+            "atomic_percentage_distributions",
+            "atomic_percentage_mae",
+        ):
+            self.assertIn(base_key, rendered)
+            self.assertIn(f"{base_key}_2nd_model", rendered)
+
+        self.assertEqual(mock_train_hist.call_count, 2)
+        self.assertEqual(mock_reg_dist.call_count, 2)
+        self.assertEqual(mock_atom_dist.call_count, 2)
+        self.assertEqual(mock_atom_mae.call_count, 2)
+        self.assertEqual(mock_pred_cmp.call_count, 6)  # 3 splits x 2 models
+
 
 if __name__ == "__main__":
     unittest.main()
