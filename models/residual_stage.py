@@ -19,7 +19,7 @@ from torch.optim.lr_scheduler import CosineAnnealingLR, ReduceLROnPlateau
 from models.cost import SpectralLoss
 from models.dataset import SpectrumPairDataset, create_dataloaders
 from models.resnet import ResNet1D
-from models.trainer import _batch_cond, _calculate_batch_loss
+from models.trainer import _batch_cond, _calculate_batch_loss, format_loss_log10
 from utility.bundle import SpectralDataBundle
 from utility.evaluation import calculate_prediction_metrics
 from utility.quantification import calculate_atomic_percentage_split_statistics
@@ -270,53 +270,127 @@ def _evaluate_loader_loss(
     return total_loss / max(1, total_samples)
 
 
+def _train_second_stage_epoch(
+    model: ResidualCorrectionWrapper,
+    train_loader: Any,
+    optimizer: torch.optim.Optimizer,
+    criterion: SpectralLoss,
+    device: torch.device,
+) -> float:
+    """Run one training epoch and return sample-weighted average loss."""
+    model.train()
+    running_loss = 0.0
+    n_seen = 0
+    for batch in train_loader:
+        optimizer.zero_grad()
+        loss = _run_batch_step(model, batch, criterion, device)
+        loss.backward()
+        optimizer.step()
+        n_items = len(batch["x"])
+        running_loss += float(loss.item()) * n_items
+        n_seen += n_items
+    return running_loss / max(1, n_seen)
+
+
+def _step_second_stage_scheduler(
+    scheduler: Any,
+    optimizer: torch.optim.Optimizer,
+    val_loss: float,
+    epoch: int,
+    has_val: bool,
+    verbose: bool,
+) -> None:
+    """Step LR scheduler and log ReduceLROnPlateau reductions."""
+    prev_lr = optimizer.param_groups[0]["lr"]
+    if isinstance(scheduler, ReduceLROnPlateau):
+        scheduler.step(val_loss)
+        cur_lr = optimizer.param_groups[0]["lr"]
+        if cur_lr < prev_lr and verbose:
+            lbl = "Val Loss" if has_val else "Train Loss"
+            print(
+                f"Epoch {epoch:3d}: ReduceLROnPlateau reduced LR from "
+                f"{prev_lr:.2e} to {cur_lr:.2e} ({lbl})."
+            )
+    else:
+        scheduler.step()
+
+
+def _log_second_stage_epoch_progress(
+    epoch: int,
+    epochs: int,
+    train_loss: float,
+    val_loss: float,
+    has_val: bool,
+) -> None:
+    """Print 1st-stage-style epoch progress for 2nd-stage residual training."""
+    if not (epoch % 10 == 0 or epoch in (1, epochs)):
+        return
+    tr_str = format_loss_log10(train_loss)
+    v_str = (
+        format_loss_log10(val_loss)
+        if has_val
+        else f"{tr_str} (No validation set; monitoring Train Loss)"
+    )
+    print(
+        f"Epoch {epoch:3d}/{epochs:3d} - Train Loss: {tr_str}, Val Loss: {v_str}"
+    )
+
+
+def _prepare_second_stage_loaders(
+    ds_bundle: dict[str, Any], batch_size: int
+) -> tuple[Any, Any, bool]:
+    """Create train/validation DataLoaders and return has_val flag."""
+    ds_train = ds_bundle["dataset_train"]
+    ds_val = ds_bundle.get("dataset_val")
+    has_val = ds_val is not None and len(ds_val) > 0
+    if has_val:
+        train_loader, val_loader = create_dataloaders(
+            ds_train, ds_val, config={"batch_size": batch_size}
+        )
+        return train_loader, val_loader, True
+    train_loader, _ = create_dataloaders(
+        ds_train, ds_train, config={"batch_size": batch_size}
+    )
+    return train_loader, None, False
+
+
 def _train_single_residual_model(
     ds_bundle: dict[str, Any],
     criterion: SpectralLoss,
     train_cfg: dict[str, Any],
+    group_name: str = "all",
 ) -> tuple[ResidualCorrectionWrapper, dict[str, list[float]], float]:
     """Train one ResidualCorrectionWrapper with early stopping."""
-    ds_train = ds_bundle["dataset_train"]
-    ds_val = ds_bundle.get("dataset_val")
     seq_len = int(ds_bundle["full_spectrum_length"])
     batch_size = int(train_cfg.get("batch_size", 32))
     epochs = int(train_cfg.get("epochs", 100))
     patience = int(train_cfg.get("patience", 20))
+    verbose = bool(train_cfg.get("verbose", True))
     device = torch.device(str(train_cfg.get("device", "cpu")))
+    train_loader, val_loader, has_val = _prepare_second_stage_loaders(
+        ds_bundle, batch_size
+    )
 
-    if ds_val is not None and len(ds_val) > 0:
-        train_loader, val_loader = create_dataloaders(
-            ds_train, ds_val, config={"batch_size": batch_size}
+    if verbose:
+        print(
+            f"[2nd:{group_name}] Training 2nd-stage residual model "
+            f"(epochs={epochs}, patience={patience})..."
         )
-    else:
-        train_loader, _ = create_dataloaders(
-            ds_train, ds_train, config={"batch_size": batch_size}
-        )
-        val_loader = None
 
     model = ResidualCorrectionWrapper(seq_len, train_cfg).to(device)
     optimizer, scheduler = _build_optimizer_and_scheduler(model, train_cfg)
 
     history: dict[str, list[float]] = {"train_loss": [], "val_loss": []}
     best_loss = math.inf
+    best_epoch = 0
     best_state = copy.deepcopy(model.state_dict())
     stale_epochs = 0
 
     # Iterate epochs with validation tracking and best-checkpoint restoration.
-    for _ in range(epochs):
-        model.train()
-        running_loss = 0.0
-        n_seen = 0
-        for batch in train_loader:
-            optimizer.zero_grad()
-            loss = _run_batch_step(model, batch, criterion, device)
-            loss.backward()
-            optimizer.step()
-            n_items = len(batch["x"])
-            running_loss += float(loss.item()) * n_items
-            n_seen += n_items
-
-        train_loss = running_loss / max(1, n_seen)
+    for epoch in range(1, epochs + 1):
+        train_loss = _train_second_stage_epoch(
+            model, train_loader, optimizer, criterion, device
+        )
         val_loss = (
             _evaluate_loader_loss(model, val_loader, criterion, device)
             if val_loader is not None
@@ -325,19 +399,30 @@ def _train_single_residual_model(
         history["train_loss"].append(train_loss)
         history["val_loss"].append(val_loss)
 
-        if isinstance(scheduler, ReduceLROnPlateau):
-            scheduler.step(val_loss)
-        else:
-            scheduler.step()
-
         if val_loss < best_loss:
             best_loss = val_loss
+            best_epoch = epoch
             best_state = copy.deepcopy(model.state_dict())
             stale_epochs = 0
         else:
             stale_epochs += 1
-            if patience > 0 and stale_epochs >= patience:
-                break
+
+        _step_second_stage_scheduler(
+            scheduler, optimizer, val_loss, epoch, has_val, verbose
+        )
+        if verbose:
+            _log_second_stage_epoch_progress(
+                epoch, epochs, train_loss, val_loss, has_val
+            )
+
+        if patience > 0 and stale_epochs >= patience:
+            if verbose:
+                t_str = "best val_loss" if has_val else "best train_loss"
+                print(
+                    f"Early stopping at epoch {epoch} (best epoch: {best_epoch}, "
+                    f"{t_str}: {format_loss_log10(best_loss)})"
+                )
+            break
 
     model.load_state_dict(best_state)
     return model, history, best_loss
@@ -372,7 +457,7 @@ def train_second_stage_models(
 
     for key, ds_bundle in datasets.items():
         model, history, best_loss = _train_single_residual_model(
-            ds_bundle, criterion, train_cfg
+            ds_bundle, criterion, train_cfg, group_name=key
         )
         models_map[key] = model
         histories_map[key] = history
