@@ -137,6 +137,7 @@ class TestConfigCliAndNotebookHelpers(unittest.TestCase):
                 "nmg_nmg_e_resnet_1homo",
                 "nmg_nmg_e_unet_1homo",
                 "pmg",
+                "pmg_2nd_stage",
                 "pmg_pmg_e",
             ],
         )

@@ -1,0 +1,393 @@
+"""Unit and integration tests for Stage 9B 2nd-stage residual modeling."""
+
+import unittest
+
+import numpy as np
+import pandas as pd
+import torch
+
+from models.cost import SpectralLoss
+from models.film import FiLMGenerator, prepare_film_condition_tensor
+from models.residual_stage import (
+    ResidualCorrectionWrapper,
+    build_second_stage_datasets,
+    evaluate_second_stage_comparison,
+    predict_second_stage_spectra,
+    train_second_stage_models,
+)
+from models.resnet import ResNet1D
+from utility.bundle import SpectralDataBundle
+from utility.config_loader import load_config
+from utility.splitting import split_measurement_sessions
+
+
+def _base_film_cfg(**overrides: object) -> dict[str, object]:
+    """Build a minimal FiLM config dict with all standard encode_* keys."""
+    cfg: dict[str, object] = {
+        "encode_die": False,
+        "encode_tool": False,
+        "encode_flux": False,
+        "encode_time": False,
+        "encode_energy": False,
+        "encode_region": False,
+        "encode_relative_intensity": False,
+        "encode_elements": False,
+        "encode_thickness": True,
+        "encode_temperature": True,
+        "thickness_scale_nm": 10.0,
+        "temperature_offset_c": 400.0,
+        "temperature_scale_c": 1000.0,
+        "energy_scale_ev": 1000.0,
+        "hidden_dim": 8,
+        "num_dies": 2,
+        "num_tools": 2,
+        "num_regions": 2,
+        "num_elements": 2,
+    }
+    cfg.update(overrides)
+    return cfg
+
+
+def _make_three_material_bundles(
+    n_points: int = 32,
+) -> tuple[SpectralDataBundle, SpectralDataBundle]:
+    """Create paired target and 1st-model prediction bundles for 3 materials."""
+    rng = np.random.default_rng(7)
+    energy_grid = np.linspace(450.0, 465.0, n_points, dtype=np.float32)
+
+    rows_meta: list[dict[str, object]] = []
+    target_spectra: list[np.ndarray] = []
+    pred_1st_spectra: list[np.ndarray] = []
+
+    specs = [
+        ("PMG", "none", 3.0, 350.0, 4),
+        ("PMG_E1", "train", 2.0, 300.0, 4),
+        ("PMG_E2", "val", 4.5, 450.0, 2),
+        ("PMG_E2", "test", 5.5, 480.0, 2),
+    ]
+    spec_idx = 0
+    for mat, split_2nd, thick, temp, n_sess in specs:
+        for s_i in range(n_sess):
+            meas_id = f"{mat}-TiN_RCP-M-K4-{s_i:03d}"
+            tgt_id = f"{mat}-TiN_RCP-M-J5-{s_i:03d}"
+            for reg in ("Ti2p", "N1s"):
+                base_peak = np.exp(
+                    -0.5 * ((energy_grid - 457.0) / 1.5) ** 2
+                ).astype(np.float32)
+                y_tgt = (1.0 + 0.1 * (thick / 10.0)) * base_peak + 0.1
+                y_1st = base_peak + 0.1 + 0.01 * rng.normal(size=n_points)
+                y_1st = np.clip(y_1st, 0.0, None).astype(np.float32)
+
+                # Source row (carries prediction & split_2nd_model)
+                src_idx = spec_idx
+                spec_idx += 1
+                tgt_idx = spec_idx
+                spec_idx += 1
+
+                target_spectra.append(y_1st)
+                target_spectra.append(y_tgt.astype(np.float32))
+                pred_1st_spectra.append(y_1st)
+
+                rows_meta.append(
+                    {
+                        "measurement_id": meas_id,
+                        "target_measurement_id": tgt_id,
+                        "tool": "K4",
+                        "target_tool": "J5",
+                        "material": mat,
+                        "region": reg,
+                        "die": 0,
+                        "spectrum_index": src_idx,
+                        "target_spectrum_index": tgt_idx,
+                        "split": "train" if mat == "PMG" else "test",
+                        "split_2nd_model": split_2nd,
+                        "thickness": thick,
+                        "temperature": temp,
+                    }
+                )
+                rows_meta.append(
+                    {
+                        "measurement_id": tgt_id,
+                        "target_measurement_id": None,
+                        "tool": "J5",
+                        "target_tool": None,
+                        "material": mat,
+                        "region": reg,
+                        "die": 0,
+                        "spectrum_index": tgt_idx,
+                        "target_spectrum_index": np.nan,
+                        "split": "train" if mat == "PMG" else "test",
+                        "split_2nd_model": split_2nd,
+                        "thickness": thick,
+                        "temperature": temp,
+                    }
+                )
+
+    df_target = pd.DataFrame(rows_meta)
+    ary_target = np.vstack(target_spectra)
+    ary_energy_target = np.tile(energy_grid, (len(df_target), 1))
+    bundle_target = SpectralDataBundle(
+        ary_target, ary_energy_target, df_target
+    ).validate()
+
+    df_pred = df_target[df_target["tool"] == "K4"].copy().reset_index(drop=True)
+    df_pred["source_measurement_id"] = df_pred["measurement_id"]
+    df_pred["measurement_id"] = "pred_" + df_pred["measurement_id"]
+    df_pred["source_spectrum_index"] = df_pred["spectrum_index"]
+    df_pred["spectrum_index"] = np.arange(len(df_pred))
+    ary_pred = np.vstack(pred_1st_spectra)
+    ary_energy_pred = np.tile(energy_grid, (len(df_pred), 1))
+    bundle_pred = SpectralDataBundle(
+        ary_pred, ary_energy_pred, df_pred
+    ).validate()
+    return bundle_target, bundle_pred
+
+
+class TestSecondStageSplitting(unittest.TestCase):
+    """Tests for split_2nd_model and allow_unassigned splitting."""
+
+    def test_material_split_allows_unassigned_qc(self) -> None:
+        df_meta = pd.DataFrame(
+            [
+                {
+                    "measurement_id": "PMG-R-M-K4-0",
+                    "target_measurement_id": "PMG-R-M-J5-0",
+                    "tool": "K4",
+                    "target_tool": "J5",
+                    "material": "PMG",
+                },
+                {
+                    "measurement_id": "PMG_E1-R-M-K4-0",
+                    "target_measurement_id": "PMG_E1-R-M-J5-0",
+                    "tool": "K4",
+                    "target_tool": "J5",
+                    "material": "PMG_E1",
+                },
+                {
+                    "measurement_id": "PMG_E2-R-M-K4-0",
+                    "target_measurement_id": "PMG_E2-R-M-J5-0",
+                    "tool": "K4",
+                    "target_tool": "J5",
+                    "material": "PMG_E2",
+                },
+                {
+                    "measurement_id": "PMG_E2-R-M-K4-1",
+                    "target_measurement_id": "PMG_E2-R-M-J5-1",
+                    "tool": "K4",
+                    "target_tool": "J5",
+                    "material": "PMG_E2",
+                },
+            ]
+        )
+        df_out, _, splits = split_measurement_sessions(
+            df_meta,
+            {
+                "method": "material",
+                "split_column": "split_2nd_model",
+                "allow_unassigned": True,
+                "seed": 42,
+                "material_splits": {
+                    "PMG_E1": {"train": 1.0},
+                    "PMG_E2": {"val": 0.5, "test": 0.5},
+                },
+            },
+        )
+        self.assertIn("split_2nd_model", df_out.columns)
+        self.assertEqual(
+            df_out.loc[df_out["material"] == "PMG", "split_2nd_model"].iloc[0],
+            "none",
+        )
+        self.assertEqual(
+            df_out.loc[df_out["material"] == "PMG_E1", "split_2nd_model"].iloc[0],
+            "train",
+        )
+        self.assertEqual(len(splits["val"]), 1)
+        self.assertEqual(len(splits["test"]), 1)
+
+    def test_unknown_material_still_raises(self) -> None:
+        df_meta = pd.DataFrame(
+            [
+                {
+                    "measurement_id": "PMG-R-M-K4-0",
+                    "target_measurement_id": "PMG-R-M-J5-0",
+                    "tool": "K4",
+                    "target_tool": "J5",
+                    "material": "PMG",
+                }
+            ]
+        )
+        with self.assertRaises(ValueError):
+            split_measurement_sessions(
+                df_meta,
+                {
+                    "method": "material",
+                    "split_column": "split_2nd_model",
+                    "allow_unassigned": True,
+                    "material_splits": {"UNKNOWN": {"train": 1.0, "test": 0.0}},
+                },
+            )
+
+
+class TestWaferFiLMAndResNet(unittest.TestCase):
+    """Tests for wafer thickness/temperature FiLM and 1-3 layer ResNet1D."""
+
+    def test_wafer_film_scaling_and_generator(self) -> None:
+        cfg = _base_film_cfg()
+        meta = [
+            {"thickness": 5.0, "temperature": 400.0},
+            {"thickness": 2.5, "temperature": 900.0},
+        ]
+        cond = prepare_film_condition_tensor(meta, config=cfg)
+        self.assertAlmostEqual(float(cond["thickness_scaled"][0, 0]), 0.5, places=6)
+        self.assertAlmostEqual(float(cond["thickness_scaled"][1, 0]), 0.25, places=6)
+        self.assertAlmostEqual(float(cond["temperature_scaled"][0, 0]), 0.0, places=6)
+        self.assertAlmostEqual(float(cond["temperature_scaled"][1, 0]), 0.5, places=6)
+
+        gen = FiLMGenerator([8], config=cfg)
+        self.assertEqual(gen.in_dim, 2)
+        mods = gen(cond)
+        self.assertEqual(len(mods), 1)
+        self.assertEqual(mods[0][0].shape, (2, 8))
+
+    def test_missing_thickness_raises(self) -> None:
+        cfg = _base_film_cfg()
+        with self.assertRaises(ValueError):
+            prepare_film_condition_tensor(
+                [{"thickness": np.nan, "temperature": 400.0}], config=cfg
+            )
+
+    def test_resnet_1_to_3_layers_without_shortcut(self) -> None:
+        x = torch.randn(3, 1, 24)
+        for n_layers in (1, 2, 3):
+            cfg = {
+                "resnet_channel": 8,
+                "num_layers": n_layers,
+                "kernel_size": 3,
+                "dropout": 0.0,
+                "use_batch_norm": False,
+                "padding_mode": "reflect",
+                "use_film": False,
+                "shortcut": False,
+            }
+            net = ResNet1D(24, cfg)
+            out = net(x)
+            self.assertEqual(out.shape, x.shape)
+
+        with self.assertRaises(ValueError):
+            ResNet1D(
+                24,
+                {
+                    "resnet_channel": 8,
+                    "num_layers": 1,
+                    "kernel_size": 3,
+                    "dropout": 0.0,
+                    "use_batch_norm": False,
+                    "padding_mode": "reflect",
+                    "use_film": True,
+                    "shortcut": False,
+                    **_base_film_cfg(),
+                },
+            )
+
+    def test_wrapper_forward_equals_input_plus_residual(self) -> None:
+        cfg = {
+            "resnet_channel": 8,
+            "num_layers": 2,
+            "kernel_size": 3,
+            "dropout": 0.0,
+            "use_batch_norm": False,
+            "padding_mode": "reflect",
+            "use_film": True,
+            **_base_film_cfg(),
+        }
+        wrapper = ResidualCorrectionWrapper(24, cfg)
+        x = torch.randn(2, 1, 24)
+        cond = prepare_film_condition_tensor(
+            [
+                {"thickness": 3.0, "temperature": 350.0},
+                {"thickness": 5.0, "temperature": 450.0},
+            ],
+            config=cfg,
+        )
+        r = wrapper.predict_residual(x, cond=cond)
+        y = wrapper(x, cond=cond)
+        self.assertTrue(torch.allclose(y, x + r, atol=1e-6))
+
+
+class TestSecondStageEndToEnd(unittest.TestCase):
+    """End-to-end Stage 9B dataset, training, inference, and comparison tests."""
+
+    def _run_layout(self, unified_model: bool) -> None:
+        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        sec_cfg = {
+            "unified_model": unified_model,
+            "train_config": {
+                "resnet_channel": 8,
+                "num_layers": 2,
+                "kernel_size": 3,
+                "dropout": 0.0,
+                "use_batch_norm": False,
+                "padding_mode": "reflect",
+                "use_film": True,
+                "use_energy_input_channels": False,
+                "learning_rate": 0.005,
+                "epochs": 5,
+                "batch_size": 4,
+                "patience": 5,
+                "scheduler_type": "plateau",
+                **_base_film_cfg(),
+            },
+            "prediction": {"clamp_non_negative": True},
+            "metrics_report": {
+                "splits": ["train", "val", "test"],
+                "metrics": [
+                    "peak_error_percentage",
+                    "chebyshev_error_peak_normalized_percentage",
+                ],
+                "rsf_table": {"Ti2p": 7.91, "N1s": 1.8},
+            },
+        }
+        datasets = build_second_stage_datasets(
+            bundle_target, bundle_pred_1st, config=sec_cfg
+        )
+        criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
+        res = train_second_stage_models(datasets, criterion, config=sec_cfg)
+        bundle_pred_2nd, ary_res = predict_second_stage_spectra(
+            res["models"], bundle_pred_1st, config=sec_cfg["prediction"]
+        )
+
+        # QC rows ('none') must keep zero residual and identical predictions
+        qc_mask = (bundle_pred_1st.df_meta["split_2nd_model"] == "none").to_numpy()
+        self.assertTrue(np.allclose(ary_res[qc_mask], 0.0))
+        self.assertTrue(
+            np.allclose(
+                bundle_pred_2nd.ary_intensity[qc_mask],
+                bundle_pred_1st.ary_intensity[qc_mask],
+            )
+        )
+        self.assertGreaterEqual(float(bundle_pred_2nd.ary_intensity.min()), 0.0)
+
+        tables = evaluate_second_stage_comparison(
+            bundle_target, bundle_pred_1st, bundle_pred_2nd, config=sec_cfg
+        )
+        self.assertFalse(tables["spectral_comparison_2nd_model"].empty)
+        self.assertFalse(tables["atomic_comparison_2nd_model"].empty)
+
+    def test_unified_and_regional_layouts(self) -> None:
+        self._run_layout(unified_model=True)
+        self._run_layout(unified_model=False)
+
+    def test_pmg_2nd_stage_config_loads(self) -> None:
+        cfg = load_config("config/pmg_2nd_stage.yaml")
+        self.assertEqual(cfg["global"]["model_type"], "resnet")
+        self.assertTrue(cfg["second_stage"]["enabled"])
+        self.assertTrue(cfg["second_stage"]["film"]["encode_thickness"])
+        self.assertTrue(cfg["second_stage"]["film"]["encode_temperature"])
+        self.assertFalse(cfg["second_stage"]["film"]["encode_die"])
+        self.assertEqual(
+            float(cfg["second_stage"]["film"]["temperature_scale_c"]), 1000.0
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
