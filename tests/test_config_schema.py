@@ -478,6 +478,44 @@ class TestConfigSchema(unittest.TestCase):
                 with self.assertRaises(ValidationError):
                     BayesianSearchSpaceConfig(**bad_ss)
 
+    def test_wafer_properties_schema_validation(self) -> None:
+        """Verify DataGenerationConfig validates wafer property ranges."""
+        valid = DataGenerationConfig(
+            materials={
+                "PMG": {"regions": ["Ti2p"]},
+                "PMG_E": {
+                    "regions": ["Ti2p"],
+                    "wafer_properties": {"thickness_range": [0.5, 6.0]},
+                },
+            },
+            recipes={"RCP": {"Ti2p": [452.0, 470.0]}},
+            material_recipes={"PMG": {"RCP": {"J4": 1}}, "PMG_E": {"RCP": {"J4": 1}}},
+        )
+        self.assertEqual(tuple(valid.wafer_properties.thickness_range), (3.0, 3.0))
+        self.assertEqual(tuple(valid.wafer_properties.temperature_range), (350.0, 350.0))
+        self.assertIsNone(valid.materials["PMG"].wafer_properties)
+        self.assertEqual(
+            list(valid.materials["PMG_E"].wafer_properties.thickness_range),
+            [0.5, 6.0],
+        )
+        self.assertIsNone(valid.materials["PMG_E"].wafer_properties.temperature_range)
+
+        for bad_wp in (
+            {"thickness_range": [0.0, 3.0]},
+            {"thickness_range": [5.0, 2.0]},
+            {"temperature_range": [400.0, 300.0]},
+            {"thickness_range": [1.0]},
+            {"thickness_range": [True, True]},
+        ):
+            with self.subTest(wafer_properties=bad_wp):
+                with self.assertRaises(ValidationError):
+                    DataGenerationConfig(
+                        materials={"PMG": {"regions": ["Ti2p"]}},
+                        recipes={"RCP": {"Ti2p": [452.0, 470.0]}},
+                        material_recipes={"PMG": {"RCP": {"J4": 1}}},
+                        wafer_properties=bad_wp,
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

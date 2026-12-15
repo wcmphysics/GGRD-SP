@@ -398,6 +398,10 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             ("excessive shirley step", _single_material_cfg(shirley_background={"step_ratio": 1.5})),
             ("invalid shirley enabled", _single_material_cfg(shirley_background={"enabled": "yes"})),
             ("unknown material region", _single_material_cfg(material="TiN", active_regions=["Al2p"])),
+            ("non-positive thickness", _single_material_cfg(wafer_properties={"thickness_range": (0.0, 3.0)})),
+            ("inverted thickness", _single_material_cfg(wafer_properties={"thickness_range": (5.0, 2.0)})),
+            ("inverted temperature", _single_material_cfg(wafer_properties={"temperature_range": (400.0, 300.0)})),
+            ("invalid wafer_properties type", _single_material_cfg(wafer_properties="bad")),
         ]
         for name, cfg in error_configs:
             with self.subTest(case=name):
@@ -409,6 +413,54 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
                 np.linspace(70, 78, 10),
                 {"center": 72.0, "amplitude": 10.0, "fwhm": 0.0},
             )
+
+    def test_wafer_properties_defaults_and_overrides(self) -> None:
+        """Verify wafer thickness and temperature defaults and overrides."""
+        _, _, meta_default = generate_pseudo_measurements(
+            _single_material_cfg(tool_counts={"J4": 3, "J5": 3}, n_die=3, seed=42)
+        )
+        np.testing.assert_allclose(meta_default["thickness"], 3.0)
+        np.testing.assert_allclose(meta_default["temperature"], 350.0)
+
+        cfg = {
+            "materials": {
+                "TiAlC": {"regions": ["Ti2p", "O1s"]},
+                "TiN": {
+                    "regions": ["Ti2p", "O1s"],
+                    "wafer_properties": {
+                        "thickness_range": (0.5, 6.0),
+                        "temperature_range": (250.0, 500.0),
+                    },
+                },
+            },
+            "recipes": {"RCP": {"Ti2p": (452.0, 470.0), "O1s": (526.0, 536.0)}},
+            "material_recipes": {
+                "TiAlC": {"RCP": {"J4": 3, "J5": 3}},
+                "TiN": {"RCP": {"J4": 4, "J5": 4}},
+            },
+            "n_die": 3,
+            "seed": 123,
+        }
+        ary_i1, ary_e1, meta1 = generate_pseudo_measurements(cfg)
+        ary_i2, ary_e2, meta2 = generate_pseudo_measurements(cfg)
+        np.testing.assert_array_equal(ary_i1, ary_i2)
+        np.testing.assert_array_equal(ary_e1, ary_e2)
+        pd.testing.assert_frame_equal(meta1, meta2)
+
+        # QC material (TiAlC) stays at defaults
+        qc_rows = meta1[meta1["material"] == "TiAlC"]
+        np.testing.assert_allclose(qc_rows["thickness"], 3.0)
+        np.testing.assert_allclose(qc_rows["temperature"], 350.0)
+
+        # EXP material (TiN) varies across measurements, constant per die
+        exp_rows = meta1[meta1["material"] == "TiN"]
+        self.assertTrue(((exp_rows["thickness"] >= 0.5) & (exp_rows["thickness"] <= 6.0)).all())
+        self.assertTrue(((exp_rows["temperature"] >= 250.0) & (exp_rows["temperature"] <= 500.0)).all())
+        self.assertGreater(exp_rows["thickness"].nunique(), 1)
+        self.assertGreater(exp_rows["temperature"].nunique(), 1)
+        for _, grp in meta1.groupby("measurement_id"):
+            self.assertEqual(grp["thickness"].nunique(), 1)
+            self.assertEqual(grp["temperature"].nunique(), 1)
 
 
 class TestSpectralVisualization(unittest.TestCase):
