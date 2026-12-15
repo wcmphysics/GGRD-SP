@@ -360,7 +360,6 @@ def plot_target_vs_source_peak_energy(
             ax.plot(lims, lims, color="black", linestyle="--", linewidth=1.0)
             ax.set_xlim(lims)
             ax.set_ylim(lims)
-        _apply_delta_e_ylim_and_zero_line(ax, sub["delta_e"])
         ax.set_title(region, fontsize=11, fontweight="bold")
         ax.set_xlabel("Source Peak Energy (eV)")
         ax.set_ylabel("Target Peak Energy (eV)")

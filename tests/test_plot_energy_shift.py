@@ -197,6 +197,23 @@ class TestEnergyShiftPlots(unittest.TestCase):
             self.assertGreater(y_lo, 1.3)
             self.assertLess(y_hi, 1.7)
 
+    def test_target_vs_source_peak_energy_ylim_matches_peak_energies(self) -> None:
+        """Target vs. source plot keeps y-limits on peak energy scale, not delta_e."""
+        df_shifts = compute_paired_energy_shifts(
+            self.ary_intensity,
+            self.ary_energy,
+            self.df_meta,
+            config={"source_tool": "K4"},
+        )
+        fig = plot_target_vs_source_peak_energy(df_shifts)
+        # Regions sorted: O1s (~530 eV), Ti2p (~458 eV)
+        o1s_ylim = fig.axes[0].get_ylim()
+        ti2p_ylim = fig.axes[1].get_ylim()
+        self.assertGreater(o1s_ylim[0], 520.0)
+        self.assertLess(o1s_ylim[1], 540.0)
+        self.assertGreater(ti2p_ylim[0], 450.0)
+        self.assertLess(ti2p_ylim[1], 466.0)
+
 
 if __name__ == "__main__":
     unittest.main()
