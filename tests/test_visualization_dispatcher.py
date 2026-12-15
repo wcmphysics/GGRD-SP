@@ -396,9 +396,13 @@ class TestVisualizationDispatcher(unittest.TestCase):
         mock_atom_mae: unittest.mock.MagicMock,
     ) -> None:
         """Both 1st-model and 2nd-model evaluation/quantification plots render."""
+        data_orig_2nd = (self.ary_intensity * 2.0, self.ary_energy, self.df_meta)
         data_2nd = (self.ary_intensity, self.ary_energy, self.df_meta)
+        splits_1st = {"train": ["M_0"], "val": [], "test": []}
+        splits_2nd = {"train": ["M_2"], "val": [], "test": []}
         pipeline_data = {
             **self.pipeline_data,
+            "data_original_2nd": data_orig_2nd,
             "data_predicted_2nd": data_2nd,
             "training_results_2nd": {
                 "histories": {"Al2p": {"train_loss": [0.5], "val_loss": [0.4]}}
@@ -410,6 +414,8 @@ class TestVisualizationDispatcher(unittest.TestCase):
         cfg = {
             "show_plots": True,
             "output_directory": "out_test",
+            "session_splits": splits_1st,
+            "session_splits_2nd": splits_2nd,
             "plots": {
                 k: k
                 in {
@@ -439,6 +445,14 @@ class TestVisualizationDispatcher(unittest.TestCase):
         self.assertEqual(mock_atom_dist.call_count, 2)
         self.assertEqual(mock_atom_mae.call_count, 2)
         self.assertEqual(mock_pred_cmp.call_count, 6)  # 3 splits x 2 models
+        first_stage_calls = mock_pred_cmp.call_args_list[:3]
+        second_stage_calls = mock_pred_cmp.call_args_list[3:]
+        for call in first_stage_calls:
+            self.assertIs(call.args[0], self.pipeline_data["data_original"])
+            self.assertEqual(call.kwargs["config"]["session_splits"], splits_1st)
+        for call in second_stage_calls:
+            self.assertIs(call.args[0], data_orig_2nd)
+            self.assertEqual(call.kwargs["config"]["session_splits"], splits_2nd)
 
 
 if __name__ == "__main__":

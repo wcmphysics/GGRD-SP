@@ -650,7 +650,11 @@ def _render_prediction_comparison_splits(
 ) -> bool:
     """Render prediction comparison figures across available splits."""
     die = int(cfg.get("die", 0))
-    session_splits = cfg.get("session_splits")
+    session_splits = (
+        cfg.get("session_splits_2nd")
+        if suffix == "_2nd_model"
+        else cfg.get("session_splits")
+    )
     output_dir = str(cfg.get("output_directory", "output"))
     pred_cmp_cfg = cfg.get("prediction_comparison") or {}
     cmp_die = int(pred_cmp_cfg.get("die", die))
@@ -760,7 +764,7 @@ def _render_evaluation_plots(
         _render_model_evaluation_plots(
             plot_toggles,
             {
-                "data_original": data_orig,
+                "data_original": pipeline_data.get("data_original_2nd") or data_orig,
                 "data_predicted": pipeline_data.get("data_predicted_2nd"),
                 "training_results": pipeline_data.get("training_results_2nd"),
             },

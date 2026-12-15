@@ -125,6 +125,7 @@ def _run_pipeline_stages(
     )
     second_stage_cfg = config.get("second_stage", {})
     second_stage_enabled = bool(second_stage_cfg.get("enabled", False))
+    session_splits_2nd = None
     if second_stage_enabled:
         split_2nd_cfg = {
             **second_stage_cfg["splitting"],
@@ -372,9 +373,23 @@ def _run_pipeline_stages(
             df_prediction_metrics, config=config["metrics_report"]
         ).to_string(index=False),
     )
+    bundle_2nd_eval = None
+    bundle_pred_2nd_eval = None
     if bundle_pred_2nd is not None:
+        df_tgt_2nd = bundle.df_meta.copy()
+        df_tgt_2nd["split"] = df_tgt_2nd["split_2nd_model"]
+        bundle_2nd_eval = SpectralDataBundle(
+            bundle.ary_intensity, bundle.ary_energy, df_tgt_2nd
+        )
+        df_pred_2nd = bundle_pred_2nd.df_meta.copy()
+        df_pred_2nd["split"] = df_pred_2nd["split_2nd_model"]
+        bundle_pred_2nd_eval = SpectralDataBundle(
+            bundle_pred_2nd.ary_intensity, bundle_pred_2nd.ary_energy, df_pred_2nd
+        )
         df_prediction_metrics_2nd, _ = utility.calculate_prediction_metrics(
-            bundle, bundle_pred_2nd, config=second_stage_cfg["metrics_report"]
+            bundle_2nd_eval,
+            bundle_pred_2nd_eval,
+            config=second_stage_cfg["metrics_report"],
         )
         print(
             "\nMetrics - 2nd Model:\n",
@@ -415,10 +430,12 @@ def _run_pipeline_stages(
         ).to_string(index=False),
     )
     df_atomic_percentage_samples_2nd = None
-    if bundle_pred_2nd is not None:
+    if bundle_2nd_eval is not None and bundle_pred_2nd_eval is not None:
         df_atomic_percentage_samples_2nd, df_atomic_percentage_summary_2nd = (
             utility.calculate_atomic_percentage_split_statistics(
-                bundle, bundle_pred_2nd, config=second_stage_cfg["metrics_report"]
+                bundle_2nd_eval,
+                bundle_pred_2nd_eval,
+                config=second_stage_cfg["metrics_report"],
             )
         )
         print(
@@ -458,8 +475,9 @@ def _run_pipeline_stages(
             "ary_intensity": bundle.ary_intensity,
             "ary_energy": bundle.ary_energy,
             "data_original": bundle,
+            "data_original_2nd": bundle_2nd_eval,
             "data_predicted": bundle_pred,
-            "data_predicted_2nd": bundle_pred_2nd,
+            "data_predicted_2nd": bundle_pred_2nd_eval,
             "training_results": training_results,
             "training_results_2nd": results_2nd,
             "df_atomic_percentage_samples": df_atomic_percentage_samples,
@@ -481,6 +499,7 @@ def _run_pipeline_stages(
             **config["visualization"],
             "show_plots": show_plots,
             "session_splits": session_splits,
+            "session_splits_2nd": session_splits_2nd,
             "dataset_config": config.get("dataset"),
             "gp_flux_config": config.get("gp_flux"),
             "denoise_comparison_config": config.get("denoise", {}).get(
