@@ -320,6 +320,8 @@ def _run_pipeline_stages(
     # STAGE 9B: OPTIONAL 2ND-STAGE RESIDUAL CORRECTION MODELING
     # =========================================================================
     second_stage_tables: dict = {}
+    bundle_pred_2nd = None
+    results_2nd = None
     if second_stage_enabled:
         print("\n=== Stage 9B: 2nd-Stage Residual Correction Modeling ===")
         datasets_2nd = models.build_second_stage_datasets(
@@ -370,6 +372,19 @@ def _run_pipeline_stages(
             df_prediction_metrics, config=config["metrics_report"]
         ).to_string(index=False),
     )
+    if bundle_pred_2nd is not None:
+        df_prediction_metrics_2nd, _ = utility.calculate_prediction_metrics(
+            bundle, bundle_pred_2nd, config=second_stage_cfg["metrics_report"]
+        )
+        print(
+            "\nMetrics - 2nd Model:\n",
+            utility.format_side_by_side_metrics(
+                df_prediction_metrics_2nd, config=second_stage_cfg["metrics_report"]
+            ).to_string(index=False),
+        )
+        second_stage_tables["prediction_metrics_2nd_model"] = (
+            df_prediction_metrics_2nd
+        )
 
     # =========================================================================
     # STAGE 12: ATOMIC PERCENTAGE QUANTIFICATION
@@ -399,6 +414,26 @@ def _run_pipeline_stages(
             df_atomic_percentage_summary, config=config["metrics_report"]
         ).to_string(index=False),
     )
+    df_atomic_percentage_samples_2nd = None
+    if bundle_pred_2nd is not None:
+        df_atomic_percentage_samples_2nd, df_atomic_percentage_summary_2nd = (
+            utility.calculate_atomic_percentage_split_statistics(
+                bundle, bundle_pred_2nd, config=second_stage_cfg["metrics_report"]
+            )
+        )
+        print(
+            "\nAtomic % - 2nd Model:\n",
+            utility.format_side_by_side_atomic_percentages(
+                df_atomic_percentage_summary_2nd,
+                config=second_stage_cfg["metrics_report"],
+            ).to_string(index=False),
+        )
+        second_stage_tables["atomic_percentage_samples_2nd_model"] = (
+            df_atomic_percentage_samples_2nd
+        )
+        second_stage_tables["atomic_percentage_summary_2nd_model"] = (
+            df_atomic_percentage_summary_2nd
+        )
 
     utility.save_run_metric_tables(
         run_dir,
@@ -424,8 +459,11 @@ def _run_pipeline_stages(
             "ary_energy": bundle.ary_energy,
             "data_original": bundle,
             "data_predicted": bundle_pred,
+            "data_predicted_2nd": bundle_pred_2nd,
             "training_results": training_results,
+            "training_results_2nd": results_2nd,
             "df_atomic_percentage_samples": df_atomic_percentage_samples,
+            "df_atomic_percentage_samples_2nd": df_atomic_percentage_samples_2nd,
             "gp_bundle": gp_bundle,
             "gp_die_flux_bundle": gp_bundle,
             "gp_flux_config": config.get("gp_flux"),

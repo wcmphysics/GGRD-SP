@@ -642,74 +642,76 @@ def _dispatch_noise_and_spectral_plots(
     _render_denoise_plots(plot_toggles, pipeline_data, cfg, rendered)
 
 
-def _render_evaluation_plots(
-    plot_toggles: dict[str, bool],
-    pipeline_data: dict[str, Any],
+def _render_prediction_comparison_splits(
+    data_orig: Any,
+    data_pred: Any,
     cfg: dict[str, Any],
-    rendered: list[str],
-) -> None:
-    """Render model training history, predictions, and spectrum distributions."""
+    suffix: str,
+) -> bool:
+    """Render prediction comparison figures across available splits."""
     die = int(cfg.get("die", 0))
     session_splits = cfg.get("session_splits")
-
-    data_orig = pipeline_data.get("data_original")
-    data_pred = pipeline_data.get("data_predicted")
-    training_results = pipeline_data.get("training_results") or {}
-
-    # Render training loss history curves when available.
     output_dir = str(cfg.get("output_directory", "output"))
+    pred_cmp_cfg = cfg.get("prediction_comparison") or {}
+    cmp_die = int(pred_cmp_cfg.get("die", die))
+    meas_ids_map = pred_cmp_cfg.get("measurement_ids") or {}
+    plotted_any = False
+
+    for split_name in ("train", "val", "test"):
+        cmp_plot_cfg: dict[str, Any] = {
+            "session_splits": session_splits,
+            "die": cmp_die,
+            "split": split_name,
+            "error_ylim_min": float(pred_cmp_cfg.get("error_ylim_min", 10.0)),
+            "use_original_intensity": bool(
+                pred_cmp_cfg.get("use_original_intensity", False)
+            ),
+            "save_path": (
+                f"{output_dir}/prediction_comparison_{split_name}{suffix}.png"
+            ),
+        }
+        chosen_meas = meas_ids_map.get(split_name) or pred_cmp_cfg.get(
+            "measurement_id"
+        )
+        if chosen_meas is not None:
+            cmp_plot_cfg["measurement_id"] = str(chosen_meas)
+        try:
+            plot_prediction_comparison(data_orig, data_pred, config=cmp_plot_cfg)
+            plotted_any = True
+        except ValueError as exc:
+            if "No paired source measurements found for split=" in str(exc):
+                continue
+            raise
+    return plotted_any
+
+
+def _render_model_evaluation_plots(
+    plot_toggles: dict[str, bool],
+    eval_artifacts: dict[str, Any],
+    cfg: dict[str, Any],
+    rendered: list[str],
+    suffix: str = "",
+) -> None:
+    """Render training history, prediction comparison, and distribution plots."""
+    data_orig = eval_artifacts.get("data_original")
+    data_pred = eval_artifacts.get("data_predicted")
+    training_results = eval_artifacts.get("training_results") or {}
+    output_dir = str(cfg.get("output_directory", "output"))
+
     if plot_toggles.get("training_history") and "histories" in training_results:
         plot_training_history(
             training_results["histories"],
-            plot_config={"save_path": f"{output_dir}/training_history.png"},
+            plot_config={"save_path": f"{output_dir}/training_history{suffix}.png"},
         )
-        rendered.append("training_history")
+        rendered.append(f"training_history{suffix}")
 
-    # Render one source/target/predicted comparison figure per available split.
     if (
         plot_toggles.get("prediction_comparison")
         and data_orig is not None
         and data_pred is not None
+        and _render_prediction_comparison_splits(data_orig, data_pred, cfg, suffix)
     ):
-        output_dir = str(cfg.get("output_directory", "output"))
-        pred_cmp_cfg = cfg.get("prediction_comparison") or {}
-        cmp_die = int(pred_cmp_cfg.get("die", die))
-        meas_ids_map = pred_cmp_cfg.get("measurement_ids") or {}
-        plotted_any = False
-        for split_name in ("train", "val", "test"):
-            cmp_plot_cfg: dict[str, Any] = {
-                "session_splits": session_splits,
-                "die": cmp_die,
-                "split": split_name,
-                "error_ylim_min": float(
-                    pred_cmp_cfg.get("error_ylim_min", 10.0)
-                ),
-                "use_original_intensity": bool(
-                    pred_cmp_cfg.get("use_original_intensity", False)
-                ),
-                "save_path": (
-                    f"{output_dir}/prediction_comparison_{split_name}.png"
-                ),
-            }
-            chosen_meas = meas_ids_map.get(split_name) or pred_cmp_cfg.get(
-                "measurement_id"
-            )
-            if chosen_meas is not None:
-                cmp_plot_cfg["measurement_id"] = str(chosen_meas)
-            try:
-                plot_prediction_comparison(
-                    data_orig, data_pred, config=cmp_plot_cfg
-                )
-                plotted_any = True
-            except ValueError as exc:
-                if "No paired source measurements found for split=" in str(exc):
-                    continue
-                raise
-        if plotted_any:
-            rendered.append("prediction_comparison")
-
-    # Render test-split regional spectrum distribution summary.
-    output_dir = str(cfg.get("output_directory", "output"))
+        rendered.append(f"prediction_comparison{suffix}")
 
     if (
         plot_toggles.get("regional_spectrum_distribution")
@@ -721,10 +723,51 @@ def _render_evaluation_plots(
             data_pred,
             config={
                 "split": "test",
-                "save_path": f"{output_dir}/regional_spectrum_distribution.png",
+                "save_path": (
+                    f"{output_dir}/regional_spectrum_distribution{suffix}.png"
+                ),
             },
         )
-        rendered.append("regional_spectrum_distribution")
+        rendered.append(f"regional_spectrum_distribution{suffix}")
+
+
+def _render_evaluation_plots(
+    plot_toggles: dict[str, bool],
+    pipeline_data: dict[str, Any],
+    cfg: dict[str, Any],
+    rendered: list[str],
+) -> None:
+    """Render model training history, predictions, and spectrum distributions."""
+    data_orig = pipeline_data.get("data_original")
+    output_dir = str(cfg.get("output_directory", "output"))
+
+    _render_model_evaluation_plots(
+        plot_toggles,
+        {
+            "data_original": data_orig,
+            "data_predicted": pipeline_data.get("data_predicted"),
+            "training_results": pipeline_data.get("training_results"),
+        },
+        cfg,
+        rendered,
+        suffix="",
+    )
+
+    if (
+        pipeline_data.get("data_predicted_2nd") is not None
+        or pipeline_data.get("training_results_2nd") is not None
+    ):
+        _render_model_evaluation_plots(
+            plot_toggles,
+            {
+                "data_original": data_orig,
+                "data_predicted": pipeline_data.get("data_predicted_2nd"),
+                "training_results": pipeline_data.get("training_results_2nd"),
+            },
+            cfg,
+            rendered,
+            suffix="_2nd_model",
+        )
 
     # Render train/val/test split comparison of regional spectra.
     if (
@@ -740,31 +783,60 @@ def _render_evaluation_plots(
         rendered.append("split_spectrum_distribution")
 
 
+def _render_model_quantification_plots(
+    plot_toggles: dict[str, bool],
+    df_atomic: pd.DataFrame | None,
+    cfg: dict[str, Any],
+    rendered: list[str],
+    suffix: str = "",
+) -> None:
+    """Render atomic percentage distribution boxplots and MAE bar charts."""
+    if df_atomic is None:
+        return
+    output_dir = str(cfg.get("output_directory", "output"))
+
+    if plot_toggles.get("atomic_percentage_distributions"):
+        plot_atomic_percentage_distributions(
+            df_atomic,
+            plot_config={
+                "save_path": (
+                    f"{output_dir}/atomic_percentage_distributions{suffix}.png"
+                ),
+            },
+        )
+        rendered.append(f"atomic_percentage_distributions{suffix}")
+
+    if plot_toggles.get("atomic_percentage_mae"):
+        plot_atomic_percentage_mae(
+            df_atomic,
+            plot_config={
+                "save_path": f"{output_dir}/atomic_percentage_mae{suffix}.png",
+            },
+        )
+        rendered.append(f"atomic_percentage_mae{suffix}")
+
+
 def _render_quantification_plots(
     plot_toggles: dict[str, bool],
     pipeline_data: dict[str, Any],
     cfg: dict[str, Any],
     rendered: list[str],
 ) -> None:
-    """Render atomic percentage distribution boxplots and MAE bar charts."""
-    df_atomic = pipeline_data.get("df_atomic_percentage_samples")
-    output_dir = str(cfg.get("output_directory", "output"))
-
-    if plot_toggles.get("atomic_percentage_distributions") and df_atomic is not None:
-        plot_atomic_percentage_distributions(
-            df_atomic,
-            plot_config={
-                "save_path": f"{output_dir}/atomic_percentage_distributions.png",
-            },
-        )
-        rendered.append("atomic_percentage_distributions")
-
-    if plot_toggles.get("atomic_percentage_mae") and df_atomic is not None:
-        plot_atomic_percentage_mae(
-            df_atomic,
-            plot_config={"save_path": f"{output_dir}/atomic_percentage_mae.png"},
-        )
-        rendered.append("atomic_percentage_mae")
+    """Render atomic percentage plots for 1st model and optional 2nd model."""
+    _render_model_quantification_plots(
+        plot_toggles,
+        pipeline_data.get("df_atomic_percentage_samples"),
+        cfg,
+        rendered,
+        suffix="",
+    )
+    _render_model_quantification_plots(
+        plot_toggles,
+        pipeline_data.get("df_atomic_percentage_samples_2nd"),
+        cfg,
+        rendered,
+        suffix="_2nd_model",
+    )
 
 
 def _dispatch_evaluation_and_quant_plots(
