@@ -18,6 +18,7 @@ from visualization.plot_split_distribution import (
     plot_split_spectrum_distribution,
 )
 from visualization.plot_denoise_comparison import plot_denoise_comparison
+from visualization.plot_energy_shift import plot_energy_shift_diagnostics
 from visualization.plot_gp_flux_components import plot_gp_flux_kernel_contributions
 from visualization.plot_noise_analysis import (
     plot_denoise_atomic_percentage_mae,
@@ -65,6 +66,7 @@ DEFAULT_PLOT_TOGGLES: dict[str, bool] = {
     "gp_die_flux_timeline": False,
     "gp_die_flux_kernel_contributions": False,
     "denoise_comparison": False,
+    "energy_shift_diagnostics": True,
 }
 
 
@@ -261,6 +263,41 @@ def _render_gp_flux_timelines(
         rendered.append("gp_die_flux_kernel_contributions")
 
 
+def _render_energy_shift_plots(
+    plot_toggles: dict[str, bool],
+    pipeline_data: dict[str, Any],
+    cfg: dict[str, Any],
+    rendered: list[str],
+) -> None:
+    """Render cross-tool peak energy shift diagnostic plots."""
+    df_meta = pipeline_data.get("df_meta")
+    ary_intensity = pipeline_data.get("ary_intensity")
+    ary_energy = pipeline_data.get("ary_energy")
+    if (
+        not plot_toggles.get("energy_shift_diagnostics")
+        or ary_intensity is None
+        or ary_energy is None
+        or df_meta is None
+        or "target_spectrum_index" not in df_meta.columns
+    ):
+        return
+
+    global_defaults = GlobalConfig()
+    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
+    output_dir = str(cfg.get("output_directory", "output"))
+    figs = plot_energy_shift_diagnostics(
+        ary_intensity,
+        ary_energy,
+        df_meta,
+        plot_config={
+            "source_tool": source_tool,
+            "output_dir": output_dir,
+        },
+    )
+    if figs:
+        rendered.append("energy_shift_diagnostics")
+
+
 def _dispatch_timeline_plots(
     plot_toggles: dict[str, bool],
     pipeline_data: dict[str, Any],
@@ -270,6 +307,7 @@ def _dispatch_timeline_plots(
     """Render GP flux, pairing, and intensity timeline diagnostic plots."""
     _render_pairing_and_intensity_timelines(plot_toggles, pipeline_data, cfg, rendered)
     _render_gp_flux_timelines(plot_toggles, pipeline_data, cfg, rendered)
+    _render_energy_shift_plots(plot_toggles, pipeline_data, cfg, rendered)
 
 
 def _render_tool_and_shirley_plots(

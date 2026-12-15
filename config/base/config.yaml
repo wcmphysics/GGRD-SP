@@ -170,6 +170,7 @@ visualization:
     atomic_percentage_mae: true
     denoise_atomic_percentage_mae: false
     denoise_spectrum_comparison: false
+    energy_shift_diagnostics: true
     flux_and_averaged_intensity: false
     gp_die_flux_kernel_contributions: false
     gp_die_flux_timeline: false
