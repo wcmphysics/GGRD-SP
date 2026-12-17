@@ -21,81 +21,68 @@ from utility.config_io import (
     _merge_subdict_defaults,
     _resolve_candidate_file,
     _scope_active_data_generation_catalog,
+    any_region_flag_enabled,
     load_yaml,
     merge_dedicated_model_config,
     merge_stage_configs,
+    parse_element_symbol,
+    validate_model_capabilities,
 )
+
+
+def _validate_single_material_elements(
+    mat_name: Any, mat_info: Any
+) -> list[str]:
+    """Validate and normalize the element symbol list for one material."""
+    if not isinstance(mat_info, dict) or "elements" not in mat_info:
+        raise ValueError(
+            f"Material '{mat_name}' must be a dictionary with an 'elements' key."
+        )
+    elements = mat_info["elements"]
+    if not isinstance(elements, (list, tuple)) or not elements:
+        raise ValueError(
+            f"Material '{mat_name}' must have a non-empty list of elements, "
+            f"got {elements!r}."
+        )
+    cleaned: list[str] = []
+    for elem in elements:
+        if not isinstance(elem, str) or not elem.strip():
+            raise ValueError(
+                f"Material '{mat_name}' contains invalid element {elem!r}; "
+                "all elements must be non-empty strings."
+            )
+        cleaned.append(str(elem).strip())
+    return cleaned
 
 
 def load_material_elements(
     config_or_path: dict[str, Any] | str | Path,
 ) -> dict[str, list[str]]:
-    """Extract and validate material element compositions.
-
-    Parameters
-    ----------
-    config_or_path : dict[str, Any] | str | Path
-        Either an already loaded configuration dictionary or a file path to
-        a YAML configuration file containing a 'materials' section.
-
-    Returns
-    -------
-    dict[str, list[str]]
-        Dictionary mapping material names to lists of element symbols.
-
-    Raises
-    ------
-    KeyError
-        If 'materials' section is missing.
-    ValueError
-        If materials is not a dictionary or any material has invalid elements.
-    """
+    """Extract and validate material element compositions."""
     raw_cfg = (
         load_yaml(config_or_path)
         if isinstance(config_or_path, (str, Path))
         else config_or_path
     )
-
     if not isinstance(raw_cfg, dict):
         raise ValueError(
             f"Expected dictionary or path, got {type(raw_cfg).__name__}."
         )
-
     if "materials" not in raw_cfg:
         raise KeyError(
             "Configuration missing required 'materials' section. "
             f"Available top-level keys: {sorted(raw_cfg.keys())}."
         )
-
     materials = raw_cfg["materials"]
     if not isinstance(materials, dict) or not materials:
         raise ValueError(
             "'materials' must be a non-empty dictionary mapping material names "
             "to element lists."
         )
-
-    validated: dict[str, list[str]] = {}
-    for mat_name, mat_info in materials.items():
-        if not isinstance(mat_info, dict) or "elements" not in mat_info:
-            raise ValueError(
-                f"Material '{mat_name}' must be a dictionary with an 'elements' "
-                "key."
-            )
-        elements = mat_info["elements"]
-        if not isinstance(elements, (list, tuple)) or not elements:
-            raise ValueError(
-                f"Material '{mat_name}' must have a non-empty list of elements, "
-                f"got {elements!r}."
-            )
-        for elem in elements:
-            if not isinstance(elem, str) or not elem.strip():
-                raise ValueError(
-                    f"Material '{mat_name}' contains invalid element {elem!r}; "
-                    "all elements must be non-empty strings."
-                )
-        validated[str(mat_name)] = [str(elem).strip() for elem in elements]
-
-    return validated
+    return {
+        str(name): _validate_single_material_elements(name, info)
+        for name, info in materials.items()
+    }
 
 
 def extract_element_vocabulary(
@@ -309,16 +296,6 @@ def _inject_evaluation_settings(
             _merge_subdict_defaults(metrics_rep, "quantification_config", quant)
 
 
-def _parse_element_symbol(region_name: str) -> str:
-    """Extract leading chemical element symbol from a region name."""
-    s = str(region_name).strip()
-    if len(s) >= 2 and s[0].isupper() and s[1].islower():
-        return s[:2]
-    if s and s[0].isupper():
-        return s[0]
-    return s
-
-
 def _extract_data_gen_material_elements(
     resolved: dict[str, Any],
 ) -> dict[str, list[str]]:
@@ -332,7 +309,7 @@ def _extract_data_gen_material_elements(
     parsed: dict[str, list[str]] = {}
     for mat_name, mat_spec in raw_mats.items():
         if isinstance(mat_spec, dict) and isinstance(mat_spec.get("regions"), list):
-            elems = sorted({_parse_element_symbol(r) for r in mat_spec["regions"]})
+            elems = sorted({parse_element_symbol(r) for r in mat_spec["regions"]})
             if elems:
                 parsed[str(mat_name)] = elems
     return parsed
@@ -442,37 +419,64 @@ def _resolve_material_and_regions(
     return material, regions
 
 
+def _validate_resolved_capabilities(
+    resolved: dict[str, Any],
+    model_type: str,
+    use_sliding_window: bool,
+    use_energy_input_channels: bool,
+) -> None:
+    """Validate global, dataset, training, and regional capability flags."""
+    raw_training = resolved.get("training")
+    training_sec = raw_training if isinstance(raw_training, dict) else {}
+    raw_train_sub = training_sec.get("train_config")
+    train_subcfg = raw_train_sub if isinstance(raw_train_sub, dict) else {}
+    train_reg_cfgs = training_sec.get("region_configs")
+
+    raw_dataset = resolved.get("dataset")
+    dataset_sec = raw_dataset if isinstance(raw_dataset, dict) else {}
+    dataset_reg_cfgs = dataset_sec.get("region_configs")
+
+    effective_sw = bool(
+        use_sliding_window
+        or dataset_sec.get("use_sliding_window")
+        or any_region_flag_enabled(dataset_reg_cfgs, "use_sliding_window")
+        or any_region_flag_enabled(train_reg_cfgs, "use_sliding_window")
+    )
+    effective_energy_ch = bool(
+        use_energy_input_channels
+        or training_sec.get("use_energy_input_channels")
+        or train_subcfg.get("use_energy_input_channels")
+        or any_region_flag_enabled(train_reg_cfgs, "use_energy_input_channels")
+    )
+    validate_model_capabilities(
+        model_type,
+        use_sliding_window=effective_sw,
+        use_energy_input_channels=effective_energy_ch,
+    )
+
+
 def resolve_pipeline_config(
     config: dict[str, Any],
     config_dir: str | Path | None = None,
+    *,
+    stage_configs_merged: bool = False,
 ) -> dict[str, Any]:
-    """Resolve and inject cross-section configuration defaults.
-
-    Extracts materials and element vocabulary and propagates global defaults
-    (tools, sliding window settings, regions, FiLM config) into individual stage
-    configuration dictionaries without mutating explicit overrides.
-
-    Parameters
-    ----------
-    config : dict[str, Any]
-        Raw configuration dictionary loaded from YAML.
-    config_dir : str | Path | None, optional
-        Directory containing configuration files.
-
-    Returns
-    -------
-    dict[str, Any]
-        Resolved configuration dictionary with fully populated stage configs.
-    """
+    """Resolve and inject cross-section configuration defaults."""
+    # Backfill stage and dedicated model YAML defaults when called standalone.
     resolved = copy.deepcopy(config)
-    if not resolved.pop("_stage_configs_merged", False):
+    already_merged = stage_configs_merged or bool(
+        resolved.pop("_stage_configs_merged", False)
+    )
+    if not already_merged:
         merge_stage_configs(resolved, config_dir)
         merge_dedicated_model_config(resolved, config_dir)
 
+    # Extract canonical global settings and active recipe regions.
     from utility.config_schema import GlobalConfig
 
     global_defaults = GlobalConfig()
-    global_cfg = resolved.get("global", {})
+    raw_global = resolved.get("global")
+    global_cfg = raw_global if isinstance(raw_global, dict) else {}
     source_tool = str(global_cfg.get("source_tool", global_defaults.source_tool))
     target_tool = str(global_cfg.get("target_tool", global_defaults.target_tool))
     material, regions = _resolve_material_and_regions(resolved, global_cfg)
@@ -489,41 +493,12 @@ def resolve_pipeline_config(
         )
     )
 
-    if use_sliding_window and model_type in NO_SLIDING_WINDOW_MODEL_TYPES:
-        raise ValueError(
-            f"Sliding window mode (use_sliding_window=True) is not supported "
-            f"for model_type={model_type!r}. Multi-field-of-view architectures "
-            "process full regional spectra directly. "
-            "Please set 'global.use_sliding_window: false'."
-        )
-
-    training_sec = resolved.get("training", {})
-    train_subcfg = (
-        training_sec.get("train_config", {})
-        if isinstance(training_sec, dict)
-        else {}
+    # Validate global, dataset, training, and regional capability overrides.
+    _validate_resolved_capabilities(
+        resolved, model_type, use_sliding_window, use_energy_input_channels
     )
-    effective_energy_ch = (
-        use_energy_input_channels
-        or bool(
-            isinstance(training_sec, dict)
-            and training_sec.get("use_energy_input_channels")
-        )
-        or bool(
-            isinstance(train_subcfg, dict)
-            and train_subcfg.get("use_energy_input_channels")
-        )
-    )
-    if (
-        effective_energy_ch
-        and model_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES
-    ):
-        raise ValueError(
-            f"Early coordinate input (use_energy_input_channels=True) is not "
-            f"supported for model_type={model_type!r}. "
-            "Expected use_energy_input_channels=False."
-        )
 
+    # Propagate resolved global context into all downstream stage sections.
     context = {
         "source_tool": source_tool,
         "target_tool": target_tool,
@@ -637,11 +612,13 @@ def load_config(
         Fully resolved top-level pipeline configuration dictionary.
     """
     raw, effective_dir = _load_layered_raw_config(file_path, base_dir=base_dir)
-    raw["_stage_configs_merged"] = True
     if validate:
         from utility.config_schema import PipelineConfig
 
-        validated = PipelineConfig.model_validate(raw)
+        validated = PipelineConfig.model_validate(
+            raw, context={"stage_configs_merged": True}
+        )
         raw = validated.to_dict()
-        raw["_stage_configs_merged"] = True
-    return resolve_pipeline_config(raw, config_dir=effective_dir)
+    return resolve_pipeline_config(
+        raw, config_dir=effective_dir, stage_configs_merged=True
+    )

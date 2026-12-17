@@ -2,7 +2,6 @@
 # Paired PMG (1st train/val) -> PMG_E1 (2nd train) -> PMG_E2 (2nd val/test)
 global:
   model_type: resnet
-  seed: 42
 
 data_generation:
   seed: 42
