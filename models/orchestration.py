@@ -7,10 +7,7 @@ import torch.nn as nn
 
 from models.bayesian_opt import optimize_model_hyperparameters
 from models.dataset import SpectrumPairDataset, SpectrumPatchDataset
-from models.factory import (
-    NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
-    NO_SLIDING_WINDOW_MODEL_TYPES,
-)
+from models.factory import validate_registered_model_capabilities
 from models.trainer import instantiate_model, train_model_region
 
 _CONTAINER_KEYS = {
@@ -80,25 +77,30 @@ def _resolve_sliding_window_config(
     }
 
 
-def _resolve_train_and_bo_configs(
-    global_config: dict[str, Any],
-    region_override: dict[str, Any],
-    bayesian_opt_config: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Resolve training and Bayesian optimization configurations for a region."""
+def _resolve_region_train_config(
+    global_config: dict[str, Any], region_override: dict[str, Any]
+) -> dict[str, Any]:
+    """Merge top-level defaults, train_config blocks, and flat overrides."""
     top_level_train_defaults = {
         k: v for k, v in global_config.items() if k not in _CONTAINER_KEYS
     }
     flat_region_overrides = {
         k: v for k, v in region_override.items() if k not in _CONTAINER_KEYS
     }
-    resolved_train_config = {
+    return {
         **top_level_train_defaults,
         **dict(global_config.get("train_config") or {}),
         **dict(region_override.get("train_config") or {}),
         **flat_region_overrides,
     }
 
+
+def _resolve_region_bo_config(
+    global_config: dict[str, Any],
+    region_override: dict[str, Any],
+    bayesian_opt_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Merge base and per-region Bayesian optimization configs and spaces."""
     base_bo_cfg = (
         bayesian_opt_config
         if bayesian_opt_config is not None
@@ -106,19 +108,30 @@ def _resolve_train_and_bo_configs(
     )
     reg_bo_override = dict(region_override.get("bayesian_opt_config") or {})
     resolved_bo_config = {**dict(base_bo_cfg), **reg_bo_override}
-    base_space = (
-        base_bo_cfg.get("search_space")
-        if isinstance(base_bo_cfg.get("search_space"), dict)
-        else {}
+    base_space = base_bo_cfg.get("search_space")
+    reg_space = reg_bo_override.get("search_space")
+    base_space_dict = base_space if isinstance(base_space, dict) else {}
+    reg_space_dict = reg_space if isinstance(reg_space, dict) else {}
+    if base_space_dict or reg_space_dict:
+        resolved_bo_config["search_space"] = {
+            **base_space_dict,
+            **reg_space_dict,
+        }
+    return resolved_bo_config
+
+
+def _resolve_train_and_bo_configs(
+    global_config: dict[str, Any],
+    region_override: dict[str, Any],
+    bayesian_opt_config: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Resolve training and Bayesian optimization configs for a region."""
+    return (
+        _resolve_region_train_config(global_config, region_override),
+        _resolve_region_bo_config(
+            global_config, region_override, bayesian_opt_config
+        ),
     )
-    reg_space = (
-        reg_bo_override.get("search_space")
-        if isinstance(reg_bo_override.get("search_space"), dict)
-        else {}
-    )
-    if base_space or reg_space:
-        resolved_bo_config["search_space"] = {**base_space, **reg_space}
-    return resolved_train_config, resolved_bo_config
 
 
 def _resolve_region_config(
@@ -153,11 +166,13 @@ def _resolve_region_config(
     reg_cfgs = global_config.get("region_configs")
     if not isinstance(reg_cfgs, dict):
         reg_cfgs = dataset_cfg.get("region_configs", {})
-    region_override = (
-        dict(reg_cfgs.get(region, {}))
-        if isinstance(reg_cfgs, dict) and region in reg_cfgs
-        else {}
-    )
+    raw_ov = reg_cfgs.get(region) if isinstance(reg_cfgs, dict) else None
+    if raw_ov is not None and not isinstance(raw_ov, dict):
+        raise TypeError(
+            f"region_configs[{region!r}] must be a dict or None, "
+            f"got {type(raw_ov).__name__}."
+        )
+    region_override = dict(raw_ov or {})
 
     sliding_window_config = _resolve_sliding_window_config(
         global_config, region_override, region
@@ -237,6 +252,26 @@ def _merge_regional_train_patches(
     return merged, w_pts, s_pts
 
 
+def _merge_pair_datasets(
+    ds_list: list[SpectrumPairDataset],
+) -> SpectrumPairDataset:
+    """Concatenate a non-empty list of SpectrumPairDataset splits."""
+    merged_x = torch.cat([d.x for d in ds_list], dim=0)
+    merged_y = torch.cat([d.y for d in ds_list], dim=0)
+    has_all_energy = all(d.energy is not None for d in ds_list)
+    merged_energy = (
+        torch.cat([d.energy for d in ds_list], dim=0)
+        if has_all_energy
+        else None
+    )
+    merged_meta: list[dict[str, Any]] = []
+    for d in ds_list:
+        merged_meta.extend(d.metadata)
+    return SpectrumPairDataset(
+        merged_x, merged_y, energy=merged_energy, metadata=merged_meta
+    )
+
+
 def _combine_regional_bundles(
     regional_datasets: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
@@ -261,24 +296,6 @@ def _combine_regional_bundles(
         "spectrum length (N_points)",
         "Resample all regions onto a common number of points.",
     )
-
-    def _merge_pair_datasets(
-        ds_list: list[SpectrumPairDataset],
-    ) -> SpectrumPairDataset:
-        merged_x = torch.cat([d.x for d in ds_list], dim=0)
-        merged_y = torch.cat([d.y for d in ds_list], dim=0)
-        has_all_energy = all(d.energy is not None for d in ds_list)
-        merged_energy = (
-            torch.cat([d.energy for d in ds_list], dim=0)
-            if has_all_energy
-            else None
-        )
-        merged_meta: list[dict[str, Any]] = []
-        for d in ds_list:
-            merged_meta.extend(d.metadata)
-        return SpectrumPairDataset(
-            merged_x, merged_y, energy=merged_energy, metadata=merged_meta
-        )
 
     train_full = _merge_pair_datasets(train_full_items)
     val_full = _merge_pair_datasets(val_items)
@@ -387,6 +404,7 @@ def _train_single_region_pipeline(
     criterion: nn.Module,
 ) -> tuple[Any, float, dict[str, list[float]], dict[str, Any] | None]:
     """Train single region model optionally running Bayesian optimization."""
+    # Extract dataset splits and resolve per-region configurations.
     dataset_train = bundle["dataset_train"]
     dataset_val = bundle["dataset_val"]
     dataset_train_full = bundle.get("dataset_train_full", dataset_train)
@@ -423,27 +441,19 @@ def _train_single_region_pipeline(
         )
     )
 
+    # Validate model capabilities and merge FiLM conditioning parameters.
     is_sw = isinstance(dataset_train, SpectrumPatchDataset)
-    if region_model_type in NO_SLIDING_WINDOW_MODEL_TYPES and (
-        is_sw or region_train_config.get("use_sliding_window", False)
-    ):
-        raise ValueError(
-            f"Sliding window mode (use_sliding_window=True) is not supported "
-            f"for model_type={region_model_type!r}. Multi-field-of-view "
-            "architectures process full regional spectra directly. "
-            "Please set 'use_sliding_window: false'."
-        )
-    if region_model_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES and bool(
-        region_train_config.get(
-            "use_energy_input_channels",
-            pipeline_config.get("use_energy_input_channels", False),
-        )
-    ):
-        raise ValueError(
-            f"Early coordinate input (use_energy_input_channels=True) is not "
-            f"supported for model_type={region_model_type!r}. "
-            "Expected use_energy_input_channels=False."
-        )
+    validate_registered_model_capabilities(
+        region_model_type,
+        use_sliding_window=is_sw
+        or bool(region_train_config.get("use_sliding_window", False)),
+        use_energy_input_channels=bool(
+            region_train_config.get(
+                "use_energy_input_channels",
+                pipeline_config.get("use_energy_input_channels", False),
+            )
+        ),
+    )
     input_sequence_length = (
         window_size_points if is_sw else full_spectrum_length
     )
@@ -462,6 +472,7 @@ def _train_single_region_pipeline(
     region_train_config.setdefault("window_size", window_size_points)
     region_train_config.setdefault("stride", stride_points)
 
+    # Run optional Bayesian optimization and rebuild patch dataset if needed.
     bo_result: dict[str, Any] | None = None
     if region_use_bayesian_opt:
         (
@@ -487,6 +498,7 @@ def _train_single_region_pipeline(
             region=region,
         )
 
+    # Instantiate final model, execute regional training, and format output.
     model = instantiate_model(
         region_model_type,
         seq_len=input_sequence_length,

@@ -446,6 +446,21 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
             )
             self.assertEqual(len(res_capped["trials_data"]), 2)
 
+    def test_partition_search_space_warns_on_unsupported_key(self) -> None:
+        """Unsupported search_space keys for a model emit UserWarning."""
+        from models.bo_search_space import partition_search_space
+
+        with self.assertWarnsRegex(
+            UserWarning, "Ignoring unsupported search_space key 'unet_channel'"
+        ):
+            fixed, searched = partition_search_space(
+                {"learning_rate": [1e-3], "unet_channel": [8, 16]},
+                model_type="resnet",
+                use_sw=False,
+            )
+        self.assertEqual(fixed, {"learning_rate": 1e-3})
+        self.assertEqual(searched, {})
+
 
 if __name__ == "__main__":
     unittest.main()

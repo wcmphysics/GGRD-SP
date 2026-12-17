@@ -6,11 +6,13 @@ import json
 import math
 import random
 from typing import Any
+import warnings
 
 from models.factory import (
-    NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
     NO_SLIDING_WINDOW_MODEL_TYPES,
+    validate_registered_model_capabilities,
 )
+from utility.config_io import CNN_1HOMO_MODEL_TYPES, ONE_HOMO_MODEL_TYPES
 from utility.config_schema import BayesianSearchSpaceConfig
 
 _SHARED_SEARCH_KEYS = (
@@ -175,18 +177,13 @@ def validate_model_mode_compatibility(
     model_type: str, cfg: dict[str, Any], use_sw: bool
 ) -> None:
     """Reject sliding window or energy channels for unsupported models."""
-    if model_type in NO_SLIDING_WINDOW_MODEL_TYPES and use_sw:
-        raise ValueError(
-            f"Sliding window mode (use_sliding_window=True) is not supported "
-            f"for model_type={model_type!r} in Bayesian optimization."
-        )
-    if model_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES and bool(
-        cfg.get("use_energy_input_channels", False)
-    ):
-        raise ValueError(
-            f"Early coordinate input (use_energy_input_channels=True) is not "
-            f"supported for model_type={model_type!r} in Bayesian optimization."
-        )
+    validate_registered_model_capabilities(
+        model_type,
+        use_sliding_window=use_sw,
+        use_energy_input_channels=bool(
+            cfg.get("use_energy_input_channels", False)
+        ),
+    )
 
 
 def partition_search_space(
@@ -298,7 +295,7 @@ def canonical_param_key(
     fixed_keys: frozenset[str] | set[str] | None = None,
     canon_defaults: dict[str, Any] | None = None,
 ) -> str:
-    """Return deterministic JSON key for deduplicating parameter combinations."""
+    """Return deterministic JSON key for deduplicating parameter sets."""
     canon = canonicalize_hierarchy_params(
         params, fixed_keys=fixed_keys, canon_defaults=canon_defaults
     )
@@ -417,28 +414,22 @@ def _check_lr_constraints(trial_cfg: dict[str, Any]) -> str | None:
     return None
 
 
-def check_trial_compatibility(
-    trial_cfg: dict[str, Any],
-    model_type: str,
-    full_len: int,
-    use_sw: bool,
+def _check_shortcut_and_1homo_constraints(
+    trial_cfg: dict[str, Any], model_type: str
 ) -> str | None:
-    """Return incompatibility reason string if trial_cfg is invalid, else None."""
+    """Check film_shortcut prerequisites and 1-homogeneity trial guards."""
     if bool(trial_cfg.get("film_shortcut", False)):
         if not bool(trial_cfg.get("shortcut", True)):
             return "film_shortcut=True requires shortcut=True."
         if not bool(trial_cfg.get("use_film", False)):
             return "film_shortcut=True requires use_film=True."
-    if model_type in {"resnet_1homo", "unet_1homo", "aspp_1homo"} and bool(
+    if model_type in CNN_1HOMO_MODEL_TYPES and bool(
         trial_cfg.get("use_batch_norm", False)
     ):
         return f"{model_type} forbids use_batch_norm=True."
-    if model_type in {
-        "1homo",
-        "resnet_1homo",
-        "unet_1homo",
-        "aspp_1homo",
-    } and bool(trial_cfg.get("use_film", False)):
+    if model_type in ONE_HOMO_MODEL_TYPES and bool(
+        trial_cfg.get("use_film", False)
+    ):
         if bool(trial_cfg.get("encode_relative_intensity", False)) or bool(
             trial_cfg.get("encode_flux", False)
         ):
@@ -446,8 +437,19 @@ def check_trial_compatibility(
                 f"{model_type} with use_film=True forbids "
                 "encode_relative_intensity and encode_flux."
             )
+    return None
+
+
+def check_trial_compatibility(
+    trial_cfg: dict[str, Any],
+    model_type: str,
+    full_len: int,
+    use_sw: bool,
+) -> str | None:
+    """Return incompatibility reason if trial_cfg is invalid, else None."""
     return (
-        _check_seq_len_constraints(trial_cfg, full_len, use_sw)
+        _check_shortcut_and_1homo_constraints(trial_cfg, model_type)
+        or _check_seq_len_constraints(trial_cfg, full_len, use_sw)
         or _check_transformer_constraints(trial_cfg, model_type)
         or _check_lr_constraints(trial_cfg)
     )
@@ -587,6 +589,33 @@ def _resolve_hierarchy_values(
     return resolved
 
 
+def _build_paired_root_spec(
+    sc_vals: list[bool], uf_vals: list[bool], child: str
+) -> dict[str, Any]:
+    """Construct combined (shortcut, use_film) root ChoiceParameter spec."""
+    pair_vals = [_PAIR_LABELS[(s, u)] for s in sc_vals for u in uf_vals]
+    spec: dict[str, Any] = {
+        "name": _PAIR_ROOT_NAME,
+        "type": "choice",
+        "values": pair_vals,
+        "value_type": "str",
+        "is_ordered": False,
+        "sort_values": False,
+    }
+    if "T_T" in pair_vals:
+        spec["dependents"] = {"T_T": [child]}
+    return spec
+
+
+def _single_root_deps(
+    other_searched: bool, other_vals: list[bool], child: str | None
+) -> dict[bool, list[str]] | None:
+    """Return dependent child mapping for an independent boolean root node."""
+    if not other_searched and other_vals == [True] and child is not None:
+        return {True: [child]}
+    return None
+
+
 def _attach_pair_or_independent_roots(
     parameters: list[dict[str, Any]],
     h_info: dict[str, tuple[bool, list[bool]]],
@@ -596,35 +625,26 @@ def _attach_pair_or_independent_roots(
     sc_searched, sc_vals = h_info["shortcut"]
     uf_searched, uf_vals = h_info["use_film"]
     if sc_searched and uf_searched and child is not None:
-        pair_vals = [_PAIR_LABELS[(s, u)] for s in sc_vals for u in uf_vals]
-        spec: dict[str, Any] = {
-            "name": _PAIR_ROOT_NAME,
-            "type": "choice",
-            "values": pair_vals,
-            "value_type": "str",
-            "is_ordered": False,
-            "sort_values": False,
-        }
-        if "T_T" in pair_vals:
-            spec["dependents"] = {"T_T": [child]}
-        parameters.append(spec)
+        parameters.append(_build_paired_root_spec(sc_vals, uf_vals, child))
         return True
-
     if sc_searched:
-        deps = (
-            {True: [child]}
-            if (not uf_searched and uf_vals == [True] and child)
-            else None
-        )
+        deps = _single_root_deps(uf_searched, uf_vals, child)
         parameters.append(_bool_spec("shortcut", sc_vals, deps))
     if uf_searched:
-        deps = (
-            {True: [child]}
-            if (not sc_searched and sc_vals == [True] and child)
-            else None
-        )
+        deps = _single_root_deps(sc_searched, sc_vals, child)
         parameters.append(_bool_spec("use_film", uf_vals, deps))
     return False
+
+
+def _resolve_root_child_name(
+    fs_active: bool, fi_active: bool, fs_vals: list[bool]
+) -> str | None:
+    """Determine first dependent child attached beneath root FiLM flags."""
+    if fs_active:
+        return "film_shortcut"
+    if fi_active and fs_vals == [True]:
+        return "film_internal_layers"
+    return None
 
 
 def _attach_hierarchy_nodes(
@@ -640,14 +660,8 @@ def _attach_hierarchy_nodes(
     can_fs = (True in sc_vals) and (True in uf_vals)
     fs_active = fs_searched and can_fs
     fi_active = fi_searched and can_fs and (True in fs_vals)
-    if fs_active:
-        child = "film_shortcut"
-    elif fi_active and fs_vals == [True]:
-        child = "film_internal_layers"
-    else:
-        child = None
+    child = _resolve_root_child_name(fs_active, fi_active, fs_vals)
 
-    # Build root node(s), pairing (shortcut, use_film) when both searched.
     use_pair = _attach_pair_or_independent_roots(parameters, h_info, child)
     if fs_active:
         fs_deps = {True: ["film_internal_layers"]} if fi_active else None
@@ -707,6 +721,21 @@ def _make_hierarchy_codecs(
     return decode_ax_params, encode_to_ax
 
 
+def _attach_independent_root_values(
+    encoded: dict[str, Any],
+    sc_val: bool,
+    uf_val: bool,
+    h_meta: dict[str, Any],
+) -> None:
+    """Populate independent shortcut/use_film entries when not paired."""
+    if h_meta["use_pair"]:
+        return
+    if h_meta["sc_searched"]:
+        encoded["shortcut"] = sc_val
+    if h_meta["uf_searched"]:
+        encoded["use_film"] = uf_val
+
+
 def _populate_hierarchy_encoded(
     encoded: dict[str, Any],
     canon: dict[str, Any],
@@ -715,22 +744,17 @@ def _populate_hierarchy_encoded(
     h_meta: dict[str, Any],
 ) -> dict[str, Any]:
     """Attach active hierarchical parameters for ax_client.attach_trial."""
-    if not h_meta["use_pair"]:
-        if h_meta["sc_searched"]:
-            encoded["shortcut"] = sc_val
-        if h_meta["uf_searched"]:
-            encoded["use_film"] = uf_val
-
+    _attach_independent_root_values(encoded, sc_val, uf_val, h_meta)
     if not (sc_val and uf_val):
         return encoded
+    fs_val = (
+        bool(canon.get("film_shortcut", False))
+        if h_meta["fs_active"]
+        else (h_meta["fs_vals"] == [True])
+    )
     if h_meta["fs_active"]:
-        fs_val = bool(canon.get("film_shortcut", False))
         encoded["film_shortcut"] = fs_val
-        if h_meta["fi_active"] and fs_val:
-            encoded["film_internal_layers"] = bool(
-                canon.get("film_internal_layers", True)
-            )
-    elif h_meta["fi_active"] and h_meta["fs_vals"] == [True]:
+    if h_meta["fi_active"] and fs_val:
         encoded["film_internal_layers"] = bool(
             canon.get("film_internal_layers", True)
         )

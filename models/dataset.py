@@ -183,18 +183,8 @@ class SpectrumPatchDataset(Dataset):
         return torch.stack([self[i]["y"] for i in range(len(self))], dim=0)
 
     @staticmethod
-    def _validate_concatenate_inputs(
-        datasets: list[Self],
-    ) -> tuple[int, int]:
-        """Validate shared geometry, metadata, and energy presence."""
-        if not datasets:
-            raise ValueError("Cannot concatenate an empty list of patch datasets.")
-        geometries = {(d.window_size, d.stride) for d in datasets}
-        if len(geometries) > 1:
-            raise ValueError(
-                "Patch datasets must share (window_size, stride) to be "
-                f"concatenated, got {sorted(geometries)}."
-            )
+    def _validate_concatenate_aux_fields(datasets: list[Self]) -> None:
+        """Validate consistent metadata and energy presence across datasets."""
         has_meta = [len(d.meta_list) == len(d) for d in datasets]
         if any(has_meta) and not all(has_meta):
             raise ValueError(
@@ -210,7 +200,36 @@ class SpectrumPatchDataset(Dataset):
                 "Cannot concatenate patch datasets where only some carry "
                 f"energy grids (has_energy per dataset: {has_energy})."
             )
+
+    @classmethod
+    def _validate_concatenate_inputs(
+        cls,
+        datasets: list[Self],
+    ) -> tuple[int, int]:
+        """Validate shared geometry, metadata, and energy presence."""
+        if not datasets:
+            raise ValueError("Cannot concatenate an empty list of patch datasets.")
+        geometries = {(d.window_size, d.stride) for d in datasets}
+        if len(geometries) > 1:
+            raise ValueError(
+                "Patch datasets must share (window_size, stride) to be "
+                f"concatenated, got {sorted(geometries)}."
+            )
+        cls._validate_concatenate_aux_fields(datasets)
         return geometries.pop()
+
+    @staticmethod
+    def _offset_patch_indices(
+        datasets: list[Self],
+    ) -> list[tuple[int, int, int]]:
+        """Re-index patch (spec_idx, start, end) tuples across merged sets."""
+        merged_indices: list[tuple[int, int, int]] = []
+        offset = 0
+        for d in datasets:
+            for spec_idx, s, e in d.patch_indices:
+                merged_indices.append((spec_idx + offset, s, e))
+            offset += sum(len(fd) for fd in d.full_datasets)
+        return merged_indices
 
     @staticmethod
     def _build_merged_full_dataset(
@@ -254,14 +273,7 @@ class SpectrumPatchDataset(Dataset):
         merged.cum_dataset_sizes = cum_sizes
         merged.full_dataset = cls._build_merged_full_dataset(merged.full_datasets)
 
-        merged_indices: list[tuple[int, int, int]] = []
-        offset = 0
-        for d in datasets:
-            for spec_idx, s, e in d.patch_indices:
-                merged_indices.append((spec_idx + offset, s, e))
-            offset += sum(len(fd) for fd in d.full_datasets)
-
-        merged.patch_indices = merged_indices
+        merged.patch_indices = cls._offset_patch_indices(datasets)
         merged.max_vals = torch.cat([d.max_vals for d in datasets], dim=0)
         merged.energy_bounds = torch.cat(
             [d.energy_bounds for d in datasets], dim=0
@@ -410,218 +422,174 @@ def _build_split_dataset_bundle(
     }
 
 
+def _build_paired_tool_mask(
+    df_meta: pd.DataFrame,
+    source_tool: Any,
+    target_tool: Any,
+    *,
+    filter_target_tool: bool = True,
+) -> pd.Series:
+    """Return boolean mask of paired source rows matching tool filters."""
+    mask = df_meta["target_measurement_id"].notna()
+    if source_tool is not None:
+        mask = mask & (df_meta["tool"] == str(source_tool))
+    if filter_target_tool and target_tool is not None:
+        mask = mask & (df_meta["target_tool"] == str(target_tool))
+    return mask
+
+
+def _resolve_active_regions(
+    df_meta: pd.DataFrame,
+    paired_mask: pd.Series,
+    configured_regions: list[str] | None,
+    source_tool: Any,
+    target_tool: Any,
+) -> list[str]:
+    """Resolve non-empty region list from config or paired df_meta rows."""
+    regions = (
+        configured_regions
+        if configured_regions is not None
+        else sorted(df_meta[paired_mask]["region"].dropna().unique().tolist())
+    )
+    if not regions:
+        raise ValueError(
+            f"No valid spectral regions found in df_meta for "
+            f"{source_tool=}, {target_tool=}."
+        )
+    return regions
+
+
+def _warn_unified_window_spans(
+    df_paired: pd.DataFrame,
+    ary_energy: np.ndarray,
+    regions: list[str],
+    w_pts: int,
+    stacklevel: int = 3,
+) -> None:
+    """Warn with per-region physical eV spans of a fixed point window."""
+    if df_paired.empty:
+        return
+    first_region = str(df_paired["region"].iloc[0])
+    spans: dict[str, str] = {}
+    for reg in regions:
+        reg_rows = df_paired[df_paired["region"] == reg]
+        if not reg_rows.empty:
+            reg_e = ary_energy[int(reg_rows["spectrum_index"].iloc[0])]
+            end_idx = min(w_pts - 1, len(reg_e) - 1)
+            spans[reg] = f"{abs(float(reg_e[end_idx] - reg_e[0])):.2f} eV"
+    warnings.warn(
+        f"Sliding window in unified dataset: point conversion derived from "
+        f"first region '{first_region}'. Physical eV span under {w_pts} "
+        f"points across regions: {spans}.",
+        UserWarning,
+        stacklevel=stacklevel,
+    )
+
+
+def _extract_region_override(
+    region_configs: dict[str, Any], region: str
+) -> dict[str, Any]:
+    """Validate and copy a per-region override dictionary."""
+    raw_ov = region_configs.get(region)
+    if raw_ov is not None and not isinstance(raw_ov, dict):
+        raise TypeError(
+            f"region_configs[{region!r}] must be a dict or None, "
+            f"got {type(raw_ov).__name__}."
+        )
+    return dict(raw_ov or {})
+
+
 def create_regional_datasets(
     df_meta: pd.DataFrame,
     ary_intensity: np.ndarray,
     ary_energy: np.ndarray,
     config: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Create regional datasets partitioned by train, val, and test splits.
-
-    Builds PyTorch Dataset objects for each spectral region. When sliding
-    window data augmentation is enabled, training spectra are sliced into
-    unpadded SpectrumPatchDataset instances with right-edge anchoring, while
-    validation and test datasets remain full-spectrum datasets.
-
-    Parameters
-    ----------
-    df_meta : pd.DataFrame
-        Metadata DataFrame containing 'split', 'region', 'spectrum_index',
-        and 'target_spectrum_index' columns.
-    ary_intensity : np.ndarray
-        2D array of measured intensities of shape (N_total, N_points).
-    ary_energy : np.ndarray
-        2D array of binding energies of shape (N_total, N_points).
-    config : dict[str, Any] | None, optional
-        Configuration dictionary:
-        - 'regions': list of spectral region names (default: all unique in
-          paired df_meta).
-        - 'source_tool': optional source tool filter string.
-        - 'target_tool': optional target tool filter string.
-        - 'use_sliding_window': bool (default False).
-        - 'window_size_ev': window size in eV (default 6.0).
-        - 'sliding_stride_ev': sliding stride in eV (default 2.0).
-        - 'region_configs': optional dict mapping region names to specific
-          overrides.
-
-    Returns
-    -------
-    dict[str, dict[str, Any]]
-        Dictionary mapping each region name to a dictionary containing:
-        - 'dataset_train': training Dataset (SpectrumPatchDataset if sliding
-          window on, else SpectrumPairDataset).
-        - 'dataset_val': validation full-spectrum Dataset.
-        - 'dataset_test': held-out test full-spectrum Dataset.
-        - 'dataset_train_full': unpatched training full-spectrum Dataset.
-        - 'window_size_points': window size in data points.
-        - 'sliding_stride_points': sliding stride in data points.
-        - 'full_spectrum_length': full spectrum sequence length.
-    """
+    """Create regional datasets partitioned by train, val, and test splits."""
     cfg = config or {}
     source_tool = cfg.get("source_tool")
     target_tool = cfg.get("target_tool")
     default_use_sw = bool(cfg.get("use_sliding_window", False))
-    region_configs = cfg.get("region_configs") or {}
+    raw_reg_cfgs = cfg.get("region_configs")
+    region_configs = raw_reg_cfgs if isinstance(raw_reg_cfgs, dict) else {}
 
-    regions = cfg.get("regions")
-    if regions is None:
-        paired_mask = df_meta["target_measurement_id"].notna()
-        if source_tool is not None:
-            paired_mask = paired_mask & (df_meta["tool"] == str(source_tool))
-        regions = sorted(
-            df_meta[paired_mask]["region"].dropna().unique().tolist()
-        )
-
-    if not regions:
-        raise ValueError(
-            f"No valid spectral regions found in df_meta for "
-            f"{source_tool=}, {target_tool=}."
-        )
-
+    # Resolve active regions and dispatch unified layout when enabled.
+    discovery_mask = _build_paired_tool_mask(
+        df_meta, source_tool, target_tool, filter_target_tool=False
+    )
+    regions = _resolve_active_regions(
+        df_meta, discovery_mask, cfg.get("regions"), source_tool, target_tool
+    )
     if bool(cfg.get("unified_model", False)):
         return {
-            "all": create_unified_dataset(
-                df_meta, ary_intensity, ary_energy, config=cfg
+            "all": _create_unified_dataset_impl(
+                df_meta, ary_intensity, ary_energy, cfg, warn_stacklevel=4
             )
         }
 
     if "region_index" not in df_meta.columns:
         unique_regs = sorted(df_meta["region"].dropna().astype(str).unique())
-        reg_map = {r: i for i, r in enumerate(unique_regs)}
         df_meta = df_meta.copy()
-        df_meta["region_index"] = df_meta["region"].map(reg_map)
+        df_meta["region_index"] = df_meta["region"].map(
+            {r: i for i, r in enumerate(unique_regs)}
+        )
 
+    # Build train/val/test dataset bundles independently per region.
+    base_mask = _build_paired_tool_mask(df_meta, source_tool, target_tool)
     regional_datasets: dict[str, dict[str, Any]] = {}
-
     for region in regions:
-        region_override = (
-            dict(region_configs.get(region, {}))
-            if isinstance(region_configs, dict)
-            else {}
-        )
-        use_sw = bool(
-            region_override.get("use_sliding_window", default_use_sw)
-        )
-
-        cond = (
-            (df_meta["region"] == region)
-            & df_meta["target_measurement_id"].notna()
-        )
-        if source_tool is not None:
-            cond = cond & (df_meta["tool"] == str(source_tool))
-        if target_tool is not None:
-            cond = cond & (df_meta["target_tool"] == str(target_tool))
-
-        df_region = df_meta[cond]
+        df_region = df_meta[base_mask & (df_meta["region"] == region)]
         if df_region.empty:
             continue
-
+        reg_ov = _extract_region_override(region_configs, region)
+        use_sw = bool(reg_ov.get("use_sliding_window", default_use_sw))
         sw_cfg = {
-            "window_size_ev": region_override.get(
+            "window_size_ev": reg_ov.get(
                 "window_size_ev", cfg.get("window_size_ev", 6.0)
             ),
-            "sliding_stride_ev": region_override.get(
+            "sliding_stride_ev": reg_ov.get(
                 "sliding_stride_ev", cfg.get("sliding_stride_ev", 2.0)
             ),
-            "window_size": region_override.get(
-                "window_size", cfg.get("window_size")
-            ),
-            "stride": region_override.get("stride", cfg.get("stride")),
+            "window_size": reg_ov.get("window_size", cfg.get("window_size")),
+            "stride": reg_ov.get("stride", cfg.get("stride")),
         }
         regional_datasets[region] = _build_split_dataset_bundle(
             df_region, ary_intensity, ary_energy, use_sw, sw_cfg
         )
-
     return regional_datasets
 
 
-def create_unified_dataset(
+def _create_unified_dataset_impl(
     df_meta: pd.DataFrame,
     ary_intensity: np.ndarray,
     ary_energy: np.ndarray,
-    config: dict[str, Any] | None = None,
+    cfg: dict[str, Any],
+    *,
+    warn_stacklevel: int = 4,
 ) -> dict[str, Any]:
-    """Create a unified multi-region dataset partitioned by train, val,
-    and test splits.
-
-    Combines paired regional spectra across all regions into single unified
-    PyTorch datasets. Each sample preserves 'region' and 'region_index' metadata
-    for FiLM conditioning and regional error weighting.
-
-    Parameters
-    ----------
-    df_meta : pd.DataFrame
-        Metadata DataFrame containing 'split', 'region', 'spectrum_index',
-        and 'target_spectrum_index' columns.
-    ary_intensity : np.ndarray
-        2D array of measured intensities of shape (N_total, N_points).
-    ary_energy : np.ndarray
-        2D array of binding energies of shape (N_total, N_points).
-    config : dict[str, Any] | None, optional
-        Configuration dictionary:
-        - 'regions': list of spectral region names (default: all unique in
-          paired df_meta).
-        - 'source_tool': optional source tool filter string.
-        - 'target_tool': optional target tool filter string.
-        - 'use_sliding_window': bool (default False).
-        - 'window_size_ev': window size in eV (default 6.0).
-        - 'sliding_stride_ev': sliding stride in eV (default 2.0).
-        - 'window_size': window size in data points.
-        - 'stride': sliding stride in data points.
-        - 'region_index_mapping': optional mapping from region to integer ID.
-
-    Returns
-    -------
-    dict[str, Any]
-        Dictionary containing:
-        - 'dataset_train': training Dataset (SpectrumPatchDataset if sliding
-          window on).
-        - 'dataset_val': validation full-spectrum Dataset.
-        - 'dataset_test': held-out test full-spectrum Dataset.
-        - 'dataset_train_full': unpatched training full-spectrum Dataset.
-        - 'window_size_points': window size in data points.
-        - 'sliding_stride_points': sliding stride in data points.
-        - 'full_spectrum_length': full spectrum sequence length.
-        - 'regions': list of region names included.
-        - 'region_index_mapping': mapping of region name to integer index.
-    """
-    cfg = config or {}
+    """Internal unified dataset builder supporting caller stacklevel."""
     source_tool = cfg.get("source_tool")
     target_tool = cfg.get("target_tool")
     use_sw = bool(cfg.get("use_sliding_window", False))
 
-    paired_mask = df_meta["target_measurement_id"].notna()
-    if source_tool is not None:
-        paired_mask = paired_mask & (df_meta["tool"] == str(source_tool))
-    if target_tool is not None:
-        paired_mask = (
-            paired_mask & (df_meta["target_tool"] == str(target_tool))
-        )
-
-    regions = cfg.get("regions")
-    if regions is None:
-        regions = sorted(
-            df_meta[paired_mask]["region"].dropna().unique().tolist()
-        )
-    if not regions:
-        raise ValueError(
-            f"No valid spectral regions found in df_meta for "
-            f"{source_tool=}, {target_tool=}."
-        )
-
+    # Filter paired multi-region records and attach canonical region_index.
+    paired_mask = _build_paired_tool_mask(df_meta, source_tool, target_tool)
+    regions = _resolve_active_regions(
+        df_meta, paired_mask, cfg.get("regions"), source_tool, target_tool
+    )
     region_index_mapping = cfg.get("region_index_mapping") or {
         r: i for i, r in enumerate(regions)
     }
     df_paired = df_meta[paired_mask & df_meta["region"].isin(regions)].copy()
+    mapped_idx = df_paired["region"].map(region_index_mapping)
     if "region_index" not in df_paired.columns:
-        df_paired["region_index"] = df_paired["region"].map(
-            region_index_mapping
-        )
+        df_paired["region_index"] = mapped_idx
     else:
-        df_paired["region_index"] = df_paired["region_index"].fillna(
-            df_paired["region"].map(region_index_mapping)
-        ).astype(int)
+        df_paired["region_index"] = (
+            df_paired["region_index"].fillna(mapped_idx).astype(int)
+        )
 
+    # Slice unified dataset bundle and report physical eV spans when SW is on.
     sw_cfg = {
         "window_size_ev": cfg.get(
             "unified_window_size_ev", cfg.get("window_size_ev", 6.0)
@@ -635,33 +603,31 @@ def create_unified_dataset(
     bundle = _build_split_dataset_bundle(
         df_paired, ary_intensity, ary_energy, use_sw, sw_cfg
     )
-
-    # Warn about region geometry variations under fixed point window
-    if use_sw and len(df_paired) > 0:
-        first_region = str(df_paired["region"].iloc[0])
-        w_pts = bundle["window_size_points"]
-        spans: dict[str, str] = {}
-        for reg in regions:
-            reg_rows = df_paired[df_paired["region"] == reg]
-            if not reg_rows.empty:
-                spec_idx = int(reg_rows["spectrum_index"].iloc[0])
-                reg_e = ary_energy[spec_idx]
-                end_idx = min(w_pts - 1, len(reg_e) - 1)
-                span_ev = abs(float(reg_e[end_idx] - reg_e[0]))
-                spans[reg] = f"{span_ev:.2f} eV"
-        warnings.warn(
-            f"Sliding window in unified dataset: point conversion derived from "
-            f"first region '{first_region}'. Physical eV span under {w_pts} points "
-            f"across regions: {spans}.",
-            UserWarning,
-            stacklevel=2,
+    if use_sw:
+        _warn_unified_window_spans(
+            df_paired,
+            ary_energy,
+            regions,
+            bundle["window_size_points"],
+            stacklevel=warn_stacklevel,
         )
-
     return {
         **bundle,
         "regions": regions,
         "region_index_mapping": region_index_mapping,
     }
+
+
+def create_unified_dataset(
+    df_meta: pd.DataFrame,
+    ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
+    config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Create a unified multi-region dataset partitioned by train/val/test."""
+    return _create_unified_dataset_impl(
+        df_meta, ary_intensity, ary_energy, config or {}, warn_stacklevel=4
+    )
 
 
 __all__ = [
