@@ -79,3 +79,33 @@ Registries should be limited to places where users select among interchangeable 
 5. For each step, compare outputs on the same config and data before switching the normal run to the new path.
 
 The goal is a smaller change surface for future features while preserving the current pipeline's behavior during the transition.
+
+## Minimal example: explicit result vs. config mutation
+
+Good pattern (illustrative pseudocode):
+
+```python
+@dataclass
+class PreparedSpectra:
+    evaluation_data: SpectralDataBundle
+    model_data: SpectralDataBundle
+    dataset_metadata: DatasetMetadata
+
+
+prepared = prepare_spectra(split_data, config.preprocessing)
+training = train_models(prepared, config.training, context)
+prediction = predict_spectra(training, prepared.model_data, config.prediction)
+```
+
+Each step receives the inputs and config it needs and returns a named output. No stage has to discover derived values by reading config that another stage changed.
+
+Avoid this pattern:
+
+```python
+prepared = preprocess(..., config=config)
+config["training"].update(prepared.dataset_metadata.to_dict())
+config["prediction"].update(prepared.dataset_metadata.to_dict())
+plot_data = {"bundle": bundle, "prediction": prediction, ...}
+```
+
+It hides dependencies in mutable config and makes new outputs require edits in central dictionaries and downstream callers.
