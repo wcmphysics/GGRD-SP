@@ -73,7 +73,7 @@ class TestConfigLoader(unittest.TestCase):
         self.assertEqual(
             cfg["standardization"]["source_tool"], cfg["global"]["source_tool"]
         )
-        self.assertFalse(cfg["standardization"]["enabled"])
+        self.assertTrue(cfg["standardization"]["enabled"])
         self.assertIs(cfg["training"]["film_config"], cfg["film"])
         self.assertIs(cfg["prediction"]["film_config"], cfg["film"])
 

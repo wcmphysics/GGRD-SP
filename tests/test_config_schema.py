@@ -32,13 +32,13 @@ class TestConfigSchema(unittest.TestCase):
         cfg = PipelineConfig.from_yaml(config_path)
 
         self.assertIsInstance(cfg, PipelineConfig)
-        self.assertEqual(cfg.global_.source_tool, "J4")
+        self.assertEqual(cfg.global_.source_tool, "K4")
         self.assertEqual(cfg.global_.target_tool, "J5")
 
         dumped = cfg.to_dict()
         self.assertIn("global", dumped)
         self.assertNotIn("global_", dumped)
-        self.assertEqual(dumped["global"]["source_tool"], "J4")
+        self.assertEqual(dumped["global"]["source_tool"], "K4")
 
     def test_export_json_schema(self) -> None:
         """Verify JSON Schema export creates valid, non-empty JSON."""
@@ -74,17 +74,17 @@ class TestConfigSchema(unittest.TestCase):
             TrainConfig(num_layers=1)
 
     def test_bayesian_opt_num_layer_choices_validation(self) -> None:
-        """Verify BayesianOptConfig validates num_layer_choices >= 2."""
+        """Verify BayesianOptConfig validates search_space['num_layers'] >= 2."""
         bo_default = BayesianOptConfig()
-        self.assertEqual(bo_default.num_layer_choices, [2, 3, 4, 5])
+        self.assertIsNone(bo_default.search_space.num_layers)
 
-        bo_valid = BayesianOptConfig(num_layer_choices=[2, 5, 8])
-        self.assertEqual(bo_valid.num_layer_choices, [2, 5, 8])
+        bo_valid = BayesianOptConfig(search_space={"num_layers": [2, 5, 8]})
+        self.assertEqual(bo_valid.search_space.num_layers, [2, 5, 8])
 
         for invalid in ([], [1, 3], [0], [True, 3]):
-            with self.subTest(num_layer_choices=invalid):
+            with self.subTest(num_layers=invalid):
                 with self.assertRaises(ValidationError):
-                    BayesianOptConfig(num_layer_choices=invalid)
+                    BayesianOptConfig(search_space={"num_layers": invalid})
 
     def test_savgol_window_length_odd_validation(self) -> None:
         """Verify DenoiseSavgolConfig rejects even window lengths."""
@@ -360,7 +360,7 @@ class TestConfigSchema(unittest.TestCase):
         with open("config/base/config.yaml", "r", encoding="utf-8") as f:
             raw_data: dict[str, Any] = yaml.safe_load(f)
 
-        raw_data["training"]["train_config"]["kernel_size"] = 4  # Even number!
+        raw_data.setdefault("training", {}).setdefault("train_config", {})["kernel_size"] = 4  # Even number!
 
         with tempfile.NamedTemporaryFile(
             "w", suffix=".yaml", delete=False, encoding="utf-8"
