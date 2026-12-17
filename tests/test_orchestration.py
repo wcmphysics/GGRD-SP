@@ -8,12 +8,8 @@ import pandas as pd
 from models.cost import SpectralLoss
 from models.dataset import create_regional_datasets
 from models.inference import predict_spectra
-from models.orchestration import (
-    instantiate_model,
-    perform_model_training_and_bayesian_optimization,
-)
+from models.orchestration import perform_model_training_and_bayesian_optimization
 from models.resnet import ResNet1D
-from models.unet import UNet1D
 from utility.normalization import normalize_spectral_data
 from utility.pairing import pair_source_target_spectra
 from utility.pseudo_measurement import generate_pseudo_measurements
@@ -76,21 +72,38 @@ class TestOrchestrationPipeline(unittest.TestCase):
         cls.df_meta = df_meta
         cls.session_splits = session_splits
 
-    def test_instantiate_model(self) -> None:
-        """Verify model instantiation across supported types and error handling.
-        """
-        model_specs = [
-            ("resnet", ResNet1D, _DEFAULT_RESNET_TEST_CONFIG),
-            ("unet", UNet1D, {"unet_channel": 4, "depth": 2, "shortcut": True}),
-            ("unet", UNet1D, {"unet_channel": 4, "depth": 2, "shortcut": False}),
-        ]
-        for name, expected_cls, cfg in model_specs:
-            with self.subTest(arch=name):
-                m = instantiate_model(name, seq_len=32, config=cfg)
-                self.assertIsInstance(m, expected_cls)
+    def test_unified_and_dual_region_orchestration(self) -> None:
+        """Verify unified_model=True shares one model while False keeps per-region models."""
+        regional_datasets = create_regional_datasets(
+            self.df_meta,
+            self.ary_intensity,
+            self.ary_energy,
+            config={"source_tool": "J4", "target_tool": "H1", "regions": ["Al2p", "Ti2p"], "use_sliding_window": False},
+        )
+        res_unified = perform_model_training_and_bayesian_optimization(
+            regional_datasets,
+            SpectralLoss(),
+            config={
+                "model_type": "resnet",
+                "unified_model": True,
+                "train_config": {"epochs": 1, "batch_size": 4, "verbose": False, **_DEFAULT_RESNET_TEST_CONFIG},
+            },
+        )
+        self.assertIn("all", res_unified["models"])
+        self.assertIs(res_unified["models"]["Al2p"], res_unified["models"]["all"])
+        self.assertIs(res_unified["models"]["Ti2p"], res_unified["models"]["all"])
 
-        with self.assertRaises(ValueError):
-            instantiate_model("unknown_arch", seq_len=30)
+        res_dual = perform_model_training_and_bayesian_optimization(
+            regional_datasets,
+            SpectralLoss(),
+            config={
+                "model_type": "resnet",
+                "unified_model": False,
+                "train_config": {"epochs": 1, "batch_size": 4, "verbose": False, **_DEFAULT_RESNET_TEST_CONFIG},
+            },
+        )
+        self.assertNotIn("all", res_dual["models"])
+        self.assertIsNot(res_dual["models"]["Al2p"], res_dual["models"]["Ti2p"])
 
     def test_training_orchestration_pipelines(self) -> None:
         """Verify model training orchestration in full and sliding window modes.

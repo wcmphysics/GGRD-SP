@@ -3,14 +3,23 @@ models/trainer.py.
 """
 
 import unittest
+from unittest.mock import patch
 import numpy as np
+import pandas as pd
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
 from models.cost import SpectralLoss
-from models.dataset import SpectrumPairDataset, default_spectrum_collate
-from models.trainer import evaluate, train_model_region, train_one_epoch
+from models.dataset import SpectrumPairDataset, SpectrumPatchDataset, default_spectrum_collate
+from models.inference import predict_spectra
+from models.trainer import (
+    _calculate_batch_loss,
+    evaluate,
+    evaluate_sliding_window,
+    train_model_region,
+    train_one_epoch,
+)
 
 
 class DummyConstantModel(nn.Module):
@@ -173,6 +182,122 @@ class TestReduceLROnPlateau(unittest.TestCase):
         }
         with self.assertWarns(UserWarning):
             train_model_region(self.train_ds, self.val_ds, config=warning_cfg)
+
+
+class _ConstantPrediction(nn.Module):
+    """Expose one trainable offset for checking weighted loss gradients."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.offset = nn.Parameter(torch.tensor(0.0))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x * 0.0 + self.offset
+
+
+class _ZeroPrediction(nn.Module):
+    """Return zero for both vectorized and per-sample prediction paths."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x * 0.0
+
+
+class TestRegionalLossTraining(unittest.TestCase):
+    """Verify configured regional factors reach loss, updates, and SW validation."""
+
+    def setUp(self) -> None:
+        self.x = torch.zeros(4, 1, 5)
+        self.y = torch.arange(1.0, 5.0).view(4, 1, 1).expand_as(self.x)
+        self.metadata = [{"region": region} for region in ("Al2p", "Ti2p", "Al2p", "Ti2p")]
+        self.dataset = SpectrumPairDataset(self.x, self.y, metadata=self.metadata)
+        self.criterion = SpectralLoss({
+            "normalized_by_target_max": False,
+            "region_weights": {"Al2p": 2.0, "Ti2p": 3.0},
+        })
+
+    def test_weighted_validation_is_batch_size_invariant(self) -> None:
+        for batch_size in (1, 3, 4):
+            with self.subTest(batch_size=batch_size):
+                loader = DataLoader(self.dataset, batch_size=batch_size, collate_fn=default_spectrum_collate)
+                self.assertAlmostEqual(evaluate(_ConstantPrediction(), loader, self.criterion), 20.0, places=5)
+
+    def test_regional_weights_change_optimizer_update(self) -> None:
+        model = _ConstantPrediction()
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
+        loader = DataLoader(self.dataset, batch_size=4, collate_fn=default_spectrum_collate)
+        self.assertAlmostEqual(train_one_epoch(model, loader, optimizer, self.criterion), 20.0)
+        self.assertAlmostEqual(model.offset.item(), 0.13, places=6)
+
+    def test_regularization_is_added_once(self) -> None:
+        model = nn.Linear(1, 1, bias=False)
+        nn.init.constant_(model.weight, 2.0)
+        self.criterion.l2_weight = 0.1
+        loss = _calculate_batch_loss(
+            self.criterion, self.x, self.y, {"model": model, "meta": self.metadata}
+        )
+        self.assertAlmostEqual(loss.item(), 20.4, places=5)
+
+    def test_missing_region_metadata_rejected(self) -> None:
+        for metadata in (None, [{}] * 4, [{"region": float("nan")}] * 4, [{"region": ""}] * 4):
+            with self.subTest(metadata=metadata):
+                with self.assertRaisesRegex(ValueError, "Regional loss weighting"):
+                    _calculate_batch_loss(self.criterion, self.x, self.y, {"meta": metadata})
+
+    def test_sliding_window_patch_loss_and_reconstructed_weights(self) -> None:
+        x_sw = torch.zeros(2, 1, 9)
+        y_sw = torch.tensor([1.0, 2.0]).view(2, 1, 1).expand_as(x_sw).clone()
+        ds_sw = SpectrumPairDataset(x_sw, y_sw, metadata=[{"region": "Al2p"}, {"region": "Ti2p"}])
+        crit_sw = SpectralLoss({"region_weights": {"Al2p": 2.0, "Ti2p": 3.0}})
+
+        for sample_by_sample in (False, True):
+            with self.subTest(sample_by_sample=sample_by_sample):
+                model = _ZeroPrediction()
+                model.use_film = sample_by_sample
+                loss = evaluate_sliding_window(model, ds_sw, crit_sw, {"window_size": 5, "stride": 2})
+                self.assertAlmostEqual(loss, 2.5)
+
+        ds_sw.y[:, :, -1] *= 10.0
+        patches = SpectrumPatchDataset(ds_sw, window_size=5, stride=2)
+        loader = DataLoader(patches, batch_size=4, collate_fn=default_spectrum_collate)
+        self.assertAlmostEqual(evaluate(_ZeroPrediction(), loader, crit_sw), 0.19, places=6)
+
+
+class TestCPUExecution(unittest.TestCase):
+    """Ensure device selection never automatically enables GPU execution."""
+
+    def setUp(self) -> None:
+        self.model = nn.Conv1d(1, 1, 1)
+        self.intensity = np.ones((1, 5), dtype=np.float32)
+        self.energy = np.arange(5, dtype=np.float32).reshape(1, -1)
+        self.dataset = SpectrumPairDataset(self.intensity, self.intensity)
+        self.metadata = pd.DataFrame([{
+            "spectrum_index": 0, "measurement_id": "source_01",
+            "tool": "J4", "die": 0, "region": "Al2p", "split": "test",
+        }])
+
+    def test_defaults_remain_cpu_when_cuda_is_available(self) -> None:
+        with patch("torch.cuda.is_available", return_value=True):
+            result = train_model_region(
+                self.dataset, self.dataset,
+                config={"model": self.model, "epochs": 1, "verbose": False},
+            )
+            predicted, _, _ = predict_spectra(
+                {"Al2p": result["model"]}, (self.intensity, self.energy, self.metadata)
+            )
+        self.assertEqual(next(result["model"].parameters()).device.type, "cpu")
+        np.testing.assert_equal(predicted.shape, self.intensity.shape)
+
+    def test_explicit_non_cpu_devices_rejected(self) -> None:
+        for device in ("cuda", "mps"):
+            with self.subTest(device=device):
+                with self.assertRaisesRegex(ValueError, "expected a CPU device"):
+                    train_model_region(self.dataset, self.dataset, config={"model": self.model, "device": device})
+                with self.assertRaisesRegex(ValueError, "expected a CPU device"):
+                    predict_spectra(
+                        {"Al2p": self.model},
+                        (self.intensity, self.energy, self.metadata),
+                        config={"device": device},
+                    )
 
 
 if __name__ == "__main__":

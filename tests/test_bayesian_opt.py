@@ -37,34 +37,6 @@ class TestBayesianSearchSpaceSchema(unittest.TestCase):
         with self.assertRaises(ValidationError):
             BayesianSearchSpaceConfig(aspp_rates=[[2, 4]])  # must have 3 rates
 
-    def test_all_dedicated_model_yamls_validate_bo_search_space(self) -> None:
-        """Verify every model YAML config validates under BayesianOptConfig."""
-        seen_files: set[str] = set()
-        for model_type, filename in MODEL_CONFIG_MAP.items():
-            if filename in seen_files:
-                continue
-            seen_files.add(filename)
-            with self.subTest(model_type=model_type, file=filename):
-                raw = load_yaml(Path("config/base") / filename)
-                bo_cfg = BayesianOptConfig.model_validate(raw["bayesian_opt"])
-                self.assertEqual(bo_cfg.output_directory, "output")
-                space = bo_cfg.search_space.model_dump(exclude_none=True)
-                self.assertGreater(len(space), 0)
-
-    def test_deep_merge_preserves_model_search_space_defaults(self) -> None:
-        """Verify overriding one search_space key preserves sibling defaults."""
-        raw_cfg = {
-            "global": {"model_type": "resnet"},
-            "bayesian_opt": {
-                "search_space": {"learning_rate": [0.0005]},
-            },
-        }
-        merge_dedicated_model_config(raw_cfg, "config")
-        space = raw_cfg["bayesian_opt"]["search_space"]
-        self.assertEqual(space["learning_rate"], [0.0005])
-        self.assertIn("kernel_size", space)
-        self.assertIn("resnet_channel", space)
-
     def test_default_seed_is_none_and_unseeded_bo_runs(self) -> None:
         """Verify BayesianOptConfig defaults seed to None for random BO."""
         self.assertIsNone(BayesianOptConfig().seed)

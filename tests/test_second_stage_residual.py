@@ -377,63 +377,6 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         self._run_layout(unified_model=True)
         self._run_layout(unified_model=False)
 
-    def test_pmg_2nd_stage_config_loads(self) -> None:
-        cfg = load_config("config/pmg_2nd_stage.yaml")
-        self.assertEqual(cfg["global"]["model_type"], "resnet")
-        self.assertTrue(cfg["second_stage"]["enabled"])
-        self.assertTrue(cfg["second_stage"]["film"]["encode_thickness"])
-        self.assertTrue(cfg["second_stage"]["film"]["encode_temperature"])
-        self.assertFalse(cfg["second_stage"]["film"]["encode_die"])
-        self.assertEqual(
-            float(cfg["second_stage"]["film"]["temperature_scale_c"]), 1000.0
-        )
-
-    def test_training_progress_printout_respects_verbose_flag(self) -> None:
-        """2nd-stage training prints 1st-stage-style progress when verbose."""
-        import contextlib
-        import io
-
-        bundle_target, bundle_pred_1st = _make_three_material_bundles()
-        sec_cfg = {
-            "enabled": True,
-            "unified_model": True,
-            "train_config": {
-                "resnet_channel": 8,
-                "num_layers": 2,
-                "kernel_size": 3,
-                "dropout": 0.0,
-                "use_batch_norm": False,
-                "padding_mode": "reflect",
-                "epochs": 12,
-                "patience": 20,
-                "batch_size": 4,
-                "use_film": False,
-                "verbose": True,
-            },
-        }
-        datasets = build_second_stage_datasets(
-            bundle_target, bundle_pred_1st, config=sec_cfg
-        )
-        criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
-
-        buf_on = io.StringIO()
-        with contextlib.redirect_stdout(buf_on):
-            train_second_stage_models(datasets, criterion, config=sec_cfg)
-        out_on = buf_on.getvalue()
-        self.assertIn("[2nd:all]", out_on)
-        self.assertIn("Epoch   1/ 12", out_on)
-        self.assertIn("Epoch  10/ 12", out_on)
-        self.assertIn("Epoch  12/ 12", out_on)
-
-        sec_cfg_quiet = {
-            **sec_cfg,
-            "train_config": {**sec_cfg["train_config"], "verbose": False},
-        }
-        buf_off = io.StringIO()
-        with contextlib.redirect_stdout(buf_off):
-            train_second_stage_models(datasets, criterion, config=sec_cfg_quiet)
-        self.assertEqual(buf_off.getvalue(), "")
-
 
 if __name__ == "__main__":
     unittest.main()

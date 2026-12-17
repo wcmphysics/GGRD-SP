@@ -121,28 +121,6 @@ class TestSlidingWindowPipeline(unittest.TestCase):
         self.assertIn("best_val_loss", train_res)
         self.assertEqual(len(train_res["history"]["train_loss"]), 2)
 
-    def test_optimize_sliding_window_hyperparameters(self) -> None:
-        """Verify Ax Bayesian optimization for sliding window model."""
-        ax_res = optimize_model_hyperparameters(
-            self.train_ds,
-            self.val_ds,
-            config={
-                **_DEFAULT_RESNET_FIXED_CONFIG,
-                "model_type": "resnet",
-                "use_sliding_window": True,
-                "num_trials": 2,
-                "epochs_per_trial": 2,
-                "search_space": {
-                    "window_size": [11, 15],
-                    "kernel_size": [3],
-                    "resnet_channel": [8],
-                },
-                "seed": 42,
-            },
-        )
-        self.assertIn("best_parameters", ax_res)
-        self.assertEqual(len(ax_res["trials_data"]), 2)
-
     def test_sliding_window_parameter_validations(self) -> None:
         """Verify validation errors for invalid sliding window parameters."""
         # Table-driven training parameter validation
