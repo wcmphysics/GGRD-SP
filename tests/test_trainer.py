@@ -300,5 +300,94 @@ class TestCPUExecution(unittest.TestCase):
                     )
 
 
+    def test_sliding_window_edge_cases_and_prebuilt_capabilities(self) -> None:
+        """Verify nested Subset, channel checks, 1D bounds, prebuilt caps."""
+        from torch.utils.data import Subset
+        from models.film import FiLMGenerator, build_model_film_condition
+        from models.inference import predict_sliding_window_tensor
+
+        x = np.arange(30, dtype=np.float32).reshape(3, 10)
+        ds = SpectrumPairDataset(x, x)
+        nested = Subset(Subset(ds, [0, 2]), [1])
+        single = Subset(ds, [2])
+        crit = SpectralLoss()
+        sw_cfg = {"window_size": 5, "stride": 2}
+        self.assertAlmostEqual(
+            evaluate_sliding_window(_ZeroPrediction(), nested, crit, sw_cfg),
+            evaluate_sliding_window(_ZeroPrediction(), single, crit, sw_cfg),
+        )
+
+        # Multi-channel (2, L) item dataset must raise ValueError in both paths.
+        bad_items = [{"x": np.ones((2, 10), dtype=np.float32), "y": np.ones((2, 10), dtype=np.float32)}]
+        for film_flag in (False, True):
+            m = _ZeroPrediction()
+            m.use_film = film_flag
+            with self.assertRaises(ValueError):
+                evaluate_sliding_window(m, bad_items, crit, sw_cfg)
+
+        # Invalid window_size fires before shape check in tensor prediction.
+        with self.assertRaisesRegex(ValueError, "window_size"):
+            predict_sliding_window_tensor(
+                _ZeroPrediction(), torch.ones(2, 2, 10), config={"window_size": 0}
+            )
+
+        # Pre-built model with custom unregistered model_type works, while
+        # supports_sliding_window=False on pre-built model rejects SW mode.
+        custom_net = nn.Conv1d(1, 1, 1)
+        res = train_model_region(
+            ds,
+            ds,
+            config={
+                "model": custom_net,
+                "model_type": "custom_label",
+                "epochs": 1,
+                "verbose": False,
+            },
+        )
+        self.assertIs(res["model"], custom_net)
+
+        no_sw_net = nn.Conv1d(1, 1, 1)
+        no_sw_net.supports_sliding_window = False
+        with self.assertRaisesRegex(ValueError, "supports_sliding_window|Sliding window"):
+            train_model_region(
+                ds,
+                ds,
+                config={
+                    "model": no_sw_net,
+                    "use_sliding_window": True,
+                    "window_size": 5,
+                    "epochs": 1,
+                },
+            )
+
+        # Unbatched 1D region_energy_bounds reshapes cleanly to (1, 2).
+        film_holder = nn.Module()
+        film_holder.use_film = True
+        film_holder.energy_scale_ev = 100.0
+        film_holder.shortcut_film_gen = FiLMGenerator(
+            channels_list=[1],
+            config={
+                "hidden_dim": 8,
+                "encode_die": False,
+                "encode_tool": False,
+                "encode_time": False,
+                "encode_flux": False,
+                "encode_region": False,
+                "encode_relative_intensity": False,
+                "encode_energy": True,
+                "encode_elements": False,
+            },
+        )
+        cond = build_model_film_condition(
+            film_holder,
+            metadata={"die": 0},
+            device=torch.device("cpu"),
+            energy_bounds=torch.tensor([[70.0, 75.0]]),
+            region_energy_bounds=torch.tensor([70.0, 80.0]),
+            num_samples=1,
+        )
+        self.assertEqual(tuple(cond["region_energy_bounds"].shape), (1, 2))
+
+
 if __name__ == "__main__":
     unittest.main()

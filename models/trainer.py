@@ -22,15 +22,22 @@ from models.dataset import (
 )
 from models.factory import (
     MODEL_CLASS_MAP,
-    NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
-    NO_SLIDING_WINDOW_MODEL_TYPES,
+    MODEL_REGISTRY,
     instantiate_model,
+    validate_registered_model_capabilities,
 )
+from models.film import build_model_film_condition
 from models.inference import (
     predict_sliding_window_spectrum,
     predict_sliding_window_tensor,
+    resolve_window_and_stride,
 )
-from models.layers import validate_odd_kernel_size, validate_positive_int
+from models.layers import (
+    forward_spectral_model,
+    resolve_model_device,
+    validate_odd_kernel_size,
+    validate_positive_int,
+)
 
 _MODEL_CLASS_MAP = MODEL_CLASS_MAP
 
@@ -58,6 +65,20 @@ _POSITIVE_INT_CONFIG_KEYS = (
 )
 
 
+def _bounds_from_batch_energy(batch: dict[str, Any]) -> Any:
+    """Derive [e_start, e_end] energy bounds from batch if not precomputed."""
+    bounds = batch.get("energy_bounds")
+    if bounds is not None or batch.get("energy") is None:
+        return bounds
+    e_tensor = torch.as_tensor(batch["energy"], dtype=torch.float32)
+    if e_tensor.dim() == 1 and e_tensor.numel() >= 2:
+        return torch.stack([e_tensor[0], e_tensor[-1]]).unsqueeze(0)
+    if e_tensor.dim() >= 2:
+        e_flat = e_tensor.view(e_tensor.shape[0], -1)
+        return torch.stack([e_flat[:, 0], e_flat[:, -1]], dim=-1)
+    return None
+
+
 def _batch_cond(
     model: nn.Module,
     batch: dict[str, Any],
@@ -68,59 +89,21 @@ def _batch_cond(
     if not getattr(model, "use_film", False):
         return None
     num_samples = n if n is not None else len(batch["x"])
-    energy_scale_ev = float(getattr(model, "energy_scale_ev", 1000.0))
-    film_gen = getattr(model, "film_gen", None)
-    shortcut_film_gen = getattr(model, "shortcut_film_gen", None)
-    primary_gen = film_gen or shortcut_film_gen
-    if primary_gen is None:
-        return None
-
-    energy_bounds = batch.get("energy_bounds")
-    if energy_bounds is None and "energy" in batch and batch["energy"] is not None:
-        e = batch["energy"]
-        e_tensor = torch.as_tensor(e, dtype=torch.float32)
-        if e_tensor.dim() == 1 and e_tensor.numel() >= 2:
-            energy_bounds = torch.stack([e_tensor[0], e_tensor[-1]]).unsqueeze(0)
-        elif e_tensor.dim() >= 2:
-            e_flat = e_tensor.view(e_tensor.shape[0], -1)
-            energy_bounds = torch.stack([e_flat[:, 0], e_flat[:, -1]], dim=-1)
-
-    meta = batch.get("meta")
-    cond = primary_gen.prepare_condition_tensor(
-        meta,
+    return build_model_film_condition(
+        model,
+        batch.get("meta"),
         device=dev,
-        energy_bounds=energy_bounds,
-        energy_scale_ev=energy_scale_ev,
-        extra_config={"num_samples": num_samples},
+        energy_bounds=_bounds_from_batch_energy(batch),
+        region_energy_bounds=batch.get("region_energy_bounds"),
+        num_samples=num_samples,
     )
-    if shortcut_film_gen is not None and shortcut_film_gen is not primary_gen:
-        shortcut_cond = shortcut_film_gen.prepare_condition_tensor(
-            meta,
-            device=dev,
-            energy_bounds=energy_bounds,
-            energy_scale_ev=energy_scale_ev,
-            extra_config={"num_samples": num_samples},
-        )
-        cond = {**shortcut_cond, **cond}
-
-    # Attach regional energy bounds if provided by patch dataset or full energy
-    reg_bounds = batch.get("region_energy_bounds")
-    if reg_bounds is not None:
-        scale_floor = max(energy_scale_ev, 1e-6)
-        cond["region_energy_bounds"] = torch.as_tensor(
-            reg_bounds, dtype=torch.float32, device=dev
-        ) / scale_floor
-
-    return cond
 
 
 def _resolve_device(
     model: nn.Module, config: dict[str, Any] | None = None
 ) -> torch.device:
-    dev = (config or {}).get("device") or next(
-        (p.device for p in model.parameters()), "cpu"
-    )
-    return torch.device(dev)
+    """Resolve active device from config or model parameters."""
+    return resolve_model_device(model, config)
 
 
 def _region_name(record: Any, index: int) -> str:
@@ -180,9 +163,7 @@ def _forward_model(
     energy: torch.Tensor | None,
 ) -> torch.Tensor:
     """Invoke model forward pass with optional FiLM conditioning and energy."""
-    if getattr(model, "accepts_energy", False):
-        return model(x, cond=cond, energy=energy)
-    return model(x, cond=cond) if cond is not None else model(x)
+    return forward_spectral_model(model, x, cond=cond, energy=energy)
 
 
 def _run_epoch(
@@ -296,49 +277,63 @@ def evaluate(
     )
 
 
+def _get_dataset_tensor_attr(
+    dataset: Any, attr_name: str
+) -> torch.Tensor | None:
+    """Retrieve a tensor attribute directly or through nested Subsets."""
+    direct = getattr(dataset, attr_name, None)
+    if isinstance(direct, torch.Tensor):
+        return direct
+    if hasattr(dataset, "dataset") and hasattr(dataset, "indices"):
+        parent_val = _get_dataset_tensor_attr(dataset.dataset, attr_name)
+        if isinstance(parent_val, torch.Tensor):
+            return parent_val[dataset.indices]
+    return None
+
+
+def _coerce_2d_item_tensor(
+    raw_val: Any,
+    expected_len: int | None = None,
+    *,
+    strict_channels: bool = True,
+) -> torch.Tensor | None:
+    """Normalize a 1D/2D item array/tensor to (1, L) if shape is valid."""
+    if raw_val is None:
+        return None
+    t = torch.as_tensor(raw_val, dtype=torch.float32)
+    t = t.unsqueeze(0) if t.dim() == 1 else t
+    if t.dim() != 2 or t.shape[0] != 1:
+        if strict_channels:
+            raise ValueError(
+                f"Expected single-channel item spectrum of shape (L,) or "
+                f"(1, L), got {tuple(torch.as_tensor(raw_val).shape)}."
+            )
+        return None
+    if expected_len is not None and t.shape[-1] != expected_len:
+        return None
+    return t
+
+
 def _extract_from_tensor_attrs(
     dataset: Any,
 ) -> tuple[torch.Tensor, torch.Tensor] | None:
     """Extract stacked (x, y) tensors from direct attributes or Subset."""
-    # Check direct dataset tensor attributes.
-    if (
-        hasattr(dataset, "x")
-        and hasattr(dataset, "y")
-        and isinstance(dataset.x, torch.Tensor)
-        and isinstance(dataset.y, torch.Tensor)
+    raw_x = _get_dataset_tensor_attr(dataset, "x")
+    raw_y = _get_dataset_tensor_attr(dataset, "y")
+    if raw_x is None or raw_y is None:
+        return None
+    x = raw_x.unsqueeze(1) if raw_x.dim() == 2 else raw_x
+    y = raw_y.unsqueeze(1) if raw_y.dim() == 2 else raw_y
+    if (x.dim(), x.shape[1:2]) != (3, (1,)) or (y.dim(), y.shape[1:2]) != (
+        3,
+        (1,),
     ):
-        x = dataset.x.unsqueeze(1) if dataset.x.dim() == 2 else dataset.x
-        y = dataset.y.unsqueeze(1) if dataset.y.dim() == 2 else dataset.y
-        if (
-            x.dim() == 3
-            and y.dim() == 3
-            and x.shape[0] == y.shape[0]
-            and x.shape[-1] == y.shape[-1]
-        ):
-            return x.float(), y.float()
-
-    # Check PyTorch Subset wrapper.
-    if hasattr(dataset, "dataset") and hasattr(dataset, "indices"):
-        parent, indices = dataset.dataset, dataset.indices
-        if (
-            hasattr(parent, "x")
-            and hasattr(parent, "y")
-            and isinstance(parent.x, torch.Tensor)
-            and isinstance(parent.y, torch.Tensor)
-        ):
-            x = parent.x[indices]
-            y = parent.y[indices]
-            x = x.unsqueeze(1) if x.dim() == 2 else x
-            y = y.unsqueeze(1) if y.dim() == 2 else y
-            if (
-                x.dim() == 3
-                and y.dim() == 3
-                and x.shape[0] == y.shape[0]
-                and x.shape[-1] == y.shape[-1]
-            ):
-                return x.float(), y.float()
-
-    return None
+        raise ValueError(
+            "Expected single-channel spectrum tensors of shape (N, 1, L) or "
+            f"(N, L), got x={tuple(raw_x.shape)}, y={tuple(raw_y.shape)}."
+        )
+    same_grid = x.shape[0] == y.shape[0] and x.shape[-1] == y.shape[-1]
+    return (x.float(), y.float()) if same_grid else None
 
 
 def _extract_from_items(
@@ -347,37 +342,27 @@ def _extract_from_items(
     """Extract and validate stacked (x, y) tensors from dataset items."""
     try:
         n = len(dataset)
-        if n == 0:
-            return None
-        xs: list[torch.Tensor] = []
-        ys: list[torch.Tensor] = []
-        seq_len: int | None = None
-
-        # Inspect and standardize each item's tensors.
-        for i in range(n):
-            item = dataset[i]
-            if "x" not in item or "y" not in item:
-                return None
-            x_t = torch.as_tensor(item["x"], dtype=torch.float32)
-            y_t = torch.as_tensor(item["y"], dtype=torch.float32)
-            x_t = x_t.unsqueeze(0) if x_t.dim() == 1 else x_t
-            y_t = y_t.unsqueeze(0) if y_t.dim() == 1 else y_t
-            if x_t.dim() != 2 or y_t.dim() != 2:
-                return None
-            if seq_len is None:
-                seq_len = x_t.shape[-1]
-                if y_t.shape[-1] != seq_len:
-                    return None
-            elif x_t.shape[-1] != seq_len or y_t.shape[-1] != seq_len:
-                return None
-            xs.append(x_t)
-            ys.append(y_t)
-
-        stacked_x = torch.stack(xs, dim=0)
-        stacked_y = torch.stack(ys, dim=0)
-        return stacked_x, stacked_y
-    except Exception:
+    except TypeError:
         return None
+    if n == 0:
+        return None
+    xs: list[torch.Tensor] = []
+    ys: list[torch.Tensor] = []
+    seq_len: int | None = None
+    for i in range(n):
+        item = dataset[i]
+        if not isinstance(item, dict):
+            return None
+        x_t = _coerce_2d_item_tensor(item.get("x"), seq_len)
+        if x_t is None:
+            return None
+        seq_len = x_t.shape[-1]
+        y_t = _coerce_2d_item_tensor(item.get("y"), seq_len)
+        if y_t is None:
+            return None
+        xs.append(x_t)
+        ys.append(y_t)
+    return torch.stack(xs, dim=0), torch.stack(ys, dim=0)
 
 
 def _extract_dataset_tensors(
@@ -385,9 +370,7 @@ def _extract_dataset_tensors(
 ) -> tuple[torch.Tensor, torch.Tensor] | None:
     """Extract stacked (x, y) tensors if dataset is homogeneous, else None."""
     tensors = _extract_from_tensor_attrs(dataset)
-    if tensors is not None:
-        return tensors
-    return _extract_from_items(dataset)
+    return tensors if tensors is not None else _extract_from_items(dataset)
 
 
 def _format_energy_3d(
@@ -403,29 +386,42 @@ def _extract_dataset_energy(
     dataset: Any, expected_shape: tuple[int, int, int]
 ) -> torch.Tensor | None:
     """Extract stacked (N, 1, L) energy tensor if available and homogeneous."""
-    if hasattr(dataset, "energy") and isinstance(dataset.energy, torch.Tensor):
-        return _format_energy_3d(dataset.energy, expected_shape)
-    if hasattr(dataset, "dataset") and hasattr(dataset, "indices"):
-        parent, indices = dataset.dataset, dataset.indices
-        if hasattr(parent, "energy") and isinstance(parent.energy, torch.Tensor):
-            return _format_energy_3d(parent.energy[indices], expected_shape)
+    attr_e = _get_dataset_tensor_attr(dataset, "energy")
+    if attr_e is not None:
+        return _format_energy_3d(attr_e, expected_shape)
     try:
         n = len(dataset)
         if n == 0:
             return None
         energies: list[torch.Tensor] = []
         for i in range(n):
-            item = dataset[i]
-            if item.get("energy") is None:
-                return None
-            e_t = torch.as_tensor(item["energy"], dtype=torch.float32)
-            e_t = e_t.unsqueeze(0) if e_t.dim() == 1 else e_t
-            if e_t.dim() != 2 or e_t.shape != (1, expected_shape[-1]):
+            e_t = _coerce_2d_item_tensor(
+                dataset[i].get("energy"),
+                expected_shape[-1],
+                strict_channels=False,
+            )
+            if e_t is None:
                 return None
             energies.append(e_t)
         return torch.stack(energies, dim=0)
     except Exception:
         return None
+
+
+def _to_1d_spectrum_array(raw_val: Any, label: str) -> np.ndarray:
+    """Validate a 1D or (1, L) spectrum and return a 1D NumPy array."""
+    arr = (
+        raw_val.detach().cpu().numpy()
+        if isinstance(raw_val, torch.Tensor)
+        else np.asarray(raw_val)
+    )
+    if arr.ndim == 1:
+        return arr
+    if arr.ndim == 2 and arr.shape[0] == 1:
+        return arr[0]
+    raise ValueError(
+        f"Expected {label} spectrum of shape (L,) or (1, L), got {arr.shape}."
+    )
 
 
 def _evaluate_sliding_window_sample_by_sample(
@@ -448,12 +444,8 @@ def _evaluate_sliding_window_sample_by_sample(
     total = 0.0
     for idx in range(len(full_val_dataset)):
         item = full_val_dataset[idx]
-        x_raw = item["x"]
-        x_np = (
-            x_raw.cpu().numpy().squeeze()
-            if isinstance(x_raw, torch.Tensor)
-            else np.asarray(x_raw).squeeze()
-        )
+        x_np = _to_1d_spectrum_array(item["x"], "input")
+        y_np = _to_1d_spectrum_array(item["y"], "target")
         c = _batch_cond(model, item, device, 1)
         rec = predict_sliding_window_spectrum(
             model,
@@ -466,7 +458,7 @@ def _evaluate_sliding_window_sample_by_sample(
             rec, dtype=torch.float32, device=device
         ).view(1, 1, -1)
         yt = torch.as_tensor(
-            item["y"], dtype=torch.float32, device=device
+            y_np, dtype=torch.float32, device=device
         ).view(1, 1, -1)
         total += _calculate_batch_loss(
             criterion, yp, yt, {"meta": item.get("meta")}
@@ -499,164 +491,90 @@ def _vectorized_sliding_window_predict(
     )
 
 
-def evaluate_sliding_window(
+def _try_prepare_vectorized_sw_inputs(
     model: nn.Module,
-    full_val_dataset: SpectrumPairDataset,
-    criterion: SpectralLoss | None = None,
-    config: dict[str, Any] | None = None,
-) -> float:
-    """Evaluate end-to-end normalized MSE directly on reconstructed
-    full spectra.
-
-    Parameters
-    ----------
-    model : nn.Module
-        Trained patch model.
-    full_val_dataset : SpectrumPairDataset
-        Validation dataset containing full paired spectra.
-    criterion : SpectralLoss | None, optional
-        Loss function instance (default SpectralLoss()).
-    config : dict[str, Any] | None, optional
-        Configuration dictionary containing 'window_size', 'stride',
-        'device'.
-
-    Returns
-    -------
-    float
-        Average normalized MSE across all reconstructed validation
-        spectra.
-    """
-    if len(full_val_dataset) == 0:
-        raise ValueError("full_val_dataset is empty.")
-    crit = criterion or SpectralLoss()
-    cfg = config or {}
-    w_size = int(cfg.get("window_size", 15))
-    s_step = int(cfg.get("stride", max(1, w_size // 2)))
-    if w_size < 1:
-        raise ValueError(f"window_size must be >= 1, got {w_size}")
-    if s_step < 1:
-        raise ValueError(f"stride must be >= 1, got {s_step}")
-    if s_step > w_size:
-        raise ValueError(
-            f"stride ({s_step}) cannot exceed window_size ({w_size}) "
-            "as it creates reconstruction gaps."
-        )
-
-    device = _resolve_device(model, cfg)
-    clamp_non_negative = bool(cfg.get("clamp_non_negative", True))
-    model.eval()
-
-    # Fall back to sample-by-sample when FiLM is active or data
-    # is heterogeneous.
+    full_val_dataset: Any,
+    cfg: dict[str, Any],
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None] | None:
+    """Prepare homogeneous (x, y, energy) tensors for fast SW evaluation."""
     if getattr(model, "use_film", False):
-        return _evaluate_sliding_window_sample_by_sample(
-            model, full_val_dataset, crit, cfg, device, w_size, s_step
-        )
-
+        return None
     tensors = _extract_dataset_tensors(full_val_dataset)
     if tensors is None:
-        return _evaluate_sliding_window_sample_by_sample(
-            model, full_val_dataset, crit, cfg, device, w_size, s_step
-        )
-
+        return None
     val_x, val_y = tensors
-    seq_len = val_x.shape[-1]
-    if w_size > seq_len:
-        raise ValueError(
-            f"window_size ({w_size}) cannot exceed spectrum length ({seq_len})"
-        )
-
+    resolve_window_and_stride(cfg, seq_len=val_x.shape[-1])
     val_energy = (
         _extract_dataset_energy(full_val_dataset, tuple(val_x.shape))
         if getattr(model, "accepts_energy", False)
         else None
     )
     if getattr(model, "requires_energy", False) and val_energy is None:
+        return None
+    return val_x, val_y, val_energy
+
+
+def evaluate_sliding_window(
+    model: nn.Module,
+    full_val_dataset: SpectrumPairDataset,
+    criterion: SpectralLoss | None = None,
+    config: dict[str, Any] | None = None,
+) -> float:
+    """Evaluate reconstructed full-spectrum loss on validation dataset."""
+    # Validate inputs, resolve window geometry, and set evaluation mode.
+    if len(full_val_dataset) == 0:
+        raise ValueError("full_val_dataset is empty.")
+    crit = criterion or SpectralLoss()
+    cfg = config or {}
+    w_size, s_step = resolve_window_and_stride(cfg)
+    device = _resolve_device(model, cfg)
+    model.eval()
+
+    # Fall back to sample-by-sample path or run vectorized batch evaluation.
+    prepared = _try_prepare_vectorized_sw_inputs(model, full_val_dataset, cfg)
+    if prepared is None:
         return _evaluate_sliding_window_sample_by_sample(
             model, full_val_dataset, crit, cfg, device, w_size, s_step
         )
+    val_x, val_y, val_energy = prepared
 
-    eval_batch_size = int(cfg.get("batch_size", 64))
     recon = _vectorized_sliding_window_predict(
         model,
         val_x,
         w_size,
         s_step,
         device,
-        clamp_non_negative=clamp_non_negative,
-        batch_size=eval_batch_size,
+        clamp_non_negative=bool(cfg.get("clamp_non_negative", True)),
+        batch_size=int(cfg.get("batch_size", 64)),
         energy=val_energy,
     )
     val_y_dev = val_y.to(device=device, dtype=recon.dtype)
     metadata = (
-        [full_val_dataset[index].get("meta") for index in range(len(full_val_dataset))]
-        if crit.region_weights else None
+        [full_val_dataset[idx].get("meta") for idx in range(len(full_val_dataset))]
+        if crit.region_weights
+        else None
     )
-    loss = _calculate_batch_loss(crit, recon, val_y_dev, {"meta": metadata}).item()
-    return float(loss)
-
-
-def _validate_training_hyperparameters(
-    cfg: dict[str, Any],
-    epochs: int,
-) -> dict[str, Any]:
-    """Validate and return learning rate, scheduler, and patience settings."""
-    # Validate integer parameter types and learning rate parameters.
-    for int_key in _POSITIVE_INT_CONFIG_KEYS:
-        if int_key in cfg:
-            validate_positive_int(cfg[int_key], int_key)
-
-    from utility.config_schema import CostConfig, FiLMConfig, TrainConfig
-
-    train_defaults = TrainConfig()
-    cost_defaults = CostConfig()
-    film_defaults = FiLMConfig()
-
-    learning_rate = float(
-        cfg.get("learning_rate", train_defaults.learning_rate)
-    )
-    l2_weight = float(cfg.get("l2_weight", cost_defaults.l2_weight))
-    relative_learning_rate = float(
-        cfg.get("relative_learning_rate", film_defaults.relative_learning_rate)
-    )
-    if relative_learning_rate <= 0.0:
-        raise ValueError(
-            "relative_learning_rate must be strictly positive, "
-            f"got {relative_learning_rate}"
-        )
-
-    # Extract and bounds-check learning rate scheduler hyperparameters.
-    use_lr_sched = bool(
-        cfg.get(
-            "use_learning_rate_scheduler",
-            train_defaults.use_learning_rate_scheduler,
-        )
-    )
-    learning_rate_reduce_factor = float(
-        cfg.get(
-            "learning_rate_reduce_factor",
-            train_defaults.learning_rate_reduce_factor,
-        )
-    )
-    learning_rate_scheduler_patience = int(
-        cfg.get(
-            "learning_rate_scheduler_patience",
-            train_defaults.learning_rate_scheduler_patience,
-        )
-    )
-    min_learning_rate = float(
-        cfg.get("min_learning_rate", learning_rate / 10000.0)
+    return float(
+        _calculate_batch_loss(crit, recon, val_y_dev, {"meta": metadata}).item()
     )
 
-    if not (0.0 < learning_rate_reduce_factor < 1.0):
+
+def _validate_scheduler_bounds(
+    learning_rate: float,
+    min_learning_rate: float,
+    reduce_factor: float,
+    sched_patience: int,
+) -> None:
+    """Validate ReduceLROnPlateau bounds and learning-rate floor."""
+    if not (0.0 < reduce_factor < 1.0):
         raise ValueError(
             "learning_rate_reduce_factor must be strictly between 0 and 1, "
-            f"got {learning_rate_reduce_factor}"
+            f"got {reduce_factor}"
         )
-    if learning_rate_scheduler_patience < 1:
+    if sched_patience < 1:
         raise ValueError(
             "learning_rate_scheduler_patience must be an integer >= 1, "
-            f"got {learning_rate_scheduler_patience}"
+            f"got {sched_patience}"
         )
     if min_learning_rate < 0.0:
         raise ValueError(
@@ -669,22 +587,64 @@ def _validate_training_hyperparameters(
             "Please increase 'learning_rate' or decrease 'min_learning_rate'."
         )
 
-    # Resolve early stopping patience and compare with scheduler patience.
-    patience = int(
+
+def _validate_training_hyperparameters(
+    cfg: dict[str, Any],
+    epochs: int,
+) -> dict[str, Any]:
+    """Validate and return learning rate, scheduler, and patience settings."""
+    for int_key in _POSITIVE_INT_CONFIG_KEYS:
+        if int_key in cfg:
+            validate_positive_int(cfg[int_key], int_key)
+
+    from utility.config_schema import CostConfig, FiLMConfig, TrainConfig
+
+    train_defaults = TrainConfig()
+    learning_rate = float(cfg.get("learning_rate", train_defaults.learning_rate))
+    l2_weight = float(cfg.get("l2_weight", CostConfig().l2_weight))
+    rel_lr = float(
+        cfg.get("relative_learning_rate", FiLMConfig().relative_learning_rate)
+    )
+    if rel_lr <= 0.0:
+        raise ValueError(
+            f"relative_learning_rate must be strictly positive, got {rel_lr}"
+        )
+
+    # Resolve scheduler hyperparameters and early-stopping patience.
+    use_lr_sched = bool(
         cfg.get(
-            "early_stopping_patience",
-            (learning_rate_scheduler_patience * 2) if use_lr_sched else 10,
+            "use_learning_rate_scheduler",
+            train_defaults.use_learning_rate_scheduler,
         )
     )
+    reduce_factor = float(
+        cfg.get(
+            "learning_rate_reduce_factor",
+            train_defaults.learning_rate_reduce_factor,
+        )
+    )
+    sched_patience = int(
+        cfg.get(
+            "learning_rate_scheduler_patience",
+            train_defaults.learning_rate_scheduler_patience,
+        )
+    )
+    min_lr = float(cfg.get("min_learning_rate", learning_rate / 10000.0))
+    _validate_scheduler_bounds(
+        learning_rate, min_lr, reduce_factor, sched_patience
+    )
+
+    default_pat = (sched_patience * 2) if use_lr_sched else 10
+    patience = int(cfg.get("early_stopping_patience", default_pat))
     if (
         use_lr_sched
         and "early_stopping_patience" in cfg
-        and patience <= learning_rate_scheduler_patience < epochs
+        and patience <= sched_patience < epochs
     ):
         warnings.warn(
             f"early_stopping_patience ({patience}) <= "
-            f"learning_rate_scheduler_patience ({learning_rate_scheduler_patience}) "
-            f"while epochs > patience.",
+            f"learning_rate_scheduler_patience ({sched_patience}) "
+            "while epochs > patience.",
             UserWarning,
             stacklevel=2,
         )
@@ -693,9 +653,9 @@ def _validate_training_hyperparameters(
         "lr": learning_rate,
         "l2_weight": l2_weight,
         "use_sched": use_lr_sched,
-        "reduce_factor": learning_rate_reduce_factor,
-        "sched_patience": learning_rate_scheduler_patience,
-        "min_lr": min_learning_rate,
+        "reduce_factor": reduce_factor,
+        "sched_patience": sched_patience,
+        "min_lr": min_lr,
         "patience": patience,
     }
 
@@ -711,6 +671,45 @@ def _setup_loss_criterion(cfg: dict[str, Any], l2_weight: float) -> SpectralLoss
     return SpectralLoss(config={**cfg, "l2_weight": l2_weight})
 
 
+def _build_sliding_window_train_loader(
+    train_dataset: SpectrumPairDataset,
+    full_len: int,
+    batch_size: int,
+    explicit_ws: int | None,
+    cfg: dict[str, Any],
+) -> tuple[DataLoader, int, int]:
+    """Build shuffled patch DataLoader and resolved (window_size, stride)."""
+    is_patched = isinstance(train_dataset, SpectrumPatchDataset)
+    ws_cfg_val = explicit_ws if explicit_ws is not None else 15
+    if ws_cfg_val < 3:
+        raise ValueError(
+            "window_size must be >= 3 when sliding window is active, "
+            f"got {ws_cfg_val}"
+        )
+    w_size = (
+        train_dataset.window_size if is_patched else min(full_len, ws_cfg_val)
+    )
+    s_step = (
+        train_dataset.stride
+        if is_patched
+        else max(1, min(w_size, int(cfg.get("stride", max(1, w_size // 2)))))
+    )
+    train_ds = (
+        train_dataset
+        if is_patched
+        else SpectrumPatchDataset(
+            train_dataset, window_size=w_size, stride=s_step
+        )
+    )
+    loader = DataLoader(
+        train_ds,
+        batch_size=batch_size,
+        shuffle=True,
+        collate_fn=default_spectrum_collate,
+    )
+    return loader, w_size, s_step
+
+
 def _setup_training_dataloaders(
     train_dataset: SpectrumPairDataset,
     val_dataset: SpectrumPairDataset | None,
@@ -722,45 +721,10 @@ def _setup_training_dataloaders(
     batch_size = validate_positive_int(cfg.get("batch_size", 16), "batch_size")
     full_len = int(train_dataset[0]["x"].shape[-1])
     explicit_ws = cfg.get("window_size_choice", cfg.get("window_size"))
-    model_type = str(cfg.get("model_type", "")).lower()
-    is_patched = isinstance(train_dataset, SpectrumPatchDataset)
-    if model_type in NO_SLIDING_WINDOW_MODEL_TYPES and (use_sw or is_patched):
-        raise ValueError(
-            f"Sliding window mode (use_sliding_window=True) is not supported "
-            f"for model_type={model_type!r}. Multi-field-of-view architectures "
-            "process full regional spectra directly. Please set 'use_sliding_window: false'."
-        )
 
-    # Configure sliding window patch dataset or standard whole-spectrum loaders.
     if use_sw:
-        is_patched = isinstance(train_dataset, SpectrumPatchDataset)
-        ws_cfg_val = explicit_ws if explicit_ws is not None else 15
-        if ws_cfg_val < 3:
-            raise ValueError(
-                f"window_size must be >= 3 when sliding window is active, got {ws_cfg_val}"
-            )
-        w_size = (
-            train_dataset.window_size
-            if is_patched
-            else min(full_len, ws_cfg_val)
-        )
-        s_step = (
-            train_dataset.stride
-            if is_patched
-            else max(1, min(w_size, int(cfg.get("stride", max(1, w_size // 2)))))
-        )
-        train_ds = (
-            train_dataset
-            if is_patched
-            else SpectrumPatchDataset(
-                train_dataset, window_size=w_size, stride=s_step
-            )
-        )
-        train_loader = DataLoader(
-            train_ds,
-            batch_size=batch_size,
-            shuffle=True,
-            collate_fn=default_spectrum_collate,
+        train_loader, w_size, s_step = _build_sliding_window_train_loader(
+            train_dataset, full_len, batch_size, explicit_ws, cfg
         )
         seq_len, val_loader = w_size, None
     else:
@@ -773,7 +737,6 @@ def _setup_training_dataloaders(
         if not has_val:
             val_loader = None
 
-    # Validate odd kernel size against effective spatial sequence length.
     effective_max_k = (
         min(seq_len, explicit_ws) if explicit_ws is not None else seq_len
     )
@@ -848,6 +811,73 @@ def _setup_optimizer_and_scheduler(
     return optimizer, scheduler
 
 
+def _evaluate_validation_epoch(
+    model: nn.Module,
+    val_loader: DataLoader | None,
+    val_dataset: SpectrumPairDataset | None,
+    criterion: SpectralLoss,
+    has_val: bool,
+    use_sw: bool,
+    run_cfg: dict[str, Any],
+    eval_cfg: dict[str, Any],
+) -> float:
+    """Compute validation loss (full-spectrum or reconstructed SW) or NaN."""
+    if not has_val:
+        return float("nan")
+    if use_sw:
+        return evaluate_sliding_window(
+            model, val_dataset, criterion, config=eval_cfg
+        )
+    return evaluate(model, val_loader, criterion, config=run_cfg)
+
+
+def _step_plateau_scheduler(
+    scheduler: ReduceLROnPlateau | None,
+    optimizer: torch.optim.Optimizer,
+    mon_loss: float,
+    epoch: int,
+    has_val: bool,
+    verbose: bool,
+) -> bool:
+    """Step ReduceLROnPlateau scheduler and return True if LR decreased."""
+    if scheduler is None:
+        return False
+    prev_lr = optimizer.param_groups[0]["lr"]
+    scheduler.step(mon_loss)
+    cur_lr = optimizer.param_groups[0]["lr"]
+    if cur_lr >= prev_lr:
+        return False
+    if verbose:
+        lbl = "Val Loss" if has_val else "Train Loss"
+        print(
+            f"Epoch {epoch:3d}: ReduceLROnPlateau reduced LR from "
+            f"{prev_lr:.2e} to {cur_lr:.2e} ({lbl})."
+        )
+    return True
+
+
+def _log_epoch_progress(
+    epoch: int,
+    epochs: int,
+    tr_loss: float,
+    val_loss: float,
+    has_val: bool,
+    verbose: bool,
+) -> None:
+    """Print periodic epoch training and validation losses when verbose."""
+    if not verbose or not (epoch % 10 == 0 or epoch in (1, epochs)):
+        return
+    tr_str = format_loss_log10(tr_loss)
+    v_str = (
+        format_loss_log10(val_loss)
+        if has_val
+        else f"{tr_str} (No validation set; monitoring Train Loss)"
+    )
+    print(
+        f"Epoch {epoch:3d}/{epochs:3d} - Train Loss: {tr_str}, Val Loss: {v_str}"
+    )
+
+
 def _execute_training_epochs(
     model: nn.Module,
     train_loader: DataLoader,
@@ -858,17 +888,13 @@ def _execute_training_epochs(
     val_dataset: SpectrumPairDataset | None,
     exec_cfg: dict[str, Any],
 ) -> tuple[float, int, dict[str, list[float]]]:
-    """Execute training and evaluation loop across all epochs with early
-    stopping.
-    """
+    """Run training and evaluation loop across epochs with early stopping."""
     epochs = int(exec_cfg["epochs"])
     use_sw = bool(exec_cfg["use_sw"])
     has_val = bool(exec_cfg["has_val"])
     patience = int(exec_cfg["patience"])
     device: torch.device = exec_cfg["device"]
     verbose = bool(exec_cfg["verbose"])
-    w_size = int(exec_cfg["w_size"])
-    s_step = int(exec_cfg["s_step"])
 
     history: dict[str, list[float]] = {
         "train_loss": [],
@@ -879,8 +905,8 @@ def _execute_training_epochs(
     run_cfg = {"device": device}
     eval_cfg = {
         "device": device,
-        "window_size": w_size,
-        "stride": s_step,
+        "window_size": int(exec_cfg["w_size"]),
+        "stride": int(exec_cfg["s_step"]),
         "clamp_non_negative": bool(exec_cfg.get("clamp_non_negative", True)),
     }
 
@@ -889,71 +915,47 @@ def _execute_training_epochs(
         tr_loss = train_one_epoch(
             model, train_loader, optimizer, criterion, config=run_cfg
         )
-        if not has_val:
-            val_loss = float("nan")
-        elif use_sw:
-            val_loss = evaluate_sliding_window(
-                model, val_dataset, criterion, config=eval_cfg
-            )
-        else:
-            val_loss = evaluate(model, val_loader, criterion, config=run_cfg)
+        val_loss = _evaluate_validation_epoch(
+            model, val_loader, val_dataset, criterion, has_val, use_sw, run_cfg, eval_cfg
+        )
         mon_loss = val_loss if has_val else tr_loss
 
         history["train_loss"].append(tr_loss)
         history["val_loss"].append(val_loss)
         history["learning_rate"].append(optimizer.param_groups[0]["lr"])
 
-        if math.isnan(mon_loss) or math.isinf(mon_loss):
+        if not math.isfinite(mon_loss):
             warnings.warn(
-                f"Training diverged at epoch {epoch} with NaN/Inf loss ({mon_loss}). Stopping early."
+                f"Training diverged at epoch {epoch} with NaN/Inf loss "
+                f"({mon_loss}). Stopping early."
             )
             break
 
         if mon_loss < best_loss:
-            best_loss = mon_loss
-            best_epoch = epoch
+            best_loss, best_epoch = mon_loss, epoch
             best_state = copy.deepcopy(model.state_dict())
             pat_count = 0
         else:
             pat_count += 1
 
-        if scheduler is not None:
-            prev_lr = optimizer.param_groups[0]["lr"]
-            scheduler.step(mon_loss)
-            cur_lr = optimizer.param_groups[0]["lr"]
-            if cur_lr < prev_lr:
-                if verbose:
-                    lbl = "Val Loss" if has_val else "Train Loss"
-                    print(
-                        f"Epoch {epoch:3d}: ReduceLROnPlateau reduced LR from "
-                        f"{prev_lr:.2e} to {cur_lr:.2e} ({lbl})."
-                    )
-                pat_count = 0
-
-        if verbose and (epoch % 10 == 0 or epoch in (1, epochs)):
-            tr_str = format_loss_log10(tr_loss)
-            v_str = (
-                format_loss_log10(val_loss)
-                if has_val
-                else f"{tr_str} (No validation set; monitoring Train Loss)"
-            )
-            print(
-                f"Epoch {epoch:3d}/{epochs:3d} - Train Loss: {tr_str}, Val Loss: {v_str}"
-            )
+        if _step_plateau_scheduler(
+            scheduler, optimizer, mon_loss, epoch, has_val, verbose
+        ):
+            pat_count = 0
+        _log_epoch_progress(epoch, epochs, tr_loss, val_loss, has_val, verbose)
 
         if pat_count >= patience:
             if verbose:
                 t_str = "best val_loss" if has_val else "best train_loss"
                 print(
-                    f"Early stopping at epoch {epoch} (best epoch: {best_epoch}, "
-                    f"{t_str}: {format_loss_log10(best_loss)})"
+                    f"Early stopping at epoch {epoch} (best epoch: "
+                    f"{best_epoch}, {t_str}: {format_loss_log10(best_loss)})"
                 )
             break
 
     # Restore best checkpoint weights before returning.
     if best_state is not None:
         model.load_state_dict(best_state)
-
     return best_loss, best_epoch, history
 
 
@@ -1001,6 +1003,40 @@ def _package_training_result(
     }
 
 
+def _validate_training_model_mode(
+    cfg: dict[str, Any], model_type: str, use_sw: bool
+) -> None:
+    """Validate sliding-window and energy-channel support for training."""
+    use_e_ch = bool(cfg.get("use_energy_input_channels", False))
+    prebuilt = cfg.get("model")
+    if prebuilt is not None:
+        if use_sw and not getattr(prebuilt, "supports_sliding_window", True):
+            raise ValueError(
+                "Sliding window mode (use_sliding_window=True) is not "
+                f"supported by pre-built model {type(prebuilt).__name__}."
+            )
+        if use_e_ch and not getattr(
+            prebuilt, "supports_energy_input_channels", True
+        ):
+            raise ValueError(
+                "Early coordinate input (use_energy_input_channels=True) is "
+                f"not supported by pre-built model {type(prebuilt).__name__}."
+            )
+        if model_type in MODEL_REGISTRY:
+            validate_registered_model_capabilities(
+                model_type,
+                use_sliding_window=use_sw,
+                use_energy_input_channels=use_e_ch,
+            )
+        return
+    if model_type:
+        validate_registered_model_capabilities(
+            model_type,
+            use_sliding_window=use_sw,
+            use_energy_input_channels=use_e_ch,
+        )
+
+
 def _init_training_config(
     train_dataset: SpectrumPairDataset,
     val_dataset: SpectrumPairDataset | None,
@@ -1012,32 +1048,20 @@ def _init_training_config(
     has_val = val_dataset is not None and len(val_dataset) > 0
     cfg = dict(config or {})
     model_type = str(cfg.get("model_type", "")).lower()
-    use_sw = bool(cfg.get("use_sliding_window", False))
-    if model_type in NO_SLIDING_WINDOW_MODEL_TYPES and (
-        use_sw or isinstance(train_dataset, SpectrumPatchDataset)
-    ):
-        raise ValueError(
-            f"Sliding window mode (use_sliding_window=True) is not supported "
-            f"for model_type={model_type!r}. Multi-field-of-view architectures "
-            "process full regional spectra directly. Please set 'use_sliding_window: false'."
-        )
-    if model_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES and bool(
-        cfg.get("use_energy_input_channels", False)
-    ):
-        raise ValueError(
-            f"Early coordinate input (use_energy_input_channels=True) is not "
-            f"supported for model_type={model_type!r}. "
-            "Expected use_energy_input_channels=False."
-        )
+    use_sw = bool(cfg.get("use_sliding_window", False)) or isinstance(
+        train_dataset, SpectrumPatchDataset
+    )
+    _validate_training_model_mode(cfg, model_type, use_sw)
+
     from utility.config_schema import TrainConfig
 
     epochs = validate_positive_int(
         cfg.get("epochs", TrainConfig().epochs), "epochs"
     )
     lr_params = _validate_training_hyperparameters(cfg, epochs)
-    device = torch.device(cfg.get("device") or "cpu")
-    if device.type != "cpu":
-        raise ValueError(f"Training device {str(device)!r} is unsupported; expected a CPU device.")
+    device = resolve_model_device(
+        config=cfg, enforce_cpu=True, context_label="Training"
+    )
     return cfg, lr_params, device, has_val
 
 

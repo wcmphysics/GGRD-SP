@@ -10,8 +10,128 @@ import pandas as pd
 import torch
 import torch.nn as nn
 
-from models.film import prepare_film_condition_tensor
+from models.film import build_model_film_condition
+from models.layers import forward_spectral_model, resolve_model_device
 from utility.patching import extract_sliding_windows, reconstruct_from_patches
+
+_EXTRA_PREDICTION_METRIC_COLS: tuple[str, ...] = (
+    "recipe",
+    "t7_code",
+    "thickness",
+    "temperature",
+    "split_2nd_model",
+    "relative_strength",
+    "mean_intensity_single_region",
+    "mean_intensity_single_die",
+    "relative_intensity_single_region",
+    "total_flux_single_region",
+    "mean_flux_across_regions_single_die",
+    "total_flux_single_die",
+    "mean_flux_across_dies_single_measurement",
+    "total_flux_single_measurement",
+    "total_flux_single_die_standardized",
+    "time_standardized",
+)
+
+
+def _default_tools() -> tuple[str, str]:
+    """Return canonical default (source_tool, target_tool) from GlobalConfig."""
+    from utility.config_schema import GlobalConfig
+
+    defaults = GlobalConfig()
+    return defaults.source_tool, defaults.target_tool
+
+
+def resolve_window_and_stride(
+    cfg: dict[str, Any], seq_len: int | None = None
+) -> tuple[int, int]:
+    """Validate and return (window_size, stride) for sliding-window ops."""
+    w_size = int(cfg.get("window_size", 15))
+    s_step = int(cfg.get("stride", max(1, w_size // 2)))
+    if w_size < 1:
+        raise ValueError(f"window_size must be >= 1, got {w_size}")
+    if s_step < 1:
+        raise ValueError(f"stride must be >= 1, got {s_step}")
+    if s_step > w_size:
+        raise ValueError(
+            f"stride ({s_step}) cannot exceed window_size ({w_size}) "
+            "as it creates reconstruction gaps."
+        )
+    if seq_len is not None and w_size > seq_len:
+        raise ValueError(
+            f"window_size ({w_size}) cannot exceed spectrum length ({seq_len})"
+        )
+    return w_size, s_step
+
+
+def _model_encodes_energy(model: nn.Module) -> bool:
+    """Return True if either internal or shortcut FiLM encodes energy."""
+    return any(
+        bool(getattr(gen, "encode_energy", False))
+        for gen in (
+            getattr(model, "film_gen", None),
+            getattr(model, "shortcut_film_gen", None),
+        )
+        if gen is not None
+    )
+
+
+def _slice_energy_windows(
+    energy: np.ndarray | torch.Tensor | None,
+    spectrum_len: int,
+    w_size: int,
+    s_step: int,
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Validate 1D energy grid and slice matching sliding-window patches."""
+    if energy is None:
+        return None, None
+    energy_np = (
+        energy.cpu().numpy().ravel()
+        if isinstance(energy, torch.Tensor)
+        else np.asarray(energy).ravel()
+    )
+    if len(energy_np) != spectrum_len:
+        raise ValueError(
+            f"Length mismatch: spectrum has {spectrum_len} points "
+            f"but energy has {len(energy_np)} points."
+        )
+    energy_windows, _ = extract_sliding_windows(
+        energy_np, window_size=w_size, stride=s_step
+    )
+    return energy_np, energy_windows
+
+
+def _attach_patch_energy_bounds(
+    b_cond: dict[str, torch.Tensor] | None,
+    model: nn.Module,
+    energy_np: np.ndarray | None,
+    batch_starts: list[int],
+    w_size: int,
+    batch_len: int,
+    device: torch.device,
+) -> None:
+    """Populate scaled patch and regional energy bounds on repeated cond."""
+    if b_cond is None or not _model_encodes_energy(model):
+        return
+    if energy_np is not None:
+        last_idx = len(energy_np) - 1
+        bounds = [
+            [float(energy_np[s]), float(energy_np[min(s + w_size - 1, last_idx)])]
+            for s in batch_starts
+        ]
+        reg_bounds = [[float(energy_np[0]), float(energy_np[-1])]] * batch_len
+    else:
+        bounds = [[0.0, 0.0]] * batch_len
+        reg_bounds = [[0.0, 0.0]] * batch_len
+
+    scale_floor = max(float(getattr(model, "energy_scale_ev", 1000.0)), 1e-6)
+    b_cond["energy_bounds"] = (
+        torch.tensor(bounds, dtype=torch.float32, device=device) / scale_floor
+    )
+    b_cond["region_energy_bounds"] = (
+        torch.tensor(reg_bounds, dtype=torch.float32, device=device)
+        / scale_floor
+    )
 
 
 def _repeat_cond(
@@ -36,49 +156,24 @@ def predict_sliding_window_spectrum(
     cond: dict[str, torch.Tensor] | None = None,
     energy: np.ndarray | torch.Tensor | None = None,
 ) -> np.ndarray:
-    """Transform a full 1D spectrum using a trained sliding window
-    patch model.
-    """
+    """Transform a full 1D spectrum using a trained sliding-window model."""
     cfg = config or {}
     w_size = int(cfg.get("window_size", 15))
     s_step = int(cfg.get("stride", max(1, w_size // 2)))
     clamp_non_negative = bool(cfg.get("clamp_non_negative", True))
-    device = torch.device(
-        cfg.get("device") or next((p.device for p in model.parameters()), "cpu")
-    )
+    device = resolve_model_device(model, cfg)
     bs = int(cfg.get("batch_size", 64))
 
+    # Slice spectrum and optional energy grid into right-anchored windows.
     spectrum_1d = np.asarray(spectrum).ravel()
     windows, start_indices = extract_sliding_windows(
         spectrum_1d, window_size=w_size, stride=s_step
     )
-    film_gen = getattr(model, "film_gen", None)
-    shortcut_film_gen = getattr(model, "shortcut_film_gen", None)
-    encode_energy = any(
-        bool(getattr(g, "encode_energy", False))
-        for g in (film_gen, shortcut_film_gen)
-        if g is not None
+    energy_np, energy_windows = _slice_energy_windows(
+        energy, len(spectrum_1d), w_size, s_step
     )
-    energy_scale_ev = float(getattr(model, "energy_scale_ev", 1000.0))
 
-    energy_np = None
-    energy_windows = None
-    if energy is not None:
-        energy_np = (
-            energy.cpu().numpy().ravel()
-            if isinstance(energy, torch.Tensor)
-            else np.asarray(energy).ravel()
-        )
-        if len(energy_np) != len(spectrum_1d):
-            raise ValueError(
-                f"Length mismatch: spectrum has {len(spectrum_1d)} points "
-                f"but energy has {len(energy_np)} points."
-            )
-        energy_windows, _ = extract_sliding_windows(
-            energy_np, window_size=w_size, stride=s_step
-        )
-
-    accepts_energy = bool(getattr(model, "accepts_energy", False))
+    # Evaluate window batches with optional FiLM bounds and energy coordinates.
     model.eval()
     with torch.no_grad():
         patches = []
@@ -87,45 +182,25 @@ def predict_sliding_window_spectrum(
                 windows[i : i + bs], dtype=torch.float32, device=device
             ).unsqueeze(1)
             b_cond = _repeat_cond(cond, len(b_wins)) if cond is not None else None
-            if b_cond is not None and encode_energy:
-                if energy_np is not None:
-                    bounds = [
-                        [
-                            float(energy_np[s]),
-                            float(
-                                energy_np[min(s + w_size - 1, len(energy_np) - 1)]
-                            ),
-                        ]
-                        for s in start_indices[i : i + bs]
-                    ]
-                    reg_bounds = [
-                        [float(energy_np[0]), float(energy_np[-1])]
-                    ] * len(b_wins)
-                else:
-                    bounds = [[0.0, 0.0]] * len(b_wins)
-                    reg_bounds = [[0.0, 0.0]] * len(b_wins)
-                scale_floor = max(energy_scale_ev, 1e-6)
-                b_cond["energy_bounds"] = (
-                    torch.tensor(bounds, dtype=torch.float32, device=device)
-                    / scale_floor
-                )
-                b_cond["region_energy_bounds"] = (
-                    torch.tensor(reg_bounds, dtype=torch.float32, device=device)
-                    / scale_floor
-                )
-            if accepts_energy:
-                b_energy = (
-                    torch.as_tensor(
-                        energy_windows[i : i + bs],
-                        dtype=torch.float32,
-                        device=device,
-                    ).unsqueeze(1)
-                    if energy_windows is not None
-                    else None
-                )
-                out = model(b_wins, cond=b_cond, energy=b_energy)
-            else:
-                out = model(b_wins, cond=b_cond) if b_cond is not None else model(b_wins)
+            _attach_patch_energy_bounds(
+                b_cond,
+                model,
+                energy_np,
+                start_indices[i : i + bs],
+                w_size,
+                len(b_wins),
+                device,
+            )
+            b_energy = (
+                torch.as_tensor(
+                    energy_windows[i : i + bs], dtype=torch.float32, device=device
+                ).unsqueeze(1)
+                if energy_windows is not None
+                else None
+            )
+            out = forward_spectral_model(
+                model, b_wins, cond=b_cond, energy=b_energy
+            )
             patches.append(out.squeeze(1).cpu().numpy())
 
     recon = reconstruct_from_patches(
@@ -200,14 +275,9 @@ def _predict_patch_batches(
     batch_size: int,
 ) -> torch.Tensor:
     """Evaluate flattened sliding-window patches in mini-batches."""
-    accepts_energy = bool(getattr(model, "accepts_energy", False))
-
     def _call_batch(start: int, end: int) -> torch.Tensor:
-        xb = flat_patches[start:end]
-        if not accepts_energy:
-            return model(xb)
         eb = flat_e_patches[start:end] if flat_e_patches is not None else None
-        return model(xb, energy=eb)
+        return forward_spectral_model(model, flat_patches[start:end], energy=eb)
 
     if flat_patches.shape[0] <= batch_size:
         return _call_batch(0, flat_patches.shape[0])
@@ -220,79 +290,49 @@ def _predict_patch_batches(
     )
 
 
+def _right_anchored_starts(seq_len: int, w_size: int, s_step: int) -> list[int]:
+    """Build right-edge-anchored window start indices for 100% coverage."""
+    starts = list(range(0, seq_len - w_size + 1, s_step))
+    last_possible = seq_len - w_size
+    if starts and starts[-1] < last_possible:
+        starts.append(last_possible)
+    return starts
+
+
 def predict_sliding_window_tensor(
     model: nn.Module,
     x: torch.Tensor,
     config: dict[str, Any] | None = None,
     energy: torch.Tensor | np.ndarray | None = None,
 ) -> torch.Tensor:
-    """Predict and reconstruct full spectra using vectorized window batches
-    in PyTorch.
-
-    Parameters
-    ----------
-    model : nn.Module
-        Trained patch model.
-    x : torch.Tensor
-        Input spectral tensor of shape (N, 1, L) or (N, L).
-    config : dict[str, Any] | None, optional
-        Configuration dictionary containing 'window_size', 'stride',
-        'clamp_non_negative', 'batch_size', 'device'.
-    energy : torch.Tensor | np.ndarray | None, optional
-        Optional binding-energy tensor matching x.
-
-    Returns
-    -------
-    torch.Tensor
-        Reconstructed 3D tensor of shape (N, 1, L).
-    """
+    """Predict and reconstruct full spectra using vectorized window batches."""
     cfg = config or {}
-    w_size = int(cfg.get("window_size", 15))
-    s_step = int(cfg.get("stride", max(1, w_size // 2)))
     clamp_non_negative = bool(cfg.get("clamp_non_negative", True))
     batch_size = int(cfg.get("batch_size", 64))
 
-    if w_size < 1:
-        raise ValueError(f"window_size must be >= 1, got {w_size}")
-    if s_step < 1:
-        raise ValueError(f"stride must be >= 1, got {s_step}")
-    if s_step > w_size:
-        raise ValueError(
-            f"stride ({s_step}) cannot exceed window_size ({w_size}) "
-            "as it creates reconstruction gaps."
-        )
-
-    # Standardize input to 3D tensor (N, 1, L).
+    # Validate window geometry first, then standardize input to (N, 1, L).
+    w_size, s_step = resolve_window_and_stride(cfg, seq_len=None)
     x_tensor = x.unsqueeze(1) if x.dim() == 2 else x
     if x_tensor.dim() != 3 or x_tensor.shape[1] != 1:
         raise ValueError(
             f"Expected input tensor of shape (N, 1, L) or (N, L), "
             f"got {tuple(x.shape)}"
         )
-
     n_samples, _, seq_len = x_tensor.shape
     if w_size > seq_len:
         raise ValueError(
             f"window_size ({w_size}) cannot exceed spectrum length ({seq_len})"
         )
 
-    model_dev = next(
-        (p.device for p in model.parameters()), torch.device("cpu")
-    )
-    device = torch.device(cfg.get("device") or model_dev)
+    device = resolve_model_device(model, cfg)
     model_dtype = next((p.dtype for p in model.parameters()), torch.float32)
     x_dev = x_tensor.to(device=device, dtype=model_dtype)
 
-    # Build window start indices with right-edge anchoring.
-    start_indices = list(range(0, seq_len - w_size + 1, s_step))
-    last_possible = seq_len - w_size
-    if start_indices and start_indices[-1] < last_possible:
-        start_indices.append(last_possible)
-
+    # Extract patches, evaluate in mini-batches, and average overlaps.
+    start_indices = _right_anchored_starts(seq_len, w_size, s_step)
     patches = torch.stack(
         [x_dev[:, :, s : s + w_size] for s in start_indices], dim=1
     )
-    flat_patches = patches.view(-1, 1, w_size)
     raw_energy = energy if energy is not None else cfg.get("energy")
     flat_e_patches = _prepare_energy_patches(
         raw_energy,
@@ -303,11 +343,10 @@ def predict_sliding_window_tensor(
         model_dtype,
     )
 
-    # Evaluate patches through model in mini-batches.
     model.eval()
     with torch.no_grad():
         flat_preds = _predict_patch_batches(
-            model, flat_patches, flat_e_patches, batch_size
+            model, patches.view(-1, 1, w_size), flat_e_patches, batch_size
         )
 
     preds = flat_preds.view(n_samples, len(start_indices), 1, w_size)
@@ -370,86 +409,115 @@ def format_predicted_measurement_id(
     return f"P_{pair_tag}_{legacy_rest.removeprefix('M_').removeprefix(src_prefix)}"
 
 
+def _resolve_predicted_split(
+    mid: str, cur_split: Any, session_splits: dict[str, Any] | None
+) -> str:
+    """Resolve partition label for a predicted measurement row."""
+    if not session_splits:
+        return str(cur_split) if pd.notna(cur_split) else "unassigned"
+    return next(
+        (
+            s
+            for s in ("train", "val", "test")
+            if mid in session_splits.get(s, set())
+        ),
+        "unpaired",
+    )
+
+
+def _build_predicted_meta_record(
+    idx: int,
+    row: Any,
+    source_tool: str,
+    target_tool: str,
+    n_points: int,
+    session_splits: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Assemble one standardized prediction metadata record."""
+    # Build core predicted spectrum metadata fields and split assignment.
+    mid = str(row.measurement_id)
+    rec: dict[str, Any] = {
+        "spectrum_index": idx,
+        "material": getattr(row, "material", None),
+        "tool": target_tool,
+        "target_tool": target_tool,
+        "measurement_id": format_predicted_measurement_id(
+            mid, source_tool, target_tool
+        ),
+        "die": getattr(row, "die", 0),
+        "region": getattr(row, "region", None),
+        "n_points": n_points,
+        "time": getattr(row, "time", None),
+        "source_tool": source_tool,
+        "source_measurement_id": mid,
+        "source_spectrum_index": int(row.spectrum_index),
+        "split": _resolve_predicted_split(
+            mid, getattr(row, "split", None), session_splits
+        ),
+        "is_predicted": True,
+    }
+
+    # Propagate optional target references and preprocessing metric columns.
+    tgt_m = getattr(row, "target_measurement_id", None)
+    if pd.notna(tgt_m):
+        rec["target_measurement_id"] = str(tgt_m)
+    tgt_s = getattr(row, "target_spectrum_index", None)
+    if pd.notna(tgt_s):
+        rec["target_spectrum_index"] = int(tgt_s)
+    for col in _EXTRA_PREDICTION_METRIC_COLS:
+        if hasattr(row, col):
+            rec[col] = getattr(row, col)
+    return rec
+
+
 def assemble_prediction_metadata(
     source_df: pd.DataFrame,
     config: dict[str, Any] | None = None,
 ) -> pd.DataFrame:
-    """Build standardized prediction metadata DataFrame for transferred
-    spectra.
-    """
+    """Build standardized prediction metadata DataFrame for spectra."""
     cfg = config or {}
     source_tool = str(cfg.get("source_tool", ""))
     target_tool = str(cfg.get("target_tool", ""))
     n_points = int(cfg.get("n_points", 0))
     session_splits = cfg.get("session_splits")
-
-    def _resolve_split(mid: str, cur: Any) -> str:
-        if not session_splits:
-            return str(cur) if pd.notna(cur) else "unassigned"
-        return next(
-            (
-                s
-                for s in ("train", "val", "test")
-                if mid in session_splits.get(s, set())
-            ),
-            "unpaired",
+    records = [
+        _build_predicted_meta_record(
+            idx, r, source_tool, target_tool, n_points, session_splits
         )
-
-    extra_metric_cols = [
-        "recipe",
-        "t7_code",
-        "thickness",
-        "temperature",
-        "split_2nd_model",
-        "relative_strength",
-        "mean_intensity_single_region",
-        "mean_intensity_single_die",
-        "relative_intensity_single_region",
-        "total_flux_single_region",
-        "mean_flux_across_regions_single_die",
-        "total_flux_single_die",
-        "mean_flux_across_dies_single_measurement",
-        "total_flux_single_measurement",
-        "total_flux_single_die_standardized",
-        "time_standardized",
+        for idx, r in enumerate(source_df.itertuples())
     ]
+    return pd.DataFrame(records)
+
+
+def _is_missing_one_hot(val: Any) -> bool:
+    """Return True if a one-hot column entry is None, NA, or scalar NaN."""
+    if val is None or val is pd.NA:
+        return True
+    if isinstance(val, (float, np.floating)):
+        return bool(np.isnan(val))
+    return False
+
+
+def _prepare_inference_film_records(
+    sub_df: pd.DataFrame, target_tool: str, cfg: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Populate target_tool and missing target_tool_one_hot on records."""
+    tool_map = cfg.get("tool_index_mapping")
+    num_tools = len(tool_map) if tool_map else cfg.get("num_tools")
+    fallback_vec: list[float] | None = None
+    if tool_map and target_tool in tool_map and num_tools:
+        fallback_vec = [0.0] * int(num_tools)
+        fallback_vec[int(tool_map[target_tool])] = 1.0
 
     records: list[dict[str, Any]] = []
-    for idx, r in enumerate(source_df.itertuples()):
-        row_dict: dict[str, Any] = {
-            "spectrum_index": idx,
-            "material": getattr(r, "material", None),
-            "tool": target_tool,
-            "target_tool": target_tool,
-            "measurement_id": format_predicted_measurement_id(
-                str(r.measurement_id), source_tool, target_tool
-            ),
-            "die": getattr(r, "die", 0),
-            "region": getattr(r, "region", None),
-            "n_points": n_points,
-            "time": getattr(r, "time", None),
-            "source_tool": source_tool,
-            "source_measurement_id": str(r.measurement_id),
-            "source_spectrum_index": int(r.spectrum_index),
-            "split": _resolve_split(
-                str(r.measurement_id), getattr(r, "split", None)
-            ),
-            "is_predicted": True,
-        }
-        if hasattr(r, "target_measurement_id"):
-            tgt_m = getattr(r, "target_measurement_id")
-            if pd.notna(tgt_m):
-                row_dict["target_measurement_id"] = str(tgt_m)
-        if hasattr(r, "target_spectrum_index"):
-            tgt_s = getattr(r, "target_spectrum_index")
-            if pd.notna(tgt_s):
-                row_dict["target_spectrum_index"] = int(tgt_s)
-        for col in extra_metric_cols:
-            if hasattr(r, col):
-                row_dict[col] = getattr(r, col)
-        records.append(row_dict)
-
-    return pd.DataFrame(records)
+    for raw_rec in sub_df.to_dict("records"):
+        rec = {**raw_rec, "target_tool": target_tool}
+        if fallback_vec is not None and _is_missing_one_hot(
+            rec.get("target_tool_one_hot")
+        ):
+            rec["target_tool_one_hot"] = fallback_vec
+        records.append(rec)
+    return records
 
 
 def _extract_film_condition(
@@ -463,57 +531,19 @@ def _extract_film_condition(
     """Extract unified FiLM condition dictionary for model conditioning."""
     if not getattr(m, "use_film", False):
         return None
-    film_gen = getattr(m, "film_gen", None)
-    shortcut_film_gen = getattr(m, "shortcut_film_gen", None)
-    primary_gen = film_gen or shortcut_film_gen
-    if primary_gen is None:
-        return None
-
-    # Use target_tool_one_hot from sub_df or derive from tool_index_mapping
-    # if missing.
-    records = []
-    tool_map = cfg.get("tool_index_mapping")
-    num_tools = len(tool_map) if tool_map else cfg.get("num_tools")
-    for r in sub_df.to_dict("records"):
-        r_copy = dict(r)
-        r_copy["target_tool"] = target_tool
-        if (
-            "target_tool_one_hot" not in r_copy
-            or r_copy["target_tool_one_hot"] is None
-            or (isinstance(r_copy["target_tool_one_hot"], float) and np.isnan(r_copy["target_tool_one_hot"]))
-        ) and tool_map and target_tool in tool_map and num_tools:
-            idx = tool_map[target_tool]
-            vec = [0.0] * num_tools
-            vec[idx] = 1.0
-            r_copy["target_tool_one_hot"] = vec
-        records.append(r_copy)
-
-    encode_energy = any(
-        bool(getattr(g, "encode_energy", False))
-        for g in (film_gen, shortcut_film_gen)
-        if g is not None
+    records = _prepare_inference_film_records(sub_df, target_tool, cfg)
+    eff_bounds = (
+        np.zeros((len(records), 2), dtype=np.float32)
+        if energy_bounds is None and _model_encodes_energy(m)
+        else energy_bounds
     )
-    if energy_bounds is None and encode_energy:
-        energy_bounds = np.zeros((len(records), 2), dtype=np.float32)
-
-    energy_scale_ev = float(getattr(m, "energy_scale_ev", 1000.0))
-    cond = primary_gen.prepare_condition_tensor(
-        metadata=records,
+    return build_model_film_condition(
+        m,
+        records,
         device=dev,
-        energy_bounds=energy_bounds,
-        energy_scale_ev=energy_scale_ev,
-        extra_config={"num_samples": len(records)},
+        energy_bounds=eff_bounds,
+        num_samples=len(records),
     )
-    if shortcut_film_gen is not None and shortcut_film_gen is not primary_gen:
-        shortcut_cond = shortcut_film_gen.prepare_condition_tensor(
-            metadata=records,
-            device=dev,
-            energy_bounds=energy_bounds,
-            energy_scale_ev=energy_scale_ev,
-            extra_config={"num_samples": len(records)},
-        )
-        cond = {**shortcut_cond, **cond}
-    return cond
 
 
 def _filter_source_metadata(
@@ -544,6 +574,17 @@ def _filter_source_metadata(
     return source_df
 
 
+def _unpack_sw_model_entry(
+    model_entry: Any, cfg: dict[str, Any]
+) -> tuple[nn.Module, int, int]:
+    """Extract (model, window_size, stride) from tuple/list or bare model."""
+    if isinstance(model_entry, (tuple, list)):
+        return model_entry[0], int(model_entry[1]), int(model_entry[2])
+    w_size = int(cfg.get("window_size", 15))
+    s_step = int(cfg.get("stride", max(1, w_size // 2)))
+    return model_entry, w_size, s_step
+
+
 def _predict_sliding_window_region(
     model_entry: Any,
     region_x: np.ndarray,
@@ -553,49 +594,33 @@ def _predict_sliding_window_region(
     cfg: dict[str, Any],
 ) -> np.ndarray:
     """Predict target spectra for a region using sliding-window patch models."""
-    # Resolve window size, stride step, and target device from model entry.
-    is_seq = isinstance(model_entry, (tuple, list))
-    m_obj = model_entry[0] if is_seq else model_entry
-    w_size = (
-        int(model_entry[1])
-        if is_seq
-        else int(cfg.get("window_size", 15))
-    )
-    s_step = (
-        int(model_entry[2])
-        if is_seq
-        else int(cfg.get("stride", max(1, w_size // 2)))
-    )
-    m_dev = next((p.device for p in m_obj.parameters()), device)
-    sw_cfg = {"window_size": w_size, "stride": s_step, "device": m_dev}
-    energy_arr = cfg.get("ary_energy")
-    from utility.config_schema import GlobalConfig
-
-    target_tool = str(cfg.get("target_tool", GlobalConfig().target_tool))
-
     if len(region_x) == 0:
-        return np.zeros((0, 0), dtype=np.float32)
+        n_cols = region_x.shape[1] if region_x.ndim == 2 else 0
+        return np.zeros((0, n_cols), dtype=np.float32)
 
-    sw_cfg["clamp_non_negative"] = bool(cfg.get("clamp_non_negative", True))
-    sw_cfg["batch_size"] = int(cfg.get("batch_size", 64))
-
-    # Fast path: vectorized batch evaluation when FiLM conditioning is off.
+    # Resolve window geometry, device, and fast vectorized non-FiLM path.
+    m_obj, w_size, s_step = _unpack_sw_model_entry(model_entry, cfg)
+    m_dev = next((p.device for p in m_obj.parameters()), device)
+    sw_cfg = {
+        "window_size": w_size,
+        "stride": s_step,
+        "device": m_dev,
+        "clamp_non_negative": bool(cfg.get("clamp_non_negative", True)),
+        "batch_size": int(cfg.get("batch_size", 64)),
+    }
+    energy_arr = cfg.get("ary_energy")
     if not getattr(m_obj, "use_film", False):
-        region_e = (
-            energy_arr[orig_indices] if energy_arr is not None else None
-        )
+        region_e = energy_arr[orig_indices] if energy_arr is not None else None
         return predict_sliding_window_spectra(
             m_obj, region_x, config=sw_cfg, energy=region_e
         )
 
-    # Predict sliding window spectra for each sample and stack horizontally.
+    # Predict per sample with FiLM conditioning and stack rows.
+    _, default_tgt = _default_tools()
+    target_tool = str(cfg.get("target_tool", default_tgt))
     rows = []
     for i, x_s in enumerate(region_x):
-        cur_e = (
-            energy_arr[orig_indices[i]]
-            if energy_arr is not None
-            else None
-        )
+        cur_e = energy_arr[orig_indices[i]] if energy_arr is not None else None
         sample_bounds = (
             np.array([[float(cur_e[0]), float(cur_e[-1])]], dtype=np.float32)
             if cur_e is not None
@@ -609,14 +634,11 @@ def _predict_sliding_window_region(
             cfg,
             energy_bounds=sample_bounds,
         )
-        row_pred = predict_sliding_window_spectrum(
-            m_obj,
-            x_s,
-            config=sw_cfg,
-            cond=c,
-            energy=cur_e,
+        rows.append(
+            predict_sliding_window_spectrum(
+                m_obj, x_s, config=sw_cfg, cond=c, energy=cur_e
+            )
         )
-        rows.append(row_pred)
     return np.vstack(rows)
 
 
@@ -631,30 +653,28 @@ def _predict_full_spectrum_region(
     cfg: dict[str, Any] | None = None,
 ) -> np.ndarray:
     """Predict target spectra for a region without sliding window."""
-    # Resolve target tool identity and batch processing parameters.
+    if len(region_x) == 0:
+        n_cols = region_x.shape[1] if region_x.ndim == 2 else 0
+        return np.zeros((0, n_cols), dtype=np.float32)
+
+    # Resolve target tool label for FiLM conditioning across mini-batches.
     config_dict = cfg or {}
-    from utility.config_schema import GlobalConfig
-
-    target_tool = str(
-        config_dict.get(
-            "target_tool",
-            group["target_tool"].iloc[0]
-            if "target_tool" in group.columns and not group.empty
-            else GlobalConfig().target_tool,
-        )
+    _, default_tgt = _default_tools()
+    fallback_tgt = (
+        group["target_tool"].iloc[0]
+        if "target_tool" in group.columns and not group.empty
+        else default_tgt
     )
+    target_tool = str(config_dict.get("target_tool", fallback_tgt))
 
-    # Execute batched forward inferences with optional FiLM conditioning.
+    # Predict regional spectra in mini-batches with energy and FiLM inputs.
     with torch.no_grad():
         preds = []
         for i in range(0, len(region_x), batch_size):
             bx = torch.as_tensor(
-                region_x[i : i + batch_size],
-                dtype=torch.float32,
-                device=device,
+                region_x[i : i + batch_size], dtype=torch.float32, device=device
             ).unsqueeze(1)
-            batch_orig = orig_indices[i : i + batch_size]
-            batch_e = ary_energy[batch_orig]
+            batch_e = ary_energy[orig_indices[i : i + batch_size]]
             bounds = np.column_stack([batch_e[:, 0], batch_e[:, -1]])
             cond = _extract_film_condition(
                 model_entry,
@@ -664,17 +684,10 @@ def _predict_full_spectrum_region(
                 config_dict,
                 energy_bounds=bounds,
             )
-            if getattr(model_entry, "accepts_energy", False):
-                be = torch.as_tensor(
-                    batch_e, dtype=torch.float32, device=device
-                ).unsqueeze(1)
-                out = model_entry(bx, cond=cond, energy=be)
-            else:
-                out = (
-                    model_entry(bx, cond=cond)
-                    if cond is not None
-                    else model_entry(bx)
-                )
+            be = torch.as_tensor(
+                batch_e, dtype=torch.float32, device=device
+            ).unsqueeze(1)
+            out = forward_spectral_model(model_entry, bx, cond=cond, energy=be)
             preds.append(out.squeeze(1).cpu().numpy())
     return np.vstack(preds)
 
@@ -798,21 +811,17 @@ def predict_spectra(
     data: tuple[np.ndarray, np.ndarray, pd.DataFrame] | dict[str, Any],
     config: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
-    """Apply trained models to source spectra to generate predicted target
-    spectra.
-    """
+    """Apply trained models to source spectra to predict target spectra."""
     ary_intensity, ary_energy, df_meta = _extract_prediction_inputs(data)
     cfg = dict(config or {})
-    from utility.config_schema import GlobalConfig
-
-    global_defaults = GlobalConfig()
-    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
-    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
+    default_src, default_tgt = _default_tools()
+    source_tool = str(cfg.get("source_tool", default_src))
+    target_tool = str(cfg.get("target_tool", default_tgt))
     cfg.setdefault("target_tool", target_tool)
     batch_size = int(cfg.get("batch_size", 64))
-    device = torch.device(cfg.get("device") or "cpu")
-    if device.type != "cpu":
-        raise ValueError(f"Prediction device {str(device)!r} is unsupported; expected a CPU device.")
+    device = resolve_model_device(
+        config=cfg, enforce_cpu=True, context_label="Prediction"
+    )
 
     source_df = _filter_source_metadata(df_meta, source_tool, cfg)
     models_dict = _normalize_prediction_models(models, device)
