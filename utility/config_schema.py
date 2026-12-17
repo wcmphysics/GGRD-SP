@@ -10,8 +10,23 @@ import math
 from pathlib import Path
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-import yaml
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+
+from utility.config_io import (
+    CNN_1HOMO_MODEL_TYPES,
+    NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
+    NO_SLIDING_WINDOW_MODEL_TYPES,
+    ONE_HOMO_MODEL_TYPES,
+    any_region_flag_enabled,
+    validate_model_capabilities,
+)
 
 
 class GlobalConfig(BaseModel):
@@ -30,17 +45,13 @@ class GlobalConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     @model_validator(mode="after")
-    def validate_energy_input_channels_compatibility(self) -> Self:
-        """Reject early coordinate input for unsupported architectures."""
-        if (
-            self.use_energy_input_channels
-            and self.model_type.lower() in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES
-        ):
-            raise ValueError(
-                f"Early coordinate input (use_energy_input_channels=True) is "
-                f"not supported for model_type={self.model_type!r}. "
-                "Expected global.use_energy_input_channels=False."
-            )
+    def validate_model_and_capabilities(self) -> Self:
+        """Validate model_type membership and global capability flags."""
+        validate_model_capabilities(
+            self.model_type,
+            use_sliding_window=self.use_sliding_window,
+            use_energy_input_channels=self.use_energy_input_channels,
+        )
         return self
 
 
@@ -78,6 +89,13 @@ def _validate_wafer_range(
         raise ValueError(f"{name} must satisfy min > 0, got ({lo}, {hi}).")
 
 
+def _reject_bool_wafer_bounds(val: Any) -> Any:
+    """Reject boolean elements before Pydantic float coercion."""
+    if isinstance(val, (tuple, list)) and any(isinstance(x, bool) for x in val):
+        raise ValueError(f"Wafer property bounds must be numeric, got {val!r}.")
+    return val
+
+
 class WaferPropertiesConfig(BaseModel):
     """Wafer-level thickness (nm) and deposition temperature (C) ranges."""
 
@@ -85,15 +103,9 @@ class WaferPropertiesConfig(BaseModel):
     temperature_range: tuple[float, float] | list[float] = (350.0, 350.0)
     model_config = ConfigDict(extra="allow")
 
-    @field_validator("thickness_range", "temperature_range", mode="before")
-    @classmethod
-    def reject_bool_bounds(cls, val: Any) -> Any:
-        """Reject boolean elements before Pydantic float coercion."""
-        if isinstance(val, (tuple, list)) and any(
-            isinstance(x, bool) for x in val
-        ):
-            raise ValueError(f"Wafer property bounds must be numeric, got {val!r}.")
-        return val
+    reject_bool_bounds = field_validator(
+        "thickness_range", "temperature_range", mode="before"
+    )(_reject_bool_wafer_bounds)
 
     @model_validator(mode="after")
     def validate_ranges(self) -> Self:
@@ -112,24 +124,16 @@ class WaferPropertiesOverrideConfig(BaseModel):
     temperature_range: tuple[float, float] | list[float] | None = None
     model_config = ConfigDict(extra="allow")
 
-    @field_validator("thickness_range", "temperature_range", mode="before")
-    @classmethod
-    def reject_bool_bounds(cls, val: Any) -> Any:
-        """Reject boolean elements before Pydantic float coercion."""
-        if isinstance(val, (tuple, list)) and any(
-            isinstance(x, bool) for x in val
-        ):
-            raise ValueError(f"Wafer property bounds must be numeric, got {val!r}.")
-        return val
+    reject_bool_bounds = field_validator(
+        "thickness_range", "temperature_range", mode="before"
+    )(_reject_bool_wafer_bounds)
 
     @model_validator(mode="after")
     def validate_ranges(self) -> Self:
         """Validate any provided wafer property range overrides."""
         if self.thickness_range is not None:
             _validate_wafer_range(
-                self.thickness_range,
-                "thickness_range",
-                strictly_positive=True,
+                self.thickness_range, "thickness_range", strictly_positive=True
             )
         if self.temperature_range is not None:
             _validate_wafer_range(self.temperature_range, "temperature_range")
@@ -822,22 +826,170 @@ class FiLMConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
-    {"inception_time", "tcn", "fpn", "aspp_with_transformer", "1homo"}
+def _ensure_non_empty_unique(name: str, values: Any) -> list[Any]:
+    """Require a non-empty list without duplicate entries."""
+    if not isinstance(values, list):
+        raise ValueError(
+            f"search_space['{name}'] must be a list, got {values!r}."
+        )
+    if not values:
+        raise ValueError(f"search_space['{name}'] must not be empty.")
+    seen: list[Any] = []
+    for item in values:
+        if item in seen:
+            raise ValueError(
+                f"search_space['{name}'] contains duplicate value {item!r}."
+            )
+        seen.append(item)
+    return values
+
+
+def _is_strict_int(val: Any) -> bool:
+    """Return True if val is an int and not a bool."""
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def _format_int_bounds_desc(
+    min_value: int, max_value: int | None, odd_only: bool
+) -> str:
+    """Format expected integer range description for validation errors."""
+    if odd_only:
+        return f"odd integers >= {min_value}"
+    if max_value is not None:
+        return f"integers in [{min_value}, {max_value}]"
+    return f"integers >= {min_value}"
+
+
+def _is_valid_int_item(
+    item: Any, min_value: int, max_value: int | None, odd_only: bool
+) -> bool:
+    """Return True if candidate satisfies strict integer bounds and parity."""
+    if not _is_strict_int(item) or item < min_value:
+        return False
+    if max_value is not None and item > max_value:
+        return False
+    return not (odd_only and item % 2 == 0)
+
+
+def _validate_int_candidates(
+    name: str,
+    val: Any,
+    *,
+    min_value: int = 1,
+    max_value: int | None = None,
+    odd_only: bool = False,
+) -> list[int] | None:
+    """Validate strict integer search-space candidate lists."""
+    if val is None:
+        return None
+    items = _ensure_non_empty_unique(name, val)
+    for item in items:
+        if not _is_valid_int_item(item, min_value, max_value, odd_only):
+            desc = _format_int_bounds_desc(min_value, max_value, odd_only)
+            raise ValueError(
+                f"search_space['{name}'] requires {desc}, got {val!r}."
+            )
+    return items
+
+
+def _is_valid_float_item(
+    item: Any, min_value: float, max_value: float | None, strict_min: bool
+) -> bool:
+    """Return True if candidate is a finite non-bool float within bounds."""
+    if isinstance(item, bool) or not isinstance(item, (int, float)):
+        return False
+    fv = float(item)
+    above_min = fv > min_value if strict_min else fv >= min_value
+    return math.isfinite(fv) and above_min and (max_value is None or fv <= max_value)
+
+
+def _validate_float_candidates(
+    name: str,
+    val: Any,
+    *,
+    min_value: float = 0.0,
+    max_value: float | None = None,
+    strict_min: bool = False,
+) -> list[float] | None:
+    """Validate finite float search-space candidate lists."""
+    if val is None:
+        return None
+    items = _ensure_non_empty_unique(name, val)
+    for item in items:
+        if not _is_valid_float_item(item, min_value, max_value, strict_min):
+            raise ValueError(
+                f"search_space['{name}'] contains invalid float: {val!r}."
+            )
+    return [float(item) for item in items]
+
+
+def _is_valid_int_sequence(
+    seq: Any, *, odd_only: bool, exact_len: int | None
+) -> bool:
+    """Return True if seq is a non-empty list of valid strict positive ints."""
+    if not isinstance(seq, list) or not seq:
+        return False
+    if exact_len is not None and len(seq) != exact_len:
+        return False
+    return all(
+        _is_valid_int_item(n, 1, None, odd_only) for n in seq
+    )
+
+
+def _validate_nested_int_candidates(
+    name: str,
+    val: Any,
+    *,
+    odd_only: bool = False,
+    exact_len: int | None = None,
+) -> list[list[int]] | None:
+    """Validate list-of-lists integer search-space candidates."""
+    if val is None:
+        return None
+    seqs = _ensure_non_empty_unique(name, val)
+    for seq in seqs:
+        if not _is_valid_int_sequence(
+            seq, odd_only=odd_only, exact_len=exact_len
+        ):
+            raise ValueError(
+                f"search_space['{name}'] has invalid sequence entry: {val!r}."
+            )
+    return seqs
+
+
+_POS_INT_SEARCH_FIELDS = (
+    "batch_size",
+    "stride",
+    "depth",
+    "resnet_channel",
+    "unet_channel",
+    "aspp_backbone_channel",
+    "aspp_channel",
+    "fpn_base_channel",
+    "fpn_pyramid_channel",
+    "inception_channel",
+    "bottleneck_channels",
+    "num_blocks",
+    "modules_per_block",
+    "tcn_channel",
+    "fov_transformer_layers",
+    "energy_transformer_layers",
+    "transformer_heads",
+    "transformer_feedforward_multiplier",
+    "channel_attention_reduction",
+    "energy_mlp_hidden_dim",
+    "micro_refinement_channels",
+    "micro_refinement_depth",
 )
-NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
-    {
-        "inception_time",
-        "tcn",
-        "fpn",
-        "1homo",
-        "resnet_1homo",
-        "unet_1homo",
-        "aspp_1homo",
-    }
-)
-CNN_1HOMO_MODEL_TYPES: frozenset[str] = frozenset(
-    {"resnet_1homo", "unet_1homo", "aspp_1homo"}
+
+_BOOL_SEARCH_FIELDS = (
+    "shortcut",
+    "film_shortcut",
+    "use_film",
+    "film_internal_layers",
+    "use_bottleneck",
+    "use_channel_attention",
+    "use_inelastic_tail",
 )
 
 
@@ -895,281 +1047,121 @@ class BayesianSearchSpaceConfig(BaseModel):
     micro_refinement_kernel_size: list[int] | None = None
     model_config = ConfigDict(extra="forbid")
 
-    @staticmethod
-    def _ensure_non_empty_unique(
-        name: str, values: list[Any]
-    ) -> list[Any]:
-        """Require non-empty candidate list without duplicate entries."""
-        if not values:
-            raise ValueError(
-                f"search_space['{name}'] must not be empty."
-            )
-        seen: list[Any] = []
-        for item in values:
-            if item in seen:
-                raise ValueError(
-                    f"search_space['{name}'] contains duplicate value "
-                    f"{item!r}."
-                )
-            seen.append(item)
-        return values
-
-    @field_validator(
-        "batch_size",
-        "stride",
-        "depth",
-        "resnet_channel",
-        "unet_channel",
-        "aspp_backbone_channel",
-        "aspp_channel",
-        "fpn_base_channel",
-        "fpn_pyramid_channel",
-        "inception_channel",
-        "bottleneck_channels",
-        "num_blocks",
-        "modules_per_block",
-        "tcn_channel",
-        "fov_transformer_layers",
-        "energy_transformer_layers",
-        "transformer_heads",
-        "transformer_feedforward_multiplier",
-        "channel_attention_reduction",
-        "energy_mlp_hidden_dim",
-        "micro_refinement_channels",
-        "micro_refinement_depth",
-    )
+    @field_validator(*_POS_INT_SEARCH_FIELDS, mode="before")
     @classmethod
     def validate_positive_int_lists(
-        cls, val: list[int] | None, info: Any
+        cls, val: Any, info: Any
     ) -> list[int] | None:
         """Ensure positive integer candidate lists (>= 1)."""
-        if val is None:
-            return None
-        cls._ensure_non_empty_unique(info.field_name, val)
-        for v in val:
-            if isinstance(v, bool) or not isinstance(v, int) or v < 1:
-                raise ValueError(
-                    f"search_space['{info.field_name}'] requires integers "
-                    f">= 1, got {val!r}."
-                )
-        return val
-
-    @field_validator("window_size")
-    @classmethod
-    def validate_window_size_list(
-        cls, val: list[int] | None
-    ) -> list[int] | None:
-        """Ensure window_size candidates are integers >= 3."""
-        if val is None:
-            return None
-        cls._ensure_non_empty_unique("window_size", val)
-        for v in val:
-            if isinstance(v, bool) or not isinstance(v, int) or v < 3:
-                raise ValueError(
-                    f"search_space['window_size'] requires integers >= 3, "
-                    f"got {val!r}."
-                )
-        return val
-
-    @field_validator("shift_polynomial_degree", "gain_polynomial_degree")
-    @classmethod
-    def validate_nonneg_int_lists(
-        cls, val: list[int] | None, info: Any
-    ) -> list[int] | None:
-        """Ensure polynomial degree candidates are within valid bounds."""
-        if val is None:
-            return None
-        cls._ensure_non_empty_unique(info.field_name, val)
-        max_deg = 8 if info.field_name == "shift_polynomial_degree" else 12
-        for v in val:
-            if isinstance(v, bool) or not isinstance(v, int) or not (0 <= v <= max_deg):
-                raise ValueError(
-                    f"search_space['{info.field_name}'] requires integers "
-                    f"in [0, {max_deg}], got {val!r}."
-                )
-        return val
-
-    @field_validator("num_layers", "micro_refinement_layers")
-    @classmethod
-    def validate_num_layers_list(
-        cls, val: list[int] | None, info: Any
-    ) -> list[int] | None:
-        """Ensure layer-count candidates are integers >= 2."""
-        if val is None:
-            return None
-        cls._ensure_non_empty_unique(info.field_name, val)
-        for v in val:
-            if isinstance(v, bool) or not isinstance(v, int) or v < 2:
-                raise ValueError(
-                    f"search_space['{info.field_name}'] requires integers "
-                    f">= 2, got {val!r}."
-                )
-        return val
+        return _validate_int_candidates(info.field_name, val, min_value=1)
 
     @field_validator(
-        "kernel_size", "resolution_kernel_points", "micro_refinement_kernel_size"
+        "window_size", "num_layers", "micro_refinement_layers", mode="before"
     )
     @classmethod
-    def validate_kernel_size_list(
-        cls, val: list[int] | None, info: Any
+    def validate_bounded_min_int_lists(
+        cls, val: Any, info: Any
+    ) -> list[int] | None:
+        """Ensure window_size (>= 3) and layer counts (>= 2)."""
+        min_v = 3 if info.field_name == "window_size" else 2
+        return _validate_int_candidates(info.field_name, val, min_value=min_v)
+
+    @field_validator(
+        "shift_polynomial_degree", "gain_polynomial_degree", mode="before"
+    )
+    @classmethod
+    def validate_polynomial_degree_lists(
+        cls, val: Any, info: Any
+    ) -> list[int] | None:
+        """Ensure polynomial degree candidates fall within [0, max_deg]."""
+        max_deg = 8 if info.field_name == "shift_polynomial_degree" else 12
+        return _validate_int_candidates(
+            info.field_name, val, min_value=0, max_value=max_deg
+        )
+
+    @field_validator(
+        "kernel_size",
+        "resolution_kernel_points",
+        "micro_refinement_kernel_size",
+        mode="before",
+    )
+    @classmethod
+    def validate_odd_kernel_lists(
+        cls, val: Any, info: Any
     ) -> list[int] | None:
         """Ensure kernel/stencil point candidates are positive odd integers."""
-        if val is None:
-            return None
-        cls._ensure_non_empty_unique(info.field_name, val)
-        min_odd = 3 if info.field_name != "kernel_size" else 1
-        for v in val:
-            if (
-                isinstance(v, bool)
-                or not isinstance(v, int)
-                or v < min_odd
-                or v % 2 == 0
-            ):
-                raise ValueError(
-                    f"search_space['{info.field_name}'] requires odd "
-                    f"integers >= {min_odd}, got {val!r}."
-                )
-        return val
-
-    @field_validator("learning_rate", "max_shift_ev", "resolution_span_ev")
-    @classmethod
-    def validate_learning_rate_list(
-        cls, val: list[float] | None, info: Any
-    ) -> list[float] | None:
-        """Ensure positive float candidates are finite floats > 0."""
-        if val is None:
-            return None
-        cls._ensure_non_empty_unique(info.field_name, val)
-        for v in val:
-            if isinstance(v, bool) or not math.isfinite(float(v)) or float(v) <= 0.0:
-                raise ValueError(
-                    f"search_space['{info.field_name}'] requires finite "
-                    f"floats > 0, got {val!r}."
-                )
-        return [float(v) for v in val]
-
-    @field_validator("l2_weight")
-    @classmethod
-    def validate_l2_weight_list(
-        cls, val: list[float] | None
-    ) -> list[float] | None:
-        """Ensure l2_weight candidates are finite floats >= 0."""
-        if val is None:
-            return None
-        cls._ensure_non_empty_unique("l2_weight", val)
-        for v in val:
-            if isinstance(v, bool) or not math.isfinite(float(v)) or float(v) < 0.0:
-                raise ValueError(
-                    f"search_space['l2_weight'] requires finite floats >= 0, "
-                    f"got {val!r}."
-                )
-        return [float(v) for v in val]
-
-    @field_validator("dropout", "transformer_dropout")
-    @classmethod
-    def validate_dropout_lists(
-        cls, val: list[float] | None, info: Any
-    ) -> list[float] | None:
-        """Ensure dropout candidates are finite floats in [0.0, 1.0]."""
-        if val is None:
-            return None
-        cls._ensure_non_empty_unique(info.field_name, val)
-        for v in val:
-            fv = float(v)
-            if isinstance(v, bool) or not math.isfinite(fv) or not (0.0 <= fv <= 1.0):
-                raise ValueError(
-                    f"search_space['{info.field_name}'] requires floats in "
-                    f"[0.0, 1.0], got {val!r}."
-                )
-        return [float(v) for v in val]
+        min_odd = 1 if info.field_name == "kernel_size" else 3
+        return _validate_int_candidates(
+            info.field_name, val, min_value=min_odd, odd_only=True
+        )
 
     @field_validator(
-        "shortcut",
-        "film_shortcut",
-        "use_film",
-        "film_internal_layers",
-        "use_bottleneck",
-        "use_channel_attention",
-        "use_inelastic_tail",
+        "learning_rate", "max_shift_ev", "resolution_span_ev", mode="before"
     )
     @classmethod
-    def validate_bool_lists(
-        cls, val: list[bool] | None, info: Any
+    def validate_positive_float_lists(
+        cls, val: Any, info: Any
+    ) -> list[float] | None:
+        """Ensure strictly positive finite float candidates."""
+        return _validate_float_candidates(
+            info.field_name, val, min_value=0.0, strict_min=True
+        )
+
+    @field_validator(
+        "l2_weight", "dropout", "transformer_dropout", mode="before"
+    )
+    @classmethod
+    def validate_nonneg_float_lists(
+        cls, val: Any, info: Any
+    ) -> list[float] | None:
+        """Ensure non-negative float candidates (bounded <= 1.0 for dropout)."""
+        max_v = None if info.field_name == "l2_weight" else 1.0
+        return _validate_float_candidates(
+            info.field_name, val, min_value=0.0, max_value=max_v
+        )
+
+    @field_validator(*_BOOL_SEARCH_FIELDS, mode="before")
+    @classmethod
+    def validate_bool_choice_lists(
+        cls, val: Any, info: Any
     ) -> list[bool] | None:
-        """Ensure boolean candidate lists are non-empty and unique."""
+        """Ensure boolean candidate lists contain strict non-duplicate bools."""
         if val is None:
             return None
-        return cls._ensure_non_empty_unique(info.field_name, val)
+        items = _ensure_non_empty_unique(info.field_name, val)
+        if not all(isinstance(x, bool) for x in items):
+            raise ValueError(
+                f"search_space['{info.field_name}'] requires booleans, "
+                f"got {val!r}."
+            )
+        return items
 
     @field_validator("energy_curve_mode", "micro_refinement_type")
     @classmethod
     def validate_enum_choice_lists(
         cls, val: list[Any] | None, info: Any
     ) -> list[Any] | None:
-        """Ensure enum string candidate lists are non-empty and unique."""
-        if val is None:
-            return None
-        return cls._ensure_non_empty_unique(info.field_name, val)
+        """Ensure enum candidate lists are non-empty and unique."""
+        return (
+            None
+            if val is None
+            else _ensure_non_empty_unique(info.field_name, val)
+        )
 
-    @field_validator("kernel_sizes")
+    @field_validator(
+        "kernel_sizes", "multi_grid", "dilations", "aspp_rates", mode="before"
+    )
     @classmethod
-    def validate_kernel_sizes_lists(
-        cls, val: list[list[int]] | None
+    def validate_nested_int_lists(
+        cls, val: Any, info: Any
     ) -> list[list[int]] | None:
-        """Ensure InceptionTime kernel_sizes list-of-lists are odd ints."""
-        if val is None:
-            return None
-        cls._ensure_non_empty_unique("kernel_sizes", val)
-        for seq in val:
-            if not seq or any(
-                isinstance(k, bool) or not isinstance(k, int) or k <= 0 or k % 2 == 0
-                for k in seq
-            ):
-                raise ValueError(
-                    f"search_space['kernel_sizes'] entries must be non-empty "
-                    f"lists of positive odd integers, got {val!r}."
-                )
-        return val
-
-    @field_validator("multi_grid", "dilations")
-    @classmethod
-    def validate_positive_int_nested_lists(
-        cls, val: list[list[int]] | None, info: Any
-    ) -> list[list[int]] | None:
-        """Ensure nested list-of-lists contain non-empty positive ints."""
-        if val is None:
-            return None
-        cls._ensure_non_empty_unique(info.field_name, val)
-        for seq in val:
-            if not seq or any(
-                isinstance(n, bool) or not isinstance(n, int) or n < 1
-                for n in seq
-            ):
-                raise ValueError(
-                    f"search_space['{info.field_name}'] entries must be "
-                    f"non-empty lists of positive integers, got {val!r}."
-                )
-        return val
-
-    @field_validator("aspp_rates")
-    @classmethod
-    def validate_aspp_rates_lists(
-        cls, val: list[list[int]] | None
-    ) -> list[list[int]] | None:
-        """Ensure aspp_rates list-of-lists each have 3 positive integers."""
-        if val is None:
-            return None
-        cls._ensure_non_empty_unique("aspp_rates", val)
-        for seq in val:
-            if len(seq) != 3 or any(
-                isinstance(n, bool) or not isinstance(n, int) or n < 1
-                for n in seq
-            ):
-                raise ValueError(
-                    f"search_space['aspp_rates'] entries must each contain "
-                    f"3 positive integers, got {val!r}."
-                )
-        return val
+        """Ensure nested sequence candidates have valid lengths and parity."""
+        return _validate_nested_int_candidates(
+            info.field_name,
+            val,
+            odd_only=(info.field_name == "kernel_sizes"),
+            exact_len=(3 if info.field_name == "aspp_rates" else None),
+        )
 
 
 class BayesianOptConfig(BaseModel):
@@ -1490,6 +1482,77 @@ class VisualizationConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+def _validate_cnn_1homo_batch_norm(
+    model_type: str, training: TrainingSectionConfig
+) -> None:
+    """Reject BatchNorm in train_config or region_configs on *_1homo CNNs."""
+    if training.train_config.use_batch_norm:
+        raise ValueError(
+            f"use_batch_norm=True is forbidden for model_type={model_type!r}; "
+            "expected use_batch_norm=False."
+        )
+    for reg_name, reg_cfg in training.region_configs.items():
+        if isinstance(reg_cfg, dict) and reg_cfg.get("use_batch_norm") is True:
+            raise ValueError(
+                f"region_configs[{reg_name!r}].use_batch_norm=True is "
+                f"forbidden for model_type={model_type!r}; expected False."
+            )
+
+
+def _validate_one_homo_film(
+    model_type: str,
+    training: TrainingSectionConfig,
+    film: FiLMConfig,
+    bayesian_opt: BayesianOptConfig,
+) -> None:
+    """Reject stoichiometry-coupled FiLM features on 1-homogeneous models."""
+    bo_uses_film = bayesian_opt.use_bayesian_opt and (
+        True in (bayesian_opt.search_space.use_film or [])
+    )
+    any_film = (
+        training.train_config.use_film
+        or any_region_flag_enabled(training.region_configs, "use_film")
+        or bo_uses_film
+    )
+    if not any_film:
+        return
+    forbidden = [
+        k
+        for k in ("encode_flux", "encode_relative_intensity")
+        if getattr(film, k)
+    ]
+    if forbidden:
+        raise ValueError(
+            f"model_type={model_type!r} with use_film=True forbids "
+            f"intensity-coupled FiLM features {forbidden}; expected False."
+        )
+
+
+def _effective_pipeline_capabilities(
+    cfg: "PipelineConfig",
+) -> tuple[bool, bool]:
+    """Compute effective sliding-window and energy-channel flags."""
+    training_extra = cfg.training.model_extra or {}
+    dataset_extra = cfg.dataset.model_extra or {}
+    eff_sw = bool(
+        cfg.global_.use_sliding_window
+        or dataset_extra.get("use_sliding_window")
+        or any_region_flag_enabled(cfg.dataset.region_configs, "use_sliding_window")
+        or any_region_flag_enabled(
+            cfg.training.region_configs, "use_sliding_window"
+        )
+    )
+    eff_energy = bool(
+        cfg.global_.use_energy_input_channels
+        or training_extra.get("use_energy_input_channels")
+        or cfg.training.train_config.use_energy_input_channels
+        or any_region_flag_enabled(
+            cfg.training.region_configs, "use_energy_input_channels"
+        )
+    )
+    return eff_sw, eff_energy
+
+
 class PipelineConfig(BaseModel):
     """Root configuration schema for the GGRD-SP spectral transfer pipeline."""
 
@@ -1517,88 +1580,43 @@ class PipelineConfig(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def merge_model_dedicated_defaults(cls, data: Any) -> Any:
-        """Merge dedicated per-model and stage configuration defaults
-        into input dict.
-        """
-        if isinstance(data, dict):
-            cleaned = dict(data)
-            if not cleaned.pop("_stage_configs_merged", False):
-                from utility.config_io import (
-                    merge_dedicated_model_config,
-                    merge_stage_configs,
-                )
-
-                merge_stage_configs(cleaned)
-                merge_dedicated_model_config(cleaned)
-            return cleaned
-        return data
-
-    @model_validator(mode="after")
-    def validate_sliding_window_compatibility(self) -> Self:
-        """Reject sliding window mode for multi-field-of-view architectures."""
-        model_type = self.global_.model_type.lower()
-        if (
-            self.global_.use_sliding_window
-            and model_type in NO_SLIDING_WINDOW_MODEL_TYPES
-        ):
-            raise ValueError(
-                f"Sliding window mode (use_sliding_window=True) is not supported "
-                f"for model_type={self.global_.model_type!r}. Multi-field-of-view "
-                "architectures process full regional spectra directly. "
-                "Please set 'global.use_sliding_window: false'."
-            )
-        return self
-
-    @model_validator(mode="after")
-    def validate_energy_input_compatibility(self) -> Self:
-        """Reject early coordinate input overrides on unsupported models."""
-        model_type = self.global_.model_type.lower()
-        train_override = bool(self.training.train_config.use_energy_input_channels)
-        if (
-            model_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES
-            and (self.global_.use_energy_input_channels or train_override)
-        ):
-            raise ValueError(
-                f"Early coordinate input (use_energy_input_channels=True) is "
-                f"not supported for model_type={self.global_.model_type!r}. "
-                "Expected use_energy_input_channels=False."
-            )
-        return self
-
-    @model_validator(mode="after")
-    def validate_cnn_1homo_constraints(self) -> Self:
-        """Enforce BatchNorm and intensity-FiLM bans on *_1homo CNN models."""
-        model_type = self.global_.model_type.lower()
-        if model_type not in CNN_1HOMO_MODEL_TYPES:
-            return self
-        t_cfg = self.training.train_config
-        if t_cfg.use_batch_norm:
-            raise ValueError(
-                f"use_batch_norm=True is forbidden for model_type={model_type!r}; "
-                "expected use_batch_norm=False."
-            )
-        for reg_name, reg_cfg in self.training.region_configs.items():
-            if isinstance(reg_cfg, dict) and reg_cfg.get("use_batch_norm") is True:
-                raise ValueError(
-                    f"region_configs[{reg_name!r}].use_batch_norm=True is forbidden "
-                    f"for model_type={model_type!r}; expected False."
-                )
-        any_film = t_cfg.use_film or any(
-            isinstance(rc, dict) and rc.get("use_film") is True
-            for rc in self.training.region_configs.values()
+    def merge_model_dedicated_defaults(
+        cls, data: Any, info: ValidationInfo
+    ) -> Any:
+        """Merge dedicated per-model and stage defaults when not pre-merged."""
+        if not isinstance(data, dict):
+            return data
+        cleaned = dict(data)
+        already_merged = bool(
+            (info.context or {}).get("stage_configs_merged")
+            or cleaned.pop("_stage_configs_merged", False)
         )
-        if any_film:
-            forbidden = [
-                k
-                for k in ("encode_flux", "encode_relative_intensity")
-                if getattr(self.film, k)
-            ]
-            if forbidden:
-                raise ValueError(
-                    f"model_type={model_type!r} with use_film=True forbids "
-                    f"intensity-coupled FiLM features {forbidden}; expected False."
-                )
+        if not already_merged:
+            from utility.config_io import (
+                merge_dedicated_model_config,
+                merge_stage_configs,
+            )
+
+            merge_stage_configs(cleaned)
+            merge_dedicated_model_config(cleaned)
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_model_capabilities_and_1homo(self) -> Self:
+        """Enforce architecture capability flags and 1-homogeneity rules."""
+        model_type = self.global_.model_type.lower()
+        effective_sw, effective_energy = _effective_pipeline_capabilities(self)
+        validate_model_capabilities(
+            self.global_.model_type,
+            use_sliding_window=effective_sw,
+            use_energy_input_channels=effective_energy,
+        )
+        if model_type in CNN_1HOMO_MODEL_TYPES:
+            _validate_cnn_1homo_batch_norm(model_type, self.training)
+        if model_type in ONE_HOMO_MODEL_TYPES:
+            _validate_one_homo_film(
+                model_type, self.training, self.film, self.bayesian_opt
+            )
         return self
 
     @classmethod
@@ -1607,8 +1625,7 @@ class PipelineConfig(BaseModel):
         from utility.config_io import _load_layered_raw_config
 
         raw, _ = _load_layered_raw_config(file_path)
-        raw["_stage_configs_merged"] = True
-        return cls.model_validate(raw)
+        return cls.model_validate(raw, context={"stage_configs_merged": True})
 
     def to_dict(self) -> dict[str, Any]:
         """Convert validated schema back into a native Python dictionary.

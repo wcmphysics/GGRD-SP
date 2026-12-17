@@ -326,6 +326,35 @@ class TestConfigSchema(unittest.TestCase):
                 with self.assertRaises(ValidationError):
                     BayesianSearchSpaceConfig(**bad_ss)
 
+    def test_unknown_model_type_and_1homo_film_schema_guards(self) -> None:
+        """Reject unknown global.model_type and stoichiometry FiLM on 1homo."""
+        with self.assertRaisesRegex(ValidationError, "Unknown global.model_type"):
+            GlobalConfig(model_type="nonexistent_arch")
+
+        with open("config/base/config.yaml", "r", encoding="utf-8") as f:
+            raw_data: dict[str, Any] = yaml.safe_load(f)
+        raw_data["global"]["model_type"] = "1homo"
+        raw_data["global"]["use_sliding_window"] = False
+        raw_data.setdefault("training", {}).setdefault("train_config", {})[
+            "use_film"
+        ] = True
+        raw_data.setdefault("film", {})["encode_flux"] = True
+        with self.assertRaisesRegex(
+            ValidationError, "forbids intensity-coupled FiLM features"
+        ):
+            PipelineConfig.model_validate(raw_data)
+
+        for bad_ss in (
+            {"batch_size": [True]},
+            {"batch_size": [2.0]},
+            {"learning_rate": [True]},
+            {"kernel_sizes": [[True]]},
+            {"use_film": [1]},
+        ):
+            with self.subTest(bad_search_space=bad_ss):
+                with self.assertRaises(ValidationError):
+                    BayesianSearchSpaceConfig(**bad_ss)
+
 
 if __name__ == "__main__":
     unittest.main()
