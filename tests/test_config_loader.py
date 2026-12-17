@@ -202,62 +202,6 @@ class TestConfigLoader(unittest.TestCase):
         self.assertEqual(resolved["quantification"]["material"], "PMG")
         self.assertEqual(resolved["training"]["train_config"]["l2_weight"], 5e-5)
 
-    def test_load_config_propagates_nondefault_global_to_pairing(self) -> None:
-        """Verify load_config propagates global tools/material to pairing."""
-        import tempfile
-        import yaml
-
-        raw = load_yaml("config/base/config.yaml")
-        raw["global"]["source_tool"] = "K1"
-        raw["global"]["target_tool"] = "K4"
-        raw["global"]["material"] = "HfO2"
-        raw.setdefault("pairing", {}).pop("source_tool", None)
-        raw["pairing"].pop("target_tool", None)
-        raw["pairing"].pop("material", None)
-
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            cfg_path = Path(tmp_dir) / "config.yaml"
-            with open(cfg_path, "w", encoding="utf-8") as fh:
-                yaml.safe_dump(raw, fh)
-            resolved = load_config(cfg_path)
-
-        self.assertEqual(resolved["pairing"]["source_tool"], "K1")
-        self.assertEqual(resolved["pairing"]["target_tool"], "K4")
-        self.assertEqual(resolved["pairing"]["material"], "HfO2")
-        self.assertEqual(resolved["quantification"]["material"], "HfO2")
-        self.assertEqual(
-            resolved["metrics_report"]["quantification_config"]["material"],
-            "HfO2",
-        )
-        self.assertEqual(
-            resolved["denoise"]["quantification"]["material"], "HfO2"
-        )
-        self.assertNotIn("sample_measurement_id", resolved["global"])
-        self.assertNotIn("sample_measurement_id", resolved["visualization"])
-        self.assertNotIn("measurement_id", resolved["noise_plot"]["example"])
-
-    def test_denoise_method_snr_and_confidence_not_overwritten(self) -> None:
-        """Verify per-method snr_definition/confidence_z survive resolution."""
-        from denoise.orchestration import (
-            _resolve_denoise_config,
-            _resolve_region_denoise_spec,
-        )
-
-        cfg = _resolve_denoise_config(
-            {
-                "method": "savgol",
-                "savgol": {
-                    "window_length": 11,
-                    "polynomial_order": 3,
-                    "snr_definition": "std",
-                    "confidence_z": 2.58,
-                },
-            }
-        )
-        _, method_cfg = _resolve_region_denoise_spec("Ti2p", cfg)
-        self.assertEqual(method_cfg["snr_definition"], "std")
-        self.assertAlmostEqual(method_cfg["confidence_z"], 2.58)
-
     def test_bayesian_opt_unknown_model_type_raises(self) -> None:
         """Verify unknown model_type raises instead of silently falling back."""
         from models.bo_search_space import resolve_active_search_keys

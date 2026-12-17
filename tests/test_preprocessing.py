@@ -143,6 +143,17 @@ class TestPreprocessing(unittest.TestCase):
         self.assertIn("time_standardized", df_out.columns)
         self.assertIn("total_flux_single_die_standardized", df_out.columns)
 
+    def test_spectral_data_bundle_validation(self) -> None:
+        """Verify SpectralDataBundle validates dimensions, shapes, and metadata."""
+        from utility.bundle import SpectralDataBundle
+
+        bundle = SpectralDataBundle(self.ary_intensity, self.ary_energy, self.df_meta)
+        self.assertIs(bundle.validate(), bundle)
+        with self.assertRaises(ValueError):
+            SpectralDataBundle(np.ones((2, 3, 4)), self.ary_energy, self.df_meta).validate()
+        with self.assertRaises(ValueError):
+            SpectralDataBundle(self.ary_intensity, np.ones((2, 3)), self.df_meta).validate()
+
 
 if __name__ == "__main__":
     unittest.main()

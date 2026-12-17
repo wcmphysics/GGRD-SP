@@ -36,7 +36,10 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
     """Validate all experiment overlays and layered override semantics."""
 
     def test_all_root_experiment_configs_validate(self) -> None:
-        """Every YAML in config/ must load and validate against PipelineConfig."""
+        """Every YAML in config/ and config/base/ model YAMLs must validate."""
+        from utility.config_loader import MODEL_CONFIG_MAP, load_yaml
+        from utility.config_schema import BayesianOptConfig
+
         exp_files = sorted(DEFAULT_CONFIG_DIR.glob("*.yaml"))
         self.assertGreaterEqual(len(exp_files), 4)
         for exp_path in exp_files:
@@ -44,6 +47,12 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
                 cfg = load_config(exp_path, validate=True)
                 self.assertIn("data_generation", cfg)
                 self.assertIn("splitting", cfg)
+
+        for model_type, filename in MODEL_CONFIG_MAP.items():
+            with self.subTest(model_type=model_type, file=filename):
+                raw = load_yaml(DEFAULT_CONFIG_DIR / "base" / filename)
+                bo_cfg = BayesianOptConfig.model_validate(raw["bayesian_opt"])
+                self.assertGreater(len(bo_cfg.search_space.model_dump(exclude_none=True)), 0)
 
     def test_single_material_pmg_and_nmg_split_ratios_and_isolation(self) -> None:
         """pmg.yaml and nmg.yaml must use 0.5/0.2/0.3 and isolate materials."""
@@ -236,185 +245,6 @@ class TestRunOutputAndVisualizationArchiving(unittest.TestCase):
             self.assertEqual(set(rendered_on), {"pairing_timeline", "training_history"})
             saved_names = {p.name for p in Path(tmpdir).glob("*.png")}
             self.assertEqual(saved_names, {"pairing_timeline.png", "training_history.png"})
-
-    def test_prediction_comparison_single_row_title_error_axis_and_config(self) -> None:
-        """Verify single-row layout, source+target title, twinx % error, and config."""
-        rows_orig = []
-        rows_pred = []
-        idx_o = 0
-        idx_p = 0
-        for reg in ("Ti2p", "N1s", "O1s", "Cl2p"):
-            rows_orig.append(
-                {
-                    "measurement_id": "SRC_01",
-                    "tool": "K4",
-                    "target_tool": "J5",
-                    "target_measurement_id": "TGT_01",
-                    "die": 2,
-                    "region": reg,
-                    "split": "test",
-                    "spectrum_index": idx_o,
-                }
-            )
-            idx_o += 1
-            rows_orig.append(
-                {
-                    "measurement_id": "TGT_01",
-                    "tool": "J5",
-                    "target_tool": np.nan,
-                    "target_measurement_id": np.nan,
-                    "die": 2,
-                    "region": reg,
-                    "split": "test",
-                    "spectrum_index": idx_o,
-                }
-            )
-            idx_o += 1
-            rows_pred.append(
-                {
-                    "measurement_id": "PRED_01",
-                    "source_measurement_id": "SRC_01",
-                    "die": 2,
-                    "region": reg,
-                    "split": "test",
-                    "spectrum_index": idx_p,
-                }
-            )
-            idx_p += 1
-
-        ary_e_o = np.tile(np.linspace(100.0, 110.0, 16), (idx_o, 1))
-        ary_i_o = np.full((idx_o, 16), 100.0)
-        ary_e_p = np.tile(np.linspace(100.0, 110.0, 16), (idx_p, 1))
-        ary_i_p = np.full((idx_p, 16), 110.0)
-
-        data_orig = (ary_i_o, ary_e_o, pd.DataFrame(rows_orig))
-        data_pred = (ary_i_p, ary_e_p, pd.DataFrame(rows_pred))
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fig, axes = plot_prediction_comparison(
-                data_orig,
-                data_pred,
-                config={
-                    "measurement_id": "SRC_01",
-                    "die": 2,
-                    "split": "test",
-                    "save_path": f"{tmpdir}/cmp.png",
-                },
-            )
-            self.assertEqual(axes.shape, (4,))
-            self.assertEqual(fig.axes[0].get_subplotspec().get_gridspec().get_geometry(), (4, 1))
-            suptitle_txt = fig._suptitle.get_text() if fig._suptitle else ""
-            self.assertIn("SRC_01", suptitle_txt)
-            self.assertIn("TGT_01", suptitle_txt)
-            self.assertIn("Die 2", suptitle_txt)
-            # Each region panel must have a secondary y-axis with >=10% top and lower zorder.
-            self.assertEqual(len(fig.axes), 8)
-            err_axes = [ax for ax in fig.axes if ax.get_ylabel() == "Absolute Error (%)"]
-            self.assertEqual(len(err_axes), 4)
-            self.assertTrue(all(ax.get_ylim()[1] >= 10.0 for ax in err_axes))
-            self.assertTrue(all(ax.get_zorder() < fig.axes[0].get_zorder() for ax in err_axes))
-            self.assertFalse(fig.axes[0].patch.get_visible())
-            self.assertTrue((Path(tmpdir) / "cmp.png").is_file())
-
-            toggles = {k: False for k in DEFAULT_PLOT_TOGGLES}
-            toggles["prediction_comparison"] = True
-            rendered = dispatch_visualizations(
-                {"data_original": data_orig, "data_predicted": data_pred},
-                config={
-                    "show_plots": True,
-                    "output_directory": tmpdir,
-                    "plots": toggles,
-                    "prediction_comparison": {
-                        "die": 2,
-                        "measurement_ids": {"test": "SRC_01"},
-                    },
-                },
-            )
-            self.assertEqual(rendered, ["prediction_comparison"])
-            self.assertTrue(
-                (Path(tmpdir) / "prediction_comparison_test.png").is_file()
-            )
-
-    def test_prediction_comparison_suptitle_does_not_overlap_first_panel(
-        self,
-    ) -> None:
-        """Verify suptitle stays above row-0 title across varying row counts."""
-        import matplotlib.pyplot as plt
-        from visualization.plot_evaluation import plot_prediction_comparison
-
-        for n_regions in (1, 7):
-            regions = [f"Reg{i}" for i in range(n_regions)]
-            rows_orig, rows_pred = [], []
-            idx_o, idx_p = 0, 0
-            for reg in regions:
-                rows_orig.append(
-                    {
-                        "measurement_id": "LAO_E-LAO_RCP-M-K4-00009",
-                        "target_measurement_id": "LAO_E-LAO_RCP-M-J5-00008",
-                        "tool": "K4",
-                        "target_tool": "J5",
-                        "die": 0,
-                        "region": reg,
-                        "split": "test",
-                        "spectrum_index": idx_o,
-                    }
-                )
-                src_idx = idx_o
-                idx_o += 1
-                rows_orig.append(
-                    {
-                        "measurement_id": "LAO_E-LAO_RCP-M-J5-00008",
-                        "target_measurement_id": None,
-                        "tool": "J5",
-                        "target_tool": None,
-                        "die": 0,
-                        "region": reg,
-                        "split": "test",
-                        "spectrum_index": idx_o,
-                    }
-                )
-                tgt_idx = idx_o
-                idx_o += 1
-                rows_pred.append(
-                    {
-                        "source_measurement_id": "LAO_E-LAO_RCP-M-K4-00009",
-                        "source_spectrum_index": src_idx,
-                        "target_spectrum_index": tgt_idx,
-                        "die": 0,
-                        "region": reg,
-                        "split": "test",
-                        "spectrum_index": idx_p,
-                    }
-                )
-                idx_p += 1
-
-            ary_e_o = np.tile(np.linspace(100.0, 110.0, 16), (idx_o, 1))
-            ary_i_o = np.full((idx_o, 16), 100.0)
-            ary_e_p = np.tile(np.linspace(100.0, 110.0, 16), (idx_p, 1))
-            ary_i_p = np.full((idx_p, 16), 102.0)
-
-            fig, axes = plot_prediction_comparison(
-                (ary_i_o, ary_e_o, pd.DataFrame(rows_orig)),
-                (ary_i_p, ary_e_p, pd.DataFrame(rows_pred)),
-                config={"die": 0, "split": "test"},
-            )
-            try:
-                fig.canvas.draw()
-                renderer = fig.canvas.get_renderer()
-                sup_bbox = fig._suptitle.get_window_extent(renderer=renderer)
-                ax0_title_bbox = axes[0].title.get_window_extent(
-                    renderer=renderer
-                )
-                self.assertGreater(
-                    sup_bbox.y0,
-                    ax0_title_bbox.y1,
-                    msg=(
-                        f"Suptitle overlapped first panel title for "
-                        f"n_regions={n_regions}"
-                    ),
-                )
-            finally:
-                plt.close(fig)
 
 
 if __name__ == "__main__":

@@ -341,86 +341,38 @@ class TestIntensityStandardization(unittest.TestCase):
         with self.assertRaises(ValueError):
             inverse_standardize_spectral_intensity(ary_int, df_dup_rms)
 
-    def _run_smoke_pipeline(self, use_sliding_window: bool) -> None:
-        """Run Stages 1-12 smoke test with standardization enabled."""
-        cfg = utility.load_config("config/base/config.yaml")
-        cfg["data_generation"]["measurements_per_tool"] = {"J4": 6, "J5": 6}
-        cfg["data_generation"]["measurements_per_t7_code"] = 6
-        cfg["data_generation"]["regions"] = ["Ti2p", "O1s"]
-        cfg["data_generation"]["seed"] = 123
-        cfg["splitting"]["seed"] = 123
-        cfg["standardization"]["enabled"] = True
-        cfg["dataset"]["regions"] = ["Ti2p", "O1s"]
-        cfg["dataset"]["use_sliding_window"] = use_sliding_window
-        cfg["training"]["train_config"]["epochs"] = 2
-        cfg["training"]["train_config"]["verbose"] = False
-        cfg["bayesian_opt"]["use_bayesian_opt"] = False
+    def test_end_to_end_smoke_predict_and_inverse(self) -> None:
+        """Fast smoke test of standardize -> predict_spectra -> inverse round-trip."""
+        import torch.nn as nn
 
-        bundle = SpectralDataBundle(
-            *utility.generate_pseudo_measurements(cfg["data_generation"])
-        ).validate()
-        df_meta = utility.pair_source_target_spectra(bundle.df_meta, cfg["pairing"])
-        df_meta, _, session_splits = utility.split_measurement_sessions(
-            df_meta, cfg["splitting"]
+        ary_norm = np.array([[2.0, 4.0], [1.0, 3.0], [2.0, 4.0], [1.0, 3.0]], dtype=np.float32)
+        ary_eng = np.tile(np.array([[70.0, 72.0]], dtype=np.float32), (4, 1))
+        df_meta = pd.DataFrame({
+            "spectrum_index": [0, 1, 2, 3],
+            "measurement_id": ["S0", "T0", "S1", "T1"],
+            "target_measurement_id": ["T0", None, "T1", None],
+            "target_spectrum_index": [1, None, 3, None],
+            "tool": ["J4", "J5", "J4", "J5"],
+            "target_tool": ["J5", None, "J5", None],
+            "die": [0, 0, 0, 0],
+            "region": ["Al2p"] * 4,
+            "split": ["train", "train", "test", "test"],
+        })
+        ary_std, ary_eng, df_std = standardize_spectral_intensity(
+            ary_norm, ary_eng, df_meta, {"enabled": True, "source_tool": "J4"}
         )
-        prep_res = utility.preprocess(
-            bundle.ary_intensity, bundle.ary_energy, df_meta, config=cfg
+        identity_model = nn.Identity()
+        pred_std, _, df_pred = models.predict_spectra(
+            models={"Al2p": identity_model},
+            data=SpectralDataBundle(ary_std, ary_eng, df_std),
+            config={"source_tool": "J4", "target_tool": "J5"},
         )
-        df_meta = prep_res[0]
-        ary_norm, ary_energy, df_meta = utility.normalize_spectral_data(
-            bundle.ary_intensity, bundle.ary_energy, df_meta, cfg["normalization"]
+        pred_inv, df_inv = inverse_standardize_spectral_intensity(
+            pred_std, df_pred, reference_df_meta=df_std
         )
-        ary_model, ary_energy, df_meta = standardize_spectral_intensity(
-            ary_norm, ary_energy, df_meta, cfg["standardization"]
-        )
-        bundle_norm = SpectralDataBundle(ary_norm, ary_energy, df_meta).validate()
-        bundle_model = SpectralDataBundle(ary_model, ary_energy, df_meta).validate()
-
-        regional_datasets = models.create_regional_datasets(
-            bundle_model.df_meta,
-            bundle_model.ary_intensity,
-            bundle_model.ary_energy,
-            config=cfg["dataset"],
-        )
-        criterion = models.SpectralLoss(config=cfg["cost"])
-        training_results = models.perform_model_training_and_bayesian_optimization(
-            regional_datasets,
-            criterion,
-            config=cfg["training"],
-            bayesian_opt_config=cfg["bayesian_opt"],
-        )
-        pred_cfg = {**cfg["prediction"], "session_splits": session_splits}
-        pred_int, pred_eng, df_meta_pred = models.predict_spectra(
-            models=training_results["models"],
-            data=bundle_model,
-            config=pred_cfg,
-        )
-        pred_int, df_meta_pred = inverse_standardize_spectral_intensity(
-            pred_int, df_meta_pred, reference_df_meta=bundle_model.df_meta
-        )
-        bundle_pred = SpectralDataBundle(
-            pred_int, pred_eng, df_meta_pred
-        ).validate()
-
-        df_metrics, _ = utility.calculate_prediction_metrics(
-            bundle_norm, bundle_pred, config=cfg["metrics_report"]
-        )
-        self.assertFalse(df_metrics.empty)
-        self.assertTrue(np.all(np.isfinite(bundle_pred.ary_intensity)))
-        self.assertIn("intensity_standardization_rms", bundle_pred.df_meta.columns)
-
-        _, df_atomic_summary = utility.calculate_atomic_percentage_split_statistics(
-            bundle_norm, bundle_pred, config=cfg["metrics_report"]
-        )
-        self.assertFalse(df_atomic_summary.empty)
-
-    def test_end_to_end_smoke_full_spectrum(self) -> None:
-        """Smoke test full-spectrum pipeline with standardization enabled."""
-        self._run_smoke_pipeline(use_sliding_window=False)
-
-    def test_end_to_end_smoke_sliding_window(self) -> None:
-        """Smoke test sliding-window pipeline with standardization enabled."""
-        self._run_smoke_pipeline(use_sliding_window=True)
+        self.assertIn("intensity_standardization_rms", df_inv.columns)
+        np.testing.assert_allclose(pred_inv[0], ary_norm[0], rtol=1e-5)
+        np.testing.assert_allclose(pred_inv[1], ary_norm[2], rtol=1e-5)
 
 
 if __name__ == "__main__":

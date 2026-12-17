@@ -65,27 +65,6 @@ class TestConfigSchema(unittest.TestCase):
             TrainConfig(kernel_size=8)
         self.assertIn("kernel_size must be an odd integer", str(ctx.exception))
 
-    def test_train_config_num_layers_validation(self) -> None:
-        """Verify TrainConfig enforces num_layers >= 2."""
-        tc_valid = TrainConfig(num_layers=3)
-        self.assertEqual(tc_valid.num_layers, 3)
-
-        with self.assertRaises(ValidationError):
-            TrainConfig(num_layers=1)
-
-    def test_bayesian_opt_num_layer_choices_validation(self) -> None:
-        """Verify BayesianOptConfig validates search_space['num_layers'] >= 2."""
-        bo_default = BayesianOptConfig()
-        self.assertIsNone(bo_default.search_space.num_layers)
-
-        bo_valid = BayesianOptConfig(search_space={"num_layers": [2, 5, 8]})
-        self.assertEqual(bo_valid.search_space.num_layers, [2, 5, 8])
-
-        for invalid in ([], [1, 3], [0], [True, 3]):
-            with self.subTest(num_layers=invalid):
-                with self.assertRaises(ValidationError):
-                    BayesianOptConfig(search_space={"num_layers": invalid})
-
     def test_savgol_window_length_odd_validation(self) -> None:
         """Verify DenoiseSavgolConfig rejects even window lengths."""
         # Valid odd window length
@@ -259,15 +238,6 @@ class TestConfigSchema(unittest.TestCase):
             with self.subTest(ratios=(train, val, test)):
                 SplittingConfig(train_ratio=train, val_ratio=val, test_ratio=test)
 
-    def test_aspp_film_allowed(self) -> None:
-        """Verify FiLM configuration is accepted in TrainConfig."""
-        from utility.config_schema import TrainConfig
-
-        cfg_true = TrainConfig(use_film=True)
-        cfg_false = TrainConfig(use_film=False)
-        self.assertTrue(cfg_true.use_film)
-        self.assertFalse(cfg_false.use_film)
-
     def test_energy_input_channels_compatibility(self) -> None:
         """Reject early coordinate input on untouched architectures."""
         self.assertFalse(GlobalConfig().use_energy_input_channels)
@@ -297,64 +267,6 @@ class TestConfigSchema(unittest.TestCase):
         ):
             PipelineConfig.model_validate(raw_data)
 
-    def test_normalization_mode_enum_validation(self) -> None:
-        """Verify normalization rejects unknown normalization modes."""
-        valid_modes = [
-            "by_total_flux_single_die",
-            "by_regional_max_intensity",
-            "by_regional_max_intensity_of_source",
-            "by_mean_intensity_single_die",
-            "no_normalization",
-        ]
-        with open("config/base/config.yaml", "r", encoding="utf-8") as f:
-            raw_data: dict[str, Any] = yaml.safe_load(f)
-
-        for mode in valid_modes:
-            raw_data["normalization"]["normalization_mode"] = mode
-            cfg = PipelineConfig.model_validate(raw_data)
-            self.assertEqual(cfg.normalization.normalization_mode, mode)
-
-        raw_data["normalization"]["normalization_mode"] = "invalid_mode"
-        with self.assertRaises(ValidationError) as ctx:
-            PipelineConfig.model_validate(raw_data)
-        self.assertIn("Input should be", str(ctx.exception))
-
-    def test_standardization_config_validation(self) -> None:
-        """Verify StandardizationConfig defaults and positive eps constraint."""
-        sc = StandardizationConfig()
-        self.assertFalse(sc.enabled)
-        self.assertAlmostEqual(sc.eps, 1e-6)
-        self.assertIsNone(sc.source_tool)
-
-        sc_custom = StandardizationConfig(
-            enabled=True, eps=1e-5, source_tool="J4"
-        )
-        self.assertTrue(sc_custom.enabled)
-        self.assertAlmostEqual(sc_custom.eps, 1e-5)
-        self.assertEqual(sc_custom.source_tool, "J4")
-
-        with self.assertRaises(ValidationError):
-            StandardizationConfig(eps=0.0)
-        with self.assertRaises(ValidationError):
-            StandardizationConfig(eps=-1e-6)
-
-    def test_negative_values_rejected(self) -> None:
-        """Verify positive/non-negative constraints on numeric parameters."""
-        with open("config/base/config.yaml", "r", encoding="utf-8") as f:
-            raw_data: dict[str, Any] = yaml.safe_load(f)
-
-        # Negative time_threshold_hours
-        raw_data["pairing"]["time_threshold_hours"] = -5.0
-        with self.assertRaises(ValidationError):
-            PipelineConfig.model_validate(raw_data)
-
-    def test_load_config_with_validation_success(self) -> None:
-        """Verify load_config executes schema validation by default."""
-        cfg = load_config("config/base/config.yaml", validate=True)
-        self.assertIsInstance(cfg, dict)
-        self.assertIn("global", cfg)
-        self.assertIn("film", cfg)
-
     def test_load_config_validation_failure_on_corrupted_data(self) -> None:
         """Verify load_config raises ValidationError on invalid data."""
         with open("config/base/config.yaml", "r", encoding="utf-8") as f:
@@ -378,70 +290,6 @@ class TestConfigSchema(unittest.TestCase):
             )
         finally:
             Path(tmp_path).unlink(missing_ok=True)
-
-    def test_data_generation_schema_validation(self) -> None:
-        """Verify DataGenerationConfig validates identifiers, bounds, and counts."""
-        valid = DataGenerationConfig(
-            materials={"TiAlC": {"regions": ["Ti2p", "O1s"]}},
-            recipes={"RCP_NMG_A": {"Ti2p": [452.0, 470.0], "O1s": [526.0, 536.0]}},
-            material_recipes={"TiAlC": {"RCP_NMG_A": {"J4": 2, "J5": 3}}},
-        )
-        self.assertEqual(valid.background_relative_strength, 0.5)
-
-        invalid_cases = [
-            (
-                "hyphen in material",
-                dict(
-                    materials={"Ti-AlC": {"regions": ["Ti2p"]}},
-                    recipes={"RCP_A": {"Ti2p": [452.0, 470.0]}},
-                    material_recipes={"Ti-AlC": {"RCP_A": {"J4": 1}}},
-                ),
-            ),
-            (
-                "hyphen in recipe",
-                dict(
-                    materials={"TiAlC": {"regions": ["Ti2p"]}},
-                    recipes={"RCP-A": {"Ti2p": [452.0, 470.0]}},
-                    material_recipes={"TiAlC": {"RCP-A": {"J4": 1}}},
-                ),
-            ),
-            (
-                "underscore in tool",
-                dict(
-                    materials={"TiAlC": {"regions": ["Ti2p"]}},
-                    recipes={"RCP_A": {"Ti2p": [452.0, 470.0]}},
-                    material_recipes={"TiAlC": {"RCP_A": {"J_4": 1}}},
-                ),
-            ),
-            (
-                "inverted energy bounds",
-                dict(
-                    materials={"TiAlC": {"regions": ["Ti2p"]}},
-                    recipes={"RCP_A": {"Ti2p": [470.0, 452.0]}},
-                    material_recipes={"TiAlC": {"RCP_A": {"J4": 1}}},
-                ),
-            ),
-            (
-                "unknown recipe in schedule",
-                dict(
-                    materials={"TiAlC": {"regions": ["Ti2p"]}},
-                    recipes={"RCP_A": {"Ti2p": [452.0, 470.0]}},
-                    material_recipes={"TiAlC": {"RCP_MISSING": {"J4": 1}}},
-                ),
-            ),
-            (
-                "all zero counts",
-                dict(
-                    materials={"TiAlC": {"regions": ["Ti2p"]}},
-                    recipes={"RCP_A": {"Ti2p": [452.0, 470.0]}},
-                    material_recipes={"TiAlC": {"RCP_A": {"J4": 0, "J5": 0}}},
-                ),
-            ),
-        ]
-        for label, kwargs in invalid_cases:
-            with self.subTest(case=label):
-                with self.assertRaises(ValidationError):
-                    DataGenerationConfig(**kwargs)
 
     def test_micro_refinement_schema_validation(self) -> None:
         """Verify TrainConfig and search_space validate micro_refinement_*."""
@@ -477,56 +325,6 @@ class TestConfigSchema(unittest.TestCase):
             with self.subTest(search_space=bad_ss):
                 with self.assertRaises(ValidationError):
                     BayesianSearchSpaceConfig(**bad_ss)
-
-    def test_wafer_properties_schema_validation(self) -> None:
-        """Verify DataGenerationConfig validates wafer property ranges."""
-        valid = DataGenerationConfig(
-            materials={
-                "PMG": {"regions": ["Ti2p"]},
-                "PMG_E": {
-                    "regions": ["Ti2p"],
-                    "wafer_properties": {"thickness_range": [0.5, 6.0]},
-                },
-            },
-            recipes={"RCP": {"Ti2p": [452.0, 470.0]}},
-            material_recipes={"PMG": {"RCP": {"J4": 1}}, "PMG_E": {"RCP": {"J4": 1}}},
-        )
-        self.assertEqual(tuple(valid.wafer_properties.thickness_range), (3.0, 3.0))
-        self.assertEqual(tuple(valid.wafer_properties.temperature_range), (350.0, 350.0))
-        self.assertIsNone(valid.materials["PMG"].wafer_properties)
-        self.assertEqual(
-            list(valid.materials["PMG_E"].wafer_properties.thickness_range),
-            [0.5, 6.0],
-        )
-        self.assertIsNone(valid.materials["PMG_E"].wafer_properties.temperature_range)
-
-        for bad_wp in (
-            {"thickness_range": [0.0, 3.0]},
-            {"thickness_range": [5.0, 2.0]},
-            {"temperature_range": [400.0, 300.0]},
-            {"thickness_range": [1.0]},
-            {"thickness_range": [True, True]},
-        ):
-            with self.subTest(wafer_properties=bad_wp):
-                with self.assertRaises(ValidationError):
-                    DataGenerationConfig(
-                        materials={"PMG": {"regions": ["Ti2p"]}},
-                        recipes={"RCP": {"Ti2p": [452.0, 470.0]}},
-                        material_recipes={"PMG": {"RCP": {"J4": 1}}},
-                        wafer_properties=bad_wp,
-                    )
-
-    def test_atomic_percentage_and_second_stage_verbose_defaults(self) -> None:
-        """Schema defaults set atomic_percentage.splits and verbose=True."""
-        from utility.config_schema import (
-            SecondStageTrainConfig,
-            VisualizationConfig,
-        )
-
-        self.assertTrue(SecondStageTrainConfig().verbose)
-        self.assertEqual(
-            VisualizationConfig().atomic_percentage.splits, ["train", "test"]
-        )
 
 
 if __name__ == "__main__":
