@@ -100,6 +100,41 @@ class SpectralLoss(nn.Module):
         scale = torch.clamp(raw_scale, min=eps)
         return y_pred / scale, y_true / scale
 
+    def _compute_data_loss(
+        self, norm_pred: torch.Tensor, norm_true: torch.Tensor
+    ) -> torch.Tensor:
+        """Sum weighted MSE, cosine shape, and central-difference gradient."""
+        total = 0.0 * torch.sum(norm_pred)
+        if self.w_mse > 0.0:
+            total = total + self.w_mse * torch.mean((norm_pred - norm_true) ** 2)
+        if self.w_shape > 0.0:
+            p_norm = torch.linalg.vector_norm(
+                norm_pred, dim=-1, keepdim=True
+            ).clamp(min=self.eps)
+            t_norm = torch.linalg.vector_norm(
+                norm_true, dim=-1, keepdim=True
+            ).clamp(min=self.eps)
+            cos_sim = torch.sum(
+                (norm_pred / p_norm) * (norm_true / t_norm), dim=-1
+            ).clamp(-1.0, 1.0)
+            total = total + self.w_shape * torch.mean(1.0 - cos_sim)
+        if self.w_gradient > 0.0 and norm_pred.shape[-1] >= 2:
+            g_pred = torch.gradient(norm_pred, dim=-1)[0]
+            g_true = torch.gradient(norm_true, dim=-1)[0]
+            total = total + self.w_gradient * torch.mean((g_pred - g_true) ** 2)
+        return total
+
+    @staticmethod
+    def _compute_model_l2(model: nn.Module) -> torch.Tensor:
+        """Retrieve model L2 penalty via hook or multi-dim weight fallback."""
+        if hasattr(model, "get_l2_regularization"):
+            return model.get_l2_regularization()
+        return sum(
+            torch.sum(p**2)
+            for name, p in model.named_parameters()
+            if "weight" in name and p.requires_grad and p.dim() > 1
+        )
+
     def forward(
         self,
         y_pred: torch.Tensor,
@@ -107,31 +142,7 @@ class SpectralLoss(nn.Module):
         model: nn.Module | None = None,
         loss_context: dict[str, Any] | torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Compute the spectral loss between predicted and ground truth spectra.
-
-        Parameters
-        ----------
-        y_pred : torch.Tensor
-            Predicted intensity tensor of shape (batch_size, 1, seq_len).
-        y_true : torch.Tensor
-            Target intensity tensor of shape (batch_size, 1, seq_len).
-        model : nn.Module | None, optional
-            The model instance, needed to compute L2 regularization if
-            l2_weight > 0.
-        loss_context : dict[str, Any] | torch.Tensor | None, optional
-            Optional context dictionary with 'max_val' (precomputed scale)
-            and/or 'region' (str), or a direct max_val tensor.
-
-        Returns
-        -------
-        torch.Tensor
-            Scalar loss tensor.
-
-        Raises
-        ------
-        ValueError
-            If y_pred or y_true does not match shape (batch_size, 1, seq_len).
-        """
+        """Compute spectral loss between predicted and target spectra."""
         validate_3d_spectrum_tensor(y_pred, "y_pred")
         validate_3d_spectrum_tensor(y_true, "y_true")
         if y_pred.shape != y_true.shape:
@@ -140,57 +151,21 @@ class SpectralLoss(nn.Module):
                 f"!= y_true {tuple(y_true.shape)}."
             )
 
-        if isinstance(loss_context, dict):
-            max_val = loss_context.get("max_val")
-            region = loss_context.get("region")
-        else:
-            max_val = loss_context
-            region = None
+        max_val = (
+            loss_context.get("max_val")
+            if isinstance(loss_context, dict)
+            else loss_context
+        )
+        region = (
+            loss_context.get("region")
+            if isinstance(loss_context, dict)
+            else None
+        )
 
         norm_pred, norm_true = self._normalize_pair(y_pred, y_true, max_val)
-        total_loss = 0.0 * torch.sum(y_pred)
-
-        # 1. Mean-squared error (MSE) component
-        if self.w_mse > 0.0:
-            total_loss = total_loss + self.w_mse * torch.mean(
-                (norm_pred - norm_true) ** 2
-            )
-
-        # 2. Scale-invariant Cosine Shape distance component
-        if self.w_shape > 0.0:
-            pred_norm = torch.linalg.vector_norm(
-                norm_pred, dim=-1, keepdim=True
-            ).clamp(min=self.eps)
-            true_norm = torch.linalg.vector_norm(
-                norm_true, dim=-1, keepdim=True
-            ).clamp(min=self.eps)
-            cosine_sim = torch.sum(
-                (norm_pred / pred_norm) * (norm_true / true_norm), dim=-1
-            ).clamp(-1.0, 1.0)
-            total_loss = total_loss + self.w_shape * torch.mean(1.0 - cosine_sim)
-
-        # 3. Intensity gradient MSE component (central difference)
-        if self.w_gradient > 0.0 and norm_pred.shape[-1] >= 2:
-            grad_pred = torch.gradient(norm_pred, dim=-1)[0]
-            grad_true = torch.gradient(norm_true, dim=-1)[0]
-            total_loss = total_loss + self.w_gradient * torch.mean(
-                (grad_pred - grad_true) ** 2
-            )
-
-        # Apply regional weighting if specified
+        total_loss = self._compute_data_loss(norm_pred, norm_true)
         if region is not None and region in self.region_weights:
             total_loss = total_loss * float(self.region_weights[region])
-
-        # Add L2 parameter regularization penalty if model provided
         if self.l2_weight > 0.0 and model is not None:
-            if hasattr(model, "get_l2_regularization"):
-                l2_reg = model.get_l2_regularization()
-            else:
-                l2_reg = sum(
-                    torch.sum(p**2)
-                    for name, p in model.named_parameters()
-                    if "weight" in name and p.requires_grad and p.dim() > 1
-                )
-            return total_loss + self.l2_weight * l2_reg
-
+            return total_loss + self.l2_weight * self._compute_model_l2(model)
         return total_loss

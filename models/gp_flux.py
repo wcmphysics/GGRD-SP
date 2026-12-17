@@ -192,6 +192,51 @@ def get_default_gp_flux_config() -> dict[str, Any]:
     return resolve_subconfig(GPFluxConfig)
 
 
+def _filter_gp_tool_group(
+    df_meta: pd.DataFrame,
+    tool_name: str,
+    material: str | None,
+    recipe: str | None,
+    target_col: str,
+) -> tuple[pd.DataFrame, str]:
+    """Filter df_meta for a (tool, material, recipe) group and validate rows."""
+    mask = df_meta["tool"] == tool_name
+    if material is not None and "material" in df_meta.columns:
+        mask = mask & (df_meta["material"] == material)
+    if recipe is not None and "recipe" in df_meta.columns:
+        mask = mask & (df_meta["recipe"] == recipe)
+
+    parts = [f"tool '{tool_name}'"]
+    if material is not None:
+        parts.append(f"material '{material}'")
+    if recipe is not None:
+        parts.append(f"recipe '{recipe}'")
+    group_desc = ", ".join(parts)
+
+    df_tool = df_meta[mask]
+    if df_tool.empty:
+        raise ValueError(f"No records found in df_meta for {group_desc}.")
+    if target_col not in df_tool.columns:
+        raise KeyError(f"Target column '{target_col}' not found in df_meta.")
+    return df_tool, group_desc
+
+
+def _extract_split_gp_tensors(
+    die_df: pd.DataFrame, split_name: str
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Extract (X=[time_days, die_idx], y=target_norm) tensors for one split."""
+    subset = die_df[die_df["split"] == split_name]
+    if subset.empty:
+        return (
+            torch.empty((0, 2), dtype=torch.float32),
+            torch.empty((0,), dtype=torch.float32),
+        )
+    return (
+        torch.tensor(subset[["time_days", "die_idx"]].to_numpy(dtype=np.float32)),
+        torch.tensor(subset["target_norm"].to_numpy(dtype=np.float32)),
+    )
+
+
 def build_gp_flux_dataset(
     df_meta: pd.DataFrame,
     tool_name: str,
@@ -200,50 +245,17 @@ def build_gp_flux_dataset(
     material: str | None = None,
     recipe: str | None = None,
 ) -> dict[str, Any]:
-    """Extract and prepare training, validation, and test datasets for a group.
-
-    Parameters
-    ----------
-    df_meta : pd.DataFrame
-        Metadata DataFrame containing measurements, dies, time, and splits.
-    tool_name : str
-        Target tool name (e.g. 'J4' or 'J5') to filter.
-    config : dict[str, Any] | None, optional
-        Configuration dictionary.
-    material : str | None, optional
-        Optional material name filter for per-(tool, material, recipe) GPs.
-    recipe : str | None, optional
-        Optional recipe name filter for per-(tool, material, recipe) GPs.
-
-    Returns
-    -------
-    dict[str, Any]
-        Dictionary containing tensors, metadata subsets, and normalization
-        stats.
-    """
+    """Extract and prepare train/val/test die-flux GP tensors for a group."""
     from utility.config_schema import GPFluxConfig, resolve_subconfig
 
+    # Filter tool/material/recipe records and deduplicate to die-level rows.
     cfg = resolve_subconfig(GPFluxConfig, config)
     ref_date = pd.to_datetime(cfg.get("reference_date", "2026-01-01"))
     unpaired_split = str(cfg.get("unpaired_split", "train"))
     target_col = str(cfg.get("target_column", "total_flux_single_die"))
-
-    mask = df_meta["tool"] == tool_name
-    if material is not None and "material" in df_meta.columns:
-        mask = mask & (df_meta["material"] == material)
-    if recipe is not None and "recipe" in df_meta.columns:
-        mask = mask & (df_meta["recipe"] == recipe)
-
-    df_tool = df_meta[mask]
-    group_desc = (
-        f"tool '{tool_name}'"
-        + (f", material '{material}'" if material is not None else "")
-        + (f", recipe '{recipe}'" if recipe is not None else "")
+    df_tool, group_desc = _filter_gp_tool_group(
+        df_meta, tool_name, material, recipe, target_col
     )
-    if df_tool.empty:
-        raise ValueError(f"No records found in df_meta for {group_desc}.")
-    if target_col not in df_tool.columns:
-        raise KeyError(f"Target column '{target_col}' not found in df_meta.")
 
     die_df = df_tool.drop_duplicates(subset=["measurement_id", "die"]).copy()
     if "split" not in die_df.columns:
@@ -252,6 +264,7 @@ def build_gp_flux_dataset(
         mask_unpaired = die_df["split"].isna() | (die_df["split"] == "none")
         die_df.loc[mask_unpaired, "split"] = unpaired_split
 
+    # Compute elapsed days and z-score target strictly on the train split.
     die_df["time"] = pd.to_datetime(die_df["time"])
     die_df["time_days"] = (
         (die_df["time"] - ref_date).dt.total_seconds() / 86400.0
@@ -263,30 +276,14 @@ def build_gp_flux_dataset(
         raise ValueError(
             f"No training records found for {group_desc} after splitting."
         )
-
     y_mean = float(df_train[target_col].mean())
     y_std = float(df_train[target_col].std(ddof=0))
-    if y_std < 1e-8:
-        y_std = 1.0
+    y_std = 1.0 if y_std < 1e-8 else y_std
     die_df["target_norm"] = (die_df[target_col] - y_mean) / y_std
 
-    def _extract_tensors(
-        split_name: str,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        subset = die_df[die_df["split"] == split_name]
-        if subset.empty:
-            return (
-                torch.empty((0, 2), dtype=torch.float32),
-                torch.empty((0,), dtype=torch.float32),
-            )
-        return (
-            torch.tensor(subset[["time_days", "die_idx"]].to_numpy(dtype=np.float32)),
-            torch.tensor(subset["target_norm"].to_numpy(dtype=np.float32)),
-        )
-
-    train_x, train_y = _extract_tensors("train")
-    val_x, val_y = _extract_tensors("val")
-    test_x, test_y = _extract_tensors("test")
+    train_x, train_y = _extract_split_gp_tensors(die_df, "train")
+    val_x, val_y = _extract_split_gp_tensors(die_df, "val")
+    test_x, test_y = _extract_split_gp_tensors(die_df, "test")
 
     return {
         "tool": tool_name,
