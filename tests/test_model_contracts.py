@@ -130,13 +130,17 @@ class TestModelContracts(unittest.TestCase):
     """Cross-architecture behavioral and scientific-invariant contracts."""
 
     def test_registry_covers_expected_architectures(self) -> None:
-        """All 11 active architectures are registered and instantiable."""
-        expected = {
-            "resnet", "resnet_1homo", "unet", "unet_1homo",
-            "aspp", "aspp_1homo", "inception_time", "tcn", "fpn",
-            "aspp_with_transformer", "1homo",
-        }
-        self.assertTrue(expected.issubset(MODEL_REGISTRY.keys()))
+        """All 11 active architectures match MODEL_SPECS and capability sets."""
+        import utility.config_io as cio
+
+        self.assertEqual(set(cio.MODEL_SPECS.keys()), set(MODEL_REGISTRY.keys()))
+        self.assertEqual(
+            cio.NO_SLIDING_WINDOW_MODEL_TYPES, NO_SLIDING_WINDOW_MODEL_TYPES
+        )
+        self.assertEqual(
+            cio.NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
+            NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
+        )
         with self.assertRaises(ValueError):
             instantiate_model("nonexistent_arch", seq_len=32)
 

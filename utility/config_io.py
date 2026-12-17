@@ -5,40 +5,141 @@ Kept free of schema/loader imports so both `utility.config_schema` and
 """
 
 import copy
+from dataclasses import dataclass
 import os
 from pathlib import Path
+import re
 from typing import Any
 
 import yaml
 
-MODEL_CONFIG_MAP: dict[str, str] = {
-    "resnet": "resnet.yaml",
-    "resnet_1homo": "resnet_1homo.yaml",
-    "unet": "unet.yaml",
-    "unet_1homo": "unet_1homo.yaml",
-    "aspp": "aspp.yaml",
-    "aspp_1homo": "aspp_1homo.yaml",
-    "inception_time": "inception_time.yaml",
-    "tcn": "tcn.yaml",
-    "fpn": "fpn.yaml",
-    "aspp_with_transformer": "aspp_with_transformer.yaml",
-    "1homo": "1homo.yaml",
+
+@dataclass(frozen=True)
+class ModelSpec:
+    """Static metadata and capability flags for a registered architecture."""
+
+    config_file: str
+    supports_sliding_window: bool = True
+    supports_energy_input_channels: bool = True
+    is_1homo: bool = False
+    uses_conv_batch_norm_flag: bool = True
+
+
+MODEL_SPECS: dict[str, ModelSpec] = {
+    "resnet": ModelSpec("resnet.yaml"),
+    "resnet_1homo": ModelSpec(
+        "resnet_1homo.yaml",
+        supports_energy_input_channels=False,
+        is_1homo=True,
+    ),
+    "unet": ModelSpec("unet.yaml"),
+    "unet_1homo": ModelSpec(
+        "unet_1homo.yaml",
+        supports_energy_input_channels=False,
+        is_1homo=True,
+    ),
+    "aspp": ModelSpec("aspp.yaml"),
+    "aspp_1homo": ModelSpec(
+        "aspp_1homo.yaml",
+        supports_energy_input_channels=False,
+        is_1homo=True,
+    ),
+    "inception_time": ModelSpec(
+        "inception_time.yaml",
+        supports_sliding_window=False,
+        supports_energy_input_channels=False,
+    ),
+    "tcn": ModelSpec(
+        "tcn.yaml",
+        supports_sliding_window=False,
+        supports_energy_input_channels=False,
+    ),
+    "fpn": ModelSpec(
+        "fpn.yaml",
+        supports_sliding_window=False,
+        supports_energy_input_channels=False,
+    ),
+    "aspp_with_transformer": ModelSpec(
+        "aspp_with_transformer.yaml",
+        supports_sliding_window=False,
+    ),
+    "1homo": ModelSpec(
+        "1homo.yaml",
+        supports_sliding_window=False,
+        supports_energy_input_channels=False,
+        is_1homo=True,
+        uses_conv_batch_norm_flag=False,
+    ),
 }
 
+MODEL_CONFIG_MAP: dict[str, str] = {
+    name: spec.config_file for name, spec in MODEL_SPECS.items()
+}
 NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
-    {"inception_time", "tcn", "fpn", "aspp_with_transformer", "1homo"}
+    name for name, spec in MODEL_SPECS.items() if not spec.supports_sliding_window
 )
 NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
-    {
-        "inception_time",
-        "tcn",
-        "fpn",
-        "1homo",
-        "resnet_1homo",
-        "unet_1homo",
-        "aspp_1homo",
-    }
+    name
+    for name, spec in MODEL_SPECS.items()
+    if not spec.supports_energy_input_channels
 )
+ONE_HOMO_MODEL_TYPES: frozenset[str] = frozenset(
+    name for name, spec in MODEL_SPECS.items() if spec.is_1homo
+)
+CNN_1HOMO_MODEL_TYPES: frozenset[str] = frozenset(
+    name
+    for name, spec in MODEL_SPECS.items()
+    if spec.is_1homo and spec.uses_conv_batch_norm_flag
+)
+
+
+def any_region_flag_enabled(region_configs: Any, key: str) -> bool:
+    """Return True if any per-region override dict sets key to True."""
+    if not isinstance(region_configs, dict):
+        return False
+    return any(
+        isinstance(rc, dict) and rc.get(key) is True
+        for rc in region_configs.values()
+    )
+
+
+def validate_model_capabilities(
+    model_type: str,
+    *,
+    use_sliding_window: bool = False,
+    use_energy_input_channels: bool = False,
+) -> None:
+    """Validate model_type membership and architecture capability flags."""
+    norm_type = model_type.lower()
+    if norm_type not in MODEL_SPECS:
+        valid = ", ".join(repr(k) for k in MODEL_SPECS)
+        raise ValueError(
+            f"Unknown global.model_type {model_type!r}. "
+            f"Expected one of: {valid}."
+        )
+    if use_sliding_window and norm_type in NO_SLIDING_WINDOW_MODEL_TYPES:
+        raise ValueError(
+            f"Sliding window mode (use_sliding_window=True) is not supported "
+            f"for model_type={model_type!r}. Multi-field-of-view "
+            "architectures process full regional spectra directly. "
+            "Please set 'global.use_sliding_window: false'."
+        )
+    if (
+        use_energy_input_channels
+        and norm_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES
+    ):
+        raise ValueError(
+            f"Early coordinate input (use_energy_input_channels=True) is not "
+            f"supported for model_type={model_type!r}. "
+            "Expected use_energy_input_channels=False."
+        )
+
+
+def parse_element_symbol(region_name: str) -> str:
+    """Extract leading chemical element symbol from a region string."""
+    cleaned = str(region_name).strip()
+    match = re.match(r"^([A-Z][a-z]?)", cleaned)
+    return match.group(1) if match else cleaned
 
 DEFAULT_CONFIG_DIR: Path = Path("config")
 DEFAULT_BASE_CONFIG_DIR: Path = Path("config/base")
@@ -149,6 +250,55 @@ def merge_stage_configs(
             _merge_subdict_defaults(raw_config, section_key, content)
 
 
+def _apply_model_subdict(
+    container: dict[str, Any],
+    key: str,
+    sub: Any,
+    *,
+    override: bool,
+) -> None:
+    """Apply a dedicated model sub-dictionary as either override or defaults."""
+    if not isinstance(sub, dict):
+        return
+    if override:
+        existing = container.get(key)
+        container[key] = (
+            _deep_merge_override(existing, sub)
+            if isinstance(existing, dict)
+            else copy.deepcopy(sub)
+        )
+        return
+    _merge_subdict_defaults(container, key, sub)
+
+
+def _merge_model_sections(
+    raw_config: dict[str, Any],
+    model_raw: dict[str, Any],
+    *,
+    override: bool,
+) -> None:
+    """Merge training, bayesian_opt, and film blocks from a model YAML."""
+    training = raw_config.setdefault("training", {})
+    if isinstance(training, dict):
+        for sub_key in ("train_config", "region_configs"):
+            _apply_model_subdict(
+                training, sub_key, model_raw.get(sub_key), override=override
+            )
+
+    model_bo = model_raw.get("bayesian_opt")
+    _apply_model_subdict(raw_config, "bayesian_opt", model_bo, override=override)
+    if not override and isinstance(model_bo, dict):
+        bo_dest = raw_config.get("bayesian_opt")
+        if isinstance(bo_dest, dict):
+            _merge_subdict_defaults(
+                bo_dest, "search_space", model_bo.get("search_space")
+            )
+
+    _apply_model_subdict(
+        raw_config, "film", model_raw.get("film"), override=override
+    )
+
+
 def merge_dedicated_model_config(
     raw_config: dict[str, Any],
     config_dir: str | Path | None = None,
@@ -161,57 +311,20 @@ def merge_dedicated_model_config(
         return
     model_type = str(global_cfg.get("model_type", "resnet")).lower()
     config_file_name = MODEL_CONFIG_MAP.get(model_type)
-    if not config_file_name:
-        return
-
-    model_path = _resolve_candidate_file(config_file_name, config_dir)
+    model_path = (
+        _resolve_candidate_file(config_file_name, config_dir)
+        if config_file_name
+        else None
+    )
     if model_path is None:
         return
 
-    model_raw = load_yaml(model_path)
-    if not isinstance(model_raw, dict):
-        return
-
-    def _apply_subdict(container: dict[str, Any], key: str, sub: Any) -> None:
-        if not isinstance(sub, dict):
-            return
-        if override:
-            existing = container.get(key)
-            if isinstance(existing, dict):
-                container[key] = _deep_merge_override(existing, sub)
-            else:
-                container[key] = copy.deepcopy(sub)
-        else:
-            _merge_subdict_defaults(container, key, sub)
-
-    training = raw_config.setdefault("training", {})
-    if isinstance(training, dict):
-        _apply_subdict(training, "train_config", model_raw.get("train_config"))
-        _apply_subdict(training, "region_configs", model_raw.get("region_configs"))
-
-    model_bo = model_raw.get("bayesian_opt")
-    if override and isinstance(model_bo, dict):
-        existing_bo = raw_config.get("bayesian_opt")
-        if isinstance(existing_bo, dict):
-            raw_config["bayesian_opt"] = _deep_merge_override(existing_bo, model_bo)
-        else:
-            raw_config["bayesian_opt"] = copy.deepcopy(model_bo)
-    else:
-        _merge_subdict_defaults(raw_config, "bayesian_opt", model_bo)
-        if isinstance(model_bo, dict) and isinstance(
-            raw_config.get("bayesian_opt"), dict
-        ):
-            _merge_subdict_defaults(
-                raw_config["bayesian_opt"],
-                "search_space",
-                model_bo.get("search_space"),
-            )
-
-    _apply_subdict(raw_config, "film", model_raw.get("film"))
-    base_yaml_path = _resolve_candidate_file("config.yaml", config_dir)
-    if base_yaml_path is not None:
-        base_cfg = load_yaml(base_yaml_path)
-        _merge_subdict_defaults(raw_config, "film", base_cfg.get("film"))
+    _merge_model_sections(raw_config, load_yaml(model_path), override=override)
+    if not override:
+        base_yaml_path = _resolve_candidate_file("config.yaml", config_dir)
+        if base_yaml_path is not None:
+            base_cfg = load_yaml(base_yaml_path)
+            _merge_subdict_defaults(raw_config, "film", base_cfg.get("film"))
 
 
 def _filter_catalog_section(
