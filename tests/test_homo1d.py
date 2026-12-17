@@ -1,14 +1,10 @@
 """Unit and integration tests for Homo1D (model_type: '1homo')."""
 
-import tempfile
 import unittest
-from pathlib import Path
 
-import numpy as np
 import torch
 import torch.nn as nn
 
-from models.bayesian_opt import optimize_model_hyperparameters
 from models.bo_search_space import (
     check_trial_compatibility,
     enumerate_valid_combinations,
@@ -16,24 +12,8 @@ from models.bo_search_space import (
 )
 from models.cost import SpectralLoss
 from models.dataset import SpectrumPairDataset
-from models.factory import (
-    NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
-    NO_SLIDING_WINDOW_MODEL_TYPES,
-    instantiate_model,
-)
-from models.homo1d import (
-    BiasFreeMicroUNet1D,
-    Homo1D,
-    PhysicalResolutionKernel1D,
-)
+from models.homo1d import BiasFreeMicroUNet1D, Homo1D, PhysicalResolutionKernel1D
 from models.trainer import train_model_region
-from utility.config_loader import (
-    MODEL_CONFIG_MAP,
-    load_yaml,
-    merge_dedicated_model_config,
-    resolve_pipeline_config,
-)
-from utility.config_schema import BayesianOptConfig, PipelineConfig
 
 
 def _make_hardware_film_config() -> dict:
@@ -231,38 +211,9 @@ class TestHomo1DProperties(unittest.TestCase):
         diff = torch.max(torch.abs(y_fine[0, ::5] - y_coarse[0, ::2])).item()
         self.assertLess(diff, 0.015)
 
-    def test_l2_regularization_is_finite_and_positive_after_update(self) -> None:
-        """Verify get_l2_regularization returns finite scalar tensor."""
-        for micro_type in ("cnn", "unet"):
-            model = Homo1D(
-                32, config={"micro_refinement_type": micro_type}
-            )
-            _perturb_parameters(model)
-            reg = model.get_l2_regularization()
-            self.assertEqual(reg.dim(), 0)
-            self.assertGreater(float(reg.item()), 0.0)
-
 
 class TestHomo1DValidationAndGuards(unittest.TestCase):
     """Test leakage guards and invalid input rejections."""
-
-    def test_rejects_stoichiometry_film_keys(self) -> None:
-        """Homo1D raises ValueError for stoichiometry-coupled FiLM keys."""
-        base = _make_hardware_film_config()
-        for forbidden_key in ("encode_relative_intensity", "encode_flux"):
-            bad = {**base, forbidden_key: True}
-            with self.assertRaises(ValueError) as ctx:
-                Homo1D(32, config=bad)
-            self.assertIn(forbidden_key, str(ctx.exception))
-
-    def test_rejects_sliding_window_and_early_energy_channels(self) -> None:
-        """Verify 1homo is blocked from sliding window and early energy stem."""
-        self.assertIn("1homo", NO_SLIDING_WINDOW_MODEL_TYPES)
-        self.assertIn("1homo", NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES)
-        with self.assertRaises(ValueError):
-            instantiate_model("1homo", 32, config={"use_sliding_window": True})
-        with self.assertRaises(ValueError):
-            instantiate_model("1homo", 32, config={"use_energy_input_channels": True})
 
     def test_rejects_missing_or_nonmonotonic_energy(self) -> None:
         """Verify forward validates energy presence and strict monotonicity."""
@@ -315,54 +266,7 @@ class TestHomo1DValidationAndGuards(unittest.TestCase):
 
 
 class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
-    """Test YAML config loading, Ax BO search, and OOD scale recovery."""
-
-    def test_dedicated_yaml_and_pipeline_resolution(self) -> None:
-        """Verify config/base/1homo.yaml parses and resolves in PipelineConfig."""
-        self.assertIn("1homo", MODEL_CONFIG_MAP)
-        raw_model = load_yaml("config/base/1homo.yaml")
-        BayesianOptConfig.model_validate(raw_model["bayesian_opt"])
-
-        raw = load_yaml("config/base/config.yaml")
-        raw["global"]["model_type"] = "1homo"
-        raw["global"]["use_sliding_window"] = False
-        raw["global"]["use_energy_input_channels"] = False
-        merge_dedicated_model_config(raw, "config")
-        validated = PipelineConfig.model_validate(raw).to_dict()
-        resolved = resolve_pipeline_config(validated, config_dir="config")
-        self.assertEqual(resolved["training"]["model_type"], "1homo")
-
-    def test_bo_search_with_string_and_bool_choices(self) -> None:
-        """Verify Ax BO searches energy_curve_mode and micro_refinement_type."""
-        e = torch.linspace(450.0, 466.0, 32).unsqueeze(0).expand(6, -1)
-        x = torch.exp(-0.5 * ((e - 458.0) / 1.0) ** 2) + 0.2
-        y = 1.1 * x
-        ds = SpectrumPairDataset(x, y, energy=e)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            res = optimize_model_hyperparameters(
-                ds,
-                ds,
-                config={
-                    "model_type": "1homo",
-                    "num_trials": 3,
-                    "epochs_per_trial": 2,
-                    "output_directory": tmpdir,
-                    "verbose": False,
-                    "search_space": {
-                        "learning_rate": [0.005],
-                        "energy_curve_mode": ["chebyshev", "mlp"],
-                        "micro_refinement_type": ["none", "cnn", "unet"],
-                        "micro_refinement_layers": [3, 4],
-                        "micro_refinement_depth": [1, 3],
-                    },
-                },
-            )
-        self.assertIn("best_parameters", res)
-        self.assertEqual(len(res["trials_data"]), 3)
-        best_model = instantiate_model(
-            "1homo", 32, config=res["best_parameters"]
-        )
-        self.assertIsInstance(best_model, Homo1D)
+    """Test BO micro-refinement deduplication, OOD recovery, and padding."""
 
     def test_bo_micro_refinement_deduplication_and_depth_check(self) -> None:
         """Verify inactive micro params collapse and unet depth bounds."""

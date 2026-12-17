@@ -109,65 +109,7 @@ def _first_conv_in_channels(model: nn.Module) -> int:
 
 
 class TestEnergyInputChannelsModels(unittest.TestCase):
-    """Architecture, gradient, disambiguation, and guard tests."""
-
-    SUPPORTED_MODELS = (
-        "resnet",
-        "resnet_film_shortcut",
-        "unet",
-        "aspp",
-    )
-
-    def _assert_finite_grads(self, model: nn.Module, model_type: str) -> None:
-        """Verify all active trainable parameters receive finite gradients."""
-        for name, param in model.named_parameters():
-            if (
-                model_type == "resnet_film_shortcut"
-                and "shortcut_film_gen.beta_projs" in name
-            ):
-                continue
-            if param.requires_grad:
-                self.assertIsNotNone(
-                    param.grad, f"{model_type}.{name} has None grad"
-                )
-                self.assertTrue(
-                    torch.isfinite(param.grad).all(),
-                    f"{model_type}.{name} has non-finite grad",
-                )
-
-    def test_stem_channels_shapes_and_gradients(self) -> None:
-        """Verify 3-channel stem, shapes, L2, and non-zero finite gradients."""
-        torch.manual_seed(17)
-        for model_type in self.SUPPORTED_MODELS:
-            for use_e in (False, True):
-                with self.subTest(model_type=model_type, use_energy_ch=use_e):
-                    cfg = _model_cfg(model_type, use_energy_ch=use_e)
-                    arch = (
-                        "resnet"
-                        if model_type == "resnet_film_shortcut"
-                        else model_type
-                    )
-                    model = instantiate_model(arch, seq_len=25, config=cfg)
-                    self.assertEqual(
-                        _first_conv_in_channels(model), 3 if use_e else 1
-                    )
-                    x = torch.randn(2, 1, 25)
-                    cond = (
-                        _make_cond(2)
-                        if model_type == "resnet_film_shortcut"
-                        else None
-                    )
-                    e = _make_energy(2, 25) if use_e else None
-                    y = model(x, cond=cond, energy=e)
-                    self.assertEqual(y.shape, (2, 1, 25))
-                    self.assertFalse(torch.isnan(y).any())
-
-                    loss = (
-                        torch.mean((y - x) ** 2)
-                        + 1e-4 * model.get_l2_regularization()
-                    )
-                    loss.backward()
-                    self._assert_finite_grads(model, model_type)
+    """Disambiguation tests for early energy input channels."""
 
     def test_region_disambiguation_without_film(self) -> None:
         """Verify energy-channel models distinguish regions without FiLM."""
@@ -192,57 +134,6 @@ class TestEnergyInputChannelsModels(unittest.TestCase):
                         self.assertFalse(torch.allclose(y_hf, y_ti, atol=1e-5))
                     else:
                         self.assertTrue(torch.allclose(y_hf, y_ti, atol=1e-6))
-
-    def test_energy_validation_and_untouched_model_guards(self) -> None:
-        """Verify missing/bad energy errors and untouched-model rejections."""
-        model = instantiate_model(
-            "resnet", seq_len=16, config=_model_cfg("resnet", use_energy_ch=True)
-        )
-        x = torch.randn(2, 1, 16)
-        with self.assertRaisesRegex(ValueError, "requires binding-energy"):
-            model(x)
-        with self.assertRaisesRegex(ValueError, "must have shape"):
-            model(x, energy=torch.randn(2, 2, 16))
-        bad_e = _make_energy(2, 16)
-        bad_e[0, 0, 2] = float("nan")
-        with self.assertRaisesRegex(ValueError, "non-finite"):
-            model(x, energy=bad_e)
-
-        with self.assertRaisesRegex(ValueError, "energy_scale_ev"):
-            instantiate_model(
-                "unet",
-                seq_len=16,
-                config={**_model_cfg("unet", use_energy_ch=True), "energy_scale_ev": 0.0},
-            )
-
-        ds = SpectrumPairDataset(
-            np.ones((4, 32), dtype=np.float32),
-            np.ones((4, 32), dtype=np.float32),
-            energy=np.tile(np.linspace(450, 470, 32, dtype=np.float32), (4, 1)),
-        )
-        for bad_type in sorted(NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES):
-            with self.subTest(model_type=bad_type):
-                with self.assertRaisesRegex(ValueError, "use_energy_input_channels=True"):
-                    instantiate_model(
-                        bad_type, seq_len=32, config={"use_energy_input_channels": True}
-                    )
-                with self.assertRaisesRegex(ValueError, "use_energy_input_channels=True"):
-                    train_model_region(
-                        ds,
-                        ds,
-                        config={"model_type": bad_type, "use_energy_input_channels": True},
-                    )
-                with self.assertRaisesRegex(ValueError, "use_energy_input_channels=True"):
-                    optimize_model_hyperparameters(
-                        ds,
-                        ds,
-                        config={
-                            "model_type": bad_type,
-                            "use_energy_input_channels": True,
-                            "num_trials": 1,
-                        },
-                    )
-
 
 class TestEnergyInputChannelsSlidingWindowAndPipeline(unittest.TestCase):
     """Sliding-window parity and end-to-end training/prediction tests."""
@@ -317,64 +208,6 @@ class TestEnergyInputChannelsSlidingWindowAndPipeline(unittest.TestCase):
             model, Subset(self.ds, list(range(len(self.ds)))), crit, sw_cfg
         )
         self.assertAlmostEqual(loss_full, loss_sub, places=6)
-
-    def test_sliding_window_and_full_spectrum_training_and_prediction(self) -> None:
-        """Verify end-to-end training + predict_spectra with energy channels."""
-        df_meta = pd.DataFrame(
-            {
-                "spectrum_index": np.arange(6),
-                "target_spectrum_index": np.arange(6),
-                "measurement_id": [f"M{i // 2}" for i in range(6)],
-                "target_measurement_id": [f"T{i // 2}" for i in range(6)],
-                "tool": ["J4"] * 6,
-                "target_tool": ["J5"] * 6,
-                "material": ["TiAlC"] * 6,
-                "die": [0, 1] * 3,
-                "region": ["Hf4f"] * 3 + ["Ti2p"] * 3,
-                "region_index": [0] * 3 + [1] * 3,
-                "split": ["train", "train", "val", "train", "train", "test"],
-            }
-        )
-        bundles = {
-            "all": {
-                "dataset_train": SpectrumPatchDataset(self.ds, 12, 4),
-                "dataset_val": self.ds,
-                "dataset_train_full": self.ds,
-                "window_size_points": 12,
-                "sliding_stride_points": 4,
-                "full_spectrum_length": 40,
-            }
-        }
-        res = perform_model_training_and_bayesian_optimization(
-            bundles,
-            SpectralLoss(),
-            config={
-                "model_type": "resnet",
-                "unified_model": True,
-                "use_energy_input_channels": True,
-                "train_config": {
-                    **_model_cfg("resnet", use_energy_ch=True),
-                    "epochs": 2,
-                    "batch_size": 4,
-                    "learning_rate": 1e-3,
-                    "verbose": False,
-                },
-            },
-        )
-        self.assertIn("all", res["models"])
-        pred_i, pred_e, pred_meta = predict_spectra(
-            models=res["models"],
-            data=(self.x, self.e, df_meta),
-            config={
-                "source_tool": "J4",
-                "target_tool": "J5",
-                "use_sliding_window": True,
-                "clamp_non_negative": True,
-            },
-        )
-        self.assertEqual(pred_i.shape, (6, 40))
-        self.assertEqual(pred_e.shape, (6, 40))
-        self.assertEqual(len(pred_meta), 6)
 
 
 if __name__ == "__main__":

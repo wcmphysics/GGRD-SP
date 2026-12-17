@@ -189,6 +189,34 @@ class TestFiLMModulation(unittest.TestCase):
         # Initially gamma=1, beta=0, so h_modulated == h
         torch.testing.assert_close(h_modulated, h)
 
+    def test_region_conditioning_validation_and_skip(self) -> None:
+        """Region encoding rejects missing/null region_one_hot and skips when disabled."""
+        region_cfg = {
+            **self.base_cfg,
+            "encode_die": False,
+            "encode_tool": False,
+            "encode_flux": False,
+            "encode_time": False,
+            "encode_energy": False,
+            "encode_region": True,
+            "encode_relative_intensity": False,
+            "encode_elements": False,
+        }
+        for bad_meta in ([{}], [{"region_one_hot": None}]):
+            with self.assertRaises(ValueError):
+                prepare_film_condition_tensor(bad_meta, config=region_cfg)
+
+        cond = prepare_film_condition_tensor([{"region_one_hot": [0.0, 1.0, 0.0, 0.0]}], config=region_cfg)
+        self.assertEqual(cond["region_one_hot"].tolist(), [[0.0, 1.0, 0.0, 0.0]])
+
+        fg = FiLMGenerator(channels_list=[8], config=region_cfg)
+        with self.assertRaisesRegex(KeyError, "expects 'region_one_hot'"):
+            fg({})
+
+        skip_cfg = {**region_cfg, "encode_region": False, "encode_flux": True}
+        cond_skip = prepare_film_condition_tensor([{"total_flux_single_die_standardized": 0.5}], config=skip_cfg)
+        self.assertNotIn("region_one_hot", cond_skip)
+
 
 if __name__ == "__main__":
     unittest.main()
