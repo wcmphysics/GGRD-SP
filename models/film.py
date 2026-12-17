@@ -391,6 +391,59 @@ def prepare_film_condition_tensor(
     return {**cat_tensors, **cont_tensors, **wafer_tensors, **elem_energy_tensors}
 
 
+_FILM_DIMENSION_SPECS: tuple[tuple[str, bool, str | None, int], ...] = (
+    ("encode_die", True, "num_dies", 1),
+    ("encode_tool", True, "num_tools", 2),
+    ("encode_region", True, "num_regions", 1),
+    ("encode_elements", True, "num_elements", 1),
+    ("encode_flux", True, None, 1),
+    ("encode_time", True, None, 1),
+    ("encode_relative_intensity", True, None, 1),
+    ("encode_energy", True, None, 2),
+    ("encode_thickness", False, None, 1),
+    ("encode_temperature", False, None, 1),
+)
+
+
+def _compute_film_feature_dim(
+    is_active: bool,
+    config: dict[str, Any],
+    count_key: str | None,
+    width_factor: int,
+) -> int:
+    """Compute input feature width contributed by one FiLM encoding flag."""
+    if not is_active:
+        return 0
+    return width_factor * int(config[count_key]) if count_key else width_factor
+
+
+def _is_batched_dict_value(metadata: dict[str, Any], val: Any) -> bool:
+    """Return True if a dict entry represents a multi-sample batch sequence."""
+    if isinstance(val, (list, tuple)) and len(val) > 1:
+        is_nested = isinstance(
+            val[0], (list, tuple, np.ndarray, torch.Tensor)
+        )
+        return is_nested or len(metadata) > 1
+    if isinstance(val, (np.ndarray, torch.Tensor)) and val.ndim >= 1:
+        if val.shape[0] <= 1:
+            return False
+        return val.ndim >= 2 or _has_matching_scalar_batch(
+            metadata, val.shape[0]
+        )
+    return False
+
+
+def _infer_metadata_batch_size(metadata: Any) -> int:
+    """Infer sample count from list, DataFrame, or dict metadata container."""
+    if isinstance(metadata, (list, tuple, pd.DataFrame)) and len(metadata) > 0:
+        return len(metadata)
+    if isinstance(metadata, dict):
+        for val in metadata.values():
+            if _is_batched_dict_value(metadata, val):
+                return len(val)
+    return 1
+
+
 class FiLMGenerator(nn.Module):
     """Generates feature-wise linear modulation parameters via dense MLP.
 
@@ -405,69 +458,34 @@ class FiLMGenerator(nn.Module):
         if config is None:
             raise KeyError("FiLMGenerator requires an explicit 'config' dict.")
         _validate_film_config_keys(config)
+        if "hidden_dim" not in config:
+            raise KeyError("FiLMGenerator requires 'hidden_dim' in config.")
 
-        self.encode_die = bool(config["encode_die"])
-        self.encode_tool = bool(config["encode_tool"])
-        self.encode_flux = bool(config["encode_flux"])
-        self.encode_time = bool(config["encode_time"])
-        self.encode_region = bool(config["encode_region"])
-        self.encode_relative_intensity = bool(config["encode_relative_intensity"])
-        self.encode_elements = bool(config["encode_elements"])
-        self.encode_energy = bool(config["encode_energy"])
-        self.encode_thickness = bool(config.get("encode_thickness", False))
-        self.encode_temperature = bool(config.get("encode_temperature", False))
+        # Resolve encoding toggles and total conditioning feature width.
+        in_dim = 0
+        any_enabled = False
+        for flag_key, is_req, count_key, factor in _FILM_DIMENSION_SPECS:
+            active = bool(
+                config[flag_key] if is_req else config.get(flag_key, False)
+            )
+            setattr(self, flag_key, active)
+            any_enabled = any_enabled or active
+            in_dim += _compute_film_feature_dim(
+                active, config, count_key, factor
+            )
 
-        all_encodings = [
-            self.encode_die,
-            self.encode_tool,
-            self.encode_flux,
-            self.encode_time,
-            self.encode_region,
-            self.encode_relative_intensity,
-            self.encode_elements,
-            self.encode_energy,
-            self.encode_thickness,
-            self.encode_temperature,
-        ]
-        if not any(all_encodings):
+        if not any_enabled:
             raise ValueError(
                 "FiLM is enabled, but all feature encodings are disabled. "
                 "At least one feature encoding must be enabled when FiLM is active."
             )
 
-        if "hidden_dim" not in config:
-            raise KeyError("FiLMGenerator requires 'hidden_dim' in config.")
         hidden_dim = int(config["hidden_dim"])
-
-        # Validate and accumulate dynamic dimensions for one-hot and
-        # continuous features.
-        die_dim = int(config["num_dies"]) if self.encode_die else 0
-        tool_dim = (2 * int(config["num_tools"])) if self.encode_tool else 0
-        region_dim = int(config["num_regions"]) if self.encode_region else 0
-        elem_dim = int(config["num_elements"]) if self.encode_elements else 0
-        flux_dim = 1 if self.encode_flux else 0
-        time_dim = 1 if self.encode_time else 0
-        rel_int_dim = 1 if self.encode_relative_intensity else 0
-        energy_dim = 2 if self.encode_energy else 0
-        thickness_dim = 1 if self.encode_thickness else 0
-        temperature_dim = 1 if self.encode_temperature else 0
-
-        in_dim = (
-            die_dim
-            + tool_dim
-            + region_dim
-            + elem_dim
-            + flux_dim
-            + time_dim
-            + rel_int_dim
-            + energy_dim
-            + thickness_dim
-            + temperature_dim
-        )
         self.in_dim = in_dim
         self.channels_list = list(channels_list)
         self.config = dict(config)
 
+        # Build shared 2-layer MLP trunk and zero-initialized affine heads.
         self.mlp = nn.Sequential(
             nn.Linear(in_dim, hidden_dim),
             nn.ReLU(inplace=True),
@@ -569,32 +587,8 @@ class FiLMGenerator(nn.Module):
         extra_config: dict[str, Any] | None = None,
     ) -> dict[str, torch.Tensor]:
         """Pack conditioning tensors using this generator's configuration."""
-        if isinstance(metadata, (list, tuple, pd.DataFrame)) and len(metadata) > 0:
-            n_samples = len(metadata)
-        elif isinstance(metadata, dict):
-            batch_lens = [
-                len(v)
-                for v in metadata.values()
-                if (
-                    isinstance(v, (list, tuple))
-                    and len(v) > 1
-                    and (
-                        isinstance(v[0], (list, tuple, np.ndarray, torch.Tensor))
-                        or len(metadata) > 1
-                    )
-                )
-                or (
-                    isinstance(v, (np.ndarray, torch.Tensor))
-                    and v.ndim >= 1
-                    and v.shape[0] > 1
-                    and (v.ndim >= 2 or _has_matching_scalar_batch(metadata, v.shape[0]))
-                )
-            ]
-            n_samples = batch_lens[0] if batch_lens else 1
-        else:
-            n_samples = 1
         cfg = self.get_condition_config(
-            num_samples=n_samples,
+            num_samples=_infer_metadata_batch_size(metadata),
             energy_scale_ev=energy_scale_ev,
             extra_config=extra_config,
         )
@@ -604,3 +598,51 @@ class FiLMGenerator(nn.Module):
             device=device,
             energy_bounds=energy_bounds,
         )
+
+
+def build_model_film_condition(
+    model: nn.Module,
+    metadata: Any,
+    *,
+    device: torch.device,
+    energy_bounds: torch.Tensor | np.ndarray | None = None,
+    region_energy_bounds: torch.Tensor | np.ndarray | None = None,
+    num_samples: int | None = None,
+) -> dict[str, torch.Tensor] | None:
+    """Prepare merged internal + shortcut FiLM conditioning dict for a model."""
+    if not getattr(model, "use_film", False):
+        return None
+    film_gen = getattr(model, "film_gen", None)
+    shortcut_film_gen = getattr(model, "shortcut_film_gen", None)
+    primary_gen = film_gen or shortcut_film_gen
+    if primary_gen is None:
+        return None
+
+    # Extract primary and optional distinct shortcut FiLM condition dicts.
+    energy_scale_ev = float(getattr(model, "energy_scale_ev", 1000.0))
+    extra = {"num_samples": num_samples} if num_samples is not None else None
+    cond = primary_gen.prepare_condition_tensor(
+        metadata,
+        device=device,
+        energy_bounds=energy_bounds,
+        energy_scale_ev=energy_scale_ev,
+        extra_config=extra,
+    )
+    if shortcut_film_gen is not None and shortcut_film_gen is not primary_gen:
+        shortcut_cond = shortcut_film_gen.prepare_condition_tensor(
+            metadata,
+            device=device,
+            energy_bounds=energy_bounds,
+            energy_scale_ev=energy_scale_ev,
+            extra_config=extra,
+        )
+        cond = {**shortcut_cond, **cond}
+
+    # Attach normalized regional energy bounds for sliding-window shortcuts.
+    if region_energy_bounds is not None:
+        scale_floor = max(energy_scale_ev, 1e-6)
+        reg_t = torch.as_tensor(
+            region_energy_bounds, dtype=torch.float32, device=device
+        ).view(-1, 2)
+        cond["region_energy_bounds"] = reg_t / scale_floor
+    return cond

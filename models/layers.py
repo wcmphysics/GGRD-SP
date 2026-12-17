@@ -336,3 +336,35 @@ def prepare_energy_stem_input(
     )
     return build_energy_stem_input(x, e_2d, energy_scale_ev)
 
+
+def resolve_model_device(
+    model: nn.Module | None = None,
+    config: dict[str, Any] | None = None,
+    *,
+    enforce_cpu: bool = False,
+    context_label: str = "Execution",
+) -> torch.device:
+    """Resolve target execution device and optionally enforce CPU-only rule."""
+    raw_dev = (config or {}).get("device")
+    if raw_dev is None and model is not None:
+        raw_dev = next((p.device for p in model.parameters()), "cpu")
+    device = torch.device(raw_dev or "cpu")
+    if enforce_cpu and device.type != "cpu":
+        raise ValueError(
+            f"{context_label} device {str(device)!r} is unsupported; "
+            "expected a CPU device."
+        )
+    return device
+
+
+def forward_spectral_model(
+    model: nn.Module,
+    x: torch.Tensor,
+    cond: dict[str, torch.Tensor] | None = None,
+    energy: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Invoke model forward pass with optional FiLM conditioning and energy."""
+    if getattr(model, "accepts_energy", False):
+        return model(x, cond=cond, energy=energy)
+    return model(x, cond=cond) if cond is not None else model(x)
+
