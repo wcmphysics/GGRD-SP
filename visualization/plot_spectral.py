@@ -20,6 +20,27 @@ __all__ = [
 ]
 
 
+def _filter_regional_spectra_df(
+    df_meta: pd.DataFrame, cfg: dict[str, Any]
+) -> pd.DataFrame:
+    """Filter df_meta by plot_config['filters'] or first measurement session."""
+    if df_meta.empty:
+        raise ValueError("df_meta cannot be empty")
+    df = df_meta.copy()
+    filters = cfg.get("filters") or {}
+    for key, val in filters.items():
+        if key not in df.columns:
+            raise KeyError(
+                f"Filter key '{key}' not found in df_meta columns: {list(df.columns)}"
+            )
+        df = df[df[key] == val]
+    if not filters:
+        df = df[df["measurement_id"] == df["measurement_id"].iloc[0]]
+    if df.empty:
+        raise ValueError(f"No spectra match specified filters: {filters}")
+    return df
+
+
 def plot_regional_spectra(
     ary_energy: np.ndarray,
     ary_intensity: np.ndarray,
@@ -61,33 +82,18 @@ def plot_regional_spectra(
     ValueError
         If df_meta is empty or no spectra match specified filters.
     """
-    if df_meta.empty:
-        raise ValueError("df_meta cannot be empty")
-    cfg, df = plot_config or {}, df_meta.copy()
-    for k, v in (cfg.get("filters") or {}).items():
-        if k not in df.columns:
-            raise KeyError(
-                f"Filter key '{k}' not found in df_meta columns: {list(df.columns)}"
-            )
-        df = df[df[k] == v]
-    if not cfg.get("filters"):
-        df = df[df["measurement_id"] == df["measurement_id"].iloc[0]]
-    if df.empty:
-        raise ValueError(
-            f"No spectra match specified filters: {cfg.get('filters')}"
-        )
+    cfg = plot_config or {}
+    df = _filter_regional_spectra_df(df_meta, cfg).iloc[
+        : cfg.get("max_spectra", 10)
+    ]
     fig, ax = _prepare_canvas(cfg.get("ax"), figsize=(8, 5))
-    df = df.iloc[: cfg.get("max_spectra", 10)]
-    for _, r in df.iterrows():
+    for _, row in df.iterrows():
         lbl = (
-            f"{r.get('tool', 'Tool')} | {r.get('region', 'Region')} | "
-            f"Die {r.get('die', '-')} | {r.get('measurement_id', '')}"
+            f"{row.get('tool', 'Tool')} | {row.get('region', 'Region')} | "
+            f"Die {row.get('die', '-')} | {row.get('measurement_id', '')}"
         )
-        ax.plot(
-            ary_energy[int(r["spectrum_index"])],
-            ary_intensity[int(r["spectrum_index"])],
-            label=lbl,
-        )
+        idx = int(row["spectrum_index"])
+        ax.plot(ary_energy[idx], ary_intensity[idx], label=lbl)
     if len(df) <= 15:
         ax.legend(loc="best", fontsize="small")
     t_str = (
@@ -192,6 +198,129 @@ def plot_tool_comparison(
     return fig, ax
 
 
+def _prepare_sliding_window_inputs(
+    spectrum: np.ndarray,
+    energy: np.ndarray | None,
+    cfg: dict[str, Any],
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray, str, int, int]:
+    """Validate 1D spectrum/energy and resolve window size and stride."""
+    s1d = np.asarray(spectrum).ravel()
+    if len(s1d) == 0:
+        raise ValueError("Cannot plot sliding window slices for an empty spectrum.")
+    if energy is None:
+        w_size = int(cfg.get("window_size", 15))
+        s_step = int(cfg.get("stride", max(1, 15 // 2)))
+        return s1d, None, np.arange(len(s1d)), "Data Point Index", w_size, s_step
+    e1d = np.asarray(energy).ravel()
+    if len(e1d) != len(s1d):
+        raise ValueError(
+            f"Length mismatch: spectrum has {len(s1d)} points "
+            f"but energy has {len(e1d)} points."
+        )
+    w_size, s_step = calculate_window_points(e1d, config=cfg)
+    return s1d, e1d, e1d, "Binding Energy (eV)", w_size, s_step
+
+
+def _draw_single_patch_slice(
+    ax_top: plt.Axes,
+    ax_bot: plt.Axes,
+    x_w: np.ndarray,
+    y_w: np.ndarray,
+    style: dict[str, Any],
+) -> None:
+    """Draw one patch span on ax_top and its waveform on ax_bot."""
+    is_anch = bool(style["is_anch"])
+    color = style["color"]
+    ls = "--" if is_anch else "-"
+    ax_top.axvspan(
+        min(x_w[0], x_w[-1]),
+        max(x_w[0], x_w[-1]),
+        facecolor=color,
+        alpha=0.25 if is_anch else 0.15,
+        ls=ls,
+        edgecolor=color if is_anch else "none",
+    )
+    ax_bot.plot(
+        x_w,
+        y_w,
+        color=color,
+        lw=2.0 if is_anch else 1.8,
+        ls=ls,
+        marker=".",
+        markersize=3,
+        alpha=0.9 if is_anch else 0.85,
+        label=style["label"],
+    )
+
+
+def _draw_sliding_window_patches(
+    ax_top: plt.Axes,
+    ax_bot: plt.Axes,
+    x_vals: np.ndarray,
+    windows: Any,
+    starts: list[int],
+    w_size: int,
+    has_anch: bool,
+    offset: float,
+) -> None:
+    """Overlay patch spans on ax_top and draw individual slices on ax_bot."""
+    n_win = len(windows)
+    cmap = plt.get_cmap("tab10" if n_win <= 10 else "plasma")
+    for idx, (win, s_idx) in enumerate(zip(windows, starts)):
+        color = cmap(idx % 10 if n_win <= 10 else (idx / max(1, n_win - 1)))
+        is_anch = has_anch and (idx == n_win - 1)
+        tag = "anchored" if is_anch else f"pts {s_idx}:{s_idx + w_size}"
+        label = f"Patch {idx + 1} ({tag})" if (n_win <= 8 or is_anch) else None
+        _draw_single_patch_slice(
+            ax_top,
+            ax_bot,
+            x_vals[s_idx : s_idx + w_size],
+            win + (idx * offset),
+            {"color": color, "is_anch": is_anch, "label": label},
+        )
+
+
+def _finalize_sliding_window_axes(
+    ax_top: plt.Axes,
+    ax_bot: plt.Axes,
+    cfg: dict[str, Any],
+    summary: dict[str, Any],
+) -> None:
+    """Apply titles, legends, labels, and optional x-axis inversion."""
+    # Format titles, legends, and optional XPS x-axis inversion.
+    reg_tag = f"({summary['region']}) " if summary["region"] else ""
+    e1d = summary["e1d"]
+    de_str = rf", $\Delta E$={abs(e1d[-1] - e1d[0]):.2f} eV" if e1d is not None else ""
+    _finalize_plot(
+        ax_top,
+        title=f"Original Spectrum {reg_tag}[N={summary['n_pts']} pts{de_str}]",
+        ylabel="Intensity (counts / a.u.)",
+        invert_x=False,
+        grid_alpha=0.5,
+    )
+    ax_top.legend(loc="upper right", framealpha=0.9)
+    anch_tag = " [Right-Edge Anchored]" if summary["has_anch"] else ""
+    t_bot = (
+        f"Extracted Sliding Windows (W={summary['w_size']} pts, "
+        f"S={summary['s_step']} pts, Total Patches={summary['n_win']}{anch_tag})"
+    )
+    wf_tag = " (Waterfall Offset)" if cfg.get("offset_patches", False) else ""
+    _finalize_plot(
+        ax_bot,
+        title=t_bot,
+        xlabel=summary["x_lbl"],
+        ylabel=f"Patch Intensity{wf_tag}",
+        invert_x=False,
+        grid_alpha=0.5,
+    )
+    if summary["n_win"] <= 8 or summary["has_anch"]:
+        ax_bot.legend(loc="upper right", fontsize=8, framealpha=0.9)
+    if cfg.get("invert_x", e1d is not None):
+        for ax in (ax_top, ax_bot):
+            if not ax.xaxis_inverted():
+                ax.invert_xaxis()
+
+
 def plot_sliding_window_slices(
     spectrum: np.ndarray,
     energy: np.ndarray | None = None,
@@ -228,21 +357,11 @@ def plot_sliding_window_slices(
     ValueError
         If spectrum is empty, or if energy length does not match spectrum.
     """
-    cfg, s1d = plot_config or {}, np.asarray(spectrum).ravel()
-    if len(s1d) == 0:
-        raise ValueError("Cannot plot sliding window slices for an empty spectrum.")
-    if energy is not None:
-        if len(e1d := np.asarray(energy).ravel()) != len(s1d):
-            raise ValueError(
-                f"Length mismatch: spectrum has {len(s1d)} points but energy has {len(e1d)} points."
-            )
-        w_size, s_step = calculate_window_points(e1d, config=cfg)
-        x_vals, x_lbl = e1d, "Binding Energy (eV)"
-    else:
-        e1d, x_vals, x_lbl = None, np.arange(len(s1d)), "Data Point Index"
-        w_size = int(cfg.get("window_size", 15))
-        s_step = int(cfg.get("stride", max(1, 15 // 2)))
-
+    cfg = plot_config or {}
+    s1d, e1d, x_vals, x_lbl, w_size, s_step = _prepare_sliding_window_inputs(
+        spectrum, energy, cfg
+    )
+    # Extract sliding windows and render top span/bottom slice panels.
     windows, starts = extract_sliding_windows(
         s1d, window_size=w_size, stride=s_step
     )
@@ -260,11 +379,6 @@ def plot_sliding_window_slices(
         sharex=True,
         gridspec_kw={"height_ratios": [1, 1.2]},
     )
-    cmap = plt.get_cmap("tab10" if n_win <= 10 else "plasma")
-    colors = [
-        cmap(i % 10 if n_win <= 10 else (i / max(1, n_win - 1)))
-        for i in range(n_win)
-    ]
     ax_top.plot(
         x_vals, s1d, color="#1a252f", lw=2.2, label="Original Spectrum", zorder=3
     )
@@ -273,66 +387,25 @@ def plot_sliding_window_slices(
         if cfg.get("offset_patches", False)
         else 0.0
     )
-    for i, (win, s_idx) in enumerate(zip(windows, starts)):
-        x_w = x_vals[s_idx : s_idx + w_size]
-        is_a = has_anch and (i == n_win - 1)
-        ax_top.axvspan(
-            min(x_w[0], x_w[-1]),
-            max(x_w[0], x_w[-1]),
-            facecolor=colors[i],
-            alpha=0.25 if is_a else 0.15,
-            ls="--" if is_a else "-",
-            edgecolor=colors[i] if is_a else "none",
-        )
-        lbl = (
-            f"Patch {i+1} ({'anchored' if is_a else f'pts {s_idx}:{s_idx+w_size}'})"
-            if (n_win <= 8 or is_a)
-            else None
-        )
-        ax_bot.plot(
-            x_w,
-            win + (i * offset),
-            color=colors[i],
-            lw=2.0 if is_a else 1.8,
-            ls="--" if is_a else "-",
-            marker=".",
-            markersize=3,
-            alpha=0.9 if is_a else 0.85,
-            label=lbl,
-        )
+    _draw_sliding_window_patches(
+        ax_top, ax_bot, x_vals, windows, starts, w_size, has_anch, offset
+    )
     reg = cfg.get("region")
-    de_str = (
-        rf", $\Delta E$={abs(e1d[-1] - e1d[0]):.2f} eV"
-        if e1d is not None
-        else ""
-    )
-    _finalize_plot(
+    _finalize_sliding_window_axes(
         ax_top,
-        title=f"Original Spectrum {f'({reg}) ' if reg else ''}[N={len(s1d)} pts{de_str}]",
-        ylabel="Intensity (counts / a.u.)",
-        invert_x=False,
-        grid_alpha=0.5,
-    )
-    ax_top.legend(loc="upper right", framealpha=0.9)
-    t_bot = (
-        f"Extracted Sliding Windows (W={w_size} pts, S={s_step} pts, "
-        f"Total Patches={n_win}{' [Right-Edge Anchored]' if has_anch else ''})"
-    )
-    _finalize_plot(
         ax_bot,
-        title=t_bot,
-        xlabel=x_lbl,
-        ylabel="Patch Intensity"
-        + (" (Waterfall Offset)" if cfg.get("offset_patches", False) else ""),
-        invert_x=False,
-        grid_alpha=0.5,
+        cfg,
+        {
+            "region": reg,
+            "e1d": e1d,
+            "x_lbl": x_lbl,
+            "n_pts": len(s1d),
+            "w_size": w_size,
+            "s_step": s_step,
+            "n_win": n_win,
+            "has_anch": has_anch,
+        },
     )
-    if n_win <= 8 or has_anch:
-        ax_bot.legend(loc="upper right", fontsize=8, framealpha=0.9)
-    if cfg.get("invert_x", energy is not None):
-        for ax in (ax_top, ax_bot):
-            if not ax.xaxis_inverted():
-                ax.invert_xaxis()
     _finish_fig(
         fig,
         cfg,

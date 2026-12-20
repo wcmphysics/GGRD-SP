@@ -1,11 +1,12 @@
 """Split-level regional spectrum distribution comparison plots."""
 
-from pathlib import Path
 from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+
+from visualization.common import _save_figure
 
 SPLIT_ORDER: tuple[str, ...] = ("train", "val", "test")
 SPLIT_COLORS: dict[str, str] = {
@@ -20,44 +21,43 @@ SPLIT_LABELS: dict[str, str] = {
 }
 
 
+def _filter_paired_split_rows(
+    df_meta: pd.DataFrame, die_filter: int | None
+) -> pd.DataFrame:
+    """Validate required columns and filter to paired train/val/test rows."""
+    for col in ("split", "target_spectrum_index"):
+        if col not in df_meta.columns:
+            raise ValueError(f"df_meta must contain a '{col}' column.")
+    df = df_meta.copy()
+    df["split_norm"] = df["split"].astype(str).str.lower()
+    df = df[df["split_norm"].isin(SPLIT_ORDER)]
+    df = df[df["target_spectrum_index"].notna()]
+    if die_filter is not None:
+        df = df[df["die"].astype(str) == str(die_filter)]
+    if df.empty:
+        suffix = f" for die={die_filter}" if die_filter is not None else ""
+        raise ValueError(f"No paired train/val/test spectra found{suffix}.")
+    return df
+
+
 def _collect_paired_indices_by_region_split(
     df_meta: pd.DataFrame,
     die_filter: int | None,
     regions_filter: list[str] | None,
 ) -> tuple[list[str], dict[str, dict[str, list[tuple[int, int]]]]]:
     """Collect (source_idx, target_idx) pairs grouped by region and split."""
-    if "split" not in df_meta.columns:
-        raise ValueError("df_meta must contain a 'split' column.")
-    if "target_spectrum_index" not in df_meta.columns:
-        raise ValueError("df_meta must contain a 'target_spectrum_index' column.")
-
-    df = df_meta.copy()
-    df["split_norm"] = df["split"].astype(str).str.lower()
-    df = df[df["split_norm"].isin(SPLIT_ORDER)]
-    df = df[df["target_spectrum_index"].notna()]
-
-    if die_filter is not None:
-        df = df[df["die"].astype(str) == str(die_filter)]
-
-    if df.empty:
-        raise ValueError(
-            "No paired train/val/test spectra found"
-            + (f" for die={die_filter}" if die_filter is not None else "")
-            + "."
-        )
-
+    df = _filter_paired_split_rows(df_meta, die_filter)
     grouped: dict[str, dict[str, list[tuple[int, int]]]] = {}
     for row in df.itertuples():
-        reg = str(row.region)
-        sp = str(row.split_norm)
-        src_idx = int(row.spectrum_index)
-        tgt_idx = int(row.target_spectrum_index)
-        grouped.setdefault(reg, {}).setdefault(sp, []).append((src_idx, tgt_idx))
-
-    if regions_filter is not None:
-        regions = [r for r in regions_filter if r in grouped]
-    else:
-        regions = sorted(grouped.keys())
+        pair = (int(row.spectrum_index), int(row.target_spectrum_index))
+        grouped.setdefault(str(row.region), {}).setdefault(
+            str(row.split_norm), []
+        ).append(pair)
+    regions = (
+        [r for r in regions_filter if r in grouped]
+        if regions_filter is not None
+        else sorted(grouped.keys())
+    )
 
     if not regions:
         raise ValueError(
@@ -179,15 +179,57 @@ def _finish_split_figure(
         wspace=0.22,
     )
 
+    # Save figure with validated positive DPI and optional display.
     dpi = int(cfg.get("dpi", 300))
     if dpi <= 0:
         raise ValueError(f"dpi must be a positive integer, got {dpi}")
-    if cfg.get("save_path"):
-        save_path = Path(str(cfg["save_path"]))
-        save_path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(save_path, dpi=dpi)
+    _save_figure(fig, {**cfg, "dpi": dpi}, default_dpi=300)
     if cfg.get("show"):
         plt.show()
+
+
+def _render_split_region_row(
+    ax_src: plt.Axes,
+    ax_tgt: plt.Axes,
+    ary_i: np.ndarray,
+    ary_e: np.ndarray,
+    reg_splits: dict[str, list[tuple[int, int]]],
+    reg: str,
+    die_desc: str,
+    invert_x: bool,
+    present_splits: list[str],
+) -> None:
+    """Compute split bands and render Source/Target panels for one region."""
+    src_bands: dict[str, dict[str, np.ndarray | int]] = {}
+    tgt_bands: dict[str, dict[str, np.ndarray | int]] = {}
+    first_src_idx: int | None = None
+    first_tgt_idx: int | None = None
+    for sp in SPLIT_ORDER:
+        pairs = reg_splits.get(sp)
+        if not pairs:
+            continue
+        if sp not in present_splits:
+            present_splits.append(sp)
+        src_indices = [s for s, _ in pairs]
+        tgt_indices = [t for _, t in pairs]
+        if first_src_idx is None:
+            first_src_idx, first_tgt_idx = src_indices[0], tgt_indices[0]
+        src_bands[sp] = _compute_split_band(ary_i, src_indices)
+        tgt_bands[sp] = _compute_split_band(ary_i, tgt_indices)
+    _render_split_panel(
+        ax_src,
+        ary_e[first_src_idx],
+        src_bands,
+        f"Region: {reg} | Source ({die_desc})",
+        invert_x,
+    )
+    _render_split_panel(
+        ax_tgt,
+        ary_e[first_tgt_idx],
+        tgt_bands,
+        f"Region: {reg} | Target ({die_desc})",
+        invert_x,
+    )
 
 
 def plot_split_spectrum_distribution(
@@ -232,46 +274,20 @@ def plot_split_spectrum_distribution(
     fig, axes = plt.subplots(
         n_rows, 2, figsize=figsize, dpi=dpi, squeeze=False
     )
-
     die_desc = f"Die {die_filter}" if die_filter is not None else "All Dies"
     present_splits: list[str] = []
-
-    # Render Source (col 0) and Target (col 1) split distributions per region.
+    # Render one Source/Target split-distribution row per region.
     for row_idx, reg in enumerate(regions):
-        reg_splits = grouped[reg]
-        src_bands: dict[str, dict[str, np.ndarray | int]] = {}
-        tgt_bands: dict[str, dict[str, np.ndarray | int]] = {}
-        first_src_idx: int | None = None
-        first_tgt_idx: int | None = None
-
-        for sp in SPLIT_ORDER:
-            pairs = reg_splits.get(sp)
-            if not pairs:
-                continue
-            if sp not in present_splits:
-                present_splits.append(sp)
-            src_indices = [s for s, _ in pairs]
-            tgt_indices = [t for _, t in pairs]
-            if first_src_idx is None:
-                first_src_idx = src_indices[0]
-                first_tgt_idx = tgt_indices[0]
-            src_bands[sp] = _compute_split_band(ary_i, src_indices)
-            tgt_bands[sp] = _compute_split_band(ary_i, tgt_indices)
-
-        _render_split_panel(
+        _render_split_region_row(
             axes[row_idx, 0],
-            ary_e[first_src_idx],
-            src_bands,
-            f"Region: {reg} | Source ({die_desc})",
-            invert_x,
-        )
-        _render_split_panel(
             axes[row_idx, 1],
-            ary_e[first_tgt_idx],
-            tgt_bands,
-            f"Region: {reg} | Target ({die_desc})",
+            ary_i,
+            ary_e,
+            grouped[reg],
+            reg,
+            die_desc,
             invert_x,
+            present_splits,
         )
-
     _finish_split_figure(fig, n_rows, present_splits, cfg)
     return fig, axes

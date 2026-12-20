@@ -1,6 +1,5 @@
 """Plots for spectral noise analysis and denoising comparisons."""
 
-import os
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -14,6 +13,7 @@ from visualization.common import (
     _finalize_plot,
     _finish_fig,
     _prepare_canvas,
+    _save_figure,
     _setup_subplot_grid,
 )
 
@@ -184,6 +184,120 @@ def plot_spectral_noise_analysis(
     return figures
 
 
+def _select_convergence_session_rows(
+    df_meta: pd.DataFrame, cfg: dict[str, Any]
+) -> tuple[pd.DataFrame, str, list[str]]:
+    """Filter session rows and validate regions for convergence plots."""
+    die = int(cfg.get("die", 0))
+    meas_id = cfg.get("measurement_id")
+    tool = cfg.get("tool")
+    cond = df_meta["die"] == die
+    if meas_id is not None:
+        cond = cond & (df_meta["measurement_id"] == str(meas_id))
+    if tool is not None:
+        cond = cond & (df_meta["tool"] == str(tool))
+    matching_df = df_meta[cond]
+    if matching_df.empty:
+        raise ValueError(
+            f"No matching spectra found for measurement_id={meas_id!r}, "
+            f"die={die}, tool={tool!r}."
+        )
+    if meas_id is None:
+        meas_id = str(matching_df["measurement_id"].iloc[0])
+        matching_df = matching_df[matching_df["measurement_id"] == meas_id]
+    available = list(matching_df["region"].unique())
+    requested = cfg.get("regions")
+    if requested is None:
+        return matching_df, str(meas_id), available
+    missing = set(requested) - set(available)
+    if missing:
+        raise ValueError(
+            f"Requested regions {sorted(missing)} not found in session "
+            f"'{meas_id}' die {die}; available: {sorted(available)}."
+        )
+    return matching_df, str(meas_id), list(requested)
+
+
+def _render_convergence_metric_panel(
+    ax: plt.Axes,
+    iters: np.ndarray,
+    history_data: dict[str, dict[str, list[float]]],
+    colors: dict[str, Any],
+    metric_key: str,
+    title: str,
+    ylabel: str,
+) -> None:
+    """Plot a single GP hyperparameter convergence metric across regions."""
+    for reg, hist in history_data.items():
+        ax.plot(iters, hist[metric_key], label=reg, color=colors[reg], lw=2)
+    ax.set_title(title, fontsize=12, fontweight="bold")
+    ax.set_xlabel("Adam Iterations")
+    ax.set_ylabel(ylabel)
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="upper right")
+
+
+def _render_relative_sigma_error_panel(
+    ax: plt.Axes,
+    iters: np.ndarray,
+    history_data: dict[str, dict[str, list[float]]],
+    colors: dict[str, Any],
+    num_iterations: int,
+) -> None:
+    """Plot percentage deviation of noise sigma relative to final iteration."""
+    for reg, hist in history_data.items():
+        final_s = hist["noise_sigma"][-1]
+        denom = final_s if abs(final_s) > 1e-12 else 1.0
+        rel_err = np.array(
+            [abs(s - final_s) / denom * 100.0 for s in hist["noise_sigma"]]
+        )
+        ax.plot(iters, rel_err, label=reg, color=colors[reg], lw=2)
+    ax.axhline(5.0, color="gray", linestyle="--", label="5% Error Threshold")
+    ax.axhline(1.0, color="black", linestyle=":", label="1% Error Threshold")
+    ax.set_title(
+        f"(d) Relative Error of Noise Sigma vs Iteration {num_iterations} (%)",
+        fontsize=12,
+        fontweight="bold",
+    )
+    ax.set_xlabel("Adam Iterations")
+    ax.set_ylabel("Relative Error (%)")
+    ax.set_ylim(-1, 50)
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="upper right")
+
+
+def _trace_session_gp_histories(
+    matching_df: pd.DataFrame,
+    regions: list[str],
+    ary_energy: np.ndarray,
+    ary_intensity: np.ndarray,
+    cfg: dict[str, Any],
+) -> tuple[dict[str, dict[str, list[float]]], int]:
+    """Trace per-region GP hyperparameter optimization histories."""
+    num_iterations = int(cfg.get("num_iterations", 100))
+    trace_cfg: dict[str, Any] = {
+        "noise_model": str(cfg.get("noise_model", "homoscedastic")),
+        "training": {
+            "num_iterations": num_iterations,
+            "learning_rate": float(cfg.get("learning_rate", 0.1)),
+        },
+        "device": "cpu",
+    }
+    if "kernel" in cfg:
+        trace_cfg["kernel"] = cfg["kernel"]
+    history_data: dict[str, dict[str, list[float]]] = {}
+    for reg in regions:
+        row = matching_df[matching_df["region"] == reg].iloc[0]
+        idx = int(row["spectrum_index"])
+        history_data[reg] = trace_gp_hyperparameter_convergence(
+            energy=ary_energy[idx],
+            intensity=ary_intensity[idx],
+            config=trace_cfg,
+            meta=row.to_dict(),
+        )
+    return history_data, num_iterations
+
+
 def plot_gp_hyperparameter_convergence(
     data: tuple[np.ndarray, np.ndarray, pd.DataFrame],
     plot_config: dict[str, Any] | None = None,
@@ -227,176 +341,77 @@ def plot_gp_hyperparameter_convergence(
         raise ValueError(
             "data must be a 3-tuple (ary_intensity, ary_energy, df_meta)."
         )
-
     ary_intensity, ary_energy, df_meta = data
     if df_meta.empty:
         raise ValueError("df_meta is empty.")
 
     cfg = plot_config or {}
-    die = int(cfg.get("die", 0))
-    meas_id = cfg.get("measurement_id")
-    tool = cfg.get("tool")
-    num_iterations = int(cfg.get("num_iterations", 100))
-    learning_rate = float(cfg.get("learning_rate", 0.1))
-    noise_model = str(cfg.get("noise_model", "homoscedastic"))
-    save_path = cfg.get("save_path", "gp_hyperparameter_convergence.png")
-    show = bool(cfg.get("show", False))
+    matching_df, _, regions = _select_convergence_session_rows(df_meta, cfg)
+    history_data, num_iterations = _trace_session_gp_histories(
+        matching_df, regions, ary_energy, ary_intensity, cfg
+    )
 
-    cond = df_meta["die"] == die
-    if meas_id is not None:
-        cond = cond & (df_meta["measurement_id"] == str(meas_id))
-    if tool is not None:
-        cond = cond & (df_meta["tool"] == str(tool))
-
-    matching_df = df_meta[cond]
-    if matching_df.empty:
-        raise ValueError(
-            f"No matching spectra found for measurement_id={meas_id!r}, "
-            f"die={die}, tool={tool!r}."
-        )
-
-    if meas_id is None:
-        meas_id = str(matching_df["measurement_id"].iloc[0])
-        matching_df = matching_df[matching_df["measurement_id"] == meas_id]
-
-    available_regions = list(matching_df["region"].unique())
-    requested_regions = cfg.get("regions")
-    if requested_regions is not None:
-        missing = set(requested_regions) - set(available_regions)
-        if missing:
-            raise ValueError(
-                f"Requested regions {sorted(missing)} not found in session "
-                f"'{meas_id}' die {die}; available: {sorted(available_regions)}."
-            )
-        regions = list(requested_regions)
-    else:
-        regions = available_regions
-
-    trace_cfg: dict[str, Any] = {
-        "noise_model": noise_model,
-        "training": {
-            "num_iterations": num_iterations,
-            "learning_rate": learning_rate,
-        },
-        "device": "cpu",
-    }
-    if "kernel" in cfg:
-        trace_cfg["kernel"] = cfg["kernel"]
-
-    history_data: dict[str, dict[str, list[float]]] = {}
-    for reg in regions:
-        row = matching_df[matching_df["region"] == reg].iloc[0]
-        idx = int(row["spectrum_index"])
-        h = trace_gp_hyperparameter_convergence(
-            energy=ary_energy[idx],
-            intensity=ary_intensity[idx],
-            config=trace_cfg,
-            meta=row.to_dict(),
-        )
-        history_data[reg] = h
-
+    # Render the three metric curves plus relative sigma error panel.
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
     iters = np.arange(1, num_iterations + 1)
     cmap = plt.get_cmap("tab10")
     colors = {reg: cmap(i % 10) for i, reg in enumerate(regions)}
-
-    # Subplot (a): Marginal Log-Likelihood Loss
-    ax1 = axes[0, 0]
-    for reg in regions:
-        ax1.plot(
-            iters,
-            history_data[reg]["loss"],
-            label=reg,
-            color=colors[reg],
-            lw=2,
-        )
-    ax1.set_title(
-        "(a) Negative Marginal Log-Likelihood (-MLL)",
-        fontsize=12,
-        fontweight="bold",
+    panels = (
+        (axes[0, 0], "loss", "(a) Negative Marginal Log-Likelihood (-MLL)", "Loss (-MLL)"),
+        (
+            axes[0, 1],
+            "noise_sigma",
+            "(b) Learned Noise Sigma (Physical Intensity Units)",
+            "Noise Sigma (counts)",
+        ),
+        (
+            axes[1, 0],
+            "lengthscale",
+            "(c) Learned Kernel Lengthscale (eV)",
+            "Lengthscale (eV)",
+        ),
     )
-    ax1.set_xlabel("Adam Iterations")
-    ax1.set_ylabel("Loss (-MLL)")
-    ax1.grid(True, alpha=0.3)
-    ax1.legend(loc="upper right")
-
-    # Subplot (b): Noise Sigma
-    ax2 = axes[0, 1]
-    for reg in regions:
-        ax2.plot(
-            iters,
-            history_data[reg]["noise_sigma"],
-            label=reg,
-            color=colors[reg],
-            lw=2,
+    for ax, metric_key, title, ylabel in panels:
+        _render_convergence_metric_panel(
+            ax, iters, history_data, colors, metric_key, title, ylabel
         )
-    ax2.set_title(
-        "(b) Learned Noise Sigma (Physical Intensity Units)",
-        fontsize=12,
-        fontweight="bold",
+    _render_relative_sigma_error_panel(
+        axes[1, 1], iters, history_data, colors, num_iterations
     )
-    ax2.set_xlabel("Adam Iterations")
-    ax2.set_ylabel("Noise Sigma (counts)")
-    ax2.grid(True, alpha=0.3)
-    ax2.legend(loc="upper right")
-
-    # Subplot (c): Kernel Lengthscale (eV)
-    ax3 = axes[1, 0]
-    for reg in regions:
-        ax3.plot(
-            iters,
-            history_data[reg]["lengthscale"],
-            label=reg,
-            color=colors[reg],
-            lw=2,
-        )
-    ax3.set_title(
-        "(c) Learned Kernel Lengthscale (eV)",
-        fontsize=12,
-        fontweight="bold",
-    )
-    ax3.set_xlabel("Adam Iterations")
-    ax3.set_ylabel("Lengthscale (eV)")
-    ax3.grid(True, alpha=0.3)
-    ax3.legend(loc="upper right")
-
-    # Subplot (d): Relative Error vs Final (%)
-    ax4 = axes[1, 1]
-    for reg in regions:
-        final_s = history_data[reg]["noise_sigma"][-1]
-        denom = final_s if abs(final_s) > 1e-12 else 1.0
-        rel_err = np.array(
-            [
-                abs(s - final_s) / denom * 100.0
-                for s in history_data[reg]["noise_sigma"]
-            ]
-        )
-        ax4.plot(iters, rel_err, label=reg, color=colors[reg], lw=2)
-    ax4.axhline(5.0, color="gray", linestyle="--", label="5% Error Threshold")
-    ax4.axhline(1.0, color="black", linestyle=":", label="1% Error Threshold")
-    ax4.set_title(
-        f"(d) Relative Error of Noise Sigma vs Iteration {num_iterations} (%)",
-        fontsize=12,
-        fontweight="bold",
-    )
-    ax4.set_xlabel("Adam Iterations")
-    ax4.set_ylabel("Relative Error (%)")
-    ax4.set_ylim(-1, 50)
-    ax4.grid(True, alpha=0.3)
-    ax4.legend(loc="upper right")
-
     fig.tight_layout()
-
-    if save_path is not None:
-        dir_name = os.path.dirname(os.path.abspath(save_path))
-        if dir_name:
-            os.makedirs(dir_name, exist_ok=True)
-        fig.savefig(save_path, dpi=300)
-
-    if show:
+    save_cfg = {
+        "save_path": cfg.get("save_path", "gp_hyperparameter_convergence.png"),
+        "dpi": cfg.get("dpi", 300),
+    }
+    _save_figure(fig, save_cfg, default_dpi=300)
+    if bool(cfg.get("show", False)):
         plt.show()
-
     return fig
+
+
+def _select_denoise_comparison_rows(
+    df_meta: pd.DataFrame, cfg: dict[str, Any]
+) -> tuple[pd.DataFrame, str, int]:
+    """Select metadata rows for one session and die in denoise comparison."""
+    if df_meta.empty:
+        raise ValueError("df_meta is empty.")
+    die = int(cfg.get("die", 0))
+    subset_die = df_meta[df_meta["die"] == die]
+    if subset_die.empty:
+        raise ValueError(f"No spectra found in df_meta for die={die}.")
+    meas_id = cfg.get("measurement_id")
+    if meas_id is None and "split" in subset_die.columns:
+        train_rows = subset_die[subset_die["split"] == "train"]
+        if not train_rows.empty:
+            meas_id = str(train_rows["measurement_id"].iloc[0])
+    if meas_id is None:
+        meas_id = str(subset_die["measurement_id"].iloc[0])
+    session_rows = subset_die[subset_die["measurement_id"] == str(meas_id)]
+    if session_rows.empty:
+        raise ValueError(
+            f"No spectra found for measurement_id={meas_id!r}, die={die}."
+        )
+    return session_rows, str(meas_id), die
 
 
 def plot_denoise_spectrum_comparison(
@@ -441,46 +456,25 @@ def plot_denoise_spectrum_comparison(
             "(ary_intensity_non_denoised, ary_intensity_denoised)."
         )
     ary_non_denoised, ary_denoised = intensity_pair
-    if df_meta.empty:
-        raise ValueError("df_meta is empty.")
-
     cfg = plot_config or {}
-    die = int(cfg.get("die", 0))
-    subset_die = df_meta[df_meta["die"] == die]
-    if subset_die.empty:
-        raise ValueError(f"No spectra found in df_meta for die={die}.")
-
-    meas_id = cfg.get("measurement_id")
-    if meas_id is None:
-        if "split" in subset_die.columns:
-            train_rows = subset_die[subset_die["split"] == "train"]
-            if not train_rows.empty:
-                meas_id = str(train_rows["measurement_id"].iloc[0])
-        if meas_id is None:
-            meas_id = str(subset_die["measurement_id"].iloc[0])
-
-    session_rows = subset_die[subset_die["measurement_id"] == str(meas_id)]
-    if session_rows.empty:
-        raise ValueError(
-            f"No spectra found for measurement_id={meas_id!r}, die={die}."
-        )
-
+    session_rows, meas_id, die = _select_denoise_comparison_rows(df_meta, cfg)
     regions = list(session_rows["region"].unique())
     fig, axes, axes_flat = _setup_subplot_grid(
         len(regions), max_cols=3, col_w=5.0, row_h=3.8
     )
 
+    # Plot non-denoised (solid black) vs denoised (dashed pink) per region.
     for idx, region_name in enumerate(regions):
         ax = axes_flat[idx]
-        reg_row = session_rows[session_rows["region"] == region_name].iloc[0]
-        spec_idx = int(reg_row["spectrum_index"])
+        spec_idx = int(
+            session_rows[session_rows["region"] == region_name].iloc[0][
+                "spectrum_index"
+            ]
+        )
         energy_grid = ary_energy[spec_idx]
-        raw_curve = ary_non_denoised[spec_idx]
-        den_curve = ary_denoised[spec_idx]
-
         ax.plot(
             energy_grid,
-            raw_curve,
+            ary_non_denoised[spec_idx],
             color="black",
             linestyle="-",
             linewidth=1.5,
@@ -488,7 +482,7 @@ def plot_denoise_spectrum_comparison(
         )
         ax.plot(
             energy_grid,
-            den_curve,
+            ary_denoised[spec_idx],
             color="#C71585",
             linestyle="--",
             linewidth=1.7,
@@ -509,12 +503,6 @@ def plot_denoise_spectrum_comparison(
         fontsize=13,
         fontweight="bold",
     )
-    if cfg.get("save_path"):
-        save_path = str(cfg["save_path"])
-        dir_name = os.path.dirname(os.path.abspath(save_path))
-        if dir_name:
-            os.makedirs(dir_name, exist_ok=True)
-        fig.savefig(save_path, dpi=150)
     _finish_fig(fig, cfg)
     return fig, axes
 
@@ -588,6 +576,7 @@ def plot_denoise_atomic_percentage_mae(
     )
 
     max_y = float(df["abs_diff_atomic_percentage"].max())
+    # Overlay mean ± std error bars and numeric MAE annotations per region.
     for idx, region_name in enumerate(regions):
         vals = df.loc[
             df["region"] == region_name, "abs_diff_atomic_percentage"
@@ -638,11 +627,5 @@ def plot_denoise_atomic_percentage_mae(
         invert_x=False,
         grid_alpha=0.5,
     )
-    if cfg.get("save_path"):
-        save_path = str(cfg["save_path"])
-        dir_name = os.path.dirname(os.path.abspath(save_path))
-        if dir_name:
-            os.makedirs(dir_name, exist_ok=True)
-        fig.savefig(save_path, dpi=150)
     _finish_fig(fig, cfg)
     return fig, ax

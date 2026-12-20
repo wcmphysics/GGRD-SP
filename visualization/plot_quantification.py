@@ -24,6 +24,79 @@ __all__ = [
 ]
 
 
+def _resolve_shirley_subset(
+    df_meta: pd.DataFrame, cfg: dict[str, Any]
+) -> tuple[pd.DataFrame, str | None, int, str | None]:
+    """Filter df_meta by die, measurement_id, and optional region."""
+    die = int(cfg.get("die", 0))
+    target_region = cfg.get("region")
+    subset = df_meta[df_meta["die"] == die]
+    meas_id = cfg.get("measurement_id") or (
+        str(subset["measurement_id"].iloc[0]) if not subset.empty else None
+    )
+    if meas_id is not None:
+        subset = subset[subset["measurement_id"] == meas_id]
+    if target_region is not None:
+        subset = subset[subset["region"] == target_region]
+    if subset.empty:
+        raise ValueError(
+            f"No matching spectra for meas_id='{meas_id}', "
+            f"die={die}, region='{target_region}'"
+        )
+    return subset, meas_id, die, target_region
+
+
+def _render_shirley_panel(
+    ax: plt.Axes,
+    e_arr: np.ndarray,
+    i_arr: np.ndarray,
+    reg: str,
+    meta_info: tuple[str | None, int, bool],
+    cfg: dict[str, Any],
+) -> None:
+    """Render raw spectrum, Shirley background, and net peak area on ax."""
+    # Compute Shirley background and plot raw/background/area curves.
+    meas_id, die, is_single = meta_info
+    b_arr, net_area = calculate_shirley_background(
+        e_arr, i_arr, {**cfg, "region": reg}
+    )
+    ax.plot(
+        e_arr,
+        i_arr,
+        label="Raw Spectrum" if is_single else "Raw",
+        color="navy",
+        lw=1.6,
+    )
+    ax.plot(
+        e_arr,
+        b_arr,
+        label="Shirley Background" if is_single else "Shirley",
+        color="crimson",
+        ls="--",
+        lw=1.5,
+    )
+    ax.fill_between(
+        e_arr,
+        b_arr,
+        i_arr,
+        where=(i_arr > b_arr),
+        color="skyblue",
+        alpha=0.35,
+        label=f"{'Net Area' if is_single else 'Area'}: {net_area:.1f}",
+    )
+    ax.legend(loc="best", fontsize="small" if is_single else "x-small")
+    _finalize_plot(
+        ax,
+        title=f"{meas_id} | Region: {reg} (Die {die})"
+        if is_single
+        else f"Region: {reg}",
+        xlabel="Binding Energy (eV)",
+        ylabel="Intensity (counts / a.u.)" if is_single else "Intensity",
+        invert_x=cfg.get("invert_x", True),
+        grid_alpha=0.5,
+    )
+
+
 def plot_shirley_background(
     ary_energy: np.ndarray,
     ary_intensity: np.ndarray,
@@ -65,21 +138,7 @@ def plot_shirley_background(
         If no matching spectra are found.
     """
     cfg = plot_config or {}
-    die = int(cfg.get("die", 0))
-    target_region = cfg.get("region")
-    subset = df_meta[df_meta["die"] == die]
-    meas_id = cfg.get("measurement_id") or (
-        str(subset["measurement_id"].iloc[0]) if not subset.empty else None
-    )
-    if meas_id is not None:
-        subset = subset[subset["measurement_id"] == meas_id]
-    if target_region is not None:
-        subset = subset[subset["region"] == target_region]
-    if subset.empty:
-        raise ValueError(
-            f"No matching spectra for meas_id='{meas_id}', "
-            f"die={die}, region='{target_region}'"
-        )
+    subset, meas_id, die, target_region = _resolve_shirley_subset(df_meta, cfg)
     is_single = target_region is not None or len(subset) == 1
     regions = (
         [str(subset["region"].iloc[0])]
@@ -93,49 +152,18 @@ def plot_shirley_background(
         fig, axes, axes_flat = _setup_subplot_grid(
             len(regions), max_cols=3, col_w=5.0, row_h=3.8
         )
+    # Render single-region or multi-region Shirley background panels.
     for idx, reg in enumerate(regions):
-        ax = axes_flat[idx]
         spec_idx = int(
             subset[subset["region"] == reg].iloc[0]["spectrum_index"]
         )
-        e_arr, i_arr = ary_energy[spec_idx], ary_intensity[spec_idx]
-        b_arr, net_area = calculate_shirley_background(
-            e_arr, i_arr, {**cfg, "region": reg}
-        )
-        ax.plot(
-            e_arr,
-            i_arr,
-            label="Raw Spectrum" if is_single else "Raw",
-            color="navy",
-            lw=1.6,
-        )
-        ax.plot(
-            e_arr,
-            b_arr,
-            label="Shirley Background" if is_single else "Shirley",
-            color="crimson",
-            ls="--",
-            lw=1.5,
-        )
-        ax.fill_between(
-            e_arr,
-            b_arr,
-            i_arr,
-            where=(i_arr > b_arr),
-            color="skyblue",
-            alpha=0.35,
-            label=f"{'Net Area' if is_single else 'Area'}: {net_area:.1f}",
-        )
-        ax.legend(loc="best", fontsize="small" if is_single else "x-small")
-        _finalize_plot(
-            ax,
-            title=f"{meas_id} | Region: {reg} (Die {die})"
-            if is_single
-            else f"Region: {reg}",
-            xlabel="Binding Energy (eV)",
-            ylabel="Intensity (counts / a.u.)" if is_single else "Intensity",
-            invert_x=cfg.get("invert_x", True),
-            grid_alpha=0.5,
+        _render_shirley_panel(
+            axes_flat[idx],
+            ary_energy[spec_idx],
+            ary_intensity[spec_idx],
+            reg,
+            (meas_id, die, is_single),
+            cfg,
         )
     if not is_single:
         fig.suptitle(
@@ -162,6 +190,86 @@ def _filter_atomic_df(
             f"No records in {name} match requested splits or elements filter."
         )
     return df
+
+
+def _add_material_recipe_element_labels(df: pd.DataFrame) -> pd.DataFrame:
+    """Prefix element labels with material/recipe when multiple groups exist."""
+    use_mr = (
+        ("recipe" in df.columns and df["recipe"].dropna().nunique() > 1)
+        or ("material" in df.columns and df["material"].dropna().nunique() > 1)
+    )
+    if not use_mr:
+        return df
+
+    def _fmt_elem(row: pd.Series) -> str:
+        parts = [
+            str(row[col])
+            for col in ("material", "recipe")
+            if col in row.index and pd.notna(row[col]) and str(row[col])
+        ]
+        return f"{'-'.join(parts)}\n{row['element']}" if parts else str(row["element"])
+
+    df["element"] = df.apply(_fmt_elem, axis=1)
+    return df
+
+
+def _render_atomic_distribution_panel(
+    ax: plt.Axes,
+    data_src: pd.DataFrame,
+    spec: dict[str, Any],
+) -> None:
+    """Draw box/strip overlay and legend for one atomic-% distribution panel."""
+    # Draw box/strip distributions and attach formatted legend.
+    is_diff = bool(spec["is_diff"])
+    grps = spec["groups"]
+    sns.boxplot(
+        data=data_src,
+        x="element",
+        y=spec["y_col"],
+        hue=spec["hue_col"],
+        hue_order=grps,
+        ax=ax,
+        palette=spec["palette"],
+        showfliers=False,
+        boxprops={"alpha": 0.75},
+    )
+    sns.stripplot(
+        data=data_src,
+        x="element",
+        y=spec["y_col"],
+        hue=spec["hue_col"],
+        hue_order=grps,
+        dodge=True,
+        jitter=0.2,
+        size=5 if is_diff else 4,
+        alpha=0.65 if is_diff else 0.6,
+        ax=ax,
+        palette=spec["palette"],
+        legend=False,
+    )
+    if is_diff:
+        ax.axhline(0.0, color="crimson", ls="--", lw=1.2, alpha=0.85, zorder=2)
+    handles, labels = ax.get_legend_handles_labels()
+    shown_labels = (
+        [lab.capitalize() for lab in labels[: len(grps)]]
+        if is_diff
+        else labels[: len(grps)]
+    )
+    ax.legend(
+        handles[: len(grps)],
+        shown_labels,
+        title="Split" if is_diff else "Split (Spectrum)",
+        fontsize=8,
+        loc="upper right",
+    )
+    _finalize_plot(
+        ax,
+        title=spec["title"],
+        xlabel="Element",
+        ylabel=spec["ylabel"],
+        invert_x=False,
+        grid_alpha=0.5,
+    )
 
 
 def plot_atomic_percentage_distributions(
@@ -208,31 +316,17 @@ def plot_atomic_percentage_distributions(
         "df_at_samples",
     )
     cfg = plot_config or {}
-    df = _filter_atomic_df(df_at_samples.copy(), cfg, "df_at_samples")
-    use_mr_label = (
-        ("recipe" in df.columns and df["recipe"].dropna().nunique() > 1)
-        or ("material" in df.columns and df["material"].dropna().nunique() > 1)
+    df = _add_material_recipe_element_labels(
+        _filter_atomic_df(df_at_samples.copy(), cfg, "df_at_samples")
     )
-    if use_mr_label:
-        def _fmt_elem(row: pd.Series) -> str:
-            parts = [
-                str(row[c])
-                for c in ("material", "recipe")
-                if c in row.index and pd.notna(row[c]) and str(row[c])
-            ]
-            return f"{'-'.join(parts)}\n{row['element']}" if parts else str(row["element"])
-
-        df["element"] = df.apply(_fmt_elem, axis=1)
     fig, (ax_abs, ax_diff) = _prepare_canvas(
         cfg.get("ax"), cfg.get("figsize", (14, 5.5)), 1, 2
     )
+    # Reshape target/predicted columns and render both distribution panels.
     df_abs = pd.melt(
         df,
         id_vars=["split", "element"],
-        value_vars=[
-            "target_atomic_percentage",
-            "predicted_atomic_percentage",
-        ],
+        value_vars=["target_atomic_percentage", "predicted_atomic_percentage"],
         var_name="spectrum_type",
         value_name="atomic_percent",
     )
@@ -258,79 +352,32 @@ def plot_atomic_percentage_distributions(
     groups = list(df_abs["group"].unique())
     splits = list(df["split"].unique())
     pal_diff = {"train": "#1f77b4", "test": "#2ca02c", "val": "#ff7f0e"}
-    for ax, y_col, hue_col, grps, pal, t_str, y_lbl, is_diff in [
-        (
-            ax_abs,
-            "atomic_percent",
-            "group",
-            groups,
-            {g: pal_abs.get(g, "#7f7f7f") for g in groups},
-            "Atomic % Distribution: Target vs. Predicted",
-            "Atomic Percentage (%)",
-            False,
-        ),
-        (
-            ax_diff,
-            "diff_atomic_percentage",
-            "split",
-            splits,
-            {s: pal_diff.get(str(s).lower(), "#7f7f7f") for s in splits},
-            "Atomic % Difference Distribution (Pred - Target)",
-            "Difference: Pred - Target (at. %)",
-            True,
-        ),
-    ]:
-        data_src = df if is_diff else df_abs
-        sns.boxplot(
-            data=data_src,
-            x="element",
-            y=y_col,
-            hue=hue_col,
-            hue_order=grps,
-            ax=ax,
-            palette=pal,
-            showfliers=False,
-            boxprops=dict(alpha=0.75),
-        )
-        sns.stripplot(
-            data=data_src,
-            x="element",
-            y=y_col,
-            hue=hue_col,
-            hue_order=grps,
-            dodge=True,
-            jitter=0.2,
-            size=5 if is_diff else 4,
-            alpha=0.65 if is_diff else 0.6,
-            ax=ax,
-            palette=pal,
-            legend=False,
-        )
-        if is_diff:
-            ax.axhline(
-                0.0, color="crimson", ls="--", lw=1.2, alpha=0.85, zorder=2
-            )
-        h, l = ax.get_legend_handles_labels()
-        lbls = (
-            [lab.capitalize() for lab in l[: len(grps)]]
-            if is_diff
-            else l[: len(grps)]
-        )
-        ax.legend(
-            h[: len(grps)],
-            lbls,
-            title="Split" if is_diff else "Split (Spectrum)",
-            fontsize=8,
-            loc="upper right",
-        )
-        _finalize_plot(
-            ax,
-            title=t_str,
-            xlabel="Element",
-            ylabel=y_lbl,
-            invert_x=False,
-            grid_alpha=0.5,
-        )
+    _render_atomic_distribution_panel(
+        ax_abs,
+        df_abs,
+        {
+            "y_col": "atomic_percent",
+            "hue_col": "group",
+            "groups": groups,
+            "palette": {g: pal_abs.get(g, "#7f7f7f") for g in groups},
+            "title": "Atomic % Distribution: Target vs. Predicted",
+            "ylabel": "Atomic Percentage (%)",
+            "is_diff": False,
+        },
+    )
+    _render_atomic_distribution_panel(
+        ax_diff,
+        df,
+        {
+            "y_col": "diff_atomic_percentage",
+            "hue_col": "split",
+            "groups": splits,
+            "palette": {s: pal_diff.get(str(s).lower(), "#7f7f7f") for s in splits},
+            "title": "Atomic % Difference Distribution (Pred - Target)",
+            "ylabel": "Difference: Pred - Target (at. %)",
+            "is_diff": True,
+        },
+    )
     _finish_fig(fig, cfg)
     return fig, (ax_abs, ax_diff)
 
@@ -346,7 +393,7 @@ def _render_strip_category_split(
     font_size: int,
     rng: np.random.Generator,
 ) -> float:
-    """Plot scatter points, error bar, and MAE bar for a category-split group."""
+    """Plot scatter, error bar, and MAE bar for a category-split group."""
     m_v = float(np.mean(vals))
     s_v = float(np.std(vals, ddof=1)) if len(vals) > 1 else 0.0
     top_pt = max(float(np.max(vals)), m_v + s_v)
@@ -394,6 +441,15 @@ def _render_strip_category_split(
     return top_pt
 
 
+def _resolve_strip_multiline(
+    present_splits: list[str], cfg: dict[str, Any]
+) -> bool:
+    """Resolve whether strip annotations should wrap across two lines."""
+    if cfg.get("multiline_labels") is None:
+        return len(present_splits) > 1
+    return bool(cfg.get("multiline_labels"))
+
+
 def _render_atomic_percentage_strip_panel(
     ax: plt.Axes,
     df: pd.DataFrame,
@@ -409,16 +465,12 @@ def _render_atomic_percentage_strip_panel(
     font_size = int(cfg.get("value_fontsize", 8))
     categories = list(elements_list) + (["Overall"] if inc_ovr else [])
     n_splits = len(present_splits)
-    dodge = 0.32 if len(present_splits) > 1 else 0.0
+    dodge = 0.32 if n_splits > 1 else 0.0
     rng = np.random.default_rng(42)
     max_y = 0.0
-    multiline = (
-        (len(present_splits) > 1)
-        if cfg.get("multiline_labels") is None
-        else bool(cfg.get("multiline_labels"))
-    )
+    multiline = _resolve_strip_multiline(present_splits, cfg)
 
-    # Plot sample points and summary bars across categories and splits
+    # Plot sample points and summary bars across categories and splits.
     for i, cat in enumerate(categories):
         c_df = df if cat == "Overall" else df[df["element"] == cat]
         for j, split in enumerate(present_splits):
@@ -434,7 +486,7 @@ def _render_atomic_percentage_strip_panel(
             )
             max_y = max(max_y, top_pt)
 
-    # Add visual separation and formatting for Overall category
+    # Add visual separation and formatting for Overall category.
     if inc_ovr and len(categories) > 1:
         ax.axvline(
             len(elements_list) - 0.5,
@@ -466,6 +518,28 @@ def _render_atomic_percentage_strip_panel(
     )
 
 
+def _resolve_active_ecdf_splits(
+    df: pd.DataFrame, cfg: dict[str, Any]
+) -> list[str]:
+    """Select active split names for ECDF curves and validate overrides."""
+    splits_lower = [str(s).lower() for s in df["split"].unique()]
+    if cfg.get("ecdf_splits") is None:
+        return [s for s in ("train", "test") if s in splits_lower] or list(
+            dict.fromkeys(splits_lower)
+        )
+    active = [
+        str(s).lower()
+        for s in cfg["ecdf_splits"]
+        if str(s).lower() in splits_lower
+    ]
+    if not active:
+        raise ValueError(
+            f"None of the requested ecdf_splits {cfg['ecdf_splits']} "
+            "were found in the data."
+        )
+    return active
+
+
 def _render_atomic_percentage_ecdf_panel(
     ax: plt.Axes,
     df: pd.DataFrame,
@@ -474,47 +548,32 @@ def _render_atomic_percentage_ecdf_panel(
     cfg: dict[str, Any],
 ) -> None:
     """Render empirical cumulative distribution (ECDF) panel on ax."""
-    # Determine active splits for ECDF curves
-    splits_lower = [str(s).lower() for s in df["split"].unique()]
-    if cfg.get("ecdf_splits") is not None:
-        active_ecdf = [
-            str(s).lower()
-            for s in cfg["ecdf_splits"]
-            if str(s).lower() in splits_lower
-        ]
-        if not active_ecdf:
-            raise ValueError(
-                f"None of the requested ecdf_splits {cfg['ecdf_splits']} were found in the data."
-            )
-    else:
-        active_ecdf = [
-            s for s in ["train", "test"] if s in splits_lower
-        ] or list(dict.fromkeys(splits_lower))
+    active_ecdf = _resolve_active_ecdf_splits(df, cfg)
 
-    # Plot step functions for each element and split
+    # Plot step functions for each element and split.
     split_ls = {"train": "-", "test": "--", "val": ":"}
     max_x = 0.0
     for elem in elements_list:
         for split in active_ecdf:
             sub = df[
-                (df["element"] == elem)
-                & (df["split"].str.lower() == split)
+                (df["element"] == elem) & (df["split"].str.lower() == split)
             ]
             vals = np.sort(sub["abs_diff_atomic_percentage"].values)
-            if vals.size > 0:
-                max_x = max(max_x, float(vals[-1]))
-                ax.step(
-                    np.r_[0.0, vals],
-                    np.arange(len(vals) + 1) / len(vals) * 100.0,
-                    where="post",
-                    color=elem_pal[elem],
-                    ls=split_ls.get(split, "-"),
-                    lw=1.7,
-                    alpha=0.9,
-                    label=f"{elem} ({split.capitalize()})",
-                )
+            if vals.size == 0:
+                continue
+            max_x = max(max_x, float(vals[-1]))
+            ax.step(
+                np.r_[0.0, vals],
+                np.arange(len(vals) + 1) / len(vals) * 100.0,
+                where="post",
+                color=elem_pal[elem],
+                ls=split_ls.get(split, "-"),
+                lw=1.7,
+                alpha=0.9,
+                label=f"{elem} ({split.capitalize()})",
+            )
 
-    # Add reference coverage threshold and finalize panel
+    # Add reference coverage threshold and finalize panel.
     ref_pct = float(cfg.get("reference_percentile", 90.0))
     ax.axhline(ref_pct, color="black", linestyle=":", lw=1.3, alpha=0.75)
     ax.text(

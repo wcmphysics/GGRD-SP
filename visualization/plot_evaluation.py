@@ -97,6 +97,21 @@ def _setup_comparison_canvas(
     return fig, axes_col, list(axes_col), None
 
 
+def _format_comparison_panel_text(
+    reg: str, info: dict[str, Any], tools: tuple[str, str], has_res: bool
+) -> tuple[str, str | None]:
+    """Return comparison subplot title and optional x-axis label."""
+    is_single = bool(info.get("is_single", False))
+    if not is_single:
+        return f"Region: {reg}", "Binding Energy (eV)"
+    src_t, tgt_t = tools
+    title = (
+        f"Spectral Transfer Comparison | Region: {reg} | Die {int(info.get('die', 0))}\n"
+        f"Source: {info.get('meas_id', '')} ({src_t}) -> Target: {info.get('tgt_m', '')} ({tgt_t})"
+    )
+    return title, None if has_res else "Binding Energy (eV)"
+
+
 def _render_comparison_curves(
     ax: plt.Axes,
     reg: str,
@@ -115,30 +130,17 @@ def _render_comparison_curves(
     src_t, tgt_t = tools
     is_single = bool(info.get("is_single", False))
 
-    # Build spectral curves with distinct styles for source, target, and prediction
-    src_label = (
-        f"Source Measured ({src_t})" if is_single else f"Source ({src_t})"
-    )
-    tgt_label = (
-        f"True Target ({tgt_t})" if is_single else f"Target ({tgt_t})"
-    )
-    curves = [
+    # Build spectral curves with distinct styles for source, target, and pred.
+    src_label = f"Source Measured ({src_t})" if is_single else f"Source ({src_t})"
+    tgt_label = f"True Target ({tgt_t})" if is_single else f"Target ({tgt_t})"
+    for e, i, lbl, color, ls, lw in (
         (ary_e_orig[i_s], ary_i_orig[i_s], src_label, "black", "-", 1.5),
         (ary_e_orig[i_t], ary_i_orig[i_t], tgt_label, "red", "-", 1.8),
-        (
-            ary_e_pred[i_p],
-            ary_i_pred[i_p],
-            f"Transformed ({src_t}->{tgt_t})",
-            "blue",
-            ":",
-            2.0,
-        ),
-    ]
-    for e, i, lbl, c, ls, lw in curves:
-        ax.plot(e, i, label=lbl, color=c, ls=ls, lw=lw, zorder=3)
+        (ary_e_pred[i_p], ary_i_pred[i_p], f"Transformed ({src_t}->{tgt_t})", "blue", ":", 2.0),
+    ):
+        ax.plot(e, i, label=lbl, color=color, ls=ls, lw=lw, zorder=3)
 
     # Plot absolute error (% of target max) on right y-axis behind primary curves.
-    err_color = str(conf.get("error_color", "#EFC934"))
     tgt_arr = np.asarray(ary_i_orig[i_t], dtype=np.float64)
     pred_arr = np.asarray(ary_i_pred[i_p], dtype=np.float64)
     tgt_max = float(np.max(tgt_arr)) if tgt_arr.size else 0.0
@@ -148,7 +150,7 @@ def _render_comparison_curves(
     ax_err.plot(
         ary_e_orig[i_t],
         abs_err_pct,
-        color=err_color,
+        color=str(conf.get("error_color", "#EFC934")),
         ls="-",
         lw=1.4,
         label="Abs Error (%)",
@@ -156,9 +158,8 @@ def _render_comparison_curves(
     )
     ax_err.set_ylabel("Absolute Error (%)", color="black", fontsize=8)
     ax_err.tick_params(axis="y", labelcolor="black", labelsize=7.5)
-    min_err_top = float(conf.get("error_ylim_min", 10.0))
     _, cur_top = ax_err.get_ylim()
-    ax_err.set_ylim(bottom=0.0, top=max(cur_top, min_err_top))
+    ax_err.set_ylim(bottom=0.0, top=max(cur_top, float(conf.get("error_ylim_min", 10.0))))
     ax.set_zorder(ax_err.get_zorder() + 1)
     ax.patch.set_visible(False)
 
@@ -171,21 +172,11 @@ def _render_comparison_curves(
         loc="best",
         fontsize="small" if is_single else "x-small",
     )
-    meas_id = str(info.get("meas_id", ""))
-    die = int(info.get("die", 0))
-    tgt_m = str(info.get("tgt_m", ""))
-    title_str = (
-        f"Spectral Transfer Comparison | Region: {reg} | Die {die}\n"
-        f"Source: {meas_id} ({src_t}) -> Target: {tgt_m} ({tgt_t})"
-        if is_single
-        else f"Region: {reg}"
-    )
+    title_str, xlabel = _format_comparison_panel_text(reg, info, tools, has_res)
     _finalize_plot(
         ax,
         title=title_str,
-        xlabel="Binding Energy (eV)"
-        if (not is_single or not has_res)
-        else None,
+        xlabel=xlabel,
         ylabel="Intensity (counts)",
         invert_x=conf.get("invert_x", True),
         grid_alpha=0.5,
@@ -785,20 +776,31 @@ def _create_distribution_canvas(
     return fig, axes[:, 0], n_rows
 
 
+def _has_multiple_material_recipe_groups(meta_orig: pd.DataFrame) -> bool:
+    """Return True when meta_orig contains multiple materials or recipes."""
+    for col in ("recipe", "material"):
+        if col in meta_orig.columns and meta_orig[col].dropna().nunique() > 1:
+            return True
+    return False
+
+
+def _format_distribution_row_label(src_row: Any, reg: str) -> str:
+    """Format material-recipe prefix for a regional distribution row label."""
+    if src_row is None:
+        return reg
+    raw_m = getattr(src_row, "material", None)
+    raw_r = getattr(src_row, "recipe", None)
+    parts = [str(v) for v in (raw_m, raw_r) if pd.notna(v) and str(v)]
+    return f"{'-'.join(parts)} | {reg}" if parts else reg
+
+
 def _build_distribution_row_entries(
     meta_orig: pd.DataFrame,
     regions: list[str],
     matched_by_region: dict[str, list[tuple[int, int, int]]],
 ) -> list[tuple[str, list[tuple[int, int, int]]]]:
     """Build ordered (row_label, triplets) entries partitioned by group."""
-    has_multi_groups = (
-        ("recipe" in meta_orig.columns and meta_orig["recipe"].dropna().nunique() > 1)
-        or (
-            "material" in meta_orig.columns
-            and meta_orig["material"].dropna().nunique() > 1
-        )
-    )
-    if not has_multi_groups:
+    if not _has_multiple_material_recipe_groups(meta_orig):
         return [(reg, matched_by_region[reg]) for reg in regions]
 
     orig_lookup = {int(r.spectrum_index): r for r in meta_orig.itertuples()}
@@ -806,13 +808,9 @@ def _build_distribution_row_entries(
     for reg in regions:
         sub_groups: dict[str, list[tuple[int, int, int]]] = {}
         for triplet in matched_by_region[reg]:
-            src_row = orig_lookup.get(triplet[0])
-            raw_m = getattr(src_row, "material", None) if src_row else None
-            raw_r = getattr(src_row, "recipe", None) if src_row else None
-            parts = [str(v) for v in (raw_m, raw_r) if pd.notna(v) and str(v)]
-            lbl = f"{'-'.join(parts)} | {reg}" if parts else reg
+            lbl = _format_distribution_row_label(orig_lookup.get(triplet[0]), reg)
             sub_groups.setdefault(lbl, []).append(triplet)
-        for lbl in sorted(sub_groups.keys()):
+        for lbl in sorted(sub_groups):
             row_entries.append((lbl, sub_groups[lbl]))
     return row_entries
 

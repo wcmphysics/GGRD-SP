@@ -491,6 +491,69 @@ class TestVisualizationDispatcher(unittest.TestCase):
         for call in mock_atom_dist.call_args_list + mock_atom_mae.call_args_list:
             self.assertNotIn("splits", call.kwargs["plot_config"])
 
+    def test_denoise_plots_save_exactly_once(self) -> None:
+        """Verify denoise comparison and MAE plots call savefig only once."""
+        import tempfile
+        from pathlib import Path
+        import matplotlib.pyplot as plt
+        from matplotlib.figure import Figure
+        from visualization.plot_noise_analysis import (
+            plot_denoise_atomic_percentage_mae,
+            plot_denoise_spectrum_comparison,
+        )
+
+        energy = np.array([[70.0, 71.0, 72.0], [452.0, 453.0, 454.0]])
+        raw = np.array([[10.0, 12.0, 11.0], [20.0, 25.0, 22.0]])
+        den = raw * 0.99
+        meta = pd.DataFrame(
+            {
+                "spectrum_index": [0, 1],
+                "measurement_id": ["M1", "M1"],
+                "die": [0, 0],
+                "region": ["Al2p", "Ti2p"],
+                "split": ["train", "train"],
+            }
+        )
+        df_mae = pd.DataFrame(
+            {
+                "region": ["Al2p", "Al2p", "Ti2p", "Ti2p"],
+                "abs_diff_atomic_percentage": [0.1, 0.2, 0.15, 0.25],
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            cmp_path = str(Path(tmp) / "cmp.png")
+            mae_path = str(Path(tmp) / "mae.png")
+            with patch.object(Figure, "savefig") as mock_save:
+                plot_denoise_spectrum_comparison(
+                    energy,
+                    (raw, den),
+                    meta,
+                    {"die": 0, "measurement_id": "M1", "save_path": cmp_path},
+                )
+                self.assertEqual(mock_save.call_count, 1)
+                mock_save.reset_mock()
+                plot_denoise_atomic_percentage_mae(
+                    df_mae, {"save_path": mae_path}
+                )
+                self.assertEqual(mock_save.call_count, 1)
+        plt.close("all")
+
+    def test_plot_pairing_timeline_missing_material_no_matching_tools(self) -> None:
+        """Raise ValueError when material is absent and no tools match."""
+        from visualization.plot_timeline import plot_pairing_timeline
+
+        df_meta = pd.DataFrame(
+            {
+                "tool": ["OTHER"],
+                "measurement_id": ["M1"],
+                "time": ["2026-01-01 00:00:00"],
+            }
+        )
+        with self.assertRaises(ValueError):
+            plot_pairing_timeline(
+                df_meta, {"source_tool": "J4", "target_tool": "J5"}
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
