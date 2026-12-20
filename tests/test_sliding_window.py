@@ -312,6 +312,144 @@ class TestSlidingWindowPipeline(unittest.TestCase):
         )
         np.testing.assert_allclose(reg_pred, seq_pred, rtol=1e-5, atol=1e-6)
 
+    def test_vectorized_film_sw_eval_parity(self) -> None:
+        """Verify vectorized FiLM SW eval matches sample-by-sample path."""
+        from models.trainer import _evaluate_sliding_window_sample_by_sample
+
+        rng = np.random.default_rng(7)
+        n_samples, n_points = 4, 40
+        x_arr = rng.uniform(1.0, 5.0, (n_samples, n_points)).astype(np.float32)
+        y_arr = (x_arr * 1.1).astype(np.float32)
+        e_arr = np.tile(
+            np.linspace(450.0, 470.0, n_points, dtype=np.float32),
+            (n_samples, 1),
+        )
+        meta = [
+            {
+                "die_one_hot": [1.0, 0.0],
+                "source_tool_one_hot": [1.0, 0.0],
+                "target_tool_one_hot": [0.0, 1.0],
+                "region_one_hot": [1.0, 0.0],
+                "element_multi_hot": [1.0, 0.0],
+                "total_flux_single_die_standardized": float(i - 1.5),
+                "time_standardized": float(i * 0.2),
+                "relative_intensity_single_region": 1.0,
+            }
+            for i in range(n_samples)
+        ]
+        ds = SpectrumPairDataset(x_arr, y_arr, energy=e_arr, metadata=meta)
+        film_cfg = {
+            "resnet_channel": 8,
+            "num_layers": 2,
+            "kernel_size": 3,
+            "dropout": 0.0,
+            "use_batch_norm": False,
+            "padding_mode": "reflect",
+            "shortcut": True,
+            "use_film": True,
+            "film_shortcut": True,
+            "film_internal_layers": True,
+            "encode_die": True,
+            "encode_tool": True,
+            "encode_flux": True,
+            "encode_time": True,
+            "encode_energy": True,
+            "encode_region": True,
+            "encode_relative_intensity": True,
+            "encode_elements": True,
+            "num_dies": 2,
+            "num_tools": 2,
+            "num_regions": 2,
+            "num_elements": 2,
+            "hidden_dim": 8,
+            "energy_scale_ev": 1000.0,
+        }
+        torch.manual_seed(11)
+        model = ResNet1D(12, config=film_cfg)
+        with torch.no_grad():
+            for param in model.parameters():
+                if param.dim() == 2:
+                    param.add_(torch.randn_like(param) * 0.05)
+        crit = SpectralLoss({"w_mse": 1.0, "l2_weight": 0.0})
+        eval_cfg = {"window_size": 12, "stride": 5, "batch_size": 4}
+        loss_vec = evaluate_sliding_window(model, ds, crit, config=eval_cfg)
+        loss_seq = _evaluate_sliding_window_sample_by_sample(
+            model, ds, crit, eval_cfg, torch.device("cpu"), 12, 5
+        )
+        self.assertAlmostEqual(loss_vec, loss_seq, places=5)
+
+    def test_spectrum_pair_energy_bounds_caching(self) -> None:
+        """Verify cached energy_bounds matches endpoints, single-pt, empty."""
+        x = np.ones((3, 5), dtype=np.float32)
+        e = np.array(
+            [
+                [10.0, 11.0, 12.0, 13.0, 14.0],
+                [20.0, 22.0, 24.0, 26.0, 28.0],
+                [30.0, 31.0, 32.0, 33.0, 34.0],
+            ],
+            dtype=np.float32,
+        )
+        ds = SpectrumPairDataset(x, x, energy=e)
+        self.assertIsNotNone(ds.energy_bounds)
+        np.testing.assert_allclose(
+            ds[1]["energy_bounds"].numpy(), np.array([20.0, 28.0], dtype=np.float32)
+        )
+
+        ds_single = SpectrumPairDataset(
+            np.ones((2, 1), dtype=np.float32),
+            np.ones((2, 1), dtype=np.float32),
+            energy=np.array([[5.0], [9.0]], dtype=np.float32),
+        )
+        np.testing.assert_allclose(
+            ds_single[0]["energy_bounds"].numpy(),
+            np.array([5.0, 5.0], dtype=np.float32),
+        )
+
+        ds_empty = SpectrumPairDataset(
+            np.empty((0, 0), dtype=np.float32),
+            np.empty((0, 0), dtype=np.float32),
+            energy=np.empty((0, 0), dtype=np.float32),
+        )
+        self.assertIsNone(ds_empty.energy_bounds)
+
+    def test_film_sw_eval_missing_energy_falls_back_cleanly(self) -> None:
+        """Verify encode_energy=True FiLM SW eval falls back when energy absent."""
+        ds_no_e = SpectrumPairDataset(
+            np.ones((2, 20), dtype=np.float32),
+            np.ones((2, 20), dtype=np.float32),
+        )
+        model = ResNet1D(
+            8,
+            config={
+                "resnet_channel": 4,
+                "num_layers": 2,
+                "kernel_size": 3,
+                "dropout": 0.0,
+                "use_batch_norm": False,
+                "padding_mode": "reflect",
+                "shortcut": True,
+                "use_film": True,
+                "encode_die": False,
+                "encode_tool": False,
+                "encode_flux": False,
+                "encode_time": False,
+                "encode_energy": True,
+                "encode_region": False,
+                "encode_relative_intensity": False,
+                "encode_elements": False,
+                "num_dies": 1,
+                "num_tools": 1,
+                "num_regions": 1,
+                "num_elements": 1,
+                "hidden_dim": 4,
+                "energy_scale_ev": 1000.0,
+            },
+        )
+        with self.assertRaises(ValueError):
+            evaluate_sliding_window(
+                model, ds_no_e, SpectralLoss(), {"window_size": 8, "stride": 4}
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -388,6 +388,224 @@ class TestCPUExecution(unittest.TestCase):
         )
         self.assertEqual(tuple(cond["region_energy_bounds"].shape), (1, 2))
 
+    def test_cached_epoch_parity_and_scoped_threads(self) -> None:
+        """Verify cached epoch eval matches DataLoader and threads restore."""
+        from models.resnet import ResNet1D
+        from models.trainer import (
+            _prepare_tensor_epoch_cache,
+            _run_cached_epoch,
+            _scoped_cpu_threads,
+        )
+
+        rng = np.random.default_rng(3)
+        x_arr = rng.uniform(0.5, 2.0, (6, 16)).astype(np.float32)
+        y_arr = (x_arr * 1.2).astype(np.float32)
+        e_arr = np.tile(np.linspace(70.0, 80.0, 16, dtype=np.float32), (6, 1))
+        meta = [
+            {
+                "region": "Al2p" if i % 2 == 0 else "Ti2p",
+                "die_one_hot": [1.0, 0.0],
+                "source_tool_one_hot": [1.0, 0.0],
+                "target_tool_one_hot": [0.0, 1.0],
+                "region_one_hot": [1.0, 0.0],
+                "element_multi_hot": [1.0, 0.0],
+                "total_flux_single_die_standardized": float(i) * 0.1,
+                "time_standardized": float(i) * -0.1,
+                "relative_intensity_single_region": 1.0,
+            }
+            for i in range(6)
+        ]
+        ds = SpectrumPairDataset(x_arr, y_arr, energy=e_arr, metadata=meta)
+        model = ResNet1D(
+            16,
+            config={
+                "resnet_channel": 8,
+                "num_layers": 2,
+                "kernel_size": 3,
+                "dropout": 0.0,
+                "use_batch_norm": False,
+                "padding_mode": "reflect",
+                "shortcut": True,
+                "use_film": True,
+                "encode_die": True,
+                "encode_tool": True,
+                "encode_flux": True,
+                "encode_time": True,
+                "encode_energy": True,
+                "encode_region": True,
+                "encode_relative_intensity": True,
+                "encode_elements": True,
+                "num_dies": 2,
+                "num_tools": 2,
+                "num_regions": 2,
+                "num_elements": 2,
+                "hidden_dim": 8,
+                "energy_scale_ev": 1000.0,
+            },
+        )
+        crit = SpectralLoss({"region_weights": {"Al2p": 2.0, "Ti2p": 3.0}})
+        loader = DataLoader(
+            ds, batch_size=2, collate_fn=default_spectrum_collate
+        )
+        loss_dl = evaluate(model, loader, crit)
+        cache = _prepare_tensor_epoch_cache(
+            ds, model, crit, torch.device("cpu")
+        )
+        self.assertIsNotNone(cache)
+        loss_cached = _run_cached_epoch(
+            model,
+            cache,
+            crit,
+            {"device": torch.device("cpu"), "batch_size": 2},
+        )
+        self.assertAlmostEqual(loss_cached, loss_dl, places=5)
+
+        orig_threads = torch.get_num_threads()
+        try:
+            torch.set_num_threads(4)
+            with _scoped_cpu_threads(2):
+                self.assertEqual(torch.get_num_threads(), 2)
+            self.assertEqual(torch.get_num_threads(), 4)
+
+            with self.assertRaises(RuntimeError):
+                with _scoped_cpu_threads(1):
+                    self.assertEqual(torch.get_num_threads(), 1)
+                    raise RuntimeError("boom")
+            self.assertEqual(torch.get_num_threads(), 4)
+
+            torch.set_num_threads(2)
+            with _scoped_cpu_threads(4):
+                self.assertEqual(torch.get_num_threads(), 2)
+            self.assertEqual(torch.get_num_threads(), 2)
+        finally:
+            torch.set_num_threads(orig_threads)
+
+    def test_train_model_region_sw_with_film(self) -> None:
+        """Verify cached SW FiLM training path runs end-to-end cleanly."""
+        from models.resnet import ResNet1D
+
+        n_pts = 20
+        x_arr = np.ones((4, n_pts), dtype=np.float32)
+        e_arr = np.tile(np.linspace(10.0, 20.0, n_pts, dtype=np.float32), (4, 1))
+        meta = [
+            {
+                "die_one_hot": [1.0, 0.0],
+                "source_tool_one_hot": [1.0, 0.0],
+                "target_tool_one_hot": [0.0, 1.0],
+                "region_one_hot": [1.0, 0.0],
+                "element_multi_hot": [1.0, 0.0],
+                "total_flux_single_die_standardized": 0.0,
+                "time_standardized": 0.0,
+                "relative_intensity_single_region": 1.0,
+            }
+            for _ in range(4)
+        ]
+        ds = SpectrumPairDataset(x_arr, x_arr * 1.1, energy=e_arr, metadata=meta)
+        film_cfg = {
+            "resnet_channel": 8,
+            "num_layers": 2,
+            "kernel_size": 3,
+            "dropout": 0.0,
+            "use_batch_norm": False,
+            "padding_mode": "reflect",
+            "shortcut": True,
+            "use_film": True,
+            "film_shortcut": True,
+            "encode_die": True,
+            "encode_tool": True,
+            "encode_flux": True,
+            "encode_time": True,
+            "encode_energy": True,
+            "encode_region": True,
+            "encode_relative_intensity": True,
+            "encode_elements": True,
+            "num_dies": 2,
+            "num_tools": 2,
+            "num_regions": 2,
+            "num_elements": 2,
+            "hidden_dim": 8,
+            "energy_scale_ev": 1000.0,
+        }
+        model = ResNet1D(8, config=film_cfg)
+        res = train_model_region(
+            ds,
+            ds,
+            config={
+                **film_cfg,
+                "model": model,
+                "use_sliding_window": True,
+                "window_size": 8,
+                "stride": 4,
+                "epochs": 2,
+                "batch_size": 4,
+                "verbose": False,
+            },
+        )
+        self.assertEqual(len(res["history"]["val_loss"]), 2)
+        self.assertTrue(np.all(np.isfinite(res["history"]["val_loss"])))
+
+    def test_multi_backed_patch_cache_returns_none_and_stage2_l2_parity(self) -> None:
+        """Verify multi-backed patch fallback and Stage 9B L2 eval parity."""
+        from models.residual_stage import (
+            ResidualCorrectionWrapper,
+            _evaluate_loader_loss,
+        )
+        from models.trainer import (
+            _prepare_tensor_epoch_cache,
+            _run_cached_epoch,
+        )
+
+        # Concatenated multi-backed SpectrumPatchDataset must fall back to DataLoader.
+        ds_a = SpectrumPairDataset(torch.randn(2, 12), torch.randn(2, 12))
+        ds_b = SpectrumPairDataset(torch.randn(2, 16), torch.randn(2, 16))
+        merged = SpectrumPatchDataset.concatenate(
+            [
+                SpectrumPatchDataset(ds_a, window_size=6, stride=3),
+                SpectrumPatchDataset(ds_b, window_size=6, stride=3),
+            ]
+        )
+        crit = SpectralLoss({"l2_weight": 0.1})
+        self.assertIsNone(
+            _prepare_tensor_epoch_cache(
+                merged, nn.Conv1d(1, 1, 1), crit, torch.device("cpu")
+            )
+        )
+
+        # Stage 9B cached eval with pass_model_on_eval=True matches loader L2 loss.
+        wrapper = ResidualCorrectionWrapper(
+            12,
+            {
+                "resnet_channel": 4,
+                "num_layers": 2,
+                "kernel_size": 3,
+                "dropout": 0.0,
+                "use_batch_norm": False,
+                "padding_mode": "reflect",
+                "use_film": False,
+            },
+        )
+        loader = DataLoader(
+            ds_a, batch_size=2, collate_fn=default_spectrum_collate
+        )
+        loss_loader = _evaluate_loader_loss(
+            wrapper, loader, crit, torch.device("cpu")
+        )
+        cache = _prepare_tensor_epoch_cache(
+            ds_a, wrapper, crit, torch.device("cpu")
+        )
+        self.assertIsNotNone(cache)
+        loss_cached = _run_cached_epoch(
+            wrapper,
+            cache,
+            crit,
+            {
+                "device": torch.device("cpu"),
+                "batch_size": 2,
+                "pass_model_on_eval": True,
+            },
+        )
+        self.assertAlmostEqual(loss_cached, loss_loader, places=5)
+
 
 if __name__ == "__main__":
     unittest.main()

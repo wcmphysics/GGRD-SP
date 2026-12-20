@@ -395,6 +395,104 @@ class TestGPFluxPipeline(unittest.TestCase):
         fig, _ = plot_gp_die_flux_timeline(bundle, {"plot": {"plot_die": 0}})
         self.assertIsNotNone(fig)
 
+    def test_convergence_early_stopping_and_thread_restore(self) -> None:
+        """Verify GP early stopping, tol=0 override, and thread restore."""
+        from unittest.mock import patch
+        import gpytorch
+
+        ds = build_gp_flux_dataset(self.df_meta, "J4", {})
+        orig_threads = torch.get_num_threads()
+        orig_fwd = gpytorch.mlls.ExactMarginalLogLikelihood.forward
+
+        def _count_iters(cfg: dict) -> tuple[int, tuple]:
+            calls = [0]
+
+            def _wrapped(mll_self, *args, **kwargs):
+                calls[0] += 1
+                return orig_fwd(mll_self, *args, **kwargs)
+
+            torch.manual_seed(42)
+            with patch.object(
+                gpytorch.mlls.ExactMarginalLogLikelihood, "forward", _wrapped
+            ):
+                model, likelihood = train_gp_die_flux_model(
+                    ds["train_x"], ds["train_y"], cfg
+                )
+            self.assertEqual(torch.get_num_threads(), orig_threads)
+            preds = predict_gp_die_flux(
+                model, likelihood, ds["train_x"][:5], ds["scaler"]
+            )
+            return calls[0], preds
+
+        # Loose tolerance must terminate well before num_iterations.
+        early_iters, _ = _count_iters(
+            {
+                "training": {
+                    "num_iterations": 80,
+                    "learning_rate": 0.05,
+                    "convergence_tolerance": 1.0,
+                    "convergence_patience": 3,
+                }
+            }
+        )
+        self.assertLess(early_iters, 80)
+
+        # convergence_tolerance=0.0 must run every configured iteration.
+        full_iters, full_preds = _count_iters(
+            {
+                "training": {
+                    "num_iterations": 150,
+                    "learning_rate": 0.05,
+                    "convergence_tolerance": 0.0,
+                }
+            }
+        )
+        self.assertEqual(full_iters, 150)
+
+        # Default convergence tolerance stays close to full 150-iter output.
+        default_iters, default_preds = _count_iters(
+            {
+                "training": {
+                    "num_iterations": 150,
+                    "learning_rate": 0.05,
+                    "convergence_tolerance": 1e-4,
+                    "convergence_patience": 10,
+                }
+            }
+        )
+        self.assertLessEqual(default_iters, 150)
+        np.testing.assert_allclose(
+            default_preds[0], full_preds[0], rtol=0.05, atol=1e-2
+        )
+
+        # Thread count must restore even on non-finite MLL loss exception.
+        try:
+            torch.set_num_threads(2)
+            with patch.object(
+                gpytorch.mlls.ExactMarginalLogLikelihood,
+                "forward",
+                return_value=torch.tensor(float("nan")),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "Non-finite"):
+                    train_gp_die_flux_model(ds["train_x"], ds["train_y"], {})
+            self.assertEqual(torch.get_num_threads(), 2)
+        finally:
+            torch.set_num_threads(orig_threads)
+
+        # Direct callers passing negative tol or patience < 1 are rejected.
+        with self.assertRaisesRegex(ValueError, "convergence_tolerance"):
+            train_gp_die_flux_model(
+                ds["train_x"],
+                ds["train_y"],
+                {"training": {"convergence_tolerance": -1e-4}},
+            )
+        with self.assertRaisesRegex(ValueError, "convergence_patience"):
+            train_gp_die_flux_model(
+                ds["train_x"],
+                ds["train_y"],
+                {"training": {"convergence_patience": 0}},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
