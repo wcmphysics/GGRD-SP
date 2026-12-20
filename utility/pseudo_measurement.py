@@ -88,6 +88,25 @@ def pseudo_voigt(
     return amplitude * ((1.0 - eta) * gaussian + eta * lorentzian)
 
 
+def _resolve_cycle_base_level(
+    cycle_idx: int,
+    jump_std: float,
+    rng: np.random.Generator,
+    cycle_cache: dict[int, float] | None,
+) -> float:
+    """Return cached or newly sampled post-maintenance baseline level."""
+    if cycle_cache is None:
+        return 1.0
+    if cycle_idx not in cycle_cache:
+        reset_level = (
+            1.0
+            if (cycle_idx == 0 or jump_std == 0.0)
+            else float(rng.normal(1.0, jump_std))
+        )
+        cycle_cache[cycle_idx] = float(np.clip(reset_level, 0.8, 1.3))
+    return cycle_cache[cycle_idx]
+
+
 def calculate_time_decay_factor(
     meas_time: datetime,
     base_time: datetime,
@@ -139,19 +158,9 @@ def calculate_time_decay_factor(
     delta_days = max(0.0, (meas_time - base_time).total_seconds() / 86400.0)
     cycle_idx = int(delta_days // interval_days)
     days_in_cycle = delta_days - (cycle_idx * interval_days)
-
-    if cycle_cache is not None:
-        if cycle_idx not in cycle_cache:
-            reset_level = (
-                1.0
-                if (cycle_idx == 0 or jump_std == 0.0)
-                else float(rng.normal(1.0, jump_std))
-            )
-            cycle_cache[cycle_idx] = float(np.clip(reset_level, 0.8, 1.3))
-        base_level = cycle_cache[cycle_idx]
-    else:
-        base_level = 1.0
-
+    base_level = _resolve_cycle_base_level(
+        cycle_idx, jump_std, rng, cycle_cache
+    )
     scale = base_level - (decay_rate * days_in_cycle)
     return float(np.clip(scale, decay_floor, 2.0))
 
@@ -507,24 +516,27 @@ def _validate_shirley_config(config: dict[str, Any]) -> None:
             )
 
 
-def _validate_wafer_property_range(
-    bounds: Any, name: str, *, strictly_positive: bool = False
-) -> None:
-    """Validate a [min, max] wafer property range (allowing min == max)."""
+def _parse_numeric_pair(bounds: Any, name: str) -> tuple[float, float]:
+    """Parse a 2-element non-boolean numeric range into (lo, hi) floats."""
     if not isinstance(bounds, (tuple, list)) or len(bounds) != 2:
         raise ValueError(
             f"{name} must be a 2-element [min, max] range, got {bounds!r}."
         )
     if isinstance(bounds[0], bool) or isinstance(bounds[1], bool):
-        raise ValueError(
-            f"{name} bounds must be numeric, got {bounds!r}."
-        )
+        raise ValueError(f"{name} bounds must be numeric, got {bounds!r}.")
     try:
-        lo, hi = float(bounds[0]), float(bounds[1])
+        return float(bounds[0]), float(bounds[1])
     except (TypeError, ValueError) as err:
         raise ValueError(
             f"{name} bounds must be numeric, got {bounds!r}."
         ) from err
+
+
+def _validate_wafer_property_range(
+    bounds: Any, name: str, *, strictly_positive: bool = False
+) -> None:
+    """Validate a [min, max] wafer property range (allowing min == max)."""
+    lo, hi = _parse_numeric_pair(bounds, name)
     if not (np.isfinite(lo) and np.isfinite(hi)) or hi < lo:
         raise ValueError(
             f"{name} must satisfy finite min <= max, got ({lo}, {hi})."
@@ -902,6 +914,80 @@ def _synthesize_single_region_row(
     return spec, bg_strength
 
 
+def _synthesize_tool_sessions(
+    gen_state: dict[str, Any],
+    mat_name: str,
+    rcp_name: str,
+    tool: str,
+    tool_times: list[datetime],
+    spectrum_idx: int,
+) -> int:
+    """Synthesize all sessions, dies, and regions for one tool in a group."""
+    synth_ctx = gen_state["synth_ctx"]
+    merged_config = gen_state["merged_config"]
+    t_off = _as_dict(gen_state["tool_offsets"].get(tool, {}))
+    synth_ctx["tool_shift"] = float(t_off.get("shift_ev", 0.0))
+    tool_scale = float(t_off.get("scale", 1.0))
+    maint_cache = gen_state["tool_maint_caches"].setdefault(tool, {})
+    rng = gen_state["rng"]
+    wafer_rng = gen_state["wafer_rng"]
+    n_die = gen_state["n_die"]
+    n_points = gen_state["n_points"]
+    mat_active = gen_state["active_regions"][mat_name]
+    rcp_regions = gen_state["recipes"][rcp_name].keys()
+
+    # Preserve exact RNG call order across sessions, dies, and regions.
+    for meas_num, meas_time in enumerate(tool_times):
+        meas_id = f"{mat_name}-{rcp_name}-M-{tool}-{meas_num:05d}"
+        t7_code = f"T7_{(meas_num // gen_state['meas_per_t7']) + 1:03d}"
+        thickness, temperature = _sample_wafer_properties(
+            *gen_state["mat_wafer_ranges"][mat_name], wafer_rng
+        )
+        time_scale = calculate_time_decay_factor(
+            meas_time=meas_time,
+            base_time=gen_state["base_time"],
+            config=merged_config,
+            rng=rng,
+            cycle_cache=maint_cache,
+        )
+        for die_idx in range(n_die):
+            die_scale = _sample_die_scale(
+                die_idx, gen_state["die_base_factors"], gen_state["die_rep_std"], rng
+            )
+            total_scale = float(tool_scale * time_scale * die_scale)
+            synth_ctx["total_scale"] = total_scale
+            for reg_name in rcp_regions:
+                e_grid = gen_state["recipe_grids"][(rcp_name, reg_name)]
+                spec, rel_strength = _synthesize_single_region_row(
+                    mat_name, reg_name, e_grid, reg_name in mat_active, synth_ctx, rng
+                )
+                gen_state["ary_intensity"][spectrum_idx] = spec
+                gen_state["ary_energy"][spectrum_idx] = e_grid
+                gen_state["meta_records"].append(
+                    {
+                        "spectrum_index": spectrum_idx,
+                        "material": mat_name,
+                        "recipe": rcp_name,
+                        "tool": tool,
+                        "measurement_id": meas_id,
+                        "t7_code": t7_code,
+                        "time": pd.Timestamp(meas_time),
+                        "die": die_idx,
+                        "region": reg_name,
+                        "n_points": n_points,
+                        "thickness": thickness,
+                        "temperature": temperature,
+                        "relative_strength": rel_strength,
+                        "scale_tool": tool_scale,
+                        "scale_time": time_scale,
+                        "scale_die": die_scale,
+                        "scale_total": total_scale,
+                    }
+                )
+                spectrum_idx += 1
+    return spectrum_idx
+
+
 def generate_pseudo_measurements(
     config: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
@@ -936,9 +1022,6 @@ def generate_pseudo_measurements(
     material_recipes = merged_config["material_recipes"]
     n_die = int(merged_config["n_die"])
     n_points = int(merged_config["n_points"])
-    meas_per_t7 = int(merged_config.get("measurements_per_t7_code", 10))
-    tool_offsets = merged_config.get("tool_offsets", {})
-
     seed = merged_config.get("seed")
     rng = np.random.default_rng(seed)
     wafer_rng = np.random.default_rng(
@@ -952,33 +1035,45 @@ def generate_pseudo_measurements(
     )
 
     # Precompute recipe energy grids and material-specific spectral resources.
-    recipe_grids = _build_recipe_energy_grids(recipes, n_points)
     active_regions, mat_profiles, mat_strengths, mat_norm_factors = (
         _build_material_resources(materials)
     )
-    mat_wafer_ranges = _resolve_material_wafer_ranges(
-        materials, merged_config.get("wafer_properties")
-    )
-    synth_ctx = {
-        "mat_profiles": mat_profiles,
-        "mat_strengths": mat_strengths,
-        "mat_norm_factors": mat_norm_factors,
-        "noise_rel_std": float(merged_config["noise_relative_std"]),
-        "bg_rel_strength": float(merged_config["background_relative_strength"]),
-        "shirley_cfg": _as_dict(merged_config.get("shirley_background")),
-    }
-
     n_total = _count_total_spectra(material_recipes, recipes, n_die)
-    ary_intensity = np.empty((n_total, n_points), dtype=np.float64)
-    ary_energy = np.empty((n_total, n_points), dtype=np.float64)
-    meta_records: list[dict[str, Any]] = []
-    tool_maint_caches: dict[str, dict[int, float]] = {}
+    gen_state: dict[str, Any] = {
+        "merged_config": merged_config,
+        "recipes": recipes,
+        "tool_offsets": merged_config.get("tool_offsets", {}),
+        "n_die": n_die,
+        "n_points": n_points,
+        "meas_per_t7": int(merged_config.get("measurements_per_t7_code", 10)),
+        "rng": rng,
+        "wafer_rng": wafer_rng,
+        "base_time": base_time,
+        "die_base_factors": die_base_factors,
+        "die_rep_std": die_rep_std,
+        "recipe_grids": _build_recipe_energy_grids(recipes, n_points),
+        "active_regions": active_regions,
+        "mat_wafer_ranges": _resolve_material_wafer_ranges(
+            materials, merged_config.get("wafer_properties")
+        ),
+        "synth_ctx": {
+            "mat_profiles": mat_profiles,
+            "mat_strengths": mat_strengths,
+            "mat_norm_factors": mat_norm_factors,
+            "noise_rel_std": float(merged_config["noise_relative_std"]),
+            "bg_rel_strength": float(merged_config["background_relative_strength"]),
+            "shirley_cfg": _as_dict(merged_config.get("shirley_background")),
+        },
+        "ary_intensity": np.empty((n_total, n_points), dtype=np.float64),
+        "ary_energy": np.empty((n_total, n_points), dtype=np.float64),
+        "meta_records": [],
+        "tool_maint_caches": {},
+    }
 
     # Synthesize spectra per (material, recipe, tool) measurement group.
     spectrum_idx = 0
     pair_idx = 0
     for mat_name, rcp_map in material_recipes.items():
-        mat_active = active_regions[mat_name]
         for rcp_name, tool_counts in rcp_map.items():
             active_tools = [t for t, c in tool_counts.items() if c > 0]
             group_start = base_time + timedelta(minutes=15 * pair_idx)
@@ -992,70 +1087,15 @@ def generate_pseudo_measurements(
                 rng=rng,
             )
             pair_idx += 1
-            rcp_regions = list(recipes[rcp_name].keys())
-
             for tool in active_tools:
-                t_off = _as_dict(tool_offsets.get(tool, {}))
-                synth_ctx["tool_shift"] = float(t_off.get("shift_ev", 0.0))
-                tool_scale = float(t_off.get("scale", 1.0))
-                maint_cache = tool_maint_caches.setdefault(tool, {})
+                spectrum_idx = _synthesize_tool_sessions(
+                    gen_state, mat_name, rcp_name, tool, timelines[tool], spectrum_idx
+                )
 
-                for meas_num, meas_time in enumerate(timelines[tool]):
-                    meas_id = f"{mat_name}-{rcp_name}-M-{tool}-{meas_num:05d}"
-                    t7_code = f"T7_{(meas_num // meas_per_t7) + 1:03d}"
-                    thickness, temperature = _sample_wafer_properties(
-                        *mat_wafer_ranges[mat_name], wafer_rng
-                    )
-                    time_scale = calculate_time_decay_factor(
-                        meas_time=meas_time,
-                        base_time=base_time,
-                        config=merged_config,
-                        rng=rng,
-                        cycle_cache=maint_cache,
-                    )
-
-                    for die_idx in range(n_die):
-                        die_scale = _sample_die_scale(
-                            die_idx, die_base_factors, die_rep_std, rng
-                        )
-                        total_scale = float(tool_scale * time_scale * die_scale)
-                        synth_ctx["total_scale"] = total_scale
-
-                        for reg_name in rcp_regions:
-                            e_grid = recipe_grids[(rcp_name, reg_name)]
-                            spec, rel_strength = _synthesize_single_region_row(
-                                mat_name,
-                                reg_name,
-                                e_grid,
-                                reg_name in mat_active,
-                                synth_ctx,
-                                rng,
-                            )
-                            ary_intensity[spectrum_idx] = spec
-                            ary_energy[spectrum_idx] = e_grid
-                            meta_records.append(
-                                {
-                                    "spectrum_index": spectrum_idx,
-                                    "material": mat_name,
-                                    "recipe": rcp_name,
-                                    "tool": tool,
-                                    "measurement_id": meas_id,
-                                    "t7_code": t7_code,
-                                    "time": pd.Timestamp(meas_time),
-                                    "die": die_idx,
-                                    "region": reg_name,
-                                    "n_points": n_points,
-                                    "thickness": thickness,
-                                    "temperature": temperature,
-                                    "relative_strength": rel_strength,
-                                    "scale_tool": tool_scale,
-                                    "scale_time": time_scale,
-                                    "scale_die": die_scale,
-                                    "scale_total": total_scale,
-                                }
-                            )
-                            spectrum_idx += 1
-
-    return ary_intensity, ary_energy, pd.DataFrame(meta_records)
+    return (
+        gen_state["ary_intensity"],
+        gen_state["ary_energy"],
+        pd.DataFrame(gen_state["meta_records"]),
+    )
 
 

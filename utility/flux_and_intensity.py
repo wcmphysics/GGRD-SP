@@ -65,6 +65,112 @@ def integrate_spectral_flux(
     return float(val) if np.ndim(val) == 0 else val
 
 
+def _validate_flux_inputs(
+    ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
+    df_meta: pd.DataFrame,
+) -> None:
+    """Validate array row counts and required df_meta columns for flux."""
+    if len(ary_intensity) != len(ary_energy):
+        raise ValueError(
+            "ary_intensity and ary_energy must have same row count, "
+            f"got {len(ary_intensity)} vs {len(ary_energy)}."
+        )
+    required_cols = ["spectrum_index", "measurement_id", "die", "region"]
+    missing_cols = [c for c in required_cols if c not in df_meta.columns]
+    if missing_cols:
+        raise ValueError(
+            "df_meta missing required columns for flux calculation: "
+            f"{missing_cols}"
+        )
+
+
+def _populate_hierarchical_flux_and_intensity(
+    df_res: pd.DataFrame,
+    ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
+) -> None:
+    """Compute regional, die, and measurement intensity/flux columns."""
+    indices = df_res["spectrum_index"].astype(int).to_numpy()
+    n_total = len(ary_intensity)
+    if indices.min() < 0 or indices.max() >= n_total:
+        raise ValueError(
+            "spectrum_index in df_meta contains out-of-bounds values: "
+            f"[{indices.min()}, {indices.max()}] for array length {n_total}."
+        )
+    sub_intensity = ary_intensity[indices]
+    sub_energy = ary_energy[indices]
+
+    # 1. Mean and relative intensity metrics.
+    df_res["mean_intensity_single_region"] = np.mean(
+        sub_intensity, axis=-1
+    ).astype(np.float32)
+    die_group_int = df_res.groupby(["measurement_id", "die"])[
+        "mean_intensity_single_region"
+    ]
+    df_res["mean_intensity_single_die"] = die_group_int.transform(
+        "mean"
+    ).astype(np.float32)
+    denom_intensity = np.maximum(
+        df_res["mean_intensity_single_die"].to_numpy(dtype=np.float32), 1e-12
+    )
+    df_res["relative_intensity_single_region"] = (
+        df_res["mean_intensity_single_region"] / denom_intensity
+    ).astype(np.float32)
+
+    # 2. Integrated flux metrics across region, die, and measurement.
+    df_res["total_flux_single_region"] = integrate_spectral_flux(
+        sub_intensity, sub_energy, axis=-1
+    ).astype(np.float32)
+    die_group_flux = df_res.groupby(["measurement_id", "die"])[
+        "total_flux_single_region"
+    ]
+    df_res["mean_flux_across_regions_single_die"] = die_group_flux.transform(
+        "mean"
+    ).astype(np.float32)
+    df_res["total_flux_single_die"] = die_group_flux.transform("sum").astype(
+        np.float32
+    )
+    die_summary = df_res.drop_duplicates(subset=["measurement_id", "die"])
+    meas_grp = die_summary.groupby("measurement_id")["total_flux_single_die"]
+    df_res["mean_flux_across_dies_single_measurement"] = (
+        df_res["measurement_id"].map(meas_grp.mean()).astype(np.float32)
+    )
+    df_res["total_flux_single_measurement"] = (
+        df_res["measurement_id"].map(meas_grp.sum()).astype(np.float32)
+    )
+
+
+def _apply_optional_die_flux_standardization(
+    df_res: pd.DataFrame, cfg: dict[str, Any]
+) -> None:
+    """Optionally standardize total_flux_single_die using fit_split or train."""
+    if not bool(cfg.get("standardize_die_flux", True)):
+        return
+    fit_split = cfg.get("fit_split")
+    if fit_split is not None:
+        if "split" not in df_res.columns:
+            raise KeyError(
+                "df_meta must contain 'split' column to compute "
+                "'total_flux_single_die_standardized'. Please run "
+                "split_measurement_sessions before standardizing die flux."
+            )
+        if not (df_res["split"] == fit_split).any():
+            avail = list(df_res["split"].dropna().unique())
+            raise ValueError(
+                f"Specified fit_split '{fit_split}' was not found in "
+                f"df_meta['split']. Available splits: {avail}."
+            )
+        _standardize_die_flux_in_place(df_res, str(fit_split))
+        return
+    if "split" in df_res.columns and (df_res["split"] == "train").any():
+        _standardize_die_flux_in_place(df_res, "train")
+    else:
+        df_res["total_flux_single_die_standardized"] = pd.Series(
+            np.nan, index=df_res.index, dtype=np.float32
+        )
+
+
 def calculate_flux_and_intensity(
     ary_intensity: np.ndarray,
     ary_energy: np.ndarray,
@@ -115,19 +221,7 @@ def calculate_flux_and_intensity(
         If inputs have mismatched lengths, out-of-bounds indices, missing
         required columns, or specified fit_split is not found.
     """
-    if len(ary_intensity) != len(ary_energy):
-        raise ValueError(
-            f"ary_intensity and ary_energy must have same row count, "
-            f"got {len(ary_intensity)} vs {len(ary_energy)}."
-        )
-
-    required_cols = ["spectrum_index", "measurement_id", "die", "region"]
-    missing_cols = [c for c in required_cols if c not in df_meta.columns]
-    if missing_cols:
-        raise ValueError(
-            f"df_meta missing required columns for flux calculation: {missing_cols}"
-        )
-
+    _validate_flux_inputs(ary_intensity, ary_energy, df_meta)
     df_res = df_meta.copy()
     appended_cols = [
         "mean_intensity_single_region",
@@ -145,92 +239,8 @@ def calculate_flux_and_intensity(
             df_res[col] = pd.Series(dtype=np.float32)
         return df_res
 
-    indices = df_res["spectrum_index"].astype(int).to_numpy()
-    n_total = len(ary_intensity)
-    if indices.min() < 0 or indices.max() >= n_total:
-        raise ValueError(
-            f"spectrum_index in df_meta contains out-of-bounds values: "
-            f"[{indices.min()}, {indices.max()}] for array length {n_total}."
-        )
-
-    sub_intensity = ary_intensity[indices]
-    sub_energy = ary_energy[indices]
-
-    # 1. Mean intensity calculations
-    df_res["mean_intensity_single_region"] = np.mean(
-        sub_intensity, axis=-1
-    ).astype(np.float32)
-
-    die_group_int = df_res.groupby(["measurement_id", "die"])[
-        "mean_intensity_single_region"
-    ]
-    df_res["mean_intensity_single_die"] = die_group_int.transform(
-        "mean"
-    ).astype(np.float32)
-
-    # Relative regional intensity: regional mean / die mean
-    denom_intensity = np.maximum(
-        df_res["mean_intensity_single_die"].to_numpy(dtype=np.float32), 1e-12
-    )
-    df_res["relative_intensity_single_region"] = (
-        df_res["mean_intensity_single_region"] / denom_intensity
-    ).astype(np.float32)
-
-    # 2. Flux calculations
-    df_res["total_flux_single_region"] = integrate_spectral_flux(
-        sub_intensity, sub_energy, axis=-1
-    ).astype(np.float32)
-
-    die_group_flux = df_res.groupby(["measurement_id", "die"])[
-        "total_flux_single_region"
-    ]
-    df_res["mean_flux_across_regions_single_die"] = die_group_flux.transform(
-        "mean"
-    ).astype(np.float32)
-    df_res["total_flux_single_die"] = die_group_flux.transform("sum").astype(
-        np.float32
-    )
-
-    die_summary = df_res.drop_duplicates(subset=["measurement_id", "die"])
-    meas_mean_die = die_summary.groupby("measurement_id")[
-        "total_flux_single_die"
-    ].mean()
-    meas_total_die = die_summary.groupby("measurement_id")[
-        "total_flux_single_die"
-    ].sum()
-
-    df_res["mean_flux_across_dies_single_measurement"] = (
-        df_res["measurement_id"].map(meas_mean_die).astype(np.float32)
-    )
-    df_res["total_flux_single_measurement"] = (
-        df_res["measurement_id"].map(meas_total_die).astype(np.float32)
-    )
-
-    cfg = config or {}
-    if not bool(cfg.get("standardize_die_flux", True)):
-        return df_res
-
-    fit_split = cfg.get("fit_split")
-    if fit_split is not None:
-        if "split" not in df_res.columns:
-            raise KeyError(
-                "df_meta must contain 'split' column to compute "
-                "'total_flux_single_die_standardized'. Please run "
-                "split_measurement_sessions before standardizing die flux."
-            )
-        if not (df_res["split"] == fit_split).any():
-            raise ValueError(
-                f"Specified fit_split '{fit_split}' was not found in df_meta['split']. "
-                f"Available splits: {list(df_res['split'].dropna().unique())}."
-            )
-        _standardize_die_flux_in_place(df_res, str(fit_split))
-    elif "split" in df_res.columns and (df_res["split"] == "train").any():
-        _standardize_die_flux_in_place(df_res, "train")
-    else:
-        df_res["total_flux_single_die_standardized"] = pd.Series(
-            np.nan, index=df_res.index, dtype=np.float32
-        )
-
+    _populate_hierarchical_flux_and_intensity(df_res, ary_intensity, ary_energy)
+    _apply_optional_die_flux_standardization(df_res, config or {})
     return df_res
 
 
@@ -313,6 +323,35 @@ def _standardize_die_flux_in_place(
     )
 
 
+def _validate_time_standardization_inputs(
+    df_res: pd.DataFrame, fit_split: str
+) -> None:
+    """Validate split column, fit_split presence, and parseable timestamps."""
+    if "split" not in df_res.columns:
+        raise KeyError(
+            "df_meta must contain 'split' column to compute "
+            "'time_standardized'. Please run split_measurement_sessions before "
+            "standardizing measurement time."
+        )
+    if not (df_res["split"] == fit_split).any():
+        avail = list(df_res["split"].dropna().unique())
+        raise ValueError(
+            f"Specified fit_split '{fit_split}' was not found in "
+            f"df_meta['split']. Available splits: {avail}."
+        )
+    if df_res["measurement_id"].isna().any() or df_res["time"].isna().any():
+        raise ValueError(
+            "Columns 'measurement_id' and 'time' in df_meta must not contain "
+            "null values when computing time_standardized."
+        )
+    try:
+        pd.to_datetime(df_res["time"])
+    except (ValueError, TypeError) as err:
+        raise ValueError(
+            f"Failed to parse timestamps in df_meta['time']: {err}"
+        ) from err
+
+
 def calculate_standardized_time(
     df_meta: pd.DataFrame,
     config: dict[str, Any] | None = None,
@@ -346,7 +385,8 @@ def calculate_standardized_time(
     ]
     if missing_cols:
         raise ValueError(
-            f"df_meta missing required columns for time standardization: {missing_cols}"
+            "df_meta missing required columns for time standardization: "
+            f"{missing_cols}"
         )
 
     df_res = df_meta.copy()
@@ -354,33 +394,8 @@ def calculate_standardized_time(
         df_res["time_standardized"] = pd.Series(dtype=np.float32)
         return df_res
 
-    if "split" not in df_res.columns:
-        raise KeyError(
-            "df_meta must contain 'split' column to compute 'time_standardized'. "
-            "Please run split_measurement_sessions before standardizing measurement time."
-        )
-
-    cfg = config or {}
-    fit_split = cfg.get("fit_split", "train")
-    if not (df_res["split"] == fit_split).any():
-        raise ValueError(
-            f"Specified fit_split '{fit_split}' was not found in df_meta['split']. "
-            f"Available splits: {list(df_res['split'].dropna().unique())}."
-        )
-
-    if df_res["measurement_id"].isna().any() or df_res["time"].isna().any():
-        raise ValueError(
-            "Columns 'measurement_id' and 'time' in df_meta must not contain "
-            "null values when computing time_standardized."
-        )
-
-    try:
-        pd.to_datetime(df_res["time"])
-    except (ValueError, TypeError) as err:
-        raise ValueError(
-            f"Failed to parse timestamps in df_meta['time']: {err}"
-        ) from err
-
+    fit_split = (config or {}).get("fit_split", "train")
+    _validate_time_standardization_inputs(df_res, fit_split)
     _standardize_feature_per_tool(
         df_res,
         source_column="time",
@@ -390,7 +405,6 @@ def calculate_standardized_time(
         unit_label="sessions",
         is_datetime=True,
     )
-
     return df_res
 
 
@@ -455,6 +469,30 @@ def standardize_metadata_features(
     return df_res
 
 
+def _read_existing_die_total_flux(
+    df_meta: pd.DataFrame,
+) -> dict[tuple[str, int], float]:
+    """Read and validate precomputed total_flux_single_die values."""
+    sub = df_meta.drop_duplicates(subset=["measurement_id", "die"])
+    flux_map: dict[tuple[str, int], float] = {}
+    invalid_rows: list[tuple[str, int]] = []
+    for r in sub.itertuples():
+        key = (str(r.measurement_id), int(r.die))
+        val = r.total_flux_single_die
+        if pd.isna(val) or not np.isfinite(float(val)):
+            invalid_rows.append(key)
+        else:
+            flux_map[key] = float(val)
+    if invalid_rows:
+        raise ValueError(
+            "df_meta contains invalid or NaN 'total_flux_single_die' "
+            f"values for {len(invalid_rows)} (measurement_id, die) "
+            f"pairs: {invalid_rows[:5]}. All rows must have valid "
+            "numerical total_flux_single_die if the column is present."
+        )
+    return flux_map
+
+
 def compute_die_total_flux(
     df_meta: pd.DataFrame,
     ary_intensity: np.ndarray,
@@ -486,24 +524,7 @@ def compute_die_total_flux(
         "total_flux_single_die" in df_meta.columns
         and not df_meta["total_flux_single_die"].isna().all()
     ):
-        sub = df_meta.drop_duplicates(subset=["measurement_id", "die"])
-        invalid_rows = [
-            (str(r.measurement_id), int(r.die))
-            for r in sub.itertuples()
-            if pd.isna(r.total_flux_single_die)
-            or not np.isfinite(float(r.total_flux_single_die))
-        ]
-        if invalid_rows:
-            raise ValueError(
-                "df_meta contains invalid or NaN 'total_flux_single_die' "
-                f"values for {len(invalid_rows)} (measurement_id, die) "
-                f"pairs: {invalid_rows[:5]}. All rows must have valid "
-                "numerical total_flux_single_die if the column is present."
-            )
-        return {
-            (str(r.measurement_id), int(r.die)): float(r.total_flux_single_die)
-            for r in sub.itertuples()
-        }
+        return _read_existing_die_total_flux(df_meta)
 
     valid_mask = (df_meta["spectrum_index"] >= 0) & (
         df_meta["spectrum_index"] < len(ary_intensity)
@@ -531,7 +552,4 @@ def compute_die_total_flux(
         .groupby(["measurement_id", "die"], sort=False)["_area"]
         .sum()
     )
-    return {
-        (str(m), int(d)): float(val)
-        for (m, d), val in grouped.items()
-    }
+    return {(str(m), int(d)): float(val) for (m, d), val in grouped.items()}

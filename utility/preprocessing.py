@@ -5,11 +5,11 @@ feature standardization, and canonical categorical tool/region index mapping.
 """
 
 from dataclasses import dataclass
-import re
 from typing import Any, Self
 import numpy as np
 import pandas as pd
 
+from utility.config_io import parse_element_symbol
 from utility.flux_and_intensity import (
     calculate_flux_and_intensity,
     standardize_metadata_features,
@@ -64,12 +64,21 @@ class PreprocessOutput(tuple):
         return obj
 
 
-def _parse_element_from_region(region_name: str) -> str:
-    """Extract chemical element symbol from region string (e.g. 'Ti2p' -> 'Ti')."""
-    match = re.match(r"^([A-Z][a-z]?)", str(region_name).strip())
-    if match:
-        return match.group(1)
-    return str(region_name).strip()
+def inject_dataset_metadata(
+    config: dict[str, Any], dataset_metadata: DatasetMetadata
+) -> None:
+    """Propagate dataset categorical metadata into primary and 2nd-stage cfg."""
+    updates = dataset_metadata.to_dict()
+    for sec_key in ("training", "prediction", "film"):
+        if sec_key in config and isinstance(config[sec_key], dict):
+            config[sec_key].update(updates)
+    second_stage = config.get("second_stage")
+    if isinstance(second_stage, dict):
+        for sec_key in ("train_config", "film"):
+            if sec_key in second_stage and isinstance(
+                second_stage[sec_key], dict
+            ):
+                second_stage[sec_key].update(updates)
 
 
 def _make_one_hot(idx: int | None, length: int) -> list[float] | None:
@@ -162,7 +171,7 @@ def _extract_material_element_map(cfg: dict[str, Any]) -> dict[str, set[str]]:
     if not isinstance(raw_mats, dict):
         return {}
     return {
-        str(mat): {_parse_element_from_region(r) for r in spec["regions"]}
+        str(mat): {parse_element_symbol(r) for r in spec["regions"]}
         for mat, spec in raw_mats.items()
         if isinstance(spec, dict) and isinstance(spec.get("regions"), list)
     }
@@ -178,7 +187,7 @@ def _resolve_measurement_elements(
     if mat_val and mat_val in mat_elem_map:
         return mat_elem_map[mat_val]
     return {
-        _parse_element_from_region(r)
+        parse_element_symbol(r)
         for r in group["region"].dropna().unique()
     }
 
@@ -190,7 +199,7 @@ def _compute_element_mappings(
 ) -> tuple[dict[str, int], int]:
     """Establish global element mapping and measurement element_multi_hot."""
     mat_elem_map = _extract_material_element_map(cfg or {})
-    elem_set = {_parse_element_from_region(r) for r in unique_regions}
+    elem_set = {parse_element_symbol(r) for r in unique_regions}
     for elems in mat_elem_map.values():
         elem_set.update(elems)
     unique_elements = sorted(elem_set)
@@ -313,11 +322,8 @@ def preprocess(
         element_index_mapping=element_index_mapping,
     )
 
-    # 5. Backward compatibility: update configs if provided
-    film_updates = dataset_metadata.to_dict()
-    for sec_key in ("training", "prediction", "film"):
-        if sec_key in cfg and isinstance(cfg[sec_key], dict):
-            cfg[sec_key].update(film_updates)
+    # 5. Propagate categorical metadata into stage configs when provided
+    inject_dataset_metadata(cfg, dataset_metadata)
 
     return PreprocessOutput(
         df_res, tool_index_mapping, region_index_mapping, dataset_metadata

@@ -46,87 +46,23 @@ def _safe_to_datetime(series: pd.Series) -> pd.Series:
         return pd.to_datetime(series, format="mixed", utc=True)
 
 
-def _validate_pairing_config(config: dict[str, Any]) -> None:
-    """Validate configuration parameters for spectrum pairing.
-
-    Parameters
-    ----------
-    config : dict[str, Any]
-        Configuration options to validate.
-
-    Raises
-    ------
-    ValueError
-        If source/target tools are invalid, threshold is non-positive,
-        or an unsupported method is specified.
-    """
-    # Validate source and target tool identifiers.
+def _validate_runtime_pairing_config(config: dict[str, Any]) -> None:
+    """Validate runtime-required tool and material fields for pairing."""
     source_tool = config.get("source_tool")
     target_tool = config.get("target_tool")
     if not source_tool or not target_tool:
-        raise ValueError("Both 'source_tool' and 'target_tool' must be specified.")
+        raise ValueError(
+            "Both 'source_tool' and 'target_tool' must be specified."
+        )
     if source_tool == target_tool:
         raise ValueError(
             f"source_tool and target_tool cannot be identical ('{source_tool}')."
         )
-
-    # Validate pairing time threshold and matching algorithm.
-    threshold = config.get("time_threshold_hours", 12.0)
-    if threshold is None or threshold <= 0:
-        raise ValueError(
-            f"time_threshold_hours must be a positive float, got {threshold}"
-        )
-
-    mat_thresholds = config.get("material_time_threshold_hours")
-    if mat_thresholds is not None:
-        if not isinstance(mat_thresholds, dict):
-            raise ValueError(
-                "material_time_threshold_hours must be a dictionary mapping "
-                f"material names to positive floats, got {type(mat_thresholds).__name__}"
-            )
-        for mat_name, mat_thresh in mat_thresholds.items():
-            if not str(mat_name).strip():
-                raise ValueError(
-                    "material_time_threshold_hours keys must be non-empty strings."
-                )
-            if mat_thresh is None or mat_thresh <= 0:
-                raise ValueError(
-                    f"material_time_threshold_hours[{mat_name!r}] must be a "
-                    f"positive float, got {mat_thresh}"
-                )
-
-    method = config.get("method", "optimal")
-    if method not in ("optimal", "greedy"):
-        raise ValueError(
-            f"method must be either 'optimal' or 'greedy', got '{method}'"
-        )
-
-    # Validate material filtering configuration key.
-    if "material" not in config:
-        raise KeyError(
-            "Missing required configuration key 'material' in pairing config."
-        )
-    material = config["material"]
-    if material is None:
-        raise ValueError(
-            "'material' in pairing config cannot be None. "
-            "Set 'material': 'all' to pair within each material separately, "
-            "or specify a specific material string."
-        )
+    material = config.get("material")
     if not isinstance(material, str) or not material.strip():
         raise ValueError(
-            f"'material' in pairing config must be a non-empty string or 'all', "
+            "'material' in pairing config must be a non-empty string or 'all', "
             f"got {material!r}."
-        )
-
-    match_t7 = config.get("match_t7_code", True)
-    if not isinstance(match_t7, bool):
-        raise ValueError(f"match_t7_code must be a boolean, got {match_t7}")
-
-    match_recipe = config.get("match_recipe", True)
-    if not isinstance(match_recipe, bool):
-        raise ValueError(
-            f"match_recipe must be a boolean, got {match_recipe}"
         )
 
 
@@ -296,37 +232,10 @@ def _find_all_session_pairs(
     return all_session_pairs
 
 
-def _assemble_paired_columns(
-    result_df: pd.DataFrame,
-    all_session_pairs: dict[str, tuple[str, float]],
-    source_tool: str,
-    target_tool: str,
-    threshold_hours: float,
-    material_thresholds: dict[str, float] | None = None,
-) -> pd.DataFrame:
-    """Populate and append paired target columns to the result DataFrame.
-
-    Parameters
-    ----------
-    result_df : pd.DataFrame
-        Copied metadata DataFrame.
-    all_session_pairs : dict[str, tuple[str, float]]
-        Mapping of source session ID to (target session ID, diff_hours).
-    source_tool : str
-        Source tool identifier.
-    target_tool : str
-        Target tool identifier.
-    threshold_hours : float
-        Pairing threshold for warning message formatting.
-    has_t7 : bool
-        Whether t7_code is present in metadata and used for pairing.
-
-    Returns
-    -------
-    pd.DataFrame
-        Updated DataFrame with target columns populated.
-    """
-    # Build target lookup: (measurement_id, die, region) -> (spec_idx, time)
+def _build_target_lookups(
+    result_df: pd.DataFrame, target_tool: str
+) -> tuple[dict[tuple[str, int, str], tuple[int, pd.Timestamp]], dict[str, Any], dict[str, Any]]:
+    """Build O(1) lookups for target spectra, t7_code, and recipe."""
     tgt_spectra = result_df[result_df["tool"] == target_tool]
     tgt_lookup: dict[tuple[str, int, str], tuple[int, pd.Timestamp]] = {
         (str(r.measurement_id), int(r.die), str(r.region)): (
@@ -335,83 +244,137 @@ def _assemble_paired_columns(
         )
         for r in tgt_spectra.itertuples()
     }
+    tgt_ids = tgt_spectra["measurement_id"].astype(str)
     tgt_t7_lookup: dict[str, Any] = (
-        dict(zip(tgt_spectra["measurement_id"].astype(str), tgt_spectra["t7_code"]))
+        dict(zip(tgt_ids, tgt_spectra["t7_code"]))
         if "t7_code" in result_df.columns
         else {}
     )
     tgt_recipe_lookup: dict[str, Any] = (
-        dict(zip(tgt_spectra["measurement_id"].astype(str), tgt_spectra["recipe"]))
+        dict(zip(tgt_ids, tgt_spectra["recipe"]))
         if "recipe" in result_df.columns
         else {}
     )
+    return tgt_lookup, tgt_t7_lookup, tgt_recipe_lookup
 
-    # Initialize target column arrays.
-    n_rows = len(result_df)
-    col_tool = [
-        target_tool if t == source_tool else None for t in result_df["tool"]
-    ]
-    col_meas: list[str | None] = [None] * n_rows
-    col_spec: list[int | None] = [None] * n_rows
-    col_time: list[pd.Timestamp | None] = [None] * n_rows
-    col_diff: list[float | None] = [None] * n_rows
-    col_t7: list[str | None] = [None] * n_rows
-    col_recipe: list[str | None] = [None] * n_rows
 
+def _warn_if_no_session_pairs(
+    result_df: pd.DataFrame,
+    source_tool: str,
+    target_tool: str,
+    all_session_pairs: dict[str, tuple[str, float]],
+    threshold_hours: float,
+    material_thresholds: dict[str, float] | None,
+) -> None:
+    """Warn if source sessions exist but no pairs formed within threshold."""
     src_mask = result_df["tool"] == source_tool
-    if src_mask.any() and not all_session_pairs:
-        thresh_desc = f"{threshold_hours} hours"
-        if material_thresholds:
-            thresh_desc += f" (overrides: {material_thresholds})"
-        warnings.warn(
-            f"No session pairs could be formed between source tool "
-            f"'{source_tool}' and target tool '{target_tool}' within time "
-            f"threshold of {thresh_desc}. All target metadata "
-            "columns will remain null."
-        )
+    if not src_mask.any() or all_session_pairs:
+        return
+    thresh_desc = f"{threshold_hours} hours"
+    if material_thresholds:
+        thresh_desc += f" (overrides: {material_thresholds})"
+    warnings.warn(
+        f"No session pairs could be formed between source tool "
+        f"'{source_tool}' and target tool '{target_tool}' within time "
+        f"threshold of {thresh_desc}. All target metadata "
+        "columns will remain null.",
+        stacklevel=4,
+    )
 
-    # Populate paired target session values for each source tool row.
+
+def _populate_paired_target_arrays(
+    result_df: pd.DataFrame,
+    all_session_pairs: dict[str, tuple[str, float]],
+    source_tool: str,
+    tgt_lookup: dict[tuple[str, int, str], tuple[int, pd.Timestamp]],
+    tgt_t7_lookup: dict[str, Any],
+    tgt_recipe_lookup: dict[str, Any],
+) -> dict[str, list[Any]]:
+    """Populate aligned target column lists for every row in result_df."""
+    n_rows = len(result_df)
+    cols: dict[str, list[Any]] = {
+        "meas": [None] * n_rows,
+        "spec": [None] * n_rows,
+        "time": [None] * n_rows,
+        "diff": [None] * n_rows,
+        "t7": [None] * n_rows,
+        "recipe": [None] * n_rows,
+    }
+    has_t7 = "t7_code" in result_df.columns
+    has_recipe = "recipe" in result_df.columns
     for row_idx, row in enumerate(result_df.itertuples()):
         if row.tool != source_tool:
             continue
-        src_meas = str(row.measurement_id)
-        if src_meas not in all_session_pairs:
+        pair = all_session_pairs.get(str(row.measurement_id))
+        if pair is None:
             continue
-        tgt_meas, diff_h = all_session_pairs[src_meas]
+        tgt_meas, diff_h = pair
         key = (tgt_meas, int(row.die), str(row.region))
         if key not in tgt_lookup:
             continue
+        cols["meas"][row_idx] = tgt_meas
+        cols["spec"][row_idx], cols["time"][row_idx] = tgt_lookup[key]
+        cols["diff"][row_idx] = diff_h
+        if has_t7:
+            cols["t7"][row_idx] = tgt_t7_lookup.get(tgt_meas)
+        if has_recipe:
+            cols["recipe"][row_idx] = tgt_recipe_lookup.get(tgt_meas)
+    return cols
 
-        col_meas[row_idx] = tgt_meas
-        col_spec[row_idx], col_time[row_idx] = tgt_lookup[key]
-        col_diff[row_idx] = diff_h
-        if "t7_code" in result_df.columns:
-            col_t7[row_idx] = tgt_t7_lookup.get(tgt_meas)
-        if "recipe" in result_df.columns:
-            col_recipe[row_idx] = tgt_recipe_lookup.get(tgt_meas)
+
+def _assemble_paired_columns(
+    result_df: pd.DataFrame,
+    all_session_pairs: dict[str, tuple[str, float]],
+    source_tool: str,
+    target_tool: str,
+    threshold_hours: float,
+    material_thresholds: dict[str, float] | None = None,
+) -> pd.DataFrame:
+    """Populate and append paired target columns to the result DataFrame."""
+    tgt_lookup, tgt_t7_lookup, tgt_recipe_lookup = _build_target_lookups(
+        result_df, target_tool
+    )
+    _warn_if_no_session_pairs(
+        result_df,
+        source_tool,
+        target_tool,
+        all_session_pairs,
+        threshold_hours,
+        material_thresholds,
+    )
+    cols = _populate_paired_target_arrays(
+        result_df,
+        all_session_pairs,
+        source_tool,
+        tgt_lookup,
+        tgt_t7_lookup,
+        tgt_recipe_lookup,
+    )
 
     # Assign populated series back to dataframe columns.
     idx = result_df.index
+    col_tool = [
+        target_tool if t == source_tool else None for t in result_df["tool"]
+    ]
     result_df["target_tool"] = pd.Series(col_tool, index=idx, dtype="object")
     result_df["target_measurement_id"] = pd.Series(
-        col_meas, index=idx, dtype="object"
+        cols["meas"], index=idx, dtype="object"
     )
     result_df["target_spectrum_index"] = pd.Series(
-        col_spec, index=idx, dtype="Int64"
+        cols["spec"], index=idx, dtype="Int64"
     )
-    result_df["target_time"] = pd.to_datetime(pd.Series(col_time, index=idx))
+    result_df["target_time"] = pd.to_datetime(pd.Series(cols["time"], index=idx))
     result_df["time_diff_hours"] = pd.Series(
-        col_diff, index=idx, dtype="float64"
+        cols["diff"], index=idx, dtype="float64"
     )
     if "t7_code" in result_df.columns:
         result_df["target_t7_code"] = pd.Series(
-            col_t7, index=idx, dtype="object"
+            cols["t7"], index=idx, dtype="object"
         )
     if "recipe" in result_df.columns:
         result_df["target_recipe"] = pd.Series(
-            col_recipe, index=idx, dtype="object"
+            cols["recipe"], index=idx, dtype="object"
         )
-
     return result_df
 
 
@@ -433,7 +396,7 @@ def _prepare_pairing_setup(
         )
 
     merged_config = resolve_subconfig(PairingConfig, config)
-    _validate_pairing_config(merged_config)
+    _validate_runtime_pairing_config(merged_config)
 
     # Validate metadata DataFrame required columns and normalize measurement time.
     required_cols = {

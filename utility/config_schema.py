@@ -314,6 +314,30 @@ class PairingConfig(BaseModel):
     match_recipe: bool = True
     model_config = ConfigDict(extra="allow")
 
+    @field_validator("match_t7_code", "match_recipe", mode="before")
+    @classmethod
+    def validate_strict_pairing_bool(cls, val: Any, info: Any) -> bool:
+        """Require explicit booleans for pairing flag fields."""
+        if not isinstance(val, bool):
+            raise ValueError(
+                f"{info.field_name} must be a boolean, got {val!r}."
+            )
+        return val
+
+    @model_validator(mode="after")
+    def validate_distinct_tools(self) -> Self:
+        """Reject identical source_tool and target_tool values."""
+        if (
+            self.source_tool
+            and self.target_tool
+            and self.source_tool == self.target_tool
+        ):
+            raise ValueError(
+                "source_tool and target_tool cannot be identical "
+                f"('{self.source_tool}')."
+            )
+        return self
+
     @field_validator("material_time_threshold_hours")
     @classmethod
     def validate_material_time_thresholds(

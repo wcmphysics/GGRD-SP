@@ -344,6 +344,22 @@ def _filter_catalog_section(
     return {k: v for k, v in catalog.items() if k in active_keys}
 
 
+def _collect_active_catalog_keys(
+    mat_recipes: dict[str, Any], overlay_raw: dict[str, Any]
+) -> tuple[set[str], set[str]]:
+    """Collect active material and recipe names from schedule and overlay."""
+    active_mats = set(mat_recipes.keys())
+    active_recipes: set[str] = set()
+    for rcp_map in mat_recipes.values():
+        if isinstance(rcp_map, dict):
+            active_recipes.update(rcp_map.keys())
+    overlay_dg = overlay_raw.get("data_generation")
+    if isinstance(overlay_dg, dict):
+        active_mats.update((overlay_dg.get("materials") or {}).keys())
+        active_recipes.update((overlay_dg.get("recipes") or {}).keys())
+    return active_mats, active_recipes
+
+
 def _scope_active_data_generation_catalog(
     raw_config: dict[str, Any],
     overlay_raw: dict[str, Any],
@@ -355,26 +371,14 @@ def _scope_active_data_generation_catalog(
     mat_recipes = data_gen.get("material_recipes")
     if not isinstance(mat_recipes, dict) or not mat_recipes:
         return
-
-    active_mats = set(mat_recipes.keys())
-    active_recipes = {
-        rcp
-        for rcp_map in mat_recipes.values()
-        if isinstance(rcp_map, dict)
-        for rcp in rcp_map.keys()
-    }
-
-    overlay_dg = overlay_raw.get("data_generation")
-    if isinstance(overlay_dg, dict):
-        active_mats.update((overlay_dg.get("materials") or {}).keys())
-        active_recipes.update((overlay_dg.get("recipes") or {}).keys())
-
+    active_mats, active_recipes = _collect_active_catalog_keys(
+        mat_recipes, overlay_raw
+    )
     filtered_mats = _filter_catalog_section(
         data_gen.get("materials"), active_mats, "material"
     )
     if filtered_mats is not None:
         data_gen["materials"] = filtered_mats
-
     filtered_recipes = _filter_catalog_section(
         data_gen.get("recipes"), active_recipes, "recipe"
     )

@@ -330,6 +330,27 @@ def _parse_material_ratio_entry(mat_name: str, entry: Any) -> dict[str, float]:
     return ratios
 
 
+def _ensure_train_and_eval_present(validated: dict[str, dict[str, float]]) -> None:
+    """Require at least one train material and one val/test material."""
+    has_train = False
+    has_eval = False
+    for r in validated.values():
+        if r["train"] > 0.0:
+            has_train = True
+        if r["val"] > 0.0 or r["test"] > 0.0:
+            has_eval = True
+    if not has_train:
+        raise ValueError(
+            "method='material' requires at least one material with train > 0.0 "
+            "in 'material_splits'."
+        )
+    if not has_eval:
+        raise ValueError(
+            "method='material' requires at least one material with "
+            "val > 0.0 or test > 0.0 in 'material_splits'."
+        )
+
+
 def _validate_material_splits(raw_splits: Any) -> dict[str, dict[str, float]]:
     """Validate material_splits and return normalized per-material ratios."""
     if not isinstance(raw_splits, dict) or not raw_splits:
@@ -347,16 +368,7 @@ def _validate_material_splits(raw_splits: Any) -> dict[str, dict[str, float]]:
             )
         validated[mat] = _parse_material_ratio_entry(mat, entry)
 
-    if not any(r["train"] > 0.0 for r in validated.values()):
-        raise ValueError(
-            "method='material' requires at least one material with train > 0.0 "
-            "in 'material_splits'."
-        )
-    if not any(r["val"] > 0.0 or r["test"] > 0.0 for r in validated.values()):
-        raise ValueError(
-            "method='material' requires at least one material with "
-            "val > 0.0 or test > 0.0 in 'material_splits'."
-        )
+    _ensure_train_and_eval_present(validated)
     return validated
 
 
@@ -407,103 +419,77 @@ def _execute_material_split(
     return split_sets["train"], split_sets["val"], split_sets["test"]
 
 
+def _to_session_str_set(raw_items: Any) -> set[str]:
+    """Convert an iterable of session IDs to a set of strings."""
+    return {str(s) for s in raw_items}
+
+
 def _execute_direct_split(
     source_sessions: np.ndarray,
     direct_cfg: Any,
     *,
     allow_unassigned: bool = False,
 ) -> tuple[set[str], set[str], set[str]]:
-    """Validate and return session split sets for direct assignment.
-
-    Parameters
-    ----------
-    source_sessions : np.ndarray
-        Array of all available paired source session IDs.
-    direct_cfg : Any
-        Configuration dict with 'train', 'val', and 'test' session ID lists.
-
-    Returns
-    -------
-    tuple[set[str], set[str], set[str]]
-        Sets of train, val, and test session IDs.
-    """
+    """Validate and return session split sets for direct assignment."""
     if not isinstance(direct_cfg, dict):
         raise ValueError(
-            "method='direct' requires 'direct_assignment' dict with 'train', 'val', 'test' keys."
+            "method='direct' requires 'direct_assignment' dict with "
+            "'train', 'val', and 'test' keys."
         )
-    set_train = {str(s) for s in direct_cfg.get("train", [])}
-    set_val = {str(s) for s in direct_cfg.get("val", [])}
-    set_test = {str(s) for s in direct_cfg.get("test", [])}
+    set_train = _to_session_str_set(direct_cfg.get("train", []))
+    set_val = _to_session_str_set(direct_cfg.get("val", []))
+    set_test = _to_session_str_set(direct_cfg.get("test", []))
 
-    # Verification 1: Each measurement appears in only one group
+    # Verification 1: Each measurement appears in only one group.
     overlap_tv = set_train & set_val
     overlap_tt = set_train & set_test
     overlap_vt = set_val & set_test
     if overlap_tv or overlap_tt or overlap_vt:
         raise ValueError(
-            f"Direct assignment contains overlapping measurement sessions: "
-            f"train&val={overlap_tv}, train&test={overlap_tt}, val&test={overlap_vt}"
+            "Direct assignment contains overlapping measurement sessions: "
+            f"train&val={overlap_tv}, train&test={overlap_tt}, "
+            f"val&test={overlap_vt}"
         )
 
-    # Verification 2: Assigned sessions must be paired (and complete unless subset allowed)
+    # Verification 2: Assigned sessions must be paired (and complete).
     all_assigned = set_train | set_val | set_test
     all_paired = set(source_sessions)
     extra = all_assigned - all_paired
     missing = set() if allow_unassigned else (all_paired - all_assigned)
     if missing or extra:
         raise ValueError(
-            f"Direct assignment must cover all paired measurements. Missing: {missing}, Extra: {extra}"
+            "Direct assignment must cover all paired measurements. "
+            f"Missing: {missing}, Extra: {extra}"
         )
-
     return set_train, set_val, set_test
 
 
-def _execute_random_split(
-    source_sessions: np.ndarray,
-    ratios: tuple[float, float, float],
-    seed: int | None = None,
+def _partition_three_way_random(
+    shuffled: list[str], train_ratio: float, val_ratio: float
 ) -> tuple[set[str], set[str], set[str]]:
-    """Partition session IDs randomly according to train/val/test ratios.
+    """Split shuffled sessions into non-empty train, val, and test sets."""
+    n_sessions = len(shuffled)
+    if n_sessions < 3:
+        raise ValueError(
+            "Need >= 3 distinct sessions for train/val/test splits, "
+            f"found {n_sessions}."
+        )
+    n_tr = min(n_sessions - 2, int(round(n_sessions * train_ratio)))
+    if train_ratio > 0.0:
+        n_tr = max(1, n_tr)
+    n_va = max(1, min(n_sessions - n_tr - 1, int(round(n_sessions * val_ratio))))
+    return (
+        set(shuffled[:n_tr]),
+        set(shuffled[n_tr : n_tr + n_va]),
+        set(shuffled[n_tr + n_va :]),
+    )
 
-    Parameters
-    ----------
-    source_sessions : np.ndarray
-        Array of all available paired source session IDs.
-    ratios : tuple[float, float, float]
-        Ratios for train, val, and test splits.
-    seed : int | None, optional
-        Random seed for permutation reproducibility.
 
-    Returns
-    -------
-    tuple[set[str], set[str], set[str]]
-        Sets of train, val, and test session IDs.
-    """
-    # Validate non-negative split ratios and normalize to sum to 1.0.
-    if any(r < 0.0 for r in ratios):
-        raise ValueError(f"Split ratios must be non-negative: {ratios}")
-    total_ratio = sum(ratios)
-    if total_ratio <= 0.0:
-        raise ValueError("Sum of train_ratio, val_ratio, and test_ratio must be positive.")
-
-    # Permute session IDs randomly according to supplied random seed.
-    n_sessions = len(source_sessions)
-    train_ratio, val_ratio, test_ratio = [r / total_ratio for r in ratios]
-    rng = np.random.default_rng(seed)
-    shuffled = [str(s) for s in rng.permutation(source_sessions)]
-
-    # Partition shuffled sessions into train, validation, and test subsets.
-    if test_ratio > 0.0 and val_ratio > 0.0:
-        if n_sessions < 3:
-            raise ValueError(
-                f"Need >= 3 distinct sessions for train/val/test splits, found {n_sessions}."
-            )
-        n_tr = min(n_sessions - 2, int(round(n_sessions * train_ratio)))
-        if train_ratio > 0.0:
-            n_tr = max(1, n_tr)
-        n_va = max(1, min(n_sessions - n_tr - 1, int(round(n_sessions * val_ratio))))
-        return set(shuffled[:n_tr]), set(shuffled[n_tr : n_tr + n_va]), set(shuffled[n_tr + n_va :])
-
+def _partition_two_way_random(
+    shuffled: list[str], val_ratio: float, test_ratio: float
+) -> tuple[set[str], set[str], set[str]]:
+    """Split shuffled sessions into train and one active eval split."""
+    n_sessions = len(shuffled)
     if n_sessions < 2:
         raise ValueError(
             f"Need >= 2 distinct sessions to split, found {n_sessions}."
@@ -517,6 +503,27 @@ def _execute_random_split(
     if val_ratio > 0.0:
         return set_train, eval_set, set()
     return set_train, set(), eval_set
+
+
+def _execute_random_split(
+    source_sessions: np.ndarray,
+    ratios: tuple[float, float, float],
+    seed: int | None = None,
+) -> tuple[set[str], set[str], set[str]]:
+    """Partition session IDs randomly according to train/val/test ratios."""
+    if any(r < 0.0 for r in ratios):
+        raise ValueError(f"Split ratios must be non-negative: {ratios}")
+    total_ratio = sum(ratios)
+    if total_ratio <= 0.0:
+        raise ValueError(
+            "Sum of train_ratio, val_ratio, and test_ratio must be positive."
+        )
+    train_ratio, val_ratio, test_ratio = [r / total_ratio for r in ratios]
+    rng = np.random.default_rng(seed)
+    shuffled = [str(s) for s in rng.permutation(source_sessions)]
+    if test_ratio > 0.0 and val_ratio > 0.0:
+        return _partition_three_way_random(shuffled, train_ratio, val_ratio)
+    return _partition_two_way_random(shuffled, val_ratio, test_ratio)
 
 
 def _build_session_mapping(

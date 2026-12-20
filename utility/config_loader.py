@@ -85,6 +85,27 @@ def load_material_elements(
     }
 
 
+def _parse_material_element_list(mat_name: str, mat_val: Any) -> list[str]:
+    """Validate and extract stripped element symbols for one material."""
+    if isinstance(mat_val, dict) and "elements" in mat_val:
+        elems = mat_val["elements"]
+    elif isinstance(mat_val, (list, tuple, set)):
+        elems = mat_val
+    else:
+        raise ValueError(
+            f"Material '{mat_name}' has invalid element specification: "
+            f"{mat_val!r}."
+        )
+    result: list[str] = []
+    for elem in elems:
+        if not isinstance(elem, str) or not elem.strip():
+            raise ValueError(
+                f"Material '{mat_name}' contains invalid element {elem!r}."
+            )
+        result.append(str(elem).strip())
+    return result
+
+
 def extract_element_vocabulary(
     material_elements: dict[str, Any],
 ) -> list[str]:
@@ -103,27 +124,14 @@ def extract_element_vocabulary(
     """
     if not material_elements:
         raise ValueError("material_elements dictionary must not be empty.")
-
-    if "materials" in material_elements and isinstance(material_elements["materials"], dict):
+    if "materials" in material_elements and isinstance(
+        material_elements["materials"], dict
+    ):
         material_elements = load_material_elements(material_elements)
 
     vocab_set: set[str] = set()
     for mat_name, mat_val in material_elements.items():
-        if isinstance(mat_val, dict) and "elements" in mat_val:
-            elems = mat_val["elements"]
-        elif isinstance(mat_val, (list, tuple, set)):
-            elems = mat_val
-        else:
-            raise ValueError(
-                f"Material '{mat_name}' has invalid element specification: {mat_val!r}."
-            )
-        for elem in elems:
-            if not isinstance(elem, str) or not elem.strip():
-                raise ValueError(
-                    f"Material '{mat_name}' contains invalid element {elem!r}."
-                )
-            vocab_set.add(str(elem).strip())
-
+        vocab_set.update(_parse_material_element_list(mat_name, mat_val))
     return sorted(vocab_set)
 
 
@@ -197,6 +205,16 @@ def _inject_preprocessing_and_denoise_settings(
         )
 
 
+def _resolve_use_film_flag(training: Any) -> bool:
+    """Resolve effective use_film flag from train_config or training block."""
+    if not isinstance(training, dict):
+        return False
+    train_cfg_raw = training.get("train_config", {})
+    if isinstance(train_cfg_raw, dict) and "use_film" in train_cfg_raw:
+        return bool(train_cfg_raw["use_film"])
+    return bool(training.get("use_film", False))
+
+
 def _inject_model_and_training_settings(
     resolved: dict[str, Any],
     model_type: str,
@@ -206,25 +224,13 @@ def _inject_model_and_training_settings(
 ) -> None:
     """Inject FiLM, Bayesian optimization, and training defaults."""
     training = resolved.setdefault("training", {})
-    train_cfg_raw = (
-        training.get("train_config", {}) if isinstance(training, dict) else {}
-    )
-    use_film = bool(
-        train_cfg_raw.get("use_film")
-        if isinstance(train_cfg_raw, dict) and "use_film" in train_cfg_raw
-        else (
-            training.get("use_film", False)
-            if isinstance(training, dict)
-            else False
-        )
-    )
+    use_film = _resolve_use_film_flag(training)
     film = resolved.setdefault("film", {})
     if isinstance(film, dict):
         film["use_film"] = use_film
         film.setdefault("num_regions", len(regions))
 
     resolved.setdefault("bayesian_opt", {})
-
     cost = resolved.get("cost", {})
     if isinstance(training, dict):
         training.setdefault("model_type", model_type)
@@ -249,11 +255,31 @@ def _inject_model_and_training_settings(
         prediction.setdefault("film_config", film)
 
 
+def _inject_quantification_defaults(
+    resolved: dict[str, Any], material: str
+) -> None:
+    """Propagate material and RSF table into denoise and metrics_report."""
+    quant = resolved.setdefault("quantification", {})
+    if not isinstance(quant, dict):
+        return
+    _set_if_none(quant, "material", material)
+    rsf_tbl = quant.get("rsf_table")
+    denoise_cfg = resolved.get("denoise", {})
+    if rsf_tbl and isinstance(denoise_cfg, dict):
+        if denoise_cfg.get("rsf_table") is None:
+            denoise_cfg["rsf_table"] = rsf_tbl
+        if denoise_cfg.get("quantification") is None:
+            denoise_cfg["quantification"] = copy.deepcopy(quant)
+    metrics_rep = resolved.get("metrics_report", {})
+    if isinstance(metrics_rep, dict):
+        _merge_subdict_defaults(metrics_rep, "quantification_config", quant)
+
+
 def _inject_evaluation_settings(
     resolved: dict[str, Any],
     material: str,
 ) -> None:
-    """Inject metrics, quantification, and visualization configuration defaults."""
+    """Inject metrics, quantification, and visualization config defaults."""
     cost = resolved.get("cost", {})
     norm_by_max = (
         cost.get("normalized_by_target_max", True)
@@ -281,19 +307,7 @@ def _inject_evaluation_settings(
     vis = resolved.setdefault("visualization", {})
     if isinstance(vis, dict) and vis.get("noise_plot_config") is None:
         vis["noise_plot_config"] = noise_plot
-
-    quant = resolved.setdefault("quantification", {})
-    denoise_cfg = resolved.get("denoise", {})
-    if isinstance(quant, dict):
-        _set_if_none(quant, "material", material)
-        rsf_tbl = quant.get("rsf_table")
-        if rsf_tbl and isinstance(denoise_cfg, dict):
-            if denoise_cfg.get("rsf_table") is None:
-                denoise_cfg["rsf_table"] = rsf_tbl
-            if denoise_cfg.get("quantification") is None:
-                denoise_cfg["quantification"] = copy.deepcopy(quant)
-        if isinstance(metrics_rep, dict):
-            _merge_subdict_defaults(metrics_rep, "quantification_config", quant)
+    _inject_quantification_defaults(resolved, material)
 
 
 def _extract_data_gen_material_elements(
@@ -545,16 +559,12 @@ def list_available_experiments(
     return sorted(p.stem for p in cfg_path.glob("*.yaml") if p.is_file())
 
 
-def resolve_experiment_path(
-    default_path: str | Path = "config/pmg_pmg_e.yaml",
-    cli_args: list[str] | None = None,
-    *,
-    config_dir: str | Path = DEFAULT_CONFIG_DIR,
-) -> Path:
-    """Resolve active experiment YAML path from CLI --experiment or default."""
-    args = list(cli_args) if cli_args is not None else []
+def _extract_cli_experiment_arg(cli_args: list[str] | None) -> str | None:
+    """Extract value passed to --experiment in CLI args, or None."""
+    if not cli_args:
+        return None
     selected: str | None = None
-    for idx, arg in enumerate(args):
+    for idx, arg in enumerate(cli_args):
         if arg.startswith("--experiment="):
             selected = arg.split("=", 1)[1].strip()
             if not selected:
@@ -562,12 +572,22 @@ def resolve_experiment_path(
                     "--experiment requires a non-empty experiment name or path."
                 )
         elif arg == "--experiment":
-            if idx + 1 >= len(args) or args[idx + 1].startswith("-"):
+            if idx + 1 >= len(cli_args) or cli_args[idx + 1].startswith("-"):
                 raise ValueError(
                     "--experiment requires an experiment name or YAML path."
                 )
-            selected = args[idx + 1].strip()
+            selected = cli_args[idx + 1].strip()
+    return selected
 
+
+def resolve_experiment_path(
+    default_path: str | Path = "config/pmg_pmg_e.yaml",
+    cli_args: list[str] | None = None,
+    *,
+    config_dir: str | Path = DEFAULT_CONFIG_DIR,
+) -> Path:
+    """Resolve active experiment YAML path from CLI --experiment or default."""
+    selected = _extract_cli_experiment_arg(cli_args)
     if not selected:
         return Path(default_path)
 
