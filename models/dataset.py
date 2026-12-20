@@ -54,6 +54,11 @@ class SpectrumPairDataset(Dataset):
         metadata = metadata if metadata is not None else cfg.get("metadata")
 
         self.energy = _as_3d_tensor(energy) if energy is not None else None
+        self.energy_bounds = (
+            torch.stack([self.energy[:, 0, 0], self.energy[:, 0, -1]], dim=-1)
+            if self.energy is not None and self.energy.shape[-1] > 0
+            else None
+        )
         self.metadata = metadata or []
 
     def __len__(self) -> int:
@@ -66,11 +71,8 @@ class SpectrumPairDataset(Dataset):
         }
         if self.energy is not None:
             item["energy"] = self.energy[idx]
-            e_1d = self.energy[idx].squeeze(0)
-            bounds = torch.tensor(
-                [e_1d[0].item(), e_1d[-1].item()], dtype=torch.float32
-            )
-            item["energy_bounds"] = bounds
+            if self.energy_bounds is not None:
+                item["energy_bounds"] = self.energy_bounds[idx]
         if self.metadata and idx < len(self.metadata):
             item["meta"] = self.metadata[idx]
         return item
