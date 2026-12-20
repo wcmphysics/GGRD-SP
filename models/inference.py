@@ -240,15 +240,13 @@ def _accumulate_overlapping_patches(
     return recon
 
 
-def _prepare_energy_patches(
+def _format_energy_tensor(
     energy: torch.Tensor | np.ndarray | None,
     expected_shape: tuple[int, int, int],
-    start_indices: list[int],
-    window_size: int,
     device: torch.device,
     dtype: torch.dtype,
 ) -> torch.Tensor | None:
-    """Validate and slice optional energy tensor into flattened patches."""
+    """Validate and move optional energy tensor to (N, 1, L) on device."""
     if energy is None:
         return None
     e_t = torch.as_tensor(energy, dtype=dtype)
@@ -261,11 +259,67 @@ def _prepare_energy_patches(
             f"Expected energy tensor of shape {expected_shape}, "
             f"got {tuple(e_t.shape)}."
         )
-    e_dev = e_t.to(device=device, dtype=dtype)
+    return e_t.to(device=device, dtype=dtype)
+
+
+def _slice_energy_patches(
+    e_dev: torch.Tensor | None,
+    model: nn.Module,
+    start_indices: list[int],
+    window_size: int,
+) -> torch.Tensor | None:
+    """Slice preformatted energy tensor into flattened patches when used."""
+    if e_dev is None or not getattr(model, "accepts_energy", False):
+        return None
     e_patches = torch.stack(
         [e_dev[:, :, s : s + window_size] for s in start_indices], dim=1
     )
     return e_patches.view(-1, 1, window_size)
+
+
+def _expand_cond_for_patches(
+    model: nn.Module,
+    cond: dict[str, torch.Tensor] | None,
+    e_dev: torch.Tensor | None,
+    start_indices: list[int],
+    w_size: int,
+    n_samples: int,
+    device: torch.device,
+    dtype: torch.dtype,
+) -> dict[str, torch.Tensor] | None:
+    """Repeat per-spectrum FiLM tensors and attach patch energy bounds."""
+    if cond is None:
+        return None
+    n_windows = len(start_indices)
+    flat_cond: dict[str, torch.Tensor] = {
+        k: (
+            v.to(device=device).repeat_interleave(n_windows, dim=0)
+            if isinstance(v, torch.Tensor)
+            else v
+        )
+        for k, v in cond.items()
+    }
+    if not _model_encodes_energy(model):
+        return flat_cond
+    scale_floor = max(float(getattr(model, "energy_scale_ev", 1000.0)), 1e-6)
+    if e_dev is not None:
+        last_idx = e_dev.shape[-1] - 1
+        end_indices = [min(s + w_size - 1, last_idx) for s in start_indices]
+        patch_bounds = torch.stack(
+            [e_dev[:, 0, start_indices], e_dev[:, 0, end_indices]], dim=-1
+        ).reshape(-1, 2)
+        reg_bounds = torch.stack(
+            [e_dev[:, 0, 0], e_dev[:, 0, -1]], dim=-1
+        ).repeat_interleave(n_windows, dim=0)
+        flat_cond["energy_bounds"] = patch_bounds / scale_floor
+        flat_cond["region_energy_bounds"] = reg_bounds / scale_floor
+    else:
+        zeros = torch.zeros(
+            (n_samples * n_windows, 2), dtype=dtype, device=device
+        )
+        flat_cond["energy_bounds"] = zeros
+        flat_cond["region_energy_bounds"] = zeros
+    return flat_cond
 
 
 def _predict_patch_batches(
@@ -273,11 +327,22 @@ def _predict_patch_batches(
     flat_patches: torch.Tensor,
     flat_e_patches: torch.Tensor | None,
     batch_size: int,
+    flat_cond: dict[str, torch.Tensor] | None = None,
 ) -> torch.Tensor:
     """Evaluate flattened sliding-window patches in mini-batches."""
     def _call_batch(start: int, end: int) -> torch.Tensor:
         eb = flat_e_patches[start:end] if flat_e_patches is not None else None
-        return forward_spectral_model(model, flat_patches[start:end], energy=eb)
+        bc = (
+            {
+                k: (v[start:end] if isinstance(v, torch.Tensor) else v)
+                for k, v in flat_cond.items()
+            }
+            if flat_cond is not None
+            else None
+        )
+        return forward_spectral_model(
+            model, flat_patches[start:end], cond=bc, energy=eb
+        )
 
     if flat_patches.shape[0] <= batch_size:
         return _call_batch(0, flat_patches.shape[0])
@@ -304,6 +369,7 @@ def predict_sliding_window_tensor(
     x: torch.Tensor,
     config: dict[str, Any] | None = None,
     energy: torch.Tensor | np.ndarray | None = None,
+    cond: dict[str, torch.Tensor] | None = None,
 ) -> torch.Tensor:
     """Predict and reconstruct full spectra using vectorized window batches."""
     cfg = config or {}
@@ -328,25 +394,28 @@ def predict_sliding_window_tensor(
     model_dtype = next((p.dtype for p in model.parameters()), torch.float32)
     x_dev = x_tensor.to(device=device, dtype=model_dtype)
 
-    # Extract patches, evaluate in mini-batches, and average overlaps.
+    # Extract patches, expand FiLM cond, evaluate in mini-batches, and average.
     start_indices = _right_anchored_starts(seq_len, w_size, s_step)
     patches = torch.stack(
         [x_dev[:, :, s : s + w_size] for s in start_indices], dim=1
     )
     raw_energy = energy if energy is not None else cfg.get("energy")
-    flat_e_patches = _prepare_energy_patches(
-        raw_energy,
-        (n_samples, 1, seq_len),
-        start_indices,
-        w_size,
-        device,
-        model_dtype,
+    e_dev = _format_energy_tensor(
+        raw_energy, (n_samples, 1, seq_len), device, model_dtype
+    )
+    flat_e_patches = _slice_energy_patches(e_dev, model, start_indices, w_size)
+    flat_cond = _expand_cond_for_patches(
+        model, cond, e_dev, start_indices, w_size, n_samples, device, model_dtype
     )
 
     model.eval()
     with torch.no_grad():
         flat_preds = _predict_patch_batches(
-            model, patches.view(-1, 1, w_size), flat_e_patches, batch_size
+            model,
+            patches.view(-1, 1, w_size),
+            flat_e_patches,
+            batch_size,
+            flat_cond=flat_cond,
         )
 
     preds = flat_preds.view(n_samples, len(start_indices), 1, w_size)
