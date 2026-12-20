@@ -76,6 +76,33 @@ DEFAULT_MODEL_SPECS: list[dict[str, Any]] = [
     {"model_type": "1homo", "use_film": False, "label": "1homo"},
 ]
 
+ENERGY_INPUT_MODEL_SPECS: list[dict[str, Any]] = [
+    {
+        "model_type": "resnet",
+        "use_film": True,
+        "use_energy_input_channels": False,
+        "label": "resnet_film_on_energy_off",
+    },
+    {
+        "model_type": "resnet",
+        "use_film": True,
+        "use_energy_input_channels": True,
+        "label": "resnet_film_on_energy_on",
+    },
+    {
+        "model_type": "resnet_1homo",
+        "use_film": True,
+        "use_energy_input_channels": False,
+        "label": "resnet_1homo_film_on",
+    },
+    {
+        "model_type": "1homo",
+        "use_film": False,
+        "use_energy_input_channels": False,
+        "label": "1homo",
+    },
+]
+
 _METRIC_COLS: tuple[str, ...] = (
     "MSE_normalized_by_target",
     "rmse",
@@ -88,6 +115,7 @@ __all__ = [
     "DEFAULT_RATIOS",
     "DEFAULT_RECEPTIVE_FIELD_OVERRIDES",
     "DEFAULT_REGION_ORDER",
+    "ENERGY_INPUT_MODEL_SPECS",
     "build_benchmark_model_config",
     "build_ratio_recipe_bounds",
     "format_benchmark_markdown_report",
@@ -327,6 +355,7 @@ def build_benchmark_model_config(
     """Build, validate, and resolve one model config for a ratio step."""
     model_type = str(model_spec["model_type"]).lower()
     use_film = bool(model_spec["use_film"])
+    use_energy_ch = bool(model_spec.get("use_energy_input_channels", False))
     base_dir = Path(benchmark_config["base_config_dir"])
     experiment_path = Path(benchmark_config["experiment_path"])
     recipe_name = str(benchmark_config["recipe_name"])
@@ -338,6 +367,7 @@ def build_benchmark_model_config(
     global_sec["model_type"] = model_type
     global_sec["unified_model"] = True
     global_sec["use_sliding_window"] = False
+    global_sec["use_energy_input_channels"] = use_energy_ch
     global_sec["apply_denoise"] = False
     merge_dedicated_model_config(merged, base_dir, override=True)
 
@@ -350,6 +380,7 @@ def build_benchmark_model_config(
     global_post["model_type"] = model_type
     global_post["unified_model"] = True
     global_post["use_sliding_window"] = False
+    global_post["use_energy_input_channels"] = use_energy_ch
     global_post["apply_denoise"] = False
 
     # Apply shared grid, seeds, receptive-field match, and training overrides.
@@ -366,6 +397,7 @@ def build_benchmark_model_config(
     rf_overrides = benchmark_config.get("receptive_field_overrides") or {}
     train_cfg.update(copy.deepcopy(rf_overrides.get(model_type, {})))
     train_cfg["use_film"] = use_film
+    train_cfg["use_energy_input_channels"] = use_energy_ch
     train_cfg["verbose"] = bool(benchmark_config.get("verbose", False))
     if benchmark_config.get("epochs_override") is not None:
         train_cfg["epochs"] = _validate_positive_int(
@@ -638,6 +670,9 @@ def _run_single_model_benchmark(
         "model_label": str(model_spec["label"]),
         "model_type": str(model_spec["model_type"]).lower(),
         "use_film": bool(model_spec["use_film"]),
+        "use_energy_input_channels": bool(
+            model_spec.get("use_energy_input_channels", False)
+        ),
         "epochs_trained": len(history.get("val_loss", [])),
         "best_val_loss": float(
             training_results["val_evaluation"].get("all", float("nan"))
@@ -676,14 +711,19 @@ def _format_model_config_section(config: dict[str, Any]) -> list[str]:
     """Render Markdown table describing model variants and RF overrides."""
     rf_map = config.get("receptive_field_overrides") or {}
     lines = ["## 2. Model & Receptive-Field Configuration", ""]
-    lines.append("| Label | model_type | use_film | Receptive-field overrides |")
-    lines.append("|---|---|---|---|")
+    lines.append(
+        "| Label | model_type | use_film | use_energy_input_channels "
+        "| Receptive-field overrides |"
+    )
+    lines.append("|---|---|---|---|---|")
     for spec in config["model_specs"]:
         m_type = str(spec["model_type"]).lower()
         overrides = rf_map.get(m_type, {})
         ov_str = ", ".join(f"{k}={v}" for k, v in overrides.items()) or "defaults"
+        use_e_ch = bool(spec.get("use_energy_input_channels", False))
         lines.append(
-            f"| {spec['label']} | {m_type} | {bool(spec['use_film'])} | {ov_str} |"
+            f"| {spec['label']} | {m_type} | {bool(spec['use_film'])} "
+            f"| {use_e_ch} | {ov_str} |"
         )
     lines.append("")
     return lines
@@ -1010,6 +1050,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         prog="python -m utility.delta_e_benchmark",
         description="Run cross-region delta-E heterogeneity benchmark.",
     )
+    parser.add_argument(
+        "--preset",
+        choices=("default", "energy_input"),
+        default="default",
+        help="Model spec preset: 'default' (13 configs) or 'energy_input' (4).",
+    )
     parser.add_argument("--ratios", nargs="+", type=float, default=None)
     parser.add_argument("--models", nargs="+", type=str, default=None)
     parser.add_argument("--n-points", type=int, default=None)
@@ -1026,6 +1072,20 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_cli_model_specs(args: argparse.Namespace) -> list[dict[str, Any]] | None:
+    """Resolve CLI --preset and optional --models filter into specs."""
+    base_specs = (
+        ENERGY_INPUT_MODEL_SPECS
+        if args.preset == "energy_input"
+        else DEFAULT_MODEL_SPECS
+    )
+    if args.models is not None:
+        return _filter_model_specs(base_specs, args.models)
+    if args.preset == "energy_input":
+        return copy.deepcopy(ENERGY_INPUT_MODEL_SPECS)
+    return None
+
+
 def main(argv: list[str] | None = None) -> None:
     """CLI entrypoint executing the delta-E heterogeneity benchmark."""
     args = _build_arg_parser().parse_args(argv)
@@ -1035,10 +1095,9 @@ def main(argv: list[str] | None = None) -> None:
         overrides["epochs_override"] = 3
     if args.ratios is not None:
         overrides["ratios"] = args.ratios
-    if args.models is not None:
-        overrides["model_specs"] = _filter_model_specs(
-            DEFAULT_MODEL_SPECS, args.models
-        )
+    resolved_specs = _resolve_cli_model_specs(args)
+    if resolved_specs is not None:
+        overrides["model_specs"] = resolved_specs
     if args.n_points is not None:
         overrides["n_points"] = args.n_points
     if args.epochs is not None:

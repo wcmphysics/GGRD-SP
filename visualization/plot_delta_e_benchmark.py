@@ -60,7 +60,11 @@ def _filter_split(df: pd.DataFrame, split: str) -> pd.DataFrame:
     return df[df["split"] == split].copy()
 
 
-def _style_for_model(model_type: str, use_film: bool) -> dict[str, Any]:
+def _style_for_model(
+    model_type: str,
+    use_film: bool,
+    use_energy_input_channels: bool = False,
+) -> dict[str, Any]:
     """Return consistent matplotlib line/marker style for one model config."""
     color = _FAMILY_COLORS.get(model_type, "#555555")
     if model_type == "1homo":
@@ -71,6 +75,15 @@ def _style_for_model(model_type: str, use_film: bool) -> dict[str, Any]:
             "marker": "D",
             "markersize": 6.5,
             "zorder": 5,
+        }
+    if use_energy_input_channels:
+        return {
+            "color": "#e377c2",
+            "linestyle": "-.",
+            "linewidth": 2.0,
+            "marker": "^",
+            "markersize": 5.8,
+            "zorder": 4,
         }
     return {
         "color": color,
@@ -115,7 +128,10 @@ def _draw_overview_panel(
         sub = df_plot[df_plot["model_label"] == spec.model_label].sort_values(
             "delta_e_ratio"
         )
-        style = _style_for_model(str(spec.model_type), bool(spec.use_film))
+        use_e_ch = bool(getattr(spec, "use_energy_input_channels", False))
+        style = _style_for_model(
+            str(spec.model_type), bool(spec.use_film), use_e_ch
+        )
         ax.plot(sub["delta_e_ratio"], sub[col], label=spec.model_label, **style)
     ax.set_ylabel(ylabel)
     ax.grid(True, alpha=0.3)
@@ -145,7 +161,10 @@ def plot_metric_vs_delta_e_ratio(
         ("model_label", "model_type", "use_film", "delta_e_ratio"),
         "plot_metric_vs_delta_e_ratio",
     )
-    unique_models = df_plot[["model_label", "model_type", "use_film"]].drop_duplicates()
+    model_cols = ["model_label", "model_type", "use_film"]
+    if "use_energy_input_channels" in df_plot.columns:
+        model_cols.append("use_energy_input_channels")
+    unique_models = df_plot[model_cols].drop_duplicates()
     for ax, (col, ylabel) in zip(flat_axes, _OVERVIEW_METRICS):
         _draw_overview_panel(ax, df_plot, unique_models, col, ylabel)
 
@@ -184,6 +203,8 @@ def _select_focus_models(df_plot: pd.DataFrame) -> list[str]:
         "1homo",
     ]
     present = list(dict.fromkeys(df_plot["model_label"].astype(str).tolist()))
+    if len(present) <= 6:
+        return present
     chosen = [m for m in preferred if m in present]
     return chosen if chosen else present[:6]
 
@@ -218,8 +239,16 @@ def _plot_region_ratio_panel(
         ]
         m_type = str(sub["model_type"].iloc[0]) if not sub.empty else ""
         use_film = bool(sub["use_film"].iloc[0]) if not sub.empty else False
-        color = _FAMILY_COLORS.get(m_type, "#555555")
-        hatch = "" if (use_film or m_type == "1homo") else "///"
+        use_e_ch = (
+            bool(sub["use_energy_input_channels"].iloc[0])
+            if (not sub.empty and "use_energy_input_channels" in sub.columns)
+            else False
+        )
+        color = "#e377c2" if use_e_ch else _FAMILY_COLORS.get(m_type, "#555555")
+        if use_e_ch:
+            hatch = ".."
+        else:
+            hatch = "" if (use_film or m_type == "1homo") else "///"
         offset = (idx - 0.5 * (n_models - 1)) * width
         ax.bar(
             x_pos + offset,
