@@ -13,8 +13,6 @@ from visualization.plot_split_distribution import (
 )
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_energy_shift import (
-    compute_paired_energy_shifts,
-    estimate_peak_energy,
     plot_energy_shift_diagnostics,
     plot_energy_shift_vs_die,
     plot_energy_shift_vs_time,
@@ -49,9 +47,7 @@ from visualization.plot_training import plot_training_history
 
 __all__ = [
     "DEFAULT_PLOT_TOGGLES",
-    "compute_paired_energy_shifts",
     "dispatch_visualizations",
-    "estimate_peak_energy",
     "plot_denoise_atomic_percentage_mae",
     "plot_denoise_comparison",
     "plot_energy_shift_diagnostics",

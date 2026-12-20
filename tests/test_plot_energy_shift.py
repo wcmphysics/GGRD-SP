@@ -10,10 +10,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from visualization.dispatcher import DEFAULT_PLOT_TOGGLES, dispatch_visualizations
-from visualization.plot_energy_shift import (
+from utility.energy_shift import (
     compute_paired_energy_shifts,
     estimate_peak_energy,
+)
+from visualization.dispatcher import DEFAULT_PLOT_TOGGLES, dispatch_visualizations
+from visualization.plot_energy_shift import (
     plot_energy_shift_diagnostics,
     plot_energy_shift_vs_die,
     plot_energy_shift_vs_time,

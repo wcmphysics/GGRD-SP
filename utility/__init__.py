@@ -21,6 +21,10 @@ from utility.run_output import (
     save_run_metric_tables,
 )
 from utility.config_schema import PipelineConfig
+from utility.energy_shift import (
+    compute_paired_energy_shifts,
+    estimate_peak_energy,
+)
 from utility.evaluation import (
     calculate_prediction_metrics,
     format_side_by_side_metrics,
@@ -44,7 +48,12 @@ from utility.pairing import (
     get_default_pairing_config,
     pair_source_target_spectra,
 )
-from utility.preprocessing import DatasetMetadata, PreprocessOutput, preprocess
+from utility.preprocessing import (
+    DatasetMetadata,
+    PreprocessOutput,
+    inject_dataset_metadata,
+    preprocess,
+)
 from utility.reporting import format_split_comparison_table
 from utility.shirley import (
     calculate_shirley_background,
@@ -127,6 +136,7 @@ __all__ = [
     "split_measurement_sessions",
     "DatasetMetadata",
     "PreprocessOutput",
+    "inject_dataset_metadata",
     "preprocess",
     "format_split_comparison_table",
     # Quantification
@@ -143,6 +153,8 @@ __all__ = [
     "extract_sliding_windows",
     "reconstruct_from_patches",
     # Metrics
+    "compute_paired_energy_shifts",
+    "estimate_peak_energy",
     "calculate_prediction_metrics",
     "format_side_by_side_metrics",
 ]
