@@ -5,6 +5,8 @@ including continuous time kernels, learnable sigmoid abrupt-jump kernels,
 and categorical die index kernels using GPyTorch.
 """
 
+from collections.abc import Iterator
+import contextlib
 import math
 from typing import Any
 import warnings
@@ -302,6 +304,75 @@ def build_gp_flux_dataset(
     }
 
 
+@contextlib.contextmanager
+def _scoped_gp_cpu_threads(max_threads: int) -> Iterator[None]:
+    """Temporarily cap PyTorch CPU threads for small exact GP solves."""
+    prev_threads = torch.get_num_threads()
+    capped = max_threads >= 1 and prev_threads > max_threads
+    if capped:
+        torch.set_num_threads(max_threads)
+    try:
+        yield
+    finally:
+        if capped:
+            torch.set_num_threads(prev_threads)
+
+
+def _resolve_gp_train_params(
+    cfg: dict[str, Any],
+) -> tuple[int, float, float, int]:
+    """Extract and validate GP optimization hyperparameters."""
+    from utility.config_schema import GPFluxTraining
+
+    defaults = GPFluxTraining()
+    train_cfg = cfg.get("training", {})
+    num_iter = int(train_cfg.get("num_iterations", defaults.num_iterations))
+    lr = float(train_cfg.get("learning_rate", defaults.learning_rate))
+    conv_tol = float(
+        train_cfg.get("convergence_tolerance", defaults.convergence_tolerance)
+    )
+    conv_patience = int(
+        train_cfg.get("convergence_patience", defaults.convergence_patience)
+    )
+    if conv_tol < 0.0:
+        raise ValueError(
+            f"convergence_tolerance must be >= 0.0, got {conv_tol}."
+        )
+    if conv_patience < 1:
+        raise ValueError(
+            f"convergence_patience must be >= 1, got {conv_patience}."
+        )
+    return num_iter, lr, conv_tol, conv_patience
+
+
+def _validate_gp_die_indices(
+    train_x: torch.Tensor, kernel_cfg: Any
+) -> None:
+    """Ensure die indices fall within [0, num_dies - 1] for IndexKernel."""
+    die_cfg = kernel_cfg.get("die", {}) if isinstance(kernel_cfg, dict) else {}
+    if str(die_cfg.get("type", "index")).lower() != "index" or train_x.numel() == 0:
+        return
+    num_dies = int(die_cfg.get("num_dies", 9))
+    die_indices = train_x[:, 1].long()
+    if (die_indices < 0).any() or (die_indices >= num_dies).any():
+        raise ValueError(
+            f"Die indices must be in [0, {num_dies - 1}] for IndexKernel, "
+            f"got min={int(die_indices.min())}, max={int(die_indices.max())}."
+        )
+
+
+def _update_gp_stability(
+    prev_loss: float | None,
+    cur_loss: float,
+    stable_steps: int,
+    conv_tol: float,
+) -> int:
+    """Update consecutive stable-step count for GP MLL convergence."""
+    if conv_tol <= 0.0 or prev_loss is None:
+        return 0
+    return stable_steps + 1 if abs(prev_loss - cur_loss) < conv_tol else 0
+
+
 def train_gp_die_flux_model(
     train_x: torch.Tensor,
     train_y: torch.Tensor,
@@ -325,41 +396,39 @@ def train_gp_die_flux_model(
         Trained model and likelihood in evaluation mode.
     """
     cfg = config or {}
-    train_cfg = cfg.get("training", {})
-    num_iter = int(train_cfg.get("num_iterations", 150))
-    lr = float(train_cfg.get("learning_rate", 0.05))
-
+    num_iter, lr, conv_tol, conv_patience = _resolve_gp_train_params(cfg)
     kernel_cfg = cfg.get("kernel", {})
-    die_cfg = kernel_cfg.get("die", {}) if isinstance(kernel_cfg, dict) else {}
-    if str(die_cfg.get("type", "index")).lower() == "index" and train_x.numel() > 0:
-        num_dies = int(die_cfg.get("num_dies", 9))
-        die_indices = train_x[:, 1].long()
-        if (die_indices < 0).any() or (die_indices >= num_dies).any():
-            raise ValueError(
-                f"Die indices must be in [0, {num_dies - 1}] for IndexKernel, "
-                f"got min={int(die_indices.min())}, max={int(die_indices.max())}."
-            )
+    _validate_gp_die_indices(train_x, kernel_cfg)
 
     likelihood = gpytorch.likelihoods.GaussianLikelihood()
     model = DieFluxExactGPModel(
         train_x, train_y, likelihood, kernel_config=kernel_cfg
     )
-
     model.train()
     likelihood.train()
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
     mll = gpytorch.mlls.ExactMarginalLogLikelihood(likelihood, model)
+    max_threads = 1 if len(train_x) <= 256 else 2
+    prev_loss: float | None = None
+    stable_steps = 0
 
-    with gpytorch.settings.cholesky_jitter(1e-4):
+    with _scoped_gp_cpu_threads(max_threads), gpytorch.settings.cholesky_jitter(1e-4):
         for step_idx in range(num_iter):
-            optimizer.zero_grad()
+            optimizer.zero_grad(set_to_none=True)
             loss = -mll(model(train_x), train_y)
-            if not torch.isfinite(loss):
+            cur_loss = float(loss.item())
+            if not math.isfinite(cur_loss):
                 raise RuntimeError(
-                    f"Non-finite GP flux MLL loss ({loss.item()}) at iteration {step_idx}."
+                    f"Non-finite GP flux MLL loss ({cur_loss}) at iteration {step_idx}."
                 )
             loss.backward()
             optimizer.step()
+            stable_steps = _update_gp_stability(
+                prev_loss, cur_loss, stable_steps, conv_tol
+            )
+            if conv_tol > 0.0 and stable_steps >= conv_patience:
+                break
+            prev_loss = cur_loss
 
     model.eval()
     likelihood.eval()

@@ -1904,6 +1904,18 @@
           "exclusiveMinimum": 0.0,
           "title": "Learning Rate",
           "type": "number"
+        },
+        "convergence_tolerance": {
+          "default": 0.0001,
+          "minimum": 0.0,
+          "title": "Convergence Tolerance",
+          "type": "number"
+        },
+        "convergence_patience": {
+          "default": 10,
+          "minimum": 1,
+          "title": "Convergence Patience",
+          "type": "integer"
         }
       },
       "title": "GPFluxTraining",

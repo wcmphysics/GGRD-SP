@@ -603,6 +603,8 @@ class GPFluxTraining(BaseModel):
 
     num_iterations: int = Field(150, gt=0)
     learning_rate: float = Field(0.05, gt=0.0)
+    convergence_tolerance: float = Field(1e-4, ge=0.0)
+    convergence_patience: int = Field(10, ge=1)
     model_config = ConfigDict(extra="allow")
 
 

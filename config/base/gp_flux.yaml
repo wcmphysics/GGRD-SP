@@ -25,5 +25,7 @@ gp_flux:
   training:
     num_iterations: 150
     learning_rate: 0.05
+    convergence_tolerance: 1.0e-4
+    convergence_patience: 10
   plot:
     plot_die: 0
