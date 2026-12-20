@@ -1,0 +1,78 @@
+Starting delta-E benchmark: ratios=[1.0, 1.5, 2.0, 3.0, 4.0], n_points=401, models=13, output_dir=output/20261220_180304_delta_e_benchmark
+
+=== Ratio 1.00 | delta E (eV): Si2p:0.1000, Cl2p:0.1000, O1s:0.1000, N1s:0.1000, Ti2p:0.1000 ===
+  [resnet_film_off       ] cheb=  6.70% | peak= 3.16% | at%_mae= 0.78% | epochs=100 | time=143.4s
+  [resnet_film_on        ] cheb=  6.19% | peak= 1.61% | at%_mae= 0.76% | epochs=100 | time=163.4s
+  [unet_film_off         ] cheb= 10.50% | peak= 2.68% | at%_mae= 0.82% | epochs=100 | time=223.8s
+  [unet_film_on          ] cheb= 11.33% | peak= 2.68% | at%_mae= 2.75% | epochs=100 | time=230.0s
+  [aspp_film_off         ] cheb=  7.15% | peak= 2.19% | at%_mae= 0.89% | epochs=100 | time=276.8s
+  [aspp_film_on          ] cheb=  7.05% | peak= 1.93% | at%_mae= 1.04% | epochs=100 | time=305.5s
+  [resnet_1homo_film_off ] cheb=  6.29% | peak= 1.38% | at%_mae= 0.78% | epochs=100 | time=149.3s
+  [resnet_1homo_film_on  ] cheb=  6.56% | peak= 1.32% | at%_mae= 0.76% | epochs=100 | time=154.0s
+  [unet_1homo_film_off   ] cheb=  6.01% | peak= 2.47% | at%_mae= 0.70% | epochs=100 | time=175.6s
+  [unet_1homo_film_on    ] cheb=  6.18% | peak= 2.42% | at%_mae= 0.74% | epochs=100 | time=178.2s
+  [aspp_1homo_film_off   ] cheb=  5.60% | peak= 1.31% | at%_mae= 0.72% | epochs=100 | time=214.9s
+  [aspp_1homo_film_on    ] cheb=  5.92% | peak= 1.57% | at%_mae= 0.71% | epochs=100 | time=223.6s
+  [1homo                 ] cheb=  5.26% | peak= 2.03% | at%_mae= 0.73% | epochs= 80 | time= 32.9s
+
+=== Ratio 1.50 | delta E (eV): Si2p:0.0667, Cl2p:0.0738, O1s:0.0816, N1s:0.0904, Ti2p:0.1000 ===
+  [resnet_film_off       ] cheb=  7.02% | peak= 2.06% | at%_mae= 0.64% | epochs=100 | time=148.8s
+  [resnet_film_on        ] cheb=  6.15% | peak= 1.64% | at%_mae= 0.62% | epochs=100 | time=157.5s
+  [unet_film_off         ] cheb= 10.83% | peak= 3.69% | at%_mae= 2.07% | epochs=100 | time=206.6s
+  [unet_film_on          ] cheb= 12.22% | peak= 3.87% | at%_mae= 1.11% | epochs=100 | time=184.1s
+  [aspp_film_off         ] cheb=  8.37% | peak= 1.32% | at%_mae= 0.86% | epochs=100 | time=228.6s
+  [aspp_film_on          ] cheb=  7.28% | peak= 2.65% | at%_mae= 1.19% | epochs=100 | time=174.2s
+  [resnet_1homo_film_off ] cheb=  8.20% | peak= 3.50% | at%_mae= 0.62% | epochs=100 | time= 78.3s
+  [resnet_1homo_film_on  ] cheb=  5.94% | peak= 1.64% | at%_mae= 0.62% | epochs=100 | time= 83.9s
+  [unet_1homo_film_off   ] cheb= 10.28% | peak= 3.64% | at%_mae= 0.63% | epochs=100 | time=108.4s
+  [unet_1homo_film_on    ] cheb=  7.26% | peak= 1.70% | at%_mae= 0.57% | epochs=100 | time=130.5s
+  [aspp_1homo_film_off   ] cheb= 10.63% | peak= 3.49% | at%_mae= 0.65% | epochs=100 | time=190.6s
+  [aspp_1homo_film_on    ] cheb=  6.03% | peak= 2.39% | at%_mae= 0.55% | epochs=100 | time=196.5s
+  [1homo                 ] cheb=  5.28% | peak= 2.05% | at%_mae= 0.59% | epochs= 80 | time= 28.1s
+
+=== Ratio 2.00 | delta E (eV): Si2p:0.0500, Cl2p:0.0595, O1s:0.0707, N1s:0.0841, Ti2p:0.1000 ===
+  [resnet_film_off       ] cheb=  9.31% | peak= 1.94% | at%_mae= 0.77% | epochs=100 | time=135.2s
+  [resnet_film_on        ] cheb=  6.60% | peak= 2.14% | at%_mae= 0.59% | epochs=100 | time=145.5s
+  [unet_film_off         ] cheb= 10.28% | peak= 3.88% | at%_mae= 0.83% | epochs=100 | time=183.8s
+  [unet_film_on          ] cheb= 12.47% | peak= 4.14% | at%_mae= 0.78% | epochs=100 | time=189.2s
+  [aspp_film_off         ] cheb= 11.35% | peak= 1.99% | at%_mae= 0.90% | epochs=100 | time=230.3s
+  [aspp_film_on          ] cheb=  8.85% | peak= 2.68% | at%_mae= 0.80% | epochs=100 | time=240.7s
+  [resnet_1homo_film_off ] cheb= 13.18% | peak= 4.85% | at%_mae= 0.88% | epochs=100 | time=128.3s
+  [resnet_1homo_film_on  ] cheb=  7.10% | peak= 2.09% | at%_mae= 0.58% | epochs=100 | time=135.4s
+  [unet_1homo_film_off   ] cheb= 15.90% | peak= 4.06% | at%_mae= 1.11% | epochs=100 | time=146.6s
+  [unet_1homo_film_on    ] cheb=  7.33% | peak= 1.19% | at%_mae= 0.51% | epochs=100 | time=150.7s
+  [aspp_1homo_film_off   ] cheb= 14.31% | peak= 7.99% | at%_mae= 0.83% | epochs=100 | time=186.3s
+  [aspp_1homo_film_on    ] cheb=  6.81% | peak= 2.79% | at%_mae= 0.47% | epochs=100 | time=196.2s
+  [1homo                 ] cheb=  5.28% | peak= 1.94% | at%_mae= 0.52% | epochs= 80 | time= 27.9s
+
+=== Ratio 3.00 | delta E (eV): Si2p:0.0333, Cl2p:0.0439, O1s:0.0577, N1s:0.0760, Ti2p:0.1000 ===
+  [resnet_film_off       ] cheb= 10.47% | peak= 3.10% | at%_mae= 1.24% | epochs=100 | time=135.1s
+  [resnet_film_on        ] cheb=  7.84% | peak= 2.97% | at%_mae= 0.56% | epochs=100 | time=146.0s
+  [unet_film_off         ] cheb= 12.88% | peak= 5.10% | at%_mae= 1.66% | epochs=100 | time=183.7s
+  [unet_film_on          ] cheb= 15.60% | peak= 6.04% | at%_mae= 1.34% | epochs=100 | time=190.8s
+  [aspp_film_off         ] cheb= 13.28% | peak= 3.56% | at%_mae= 1.03% | epochs=100 | time=231.6s
+  [aspp_film_on          ] cheb=  9.99% | peak= 5.28% | at%_mae= 1.01% | epochs=100 | time=192.8s
+  [resnet_1homo_film_off ] cheb= 15.22% | peak= 6.49% | at%_mae= 0.83% | epochs=100 | time= 77.2s
+  [resnet_1homo_film_on  ] cheb=  8.53% | peak= 3.22% | at%_mae= 0.65% | epochs=100 | time= 83.2s
+  [unet_1homo_film_off   ] cheb= 16.85% | peak= 5.86% | at%_mae= 0.77% | epochs=100 | time=105.6s
+  [unet_1homo_film_on    ] cheb=  8.24% | peak= 2.27% | at%_mae= 0.54% | epochs=100 | time=124.9s
+  [aspp_1homo_film_off   ] cheb= 19.93% | peak= 8.23% | at%_mae= 1.66% | epochs=100 | time=191.2s
+  [aspp_1homo_film_on    ] cheb=  8.65% | peak= 3.18% | at%_mae= 0.55% | epochs=100 | time=197.5s
+  [1homo                 ] cheb=  5.24% | peak= 1.90% | at%_mae= 0.49% | epochs= 80 | time= 28.6s
+
+=== Ratio 4.00 | delta E (eV): Si2p:0.0250, Cl2p:0.0354, O1s:0.0500, N1s:0.0707, Ti2p:0.1000 ===
+  [resnet_film_off       ] cheb= 12.04% | peak= 2.99% | at%_mae= 3.62% | epochs=100 | time=137.8s
+  [resnet_film_on        ] cheb=  8.67% | peak= 3.35% | at%_mae= 2.70% | epochs=100 | time=147.4s
+  [unet_film_off         ] cheb= 12.24% | peak= 5.71% | at%_mae= 3.04% | epochs=100 | time=186.8s
+  [unet_film_on          ] cheb= 15.15% | peak= 5.59% | at%_mae= 2.03% | epochs=100 | time=192.5s
+  [aspp_film_off         ] cheb= 14.17% | peak= 5.22% | at%_mae= 0.88% | epochs=100 | time=230.8s
+  [aspp_film_on          ] cheb= 13.04% | peak= 7.17% | at%_mae= 0.93% | epochs=100 | time=242.1s
+  [resnet_1homo_film_off ] cheb= 16.97% | peak= 2.86% | at%_mae= 1.60% | epochs=100 | time=129.8s
+  [resnet_1homo_film_on  ] cheb=  9.42% | peak= 3.36% | at%_mae= 0.69% | epochs=100 | time=107.8s
+  [unet_1homo_film_off   ] cheb= 16.03% | peak= 6.66% | at%_mae= 0.95% | epochs=100 | time=106.0s
+  [unet_1homo_film_on    ] cheb= 11.23% | peak= 3.63% | at%_mae= 1.26% | epochs=100 | time=109.8s
+  [aspp_1homo_film_off   ] cheb= 17.58% | peak= 8.81% | at%_mae= 2.21% | epochs=100 | time=127.1s
+  [aspp_1homo_film_on    ] cheb=  9.87% | peak= 3.98% | at%_mae= 0.64% | epochs=100 | time=135.2s
+  [1homo                 ] cheb=  5.27% | peak= 1.88% | at%_mae= 0.65% | epochs= 80 | time= 25.8s
+
+Benchmark complete. Artifacts written to: output/20261220_180304_delta_e_benchmark

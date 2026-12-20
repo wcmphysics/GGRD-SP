@@ -1,0 +1,104 @@
+git:
+  git_commit: ad02bb7adfd58bf9ba3b7fb9df18df1c1e4c7d59
+  git_commit_short: ad02bb7
+  git_dirty: false
+  version_label: ad02bb7
+config:
+  experiment_path: config/pmg_pmg_e.yaml
+  base_config_dir: config/base
+  recipe_name: TiN_RCP
+  region_order:
+  - Si2p
+  - Cl2p
+  - O1s
+  - N1s
+  - Ti2p
+  ratios:
+  - 1.0
+  - 1.5
+  - 2.0
+  - 3.0
+  - 4.0
+  n_points: 401
+  max_span_ev: 40.0
+  model_specs:
+  - model_type: resnet
+    use_film: false
+    label: resnet_film_off
+  - model_type: resnet
+    use_film: true
+    label: resnet_film_on
+  - model_type: unet
+    use_film: false
+    label: unet_film_off
+  - model_type: unet
+    use_film: true
+    label: unet_film_on
+  - model_type: aspp
+    use_film: false
+    label: aspp_film_off
+  - model_type: aspp
+    use_film: true
+    label: aspp_film_on
+  - model_type: resnet_1homo
+    use_film: false
+    label: resnet_1homo_film_off
+  - model_type: resnet_1homo
+    use_film: true
+    label: resnet_1homo_film_on
+  - model_type: unet_1homo
+    use_film: false
+    label: unet_1homo_film_off
+  - model_type: unet_1homo
+    use_film: true
+    label: unet_1homo_film_on
+  - model_type: aspp_1homo
+    use_film: false
+    label: aspp_1homo_film_off
+  - model_type: aspp_1homo
+    use_film: true
+    label: aspp_1homo_film_on
+  - model_type: 1homo
+    use_film: false
+    label: 1homo
+  receptive_field_overrides:
+    resnet:
+      num_layers: 3
+      kernel_size: 29
+    resnet_1homo:
+      num_layers: 3
+      kernel_size: 29
+    unet:
+      depth: 3
+      kernel_size: 3
+    unet_1homo:
+      depth: 3
+      kernel_size: 3
+    aspp:
+      kernel_size: 5
+      multi_grid:
+      - 1
+      - 2
+      - 4
+      aspp_rates:
+      - 2
+      - 4
+      - 6
+    aspp_1homo:
+      kernel_size: 5
+      multi_grid:
+      - 1
+      - 2
+      - 4
+      aspp_rates:
+      - 2
+      - 4
+      - 6
+    1homo: {}
+  data_seed: 42
+  split_seed: 42
+  train_seed: 42
+  epochs_override: null
+  output_directory: output
+  verbose: false
+  generate_plots: true
