@@ -73,17 +73,27 @@ DEFAULT_PLOT_TOGGLES: dict[str, bool] = {
 VALID_SPLITS: frozenset[str] = frozenset({"train", "val", "test"})
 
 
-def _select_random_split_measurement_id(
-    df_meta: pd.DataFrame | None,
-    *,
-    die: int | None = None,
-    region: str | None = None,
-    require_noise_analysis: bool = False,
-    rng: np.random.Generator | None = None,
-) -> str | None:
-    """Pick a random valid measurement_id from train/val/test splits."""
-    if df_meta is None or df_meta.empty or "measurement_id" not in df_meta:
-        return None
+def _resolve_dispatch_context(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Resolve shared defaults and output directory once per dispatch call."""
+    global_defaults = GlobalConfig()
+    return {
+        "source_tool": str(cfg.get("source_tool", global_defaults.source_tool)),
+        "target_tool": str(cfg.get("target_tool", global_defaults.target_tool)),
+        "example_region": str(
+            cfg.get("example_region", global_defaults.example_region)
+        ),
+        "die": int(cfg.get("die", 0)),
+        "output_dir": str(cfg.get("output_directory", "output")),
+    }
+
+
+def _filter_split_measurement_candidates(
+    df_meta: pd.DataFrame,
+    die: int | None,
+    region: str | None,
+    require_noise_analysis: bool,
+) -> pd.DataFrame | None:
+    """Filter metadata rows to valid split measurement candidates."""
     sub = df_meta
     if "split" in sub.columns:
         sub = sub[sub["split"].isin(VALID_SPLITS)]
@@ -95,6 +105,25 @@ def _select_random_split_measurement_id(
         if "noise_analysis_index" not in sub.columns:
             return None
         sub = sub[sub["noise_analysis_index"].notna()]
+    return sub
+
+
+def _select_random_split_measurement_id(
+    df_meta: pd.DataFrame | None,
+    *,
+    die: int | None = None,
+    region: str | None = None,
+    require_noise_analysis: bool = False,
+    rng: np.random.Generator | None = None,
+) -> str | None:
+    """Pick a random valid measurement_id from train/val/test splits."""
+    if df_meta is None or df_meta.empty or "measurement_id" not in df_meta:
+        return None
+    sub = _filter_split_measurement_candidates(
+        df_meta, die, region, require_noise_analysis
+    )
+    if sub is None:
+        return None
     candidates = sub["measurement_id"].dropna().astype(str).unique()
     if len(candidates) == 0:
         return None
@@ -109,15 +138,16 @@ def _render_pairing_and_flux_plots(
     rendered: list[str],
 ) -> None:
     """Render pairing timeline and flux/intensity over time."""
-    global_defaults = GlobalConfig()
-    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
-    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
+    ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
+    source_tool = ctx["source_tool"]
+    target_tool = ctx["target_tool"]
+    output_dir = ctx["output_dir"]
     df_meta = pipeline_data.get("df_meta")
     ary_intensity = pipeline_data.get("ary_intensity")
     ary_energy = pipeline_data.get("ary_energy")
 
+    # Render pairing timeline and flux/intensity figures when enabled.
     if plot_toggles.get("pairing_timeline") and df_meta is not None:
-        output_dir = str(cfg.get("output_directory", "output"))
         plot_pairing_timeline(
             df_meta,
             plot_config={
@@ -134,7 +164,6 @@ def _render_pairing_and_flux_plots(
         and ary_energy is not None
         and df_meta is not None
     ):
-        output_dir = str(cfg.get("output_directory", "output"))
         plot_flux_and_averaged_intensity_vs_time(
             ary_intensity,
             ary_energy,
@@ -155,15 +184,14 @@ def _render_intensity_vs_time_plots(
     rendered: list[str],
 ) -> None:
     """Render raw and normalized maximum intensity timelines."""
-    example_region = str(
-        cfg.get("example_region", GlobalConfig().example_region)
-    )
-    die = int(cfg.get("die", 0))
+    ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
+    example_region = ctx["example_region"]
+    die = ctx["die"]
+    output_dir = ctx["output_dir"]
     df_meta = pipeline_data.get("df_meta")
     ary_intensity = pipeline_data.get("ary_intensity")
     ary_energy = pipeline_data.get("ary_energy")
-
-    output_dir = str(cfg.get("output_directory", "output"))
+    # Render max intensity and normalized max intensity figures.
     if (
         plot_toggles.get("max_intensity")
         and ary_intensity is not None
@@ -212,6 +240,21 @@ def _render_pairing_and_intensity_timelines(
     _render_intensity_vs_time_plots(plot_toggles, pipeline_data, cfg, rendered)
 
 
+def _resolve_gp_plot_toggle(
+    toggle_name: str,
+    explicit_plots: dict[str, Any],
+    gp_plots: dict[str, Any],
+    plot_toggles: dict[str, bool],
+) -> bool:
+    """Resolve GP flux plot enablement from explicit, gp_flux, or defaults."""
+    return bool(
+        explicit_plots.get(
+            toggle_name,
+            gp_plots.get(toggle_name, plot_toggles.get(toggle_name, False)),
+        )
+    )
+
+
 def _render_gp_flux_timelines(
     plot_toggles: dict[str, bool],
     pipeline_data: dict[str, Any],
@@ -222,19 +265,18 @@ def _render_gp_flux_timelines(
     gp_bundle = pipeline_data.get("gp_bundle") or pipeline_data.get(
         "gp_die_flux_bundle"
     )
+    if not gp_bundle:
+        return
     gp_flux_cfg = cfg.get("gp_flux_config") or cfg.get("gp_flux") or {}
     gp_plots = gp_flux_cfg.get("plot") or {}
     explicit_plots = cfg.get("plots") or {}
-
-    should_plot_flux_timeline = explicit_plots.get(
-        "gp_die_flux_timeline",
-        gp_plots.get(
-            "gp_die_flux_timeline",
-            plot_toggles.get("gp_die_flux_timeline", False),
-        ),
-    )
-    output_dir = str(cfg.get("output_directory", "output"))
-    if should_plot_flux_timeline and gp_bundle:
+    output_dir = (cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg))[
+        "output_dir"
+    ]
+    # Resolve GP flux plot toggles and render enabled figures.
+    if _resolve_gp_plot_toggle(
+        "gp_die_flux_timeline", explicit_plots, gp_plots, plot_toggles
+    ):
         plot_gp_die_flux_timeline(
             gp_bundle,
             {
@@ -243,15 +285,13 @@ def _render_gp_flux_timelines(
             },
         )
         rendered.append("gp_die_flux_timeline")
-
-    should_plot_kernel = explicit_plots.get(
+    # Render GP die-flux kernel contribution figure when enabled.
+    if _resolve_gp_plot_toggle(
         "gp_die_flux_kernel_contributions",
-        gp_plots.get(
-            "gp_die_flux_kernel_contributions",
-            plot_toggles.get("gp_die_flux_kernel_contributions", False),
-        ),
-    )
-    if should_plot_kernel and gp_bundle:
+        explicit_plots,
+        gp_plots,
+        plot_toggles,
+    ):
         plot_gp_flux_kernel_contributions(
             gp_bundle,
             {
@@ -282,16 +322,14 @@ def _render_energy_shift_plots(
     ):
         return
 
-    global_defaults = GlobalConfig()
-    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
-    output_dir = str(cfg.get("output_directory", "output"))
+    ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
     figs = plot_energy_shift_diagnostics(
         ary_intensity,
         ary_energy,
         df_meta,
         plot_config={
-            "source_tool": source_tool,
-            "output_dir": output_dir,
+            "source_tool": ctx["source_tool"],
+            "output_dir": ctx["output_dir"],
             "df_shifts": pipeline_data.get("df_peak_energy_shifts"),
         },
     )
@@ -311,6 +349,15 @@ def _dispatch_timeline_plots(
     _render_energy_shift_plots(plot_toggles, pipeline_data, cfg, rendered)
 
 
+def _has_spectral_inputs(pipeline_data: dict[str, Any]) -> bool:
+    """Return True when intensity, energy, and metadata arrays are present."""
+    return (
+        pipeline_data.get("ary_intensity") is not None
+        and pipeline_data.get("ary_energy") is not None
+        and pipeline_data.get("df_meta") is not None
+    )
+
+
 def _render_tool_and_shirley_plots(
     plot_toggles: dict[str, bool],
     pipeline_data: dict[str, Any],
@@ -318,55 +365,38 @@ def _render_tool_and_shirley_plots(
     rendered: list[str],
 ) -> None:
     """Render tool comparison and Shirley background diagnostic plots."""
-    global_defaults = GlobalConfig()
-    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
-    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
-    example_region = str(
-        cfg.get("example_region", global_defaults.example_region)
-    )
-    die = int(cfg.get("die", 0))
-
-    df_meta = pipeline_data.get("df_meta")
-    ary_intensity = pipeline_data.get("ary_intensity")
-    ary_energy = pipeline_data.get("ary_energy")
+    if not _has_spectral_inputs(pipeline_data):
+        return
+    ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
+    df_meta = pipeline_data["df_meta"]
+    ary_intensity = pipeline_data["ary_intensity"]
+    ary_energy = pipeline_data["ary_energy"]
     selected_measurement_id = _select_random_split_measurement_id(
-        df_meta, die=die
+        df_meta, die=ctx["die"]
     )
-
-    output_dir = str(cfg.get("output_directory", "output"))
-    if (
-        plot_toggles.get("tool_comparison")
-        and ary_intensity is not None
-        and ary_energy is not None
-        and df_meta is not None
-    ):
+    output_dir = ctx["output_dir"]
+    # Render tool comparison and Shirley background figures if enabled.
+    if plot_toggles.get("tool_comparison"):
         plot_tool_comparison(
             ary_energy,
             ary_intensity,
             df_meta,
             compare_config={
-                "tools": (source_tool, target_tool),
-                "region": example_region,
-                "die": die,
+                "tools": (ctx["source_tool"], ctx["target_tool"]),
+                "region": ctx["example_region"],
+                "die": ctx["die"],
                 "save_path": f"{output_dir}/tool_comparison.png",
             },
         )
         rendered.append("tool_comparison")
-
-    if (
-        plot_toggles.get("shirley_background")
-        and ary_intensity is not None
-        and ary_energy is not None
-        and df_meta is not None
-        and selected_measurement_id is not None
-    ):
+    if plot_toggles.get("shirley_background") and selected_measurement_id is not None:
         plot_shirley_background(
             ary_energy,
             ary_intensity,
             df_meta,
             plot_config={
                 "measurement_id": selected_measurement_id,
-                "die": die,
+                "die": ctx["die"],
                 "save_path": f"{output_dir}/shirley_background.png",
             },
         )
@@ -391,6 +421,70 @@ def _resolve_noise_plot_config(
     return noise_plot_cfg
 
 
+def _extract_original_meta(
+    data_orig: Any, fallback_meta: pd.DataFrame | None
+) -> pd.DataFrame | None:
+    """Extract metadata DataFrame from data_original bundle or tuple."""
+    if hasattr(data_orig, "df_meta"):
+        return data_orig.df_meta
+    if isinstance(data_orig, tuple) and len(data_orig) == 3:
+        return data_orig[2]
+    return fallback_meta
+
+
+def _render_spectral_noise_plot(
+    pipeline_data: dict[str, Any],
+    cfg: dict[str, Any],
+    output_dir: str,
+    rendered: list[str],
+) -> None:
+    """Render spectral noise analysis figure when inputs are present."""
+    noise_tuple = pipeline_data.get("noise_analysis")
+    ary_intensity = pipeline_data.get("ary_intensity")
+    ary_energy = pipeline_data.get("ary_energy")
+    df_meta = pipeline_data.get("df_meta")
+    if (
+        noise_tuple is None
+        or ary_intensity is None
+        or ary_energy is None
+        or df_meta is None
+    ):
+        return
+    sig, noise = noise_tuple
+    noise_plot_cfg = _resolve_noise_plot_config(cfg, df_meta)
+    noise_plot_cfg.setdefault("save_dir", output_dir)
+    plot_spectral_noise_analysis(
+        (ary_intensity, ary_energy, df_meta, sig, noise),
+        noise_plot_cfg,
+    )
+    rendered.append("spectral_noise_analysis")
+
+
+def _render_gp_convergence_plot(
+    pipeline_data: dict[str, Any],
+    die: int,
+    output_dir: str,
+    rendered: list[str],
+) -> None:
+    """Render GP hyperparameter convergence figure for a split measurement."""
+    data_orig = pipeline_data.get("data_original")
+    if not data_orig:
+        return
+    orig_meta = _extract_original_meta(data_orig, pipeline_data.get("df_meta"))
+    meas_id = _select_random_split_measurement_id(orig_meta, die=die)
+    if meas_id is None:
+        return
+    plot_gp_hyperparameter_convergence(
+        data_orig,
+        plot_config={
+            "measurement_id": meas_id,
+            "die": die,
+            "save_path": f"{output_dir}/gp_hyperparameter_convergence.png",
+        },
+    )
+    rendered.append("gp_hyperparameter_convergence")
+
+
 def _render_noise_and_convergence_plots(
     plot_toggles: dict[str, bool],
     pipeline_data: dict[str, Any],
@@ -398,50 +492,15 @@ def _render_noise_and_convergence_plots(
     rendered: list[str],
 ) -> None:
     """Render noise analysis and GP hyperparameter convergence plots."""
-    die = int(cfg.get("die", 0))
-    df_meta = pipeline_data.get("df_meta")
-    ary_intensity = pipeline_data.get("ary_intensity")
-    ary_energy = pipeline_data.get("ary_energy")
-    data_orig = pipeline_data.get("data_original")
-
-    output_dir = str(cfg.get("output_directory", "output"))
+    ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
     if plot_toggles.get("spectral_noise_analysis"):
-        noise_tuple = pipeline_data.get("noise_analysis")
-        if (
-            noise_tuple is not None
-            and ary_intensity is not None
-            and ary_energy is not None
-            and df_meta is not None
-        ):
-            sig, noise = noise_tuple
-            noise_plot_cfg = _resolve_noise_plot_config(cfg, df_meta)
-            noise_plot_cfg.setdefault("save_dir", output_dir)
-            plot_spectral_noise_analysis(
-                (ary_intensity, ary_energy, df_meta, sig, noise),
-                noise_plot_cfg,
-            )
-            rendered.append("spectral_noise_analysis")
-
-    if plot_toggles.get("gp_hyperparameter_convergence") and data_orig:
-        if hasattr(data_orig, "df_meta"):
-            orig_meta = data_orig.df_meta
-        elif isinstance(data_orig, tuple) and len(data_orig) == 3:
-            orig_meta = data_orig[2]
-        else:
-            orig_meta = df_meta
-        meas_id = _select_random_split_measurement_id(orig_meta, die=die)
-        if meas_id is not None:
-            plot_gp_hyperparameter_convergence(
-                data_orig,
-                plot_config={
-                    "measurement_id": meas_id,
-                    "die": die,
-                    "save_path": (
-                        f"{output_dir}/gp_hyperparameter_convergence.png"
-                    ),
-                },
-            )
-            rendered.append("gp_hyperparameter_convergence")
+        _render_spectral_noise_plot(
+            pipeline_data, cfg, ctx["output_dir"], rendered
+        )
+    if plot_toggles.get("gp_hyperparameter_convergence"):
+        _render_gp_convergence_plot(
+            pipeline_data, ctx["die"], ctx["output_dir"], rendered
+        )
 
 
 def _build_sliding_window_plot_config(
@@ -474,16 +533,15 @@ def _render_sliding_window_plots(
     rendered: list[str],
 ) -> None:
     """Render sliding window decomposition slices plot."""
-    global_defaults = GlobalConfig()
-    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
-    example_region = str(
-        cfg.get("example_region", global_defaults.example_region)
-    )
+    ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
+    source_tool = ctx["source_tool"]
+    example_region = ctx["example_region"]
     use_sw = bool(cfg.get("use_sliding_window", False))
     df_meta = pipeline_data.get("df_meta")
     ary_intensity = pipeline_data.get("ary_intensity")
     ary_energy = pipeline_data.get("ary_energy")
 
+    # Render sliding-window decomposition plot for the example region.
     if (
         plot_toggles.get("sliding_window_slices")
         and use_sw
@@ -500,8 +558,9 @@ def _render_sliding_window_plots(
             sw_plot_cfg = _build_sliding_window_plot_config(
                 cfg.get("dataset_config") or {}, example_region
             )
-            output_dir = str(cfg.get("output_directory", "output"))
-            sw_plot_cfg["save_path"] = f"{output_dir}/sliding_window_slices.png"
+            sw_plot_cfg["save_path"] = (
+                f"{ctx['output_dir']}/sliding_window_slices.png"
+            )
             plot_sliding_window_slices(
                 ary_intensity[spec_idx],
                 ary_energy[spec_idx],
@@ -517,12 +576,13 @@ def _render_denoise_spectra_and_mae_plots(
     rendered: list[str],
 ) -> None:
     """Render raw vs denoised spectrum and atomic % MAE boxplot."""
-    die = int(cfg.get("die", 0))
+    ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
+    die = ctx["die"]
+    output_dir = ctx["output_dir"]
     df_meta = pipeline_data.get("df_meta")
     ary_energy = pipeline_data.get("ary_energy")
     denoise_pair = pipeline_data.get("denoise_intensity_pair")
-
-    output_dir = str(cfg.get("output_directory", "output"))
+    # Render denoised spectrum overlay and regional atomic-% MAE boxplot.
     if (
         plot_toggles.get("denoise_spectrum_comparison")
         and denoise_pair is not None
@@ -650,18 +710,20 @@ def _render_prediction_comparison_splits(
     suffix: str,
 ) -> bool:
     """Render prediction comparison figures across available splits."""
-    die = int(cfg.get("die", 0))
+    ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
+    die = ctx["die"]
     session_splits = (
         cfg.get("session_splits_2nd")
         if suffix == "_2nd_model"
         else cfg.get("session_splits")
     )
-    output_dir = str(cfg.get("output_directory", "output"))
+    output_dir = ctx["output_dir"]
     pred_cmp_cfg = cfg.get("prediction_comparison") or {}
     cmp_die = int(pred_cmp_cfg.get("die", die))
     meas_ids_map = pred_cmp_cfg.get("measurement_ids") or {}
     plotted_any = False
 
+    # Iterate over train/val/test splits and skip missing paired splits.
     for split_name in ("train", "val", "test"):
         cmp_plot_cfg: dict[str, Any] = {
             "session_splits": session_splits,
@@ -690,19 +752,14 @@ def _render_prediction_comparison_splits(
     return plotted_any
 
 
-def _render_model_evaluation_plots(
+def _render_optional_training_history(
     plot_toggles: dict[str, bool],
-    eval_artifacts: dict[str, Any],
-    cfg: dict[str, Any],
+    training_results: dict[str, Any],
+    output_dir: str,
+    suffix: str,
     rendered: list[str],
-    suffix: str = "",
 ) -> None:
-    """Render training history, prediction comparison, and distribution plots."""
-    data_orig = eval_artifacts.get("data_original")
-    data_pred = eval_artifacts.get("data_predicted")
-    training_results = eval_artifacts.get("training_results") or {}
-    output_dir = str(cfg.get("output_directory", "output"))
-
+    """Render training loss history plot if enabled and available."""
     if plot_toggles.get("training_history") and "histories" in training_results:
         plot_training_history(
             training_results["histories"],
@@ -710,14 +767,16 @@ def _render_model_evaluation_plots(
         )
         rendered.append(f"training_history{suffix}")
 
-    if (
-        plot_toggles.get("prediction_comparison")
-        and data_orig is not None
-        and data_pred is not None
-        and _render_prediction_comparison_splits(data_orig, data_pred, cfg, suffix)
-    ):
-        rendered.append(f"prediction_comparison{suffix}")
 
+def _render_optional_regional_distribution(
+    plot_toggles: dict[str, bool],
+    data_orig: Any,
+    data_pred: Any,
+    output_dir: str,
+    suffix: str,
+    rendered: list[str],
+) -> None:
+    """Render regional spectrum distribution plot if enabled and available."""
     if (
         plot_toggles.get("regional_spectrum_distribution")
         and data_orig is not None
@@ -736,15 +795,45 @@ def _render_model_evaluation_plots(
         rendered.append(f"regional_spectrum_distribution{suffix}")
 
 
+def _render_model_evaluation_plots(
+    plot_toggles: dict[str, bool],
+    eval_artifacts: dict[str, Any],
+    cfg: dict[str, Any],
+    rendered: list[str],
+    suffix: str = "",
+) -> None:
+    """Render training history, predictions, and distribution plots."""
+    ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
+    data_orig = eval_artifacts.get("data_original")
+    data_pred = eval_artifacts.get("data_predicted")
+    training_results = eval_artifacts.get("training_results") or {}
+    output_dir = ctx["output_dir"]
+
+    _render_optional_training_history(
+        plot_toggles, training_results, output_dir, suffix, rendered
+    )
+    if (
+        plot_toggles.get("prediction_comparison")
+        and data_orig is not None
+        and data_pred is not None
+        and _render_prediction_comparison_splits(data_orig, data_pred, cfg, suffix)
+    ):
+        rendered.append(f"prediction_comparison{suffix}")
+    _render_optional_regional_distribution(
+        plot_toggles, data_orig, data_pred, output_dir, suffix, rendered
+    )
+
+
 def _render_evaluation_plots(
     plot_toggles: dict[str, bool],
     pipeline_data: dict[str, Any],
     cfg: dict[str, Any],
     rendered: list[str],
 ) -> None:
-    """Render model training history, predictions, and spectrum distributions."""
+    """Render training history, predictions, and spectrum distributions."""
+    ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
     data_orig = pipeline_data.get("data_original")
-    output_dir = str(cfg.get("output_directory", "output"))
+    output_dir = ctx["output_dir"]
 
     _render_model_evaluation_plots(
         plot_toggles,
@@ -798,7 +887,8 @@ def _render_model_quantification_plots(
     """Render atomic percentage distribution boxplots and MAE bar charts."""
     if df_atomic is None:
         return
-    output_dir = str(cfg.get("output_directory", "output"))
+    ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
+    output_dir = ctx["output_dir"]
 
     atomic_cfg = cfg.get("atomic_percentage") or {}
     splits = atomic_cfg.get("splits")
@@ -906,10 +996,15 @@ def dispatch_visualizations(
         return []
 
     plot_toggles = {**DEFAULT_PLOT_TOGGLES, **(cfg.get("plots") or {})}
+    dispatch_cfg = {**cfg, "_dispatch_ctx": _resolve_dispatch_context(cfg)}
     rendered: list[str] = []
 
-    _dispatch_timeline_plots(plot_toggles, pipeline_data, cfg, rendered)
-    _dispatch_noise_and_spectral_plots(plot_toggles, pipeline_data, cfg, rendered)
-    _dispatch_evaluation_and_quant_plots(plot_toggles, pipeline_data, cfg, rendered)
+    _dispatch_timeline_plots(plot_toggles, pipeline_data, dispatch_cfg, rendered)
+    _dispatch_noise_and_spectral_plots(
+        plot_toggles, pipeline_data, dispatch_cfg, rendered
+    )
+    _dispatch_evaluation_and_quant_plots(
+        plot_toggles, pipeline_data, dispatch_cfg, rendered
+    )
 
     return rendered

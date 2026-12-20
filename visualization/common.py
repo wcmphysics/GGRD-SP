@@ -11,6 +11,9 @@ import pandas as pd
 __all__ = [
     "_prepare_canvas",
     "_setup_subplot_grid",
+    "_save_figure",
+    "_format_gp_group_label",
+    "_resolve_gp_plot_die",
     "_finalize_plot",
     "_finish_fig",
     "_check_meta",
@@ -43,13 +46,94 @@ def _setup_subplot_grid(
 ) -> tuple[plt.Figure, np.ndarray, np.ndarray]:
     """Create a standard grid of subplots for multi-region visualization."""
     nc = min(max_cols, max(1, n_items))
-    nr = (n_items + nc - 1) // nc
+    nr = max(1, (n_items + nc - 1) // nc)
     fig, axes = plt.subplots(
         nr, nc, figsize=figsize or (col_w * nc, row_h * nr), squeeze=False
     )
     for ax in axes.flatten()[n_items:]:
         ax.set_visible(False)
     return fig, axes, axes.flatten()
+
+
+def _save_figure(
+    fig: plt.Figure,
+    cfg: dict[str, Any],
+    *,
+    default_dpi: int = 150,
+    bbox_inches: str | None = None,
+) -> None:
+    """Save figure to cfg['save_path'] if provided, creating parent dirs."""
+    save_path = cfg.get("save_path")
+    if not save_path:
+        return
+    out_path = Path(str(save_path))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    dpi_val = cfg.get("dpi")
+    save_kwargs: dict[str, Any] = {
+        "dpi": default_dpi if dpi_val is None else int(dpi_val)
+    }
+    if bbox_inches is not None:
+        save_kwargs["bbox_inches"] = bbox_inches
+    fig.savefig(str(out_path), **save_kwargs)
+
+
+def _extract_plot_die(cfg: dict[str, Any] | None) -> int | None:
+    """Extract nested plot.plot_die or top-level plot_die if non-None."""
+    if not isinstance(cfg, dict):
+        return None
+    plot_sec = cfg.get("plot")
+    if isinstance(plot_sec, dict) and plot_sec.get("plot_die") is not None:
+        return int(plot_sec["plot_die"])
+    if cfg.get("plot_die") is not None:
+        return int(cfg["plot_die"])
+    return None
+
+
+def _resolve_gp_plot_die(
+    base_cfg: dict[str, Any] | None,
+    override_cfg: dict[str, Any] | None,
+) -> int:
+    """Resolve GP plot_die favoring override nested/top-level over base."""
+    override_die = _extract_plot_die(override_cfg)
+    if override_die is not None:
+        return override_die
+    base_die = _extract_plot_die(base_cfg)
+    return 0 if base_die is None else base_die
+
+
+def _format_gp_group_label(key: Any) -> str:
+    """Format a tool string or (tool, material, recipe) key for display."""
+    if isinstance(key, tuple) and len(key) == 3:
+        parts = [str(p) for p in (key[1], key[2]) if p is not None]
+        return f"{key[0]} | {'-'.join(parts)}" if parts else str(key[0])
+    return str(key[0]) if isinstance(key, tuple) and key else str(key)
+
+
+def _apply_axis_formatting(
+    ax: plt.Axes,
+    cfg: dict[str, Any],
+    *,
+    title: str | None,
+    xlabel: str | None,
+    ylabel: str | None,
+    invert_x: bool,
+    grid: bool,
+    grid_alpha: float,
+) -> None:
+    """Apply labels, x-axis inversion, and grid styling to an Axes."""
+    for val, setter in (
+        (title or cfg.get("title"), ax.set_title),
+        (xlabel or cfg.get("xlabel"), ax.set_xlabel),
+        (ylabel or cfg.get("ylabel"), ax.set_ylabel),
+    ):
+        if val:
+            setter(val)
+    if cfg.get("invert_x", invert_x) and not ax.xaxis_inverted():
+        ax.invert_xaxis()
+    if cfg.get("grid", grid):
+        ax.grid(
+            True, linestyle="--", alpha=float(cfg.get("grid_alpha", grid_alpha))
+        )
 
 
 def _finalize_plot(
@@ -68,25 +152,19 @@ def _finalize_plot(
 ) -> None:
     """Apply standard plot styling, labels, inverted x-axis, and display."""
     cfg = {**kwargs, **(config or {})}
-    for val, setter in [
-        (title or cfg.get("title"), ax.set_title),
-        (xlabel or cfg.get("xlabel"), ax.set_xlabel),
-        (ylabel or cfg.get("ylabel"), ax.set_ylabel),
-    ]:
-        if val:
-            setter(val)
-    if cfg.get("invert_x", invert_x) and not ax.xaxis_inverted():
-        ax.invert_xaxis()
-    if cfg.get("grid", grid):
-        ax.grid(
-            True, linestyle="--", alpha=float(cfg.get("grid_alpha", grid_alpha))
-        )
+    _apply_axis_formatting(
+        ax,
+        cfg,
+        title=title,
+        xlabel=xlabel,
+        ylabel=ylabel,
+        invert_x=invert_x,
+        grid=grid,
+        grid_alpha=grid_alpha,
+    )
     if fig is not None:
         fig.tight_layout()
-        if cfg.get("save_path"):
-            out_path = Path(str(cfg["save_path"]))
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            fig.savefig(str(out_path), dpi=int(cfg.get("dpi") or 150))
+        _save_figure(fig, cfg, default_dpi=150)
     if cfg.get("show", show):
         plt.show()
 
@@ -104,10 +182,7 @@ def _finish_fig(
         fig.tight_layout(rect=tight_layout_rect)
     else:
         fig.tight_layout()
-    if cfg.get("save_path"):
-        out_path = Path(str(cfg["save_path"]))
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(str(out_path), dpi=int(cfg.get("dpi") or 150))
+    _save_figure(fig, cfg, default_dpi=150)
     if cfg.get("show"):
         plt.show()
 
