@@ -103,6 +103,37 @@ ENERGY_INPUT_MODEL_SPECS: list[dict[str, Any]] = [
     },
 ]
 
+UNIFIED_VS_REGIONAL_MODEL_SPECS: list[dict[str, Any]] = [
+    {
+        "model_type": "resnet",
+        "use_film": True,
+        "use_energy_input_channels": True,
+        "unified_model": True,
+        "label": "resnet_unified_film_on_energy_on",
+    },
+    {
+        "model_type": "resnet",
+        "use_film": True,
+        "use_energy_input_channels": True,
+        "unified_model": False,
+        "label": "resnet_regional_film_on_energy_on",
+    },
+    {
+        "model_type": "resnet_1homo",
+        "use_film": True,
+        "use_energy_input_channels": False,
+        "unified_model": True,
+        "label": "resnet_1homo_unified_film_on",
+    },
+    {
+        "model_type": "1homo",
+        "use_film": False,
+        "use_energy_input_channels": False,
+        "unified_model": True,
+        "label": "1homo",
+    },
+]
+
 _METRIC_COLS: tuple[str, ...] = (
     "MSE_normalized_by_target",
     "rmse",
@@ -116,6 +147,7 @@ __all__ = [
     "DEFAULT_RECEPTIVE_FIELD_OVERRIDES",
     "DEFAULT_REGION_ORDER",
     "ENERGY_INPUT_MODEL_SPECS",
+    "UNIFIED_VS_REGIONAL_MODEL_SPECS",
     "build_benchmark_model_config",
     "build_ratio_recipe_bounds",
     "format_benchmark_markdown_report",
@@ -356,6 +388,7 @@ def build_benchmark_model_config(
     model_type = str(model_spec["model_type"]).lower()
     use_film = bool(model_spec["use_film"])
     use_energy_ch = bool(model_spec.get("use_energy_input_channels", False))
+    unified_model = bool(model_spec.get("unified_model", True))
     base_dir = Path(benchmark_config["base_config_dir"])
     experiment_path = Path(benchmark_config["experiment_path"])
     recipe_name = str(benchmark_config["recipe_name"])
@@ -365,7 +398,7 @@ def build_benchmark_model_config(
     merge_stage_configs(merged, base_dir)
     global_sec = merged.setdefault("global", {})
     global_sec["model_type"] = model_type
-    global_sec["unified_model"] = True
+    global_sec["unified_model"] = unified_model
     global_sec["use_sliding_window"] = False
     global_sec["use_energy_input_channels"] = use_energy_ch
     global_sec["apply_denoise"] = False
@@ -378,7 +411,7 @@ def build_benchmark_model_config(
     # Re-enforce benchmark-invariant global flags after overlay merge.
     global_post = merged.setdefault("global", {})
     global_post["model_type"] = model_type
-    global_post["unified_model"] = True
+    global_post["unified_model"] = unified_model
     global_post["use_sliding_window"] = False
     global_post["use_energy_input_channels"] = use_energy_ch
     global_post["apply_denoise"] = False
@@ -599,6 +632,32 @@ def _assemble_model_metric_rows(
     return per_region_rows, overall_rows
 
 
+def _extract_training_summary(
+    training_results: dict[str, Any],
+) -> tuple[int, float]:
+    """Extract (epochs_trained, best_val_loss) for unified or regional runs."""
+    histories = training_results.get("histories") or {}
+    val_eval = training_results.get("val_evaluation") or {}
+    if "all" in histories:
+        return (
+            len(histories["all"].get("val_loss", [])),
+            float(val_eval.get("all", float("nan"))),
+        )
+    epoch_counts = [
+        len(hist.get("val_loss", []))
+        for hist in histories.values()
+        if isinstance(hist, dict)
+    ]
+    epochs_trained = int(round(float(np.mean(epoch_counts)))) if epoch_counts else 0
+    finite_losses = [
+        float(val) for val in val_eval.values() if np.isfinite(float(val))
+    ]
+    best_val_loss = (
+        float(np.mean(finite_losses)) if finite_losses else float("nan")
+    )
+    return epochs_trained, best_val_loss
+
+
 def _run_single_model_benchmark(
     model_spec: dict[str, Any],
     ratio_data: dict[str, Any],
@@ -665,18 +724,17 @@ def _run_single_model_benchmark(
     _, df_ap_summary = utility.calculate_atomic_percentage_split_statistics(
         bundle_norm, bundle_pred, config=metrics_cfg
     )
-    history = training_results["histories"].get("all", {})
+    epochs_trained, best_val_loss = _extract_training_summary(training_results)
     run_info = {
         "model_label": str(model_spec["label"]),
         "model_type": str(model_spec["model_type"]).lower(),
+        "unified_model": bool(model_spec.get("unified_model", True)),
         "use_film": bool(model_spec["use_film"]),
         "use_energy_input_channels": bool(
             model_spec.get("use_energy_input_channels", False)
         ),
-        "epochs_trained": len(history.get("val_loss", [])),
-        "best_val_loss": float(
-            training_results["val_evaluation"].get("all", float("nan"))
-        ),
+        "epochs_trained": epochs_trained,
+        "best_val_loss": best_val_loss,
         "runtime_seconds": float(elapsed_seconds),
     }
     return _assemble_model_metric_rows(
@@ -712,18 +770,19 @@ def _format_model_config_section(config: dict[str, Any]) -> list[str]:
     rf_map = config.get("receptive_field_overrides") or {}
     lines = ["## 2. Model & Receptive-Field Configuration", ""]
     lines.append(
-        "| Label | model_type | use_film | use_energy_input_channels "
-        "| Receptive-field overrides |"
+        "| Label | model_type | unified_model | use_film "
+        "| use_energy_input_channels | Receptive-field overrides |"
     )
-    lines.append("|---|---|---|---|---|")
+    lines.append("|---|---|---|---|---|---|")
     for spec in config["model_specs"]:
         m_type = str(spec["model_type"]).lower()
         overrides = rf_map.get(m_type, {})
         ov_str = ", ".join(f"{k}={v}" for k, v in overrides.items()) or "defaults"
+        is_unified = bool(spec.get("unified_model", True))
         use_e_ch = bool(spec.get("use_energy_input_channels", False))
         lines.append(
-            f"| {spec['label']} | {m_type} | {bool(spec['use_film'])} "
-            f"| {use_e_ch} | {ov_str} |"
+            f"| {spec['label']} | {m_type} | {is_unified} "
+            f"| {bool(spec['use_film'])} | {use_e_ch} | {ov_str} |"
         )
     lines.append("")
     return lines
@@ -1052,9 +1111,10 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--preset",
-        choices=("default", "energy_input"),
+        choices=("default", "energy_input", "unified_vs_regional"),
         default="default",
-        help="Model spec preset: 'default' (13 configs) or 'energy_input' (4).",
+        help="Model spec preset: 'default' (13), 'energy_input' (4), "
+        "or 'unified_vs_regional' (4).",
     )
     parser.add_argument("--ratios", nargs="+", type=float, default=None)
     parser.add_argument("--models", nargs="+", type=str, default=None)
@@ -1072,17 +1132,20 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_PRESET_MODEL_SPECS: dict[str, list[dict[str, Any]]] = {
+    "default": DEFAULT_MODEL_SPECS,
+    "energy_input": ENERGY_INPUT_MODEL_SPECS,
+    "unified_vs_regional": UNIFIED_VS_REGIONAL_MODEL_SPECS,
+}
+
+
 def _resolve_cli_model_specs(args: argparse.Namespace) -> list[dict[str, Any]] | None:
     """Resolve CLI --preset and optional --models filter into specs."""
-    base_specs = (
-        ENERGY_INPUT_MODEL_SPECS
-        if args.preset == "energy_input"
-        else DEFAULT_MODEL_SPECS
-    )
+    base_specs = _PRESET_MODEL_SPECS[args.preset]
     if args.models is not None:
         return _filter_model_specs(base_specs, args.models)
-    if args.preset == "energy_input":
-        return copy.deepcopy(ENERGY_INPUT_MODEL_SPECS)
+    if args.preset != "default":
+        return copy.deepcopy(base_specs)
     return None
 
 

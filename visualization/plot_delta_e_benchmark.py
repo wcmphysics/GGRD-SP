@@ -64,6 +64,7 @@ def _style_for_model(
     model_type: str,
     use_film: bool,
     use_energy_input_channels: bool = False,
+    unified_model: bool = True,
 ) -> dict[str, Any]:
     """Return consistent matplotlib line/marker style for one model config."""
     color = _FAMILY_COLORS.get(model_type, "#555555")
@@ -75,6 +76,15 @@ def _style_for_model(
             "marker": "D",
             "markersize": 6.5,
             "zorder": 5,
+        }
+    if not unified_model:
+        return {
+            "color": "#2ca02c",
+            "linestyle": ":",
+            "linewidth": 2.2,
+            "marker": "v",
+            "markersize": 6.0,
+            "zorder": 4,
         }
     if use_energy_input_channels:
         return {
@@ -129,8 +139,9 @@ def _draw_overview_panel(
             "delta_e_ratio"
         )
         use_e_ch = bool(getattr(spec, "use_energy_input_channels", False))
+        is_unified = bool(getattr(spec, "unified_model", True))
         style = _style_for_model(
-            str(spec.model_type), bool(spec.use_film), use_e_ch
+            str(spec.model_type), bool(spec.use_film), use_e_ch, is_unified
         )
         ax.plot(sub["delta_e_ratio"], sub[col], label=spec.model_label, **style)
     ax.set_ylabel(ylabel)
@@ -162,8 +173,9 @@ def plot_metric_vs_delta_e_ratio(
         "plot_metric_vs_delta_e_ratio",
     )
     model_cols = ["model_label", "model_type", "use_film"]
-    if "use_energy_input_channels" in df_plot.columns:
-        model_cols.append("use_energy_input_channels")
+    for opt_col in ("use_energy_input_channels", "unified_model"):
+        if opt_col in df_plot.columns:
+            model_cols.append(opt_col)
     unique_models = df_plot[model_cols].drop_duplicates()
     for ax, (col, ylabel) in zip(flat_axes, _OVERVIEW_METRICS):
         _draw_overview_panel(ax, df_plot, unique_models, col, ylabel)
@@ -244,10 +256,17 @@ def _plot_region_ratio_panel(
             if (not sub.empty and "use_energy_input_channels" in sub.columns)
             else False
         )
-        color = "#e377c2" if use_e_ch else _FAMILY_COLORS.get(m_type, "#555555")
-        if use_e_ch:
-            hatch = ".."
+        is_unified = (
+            bool(sub["unified_model"].iloc[0])
+            if (not sub.empty and "unified_model" in sub.columns)
+            else True
+        )
+        if not is_unified:
+            color, hatch = "#2ca02c", "xx"
+        elif use_e_ch:
+            color, hatch = "#e377c2", ".."
         else:
+            color = _FAMILY_COLORS.get(m_type, "#555555")
             hatch = "" if (use_film or m_type == "1homo") else "///"
         offset = (idx - 0.5 * (n_models - 1)) * width
         ax.bar(
