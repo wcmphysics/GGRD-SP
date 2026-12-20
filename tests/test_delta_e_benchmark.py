@@ -14,6 +14,7 @@ from utility.config_io import load_yaml
 from utility.delta_e_benchmark import (
     DEFAULT_MODEL_SPECS,
     DEFAULT_REGION_ORDER,
+    ENERGY_INPUT_MODEL_SPECS,
     _assemble_model_metric_rows,
     _compute_tool_shift_ev,
     _filter_model_specs,
@@ -25,6 +26,7 @@ from utility.delta_e_benchmark import (
 )
 from utility.pseudo_measurement import generate_pseudo_measurements
 from visualization.plot_delta_e_benchmark import (
+    _style_for_model,
     plot_film_ablation_heatmap,
     plot_metric_vs_delta_e_ratio,
     plot_per_region_error_vs_delta_e,
@@ -174,6 +176,39 @@ class TestBuildBenchmarkModelConfig(unittest.TestCase):
                     self.assertFalse(cfg["film"]["encode_relative_intensity"])
                     self.assertFalse(train_cfg["use_batch_norm"])
 
+    def test_energy_input_preset_validation(self) -> None:
+        """All 4 energy-input preset specs validate and honor capabilities."""
+        self.assertEqual(len(ENERGY_INPUT_MODEL_SPECS), 4)
+        for spec in ENERGY_INPUT_MODEL_SPECS:
+            with self.subTest(label=spec["label"]):
+                cfg = build_benchmark_model_config(
+                    spec, self.recipe_bounds, self.bench_cfg
+                )
+                expected_e = bool(spec["use_energy_input_channels"])
+                self.assertEqual(
+                    cfg["global"]["use_energy_input_channels"], expected_e
+                )
+                self.assertEqual(
+                    cfg["training"]["train_config"]["use_energy_input_channels"],
+                    expected_e,
+                )
+
+    def test_energy_input_rejected_for_1homo_models(self) -> None:
+        """resnet_1homo and 1homo reject use_energy_input_channels=True."""
+        for model_type, use_film in (("resnet_1homo", True), ("1homo", False)):
+            with self.subTest(model_type=model_type):
+                with self.assertRaises(ValueError):
+                    build_benchmark_model_config(
+                        {
+                            "model_type": model_type,
+                            "use_film": use_film,
+                            "use_energy_input_channels": True,
+                            "label": f"{model_type}_bad",
+                        },
+                        self.recipe_bounds,
+                        self.bench_cfg,
+                    )
+
     def test_filter_model_specs_rejects_unknown(self) -> None:
         """Unknown or partially invalid --models names raise ValueError."""
         with self.assertRaises(ValueError):
@@ -322,6 +357,49 @@ class TestEmptyAndEdgeCases(unittest.TestCase):
             ]
         )
         fig_r = plot_per_region_error_vs_delta_e(df_nan_ratio)
+        plt.close(fig_r)
+
+    def test_plot_distinguishes_energy_input_style(self) -> None:
+        """Energy-input-on style differs from energy-input-off for resnet."""
+        style_off = _style_for_model("resnet", True, False)
+        style_on = _style_for_model("resnet", True, True)
+        self.assertNotEqual(style_off["color"], style_on["color"])
+        self.assertNotEqual(style_off["marker"], style_on["marker"])
+        df_e = pd.DataFrame(
+            [
+                {
+                    "split": "test",
+                    "model_label": "resnet_film_on_energy_off",
+                    "model_type": "resnet",
+                    "use_film": True,
+                    "use_energy_input_channels": False,
+                    "delta_e_ratio": 1.0,
+                    "region": "Si2p",
+                    "delta_e_ev": 0.1,
+                    "MSE_normalized_by_target": 0.0003,
+                    "peak_error_percentage": 1.5,
+                    "chebyshev_error_peak_normalized_percentage": 6.0,
+                    "atomic_percentage_mae": 0.8,
+                },
+                {
+                    "split": "test",
+                    "model_label": "resnet_film_on_energy_on",
+                    "model_type": "resnet",
+                    "use_film": True,
+                    "use_energy_input_channels": True,
+                    "delta_e_ratio": 1.0,
+                    "region": "Si2p",
+                    "delta_e_ev": 0.1,
+                    "MSE_normalized_by_target": 0.0002,
+                    "peak_error_percentage": 1.2,
+                    "chebyshev_error_peak_normalized_percentage": 5.5,
+                    "atomic_percentage_mae": 0.7,
+                },
+            ]
+        )
+        fig_m = plot_metric_vs_delta_e_ratio(df_e)
+        plt.close(fig_m)
+        fig_r = plot_per_region_error_vs_delta_e(df_e)
         plt.close(fig_r)
 
 
