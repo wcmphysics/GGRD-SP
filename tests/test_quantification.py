@@ -209,6 +209,14 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
             calculate_atomic_percentages(
                 self.ary_ene, self.ary_int, self.meta_df, config={"rsf_table": None, "measurement_id": "M1"}
             )
+        # Non-matching filter raises ValueError (not NameError).
+        with self.assertRaisesRegex(ValueError, "No spectra found matching"):
+            calculate_atomic_percentages(
+                self.ary_ene,
+                self.ary_int,
+                self.meta_df,
+                config={"measurement_id": "NON_EXISTENT"},
+            )
         # Missing element RSF in table raises KeyError naming the missing region
         with self.assertRaises(KeyError):
             calculate_atomic_percentages(

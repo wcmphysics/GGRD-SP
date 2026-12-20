@@ -137,14 +137,13 @@ def _find_minima_endpoints(
     return idx_1, idx_2
 
 
-def _resolve_direct_endpoints(
-    energy: np.ndarray,
+def _extract_direct_endpoint_pair(
     cfg: dict[str, Any],
     region_cfg: dict[str, Any],
+    region: str,
     strategy: str,
-) -> tuple[int, int]:
-    """Resolve and validate direct energy endpoints to index bounds."""
-    region = str(cfg.get("region", ""))
+) -> tuple[float, float]:
+    """Extract and validate finite (e_start, e_end) direct endpoints."""
     direct_pts = region_cfg.get(
         "energy_endpoints", cfg.get("energy_endpoints")
     )
@@ -169,7 +168,20 @@ def _resolve_direct_endpoints(
             f"Invalid non-finite energy_endpoints coordinates for region "
             f"'{region}': got ({p1}, {p2})"
         )
+    return p1, p2
 
+
+def _resolve_direct_endpoints(
+    energy: np.ndarray,
+    cfg: dict[str, Any],
+    region_cfg: dict[str, Any],
+    strategy: str,
+) -> tuple[int, int]:
+    """Resolve and validate direct energy endpoints to index bounds."""
+    region = str(cfg.get("region", ""))
+    p1, p2 = _extract_direct_endpoint_pair(cfg, region_cfg, region, strategy)
+
+    # Validate overlap with spectral energy span and warn on clamping.
     e_min = float(min(energy[0], energy[-1]))
     e_max = float(max(energy[0], energy[-1]))
     if max(p1, p2) <= e_min or min(p1, p2) >= e_max:
@@ -184,7 +196,7 @@ def _resolve_direct_endpoints(
             f"extend beyond spectral energy range [{e_min:.2f}, {e_max:.2f}]; "
             "out-of-bounds endpoint(s) will be clamped to boundary.",
             UserWarning,
-            stacklevel=2,
+            stacklevel=3,
         )
 
     idx_a = int(np.argmin(np.abs(energy - p1)))
@@ -198,6 +210,32 @@ def _resolve_direct_endpoints(
             "Endpoints must map to distinct spectral indices."
         )
     return idx_1, idx_2
+
+
+def _resolve_region_endpoint_options(
+    cfg: dict[str, Any], region: str
+) -> tuple[dict[str, Any], Any, Any, bool]:
+    """Resolve per-region Shirley endpoint strategy, width, and smoothing."""
+    per_region_map = cfg.get("region_endpoint_config") or {}
+    region_cfg = (
+        per_region_map.get(region, {})
+        if isinstance(per_region_map, dict)
+        else {}
+    )
+    strategy = region_cfg.get(
+        "strategy",
+        cfg.get("strategy", cfg.get("default_endpoint_strategy", "minima")),
+    )
+    if "average_width_ev" in region_cfg:
+        avg_ev = region_cfg["average_width_ev"]
+    elif "average_width_ev" in cfg:
+        avg_ev = cfg["average_width_ev"]
+    else:
+        avg_ev = cfg.get("default_endpoint_average_ev", 1.0)
+    smooth_search = bool(
+        region_cfg.get("smooth_search", cfg.get("smooth_search", False))
+    )
+    return region_cfg, strategy, avg_ev, smooth_search
 
 
 def determine_shirley_endpoints(
@@ -247,29 +285,12 @@ def determine_shirley_endpoints(
         val = float(intensity[0]) if n_pts == 1 else 0.0
         return 0, max(0, n_pts - 1), val, val
 
-    per_region_map = cfg.get("region_endpoint_config") or {}
-    region_cfg = (
-        per_region_map.get(region, {})
-        if isinstance(per_region_map, dict)
-        else {}
+    # Resolve per-region endpoint strategy and averaging width options.
+    region_cfg, strategy, avg_ev, smooth_search = (
+        _resolve_region_endpoint_options(cfg, region)
     )
 
-    strategy = region_cfg.get(
-        "strategy",
-        cfg.get("strategy", cfg.get("default_endpoint_strategy", "minima")),
-    )
-
-    if "average_width_ev" in region_cfg:
-        avg_ev = region_cfg["average_width_ev"]
-    elif "average_width_ev" in cfg:
-        avg_ev = cfg["average_width_ev"]
-    else:
-        avg_ev = cfg.get("default_endpoint_average_ev", 1.0)
-
-    smooth_search = bool(
-        region_cfg.get("smooth_search", cfg.get("smooth_search", False))
-    )
-
+    # Locate endpoint indices via strategy and average boundary intensities.
     norm_strategy = str(strategy).lower().strip()
     if norm_strategy == "minima":
         idx_1, idx_2 = _find_minima_endpoints(
@@ -294,6 +315,53 @@ def determine_shirley_endpoints(
         energy, intensity, idx_2, average_width_ev=avg_ev
     )
     return idx_1, idx_2, i_1, i_2
+
+
+def _solve_shirley_subwindow(
+    e_sub: np.ndarray,
+    i_sub: np.ndarray,
+    i_1: float,
+    i_2: float,
+    max_iter: int,
+    tol: float,
+) -> tuple[np.ndarray, float]:
+    """Iteratively solve Shirley background and net area inside [E1, E2]."""
+    e_span = float(e_sub[-1] - e_sub[0])
+    if e_span == 0.0 or len(e_sub) < 2:
+        return i_sub.copy(), 0.0
+
+    # Linear initialization using effective boundary intensities.
+    b_sub = i_1 + (i_2 - i_1) * (e_sub - e_sub[0]) / e_span
+    dx = np.diff(e_sub)
+    max_change = 0.0
+    converged = False
+    for _ in range(max_iter):
+        peak = np.maximum(0.0, i_sub - b_sub)
+        total_peak_area = float(trapezoid_integral(peak, e_sub))
+        if total_peak_area <= 0.0:
+            converged = True
+            break
+        trap_steps = 0.5 * (peak[:-1] + peak[1:]) * dx
+        cum_area = np.concatenate(([0.0], np.cumsum(trap_steps)))
+        b_new = i_1 + (i_2 - i_1) * (cum_area / total_peak_area)
+        max_change = float(np.max(np.abs(b_new - b_sub)))
+        b_sub = b_new
+        if max_change < tol:
+            converged = True
+            break
+
+    if not converged:
+        warnings.warn(
+            f"Shirley background failed to converge within {max_iter} "
+            f"iterations (max_change={max_change:.3e} >= tol={tol:.3e}).",
+            UserWarning,
+            stacklevel=3,
+        )
+
+    # Physical safeguard: background cannot exceed measured intensity.
+    b_sub = np.minimum(b_sub, i_sub)
+    net_area = float(trapezoid_integral(np.maximum(0.0, i_sub - b_sub), e_sub))
+    return b_sub, net_area
 
 
 def calculate_shirley_background(
@@ -357,43 +425,9 @@ def calculate_shirley_background(
     )
     e_sub = e_work[idx_1 : idx_2 + 1]
     i_sub = i_work[idx_1 : idx_2 + 1]
-    e_span = float(e_sub[-1] - e_sub[0])
-
-    if e_span == 0.0 or len(e_sub) < 2:
-        b_sub = i_sub.copy()
-        net_area = 0.0
-    else:
-        # Linear initialization using effective boundary intensities
-        b_sub = i_1 + (i_2 - i_1) * (e_sub - e_sub[0]) / e_span
-        dx = np.diff(e_sub)
-
-        converged = False
-        for _ in range(max_iter):
-            peak = np.maximum(0.0, i_sub - b_sub)
-            total_peak_area = float(trapezoid_integral(peak, e_sub))
-            if total_peak_area <= 0.0:
-                converged = True
-                break
-
-            trap_steps = 0.5 * (peak[:-1] + peak[1:]) * dx
-            cum_area = np.concatenate(([0.0], np.cumsum(trap_steps)))
-            b_new = i_1 + (i_2 - i_1) * (cum_area / total_peak_area)
-            max_change = float(np.max(np.abs(b_new - b_sub)))
-            b_sub = b_new
-            if max_change < tol:
-                converged = True
-                break
-        if not converged:
-            warnings.warn(
-                f"Shirley background failed to converge within {max_iter} "
-                f"iterations (max_change={max_change:.3e} >= tol={tol:.3e}).",
-                UserWarning,
-                stacklevel=2,
-            )
-
-        # Physical safeguard: background cannot exceed measured intensity
-        b_sub = np.minimum(b_sub, i_sub)
-        net_area = float(trapezoid_integral(np.maximum(0.0, i_sub - b_sub), e_sub))
+    b_sub, net_area = _solve_shirley_subwindow(
+        e_sub, i_sub, i_1, i_2, max_iter, tol
+    )
 
     # Construct full background array: B(E) = I(E) outside [E1, E2]
     b_work = i_work.copy()

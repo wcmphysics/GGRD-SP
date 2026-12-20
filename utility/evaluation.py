@@ -231,6 +231,84 @@ def match_prediction_source_target_indices(
     return matched
 
 
+def _evaluate_matched_triplet(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    region: str,
+    pred_row: Any,
+    src_row: Any,
+    tgt_row: Any,
+    mse_col: str,
+    norm_by_tgt_max: bool,
+    eps: float,
+) -> dict[str, Any]:
+    """Compute sample-level spectral prediction metrics for one triplet."""
+    src_meas_id = str(
+        getattr(
+            pred_row,
+            "source_measurement_id",
+            src_row.measurement_id if src_row else "",
+        )
+    )
+    tgt_meas_id = str(tgt_row.measurement_id) if tgt_row else ""
+    die_raw = pred_row.die
+    try:
+        die: int | str = int(die_raw)
+    except (ValueError, TypeError):
+        die = str(die_raw)
+
+    # Guard against near-zero target peak intensity before normalization.
+    diff = y_pred - y_true
+    raw_max_true = float(np.max(np.abs(y_true)))
+    if raw_max_true < eps:
+        warnings.warn(
+            f"Target spectrum max intensity {raw_max_true} is smaller than "
+            f"{eps}; flooring denominator to {eps} to prevent division by "
+            "zero.",
+            UserWarning,
+            stacklevel=3,
+        )
+        max_true = eps
+    else:
+        max_true = raw_max_true
+    max_pred = float(np.max(y_pred))
+    mse_val = float(
+        np.mean((diff / max_true) ** 2)
+        if norm_by_tgt_max
+        else np.mean(diff**2)
+    )
+    return {
+        "source_measurement_id": src_meas_id,
+        "target_measurement_id": tgt_meas_id,
+        "region": region,
+        "die": die,
+        "split": str(getattr(pred_row, "split", "all")),
+        mse_col: mse_val,
+        "rmse": float(np.sqrt(np.mean(diff**2))),
+        "peak_error_percentage": float(abs(max_pred - max_true) / max_true * 100.0),
+        "chebyshev_error_peak_normalized_percentage": float(
+            np.max(np.abs(diff)) / max_true * 100.0
+        ),
+    }
+
+
+def _build_empty_metrics_summary(mse_col: str) -> pd.DataFrame:
+    """Return an empty regional metrics summary DataFrame with schema cols."""
+    return pd.DataFrame(
+        columns=[
+            "region",
+            f"{mse_col}_mean",
+            f"{mse_col}_std",
+            "rmse_mean",
+            "rmse_std",
+            "peak_error_percentage_mean",
+            "peak_error_percentage_std",
+            "chebyshev_error_peak_normalized_percentage_mean",
+            "chebyshev_error_peak_normalized_percentage_std",
+        ]
+    )
+
+
 def calculate_prediction_metrics(
     data_original: tuple[np.ndarray, np.ndarray, pd.DataFrame],
     data_predicted: tuple[np.ndarray, np.ndarray, pd.DataFrame],
@@ -259,104 +337,44 @@ def calculate_prediction_metrics(
     """
     ary_intensity_orig, _, df_meta_orig = data_original
     ary_intensity_pred, _, df_meta_pred = data_predicted
-
     cfg = config or {}
-    regions_filter = cfg.get("regions")
     eps = max(float(cfg.get("eps", 1e-12)), 1e-12)
     norm_by_tgt_max = bool(cfg.get("normalized_by_target_max", True))
     mse_col = "MSE_normalized_by_target" if norm_by_tgt_max else "MSE"
 
+    # Match prediction rows against original source/target indices.
     matched_by_region = match_prediction_source_target_indices(
-        df_meta_orig, df_meta_pred, regions_filter=regions_filter
+        df_meta_orig, df_meta_pred, regions_filter=cfg.get("regions")
     )
-    pred_lookup = {
-        int(r.spectrum_index): r for r in df_meta_pred.itertuples()
-    }
-    orig_lookup = {
-        int(r.spectrum_index): r for r in df_meta_orig.itertuples()
-    }
+    pred_lookup = {int(r.spectrum_index): r for r in df_meta_pred.itertuples()}
+    orig_lookup = {int(r.spectrum_index): r for r in df_meta_orig.itertuples()}
 
-    records: list[dict[str, Any]] = []
-    for region, triplets in matched_by_region.items():
-        for src_idx, tgt_idx, pred_idx in triplets:
-            pred_row = pred_lookup[pred_idx]
-            src_row = orig_lookup.get(src_idx)
-            tgt_row = orig_lookup.get(tgt_idx)
-
-            src_meas_id = str(
-                getattr(
-                    pred_row,
-                    "source_measurement_id",
-                    src_row.measurement_id if src_row else "",
-                )
-            )
-            tgt_meas_id = str(tgt_row.measurement_id) if tgt_row else ""
-            die_raw = pred_row.die
-            try:
-                die: int | str = int(die_raw)
-            except (ValueError, TypeError):
-                die = str(die_raw)
-
-            y_true = ary_intensity_orig[tgt_idx]
-            y_pred = ary_intensity_pred[pred_idx]
-            diff = y_pred - y_true
-
-            raw_max_true = float(np.max(np.abs(y_true)))
-            if raw_max_true < eps:
-                warnings.warn(
-                    f"Target spectrum max intensity {raw_max_true} is smaller than {eps}; "
-                    f"flooring denominator to {eps} to prevent division by zero.",
-                    UserWarning,
-                    stacklevel=2,
-                )
-                max_true = eps
-            else:
-                max_true = raw_max_true
-            max_pred = float(np.max(y_pred))
-
-            mse_val = float(
-                np.mean((diff / max_true) ** 2)
-                if norm_by_tgt_max
-                else np.mean(diff**2)
-            )
-            raw_rmse = float(np.sqrt(np.mean(diff**2)))
-            peak_err_pct = float(abs(max_pred - max_true) / max_true * 100.0)
-            chebyshev_err_pct = float(np.max(np.abs(diff)) / max_true * 100.0)
-
-            records.append({
-                "source_measurement_id": src_meas_id,
-                "target_measurement_id": tgt_meas_id,
-                "region": region,
-                "die": die,
-                "split": str(getattr(pred_row, "split", "all")),
-                mse_col: mse_val,
-                "rmse": raw_rmse,
-                "peak_error_percentage": peak_err_pct,
-                "chebyshev_error_peak_normalized_percentage": chebyshev_err_pct,
-            })
-
+    records = [
+        _evaluate_matched_triplet(
+            ary_intensity_orig[tgt_idx],
+            ary_intensity_pred[pred_idx],
+            region,
+            pred_lookup[pred_idx],
+            orig_lookup.get(src_idx),
+            orig_lookup.get(tgt_idx),
+            mse_col,
+            norm_by_tgt_max,
+            eps,
+        )
+        for region, triplets in matched_by_region.items()
+        for src_idx, tgt_idx, pred_idx in triplets
+    ]
     df_per_sample = pd.DataFrame(records)
     if df_per_sample.empty:
         if not df_meta_pred.empty:
             warnings.warn(
-                "calculate_prediction_metrics found zero matching target records for "
-                f"{len(df_meta_pred)} prediction rows in df_meta_orig."
+                "calculate_prediction_metrics found zero matching target "
+                f"records for {len(df_meta_pred)} prediction rows in "
+                "df_meta_orig."
             )
-        df_summary = pd.DataFrame(
-            columns=[
-                "region",
-                f"{mse_col}_mean",
-                f"{mse_col}_std",
-                "rmse_mean",
-                "rmse_std",
-                "peak_error_percentage_mean",
-                "peak_error_percentage_std",
-                "chebyshev_error_peak_normalized_percentage_mean",
-                "chebyshev_error_peak_normalized_percentage_std",
-            ]
-        )
-        return df_per_sample, df_summary
+        return df_per_sample, _build_empty_metrics_summary(mse_col)
 
+    # Aggregate per-sample metrics by group_by columns (default region).
     group_cols = list(cfg.get("group_by", ["region"]))
     metrics_to_agg = [
         mse_col,
@@ -369,7 +387,6 @@ def calculate_prediction_metrics(
         .agg(["mean", "std"])
         .reset_index()
     )
-    # Flatten column multi-index
     df_summary.columns = [
         "_".join(col).strip("_") for col in df_summary.columns.values
     ]
