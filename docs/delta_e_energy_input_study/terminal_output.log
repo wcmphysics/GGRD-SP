@@ -1,0 +1,33 @@
+Starting delta-E benchmark: ratios=[1.0, 1.5, 2.0, 3.0, 4.0], n_points=401, models=4, output_dir=output/20261220_234007_delta_e_benchmark
+
+=== Ratio 1.00 | delta E (eV): Si2p:0.1000, Cl2p:0.1000, O1s:0.1000, N1s:0.1000, Ti2p:0.1000 ===
+  [resnet_film_on_energy_off] cheb=  6.19% | peak= 1.61% | at%_mae= 0.76% | epochs=100 | time=155.2s
+  [resnet_film_on_energy_on] cheb=  5.99% | peak= 1.30% | at%_mae= 0.75% | epochs=100 | time=142.9s
+  [resnet_1homo_film_on  ] cheb=  6.56% | peak= 1.32% | at%_mae= 0.76% | epochs=100 | time=156.1s
+  [1homo                 ] cheb=  5.26% | peak= 2.03% | at%_mae= 0.73% | epochs= 80 | time= 35.1s
+
+=== Ratio 1.50 | delta E (eV): Si2p:0.0667, Cl2p:0.0738, O1s:0.0816, N1s:0.0904, Ti2p:0.1000 ===
+  [resnet_film_on_energy_off] cheb=  6.15% | peak= 1.64% | at%_mae= 0.62% | epochs=100 | time=173.6s
+  [resnet_film_on_energy_on] cheb=  5.93% | peak= 1.97% | at%_mae= 0.64% | epochs=100 | time=171.1s
+  [resnet_1homo_film_on  ] cheb=  5.94% | peak= 1.64% | at%_mae= 0.62% | epochs=100 | time=153.2s
+  [1homo                 ] cheb=  5.28% | peak= 2.05% | at%_mae= 0.59% | epochs= 80 | time= 33.4s
+
+=== Ratio 2.00 | delta E (eV): Si2p:0.0500, Cl2p:0.0595, O1s:0.0707, N1s:0.0841, Ti2p:0.1000 ===
+  [resnet_film_on_energy_off] cheb=  6.60% | peak= 2.14% | at%_mae= 0.59% | epochs=100 | time=165.2s
+  [resnet_film_on_energy_on] cheb=  6.34% | peak= 2.03% | at%_mae= 0.56% | epochs=100 | time=173.8s
+  [resnet_1homo_film_on  ] cheb=  7.10% | peak= 2.09% | at%_mae= 0.58% | epochs=100 | time=156.5s
+  [1homo                 ] cheb=  5.28% | peak= 1.94% | at%_mae= 0.52% | epochs= 80 | time= 34.3s
+
+=== Ratio 3.00 | delta E (eV): Si2p:0.0333, Cl2p:0.0439, O1s:0.0577, N1s:0.0760, Ti2p:0.1000 ===
+  [resnet_film_on_energy_off] cheb=  7.84% | peak= 2.97% | at%_mae= 0.56% | epochs=100 | time=171.0s
+  [resnet_film_on_energy_on] cheb=  6.65% | peak= 2.32% | at%_mae= 0.65% | epochs=100 | time=177.1s
+  [resnet_1homo_film_on  ] cheb=  8.53% | peak= 3.22% | at%_mae= 0.65% | epochs=100 | time=162.1s
+  [1homo                 ] cheb=  5.24% | peak= 1.90% | at%_mae= 0.49% | epochs= 80 | time= 35.9s
+
+=== Ratio 4.00 | delta E (eV): Si2p:0.0250, Cl2p:0.0354, O1s:0.0500, N1s:0.0707, Ti2p:0.1000 ===
+  [resnet_film_on_energy_off] cheb=  8.67% | peak= 3.35% | at%_mae= 2.70% | epochs=100 | time=168.1s
+  [resnet_film_on_energy_on] cheb=  7.20% | peak= 1.74% | at%_mae= 1.24% | epochs=100 | time=163.6s
+  [resnet_1homo_film_on  ] cheb=  9.42% | peak= 3.36% | at%_mae= 0.69% | epochs=100 | time=161.6s
+  [1homo                 ] cheb=  5.27% | peak= 1.88% | at%_mae= 0.65% | epochs= 80 | time= 42.1s
+
+Benchmark complete. Artifacts written to: output/20261220_234007_delta_e_benchmark
