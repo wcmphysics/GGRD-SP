@@ -15,8 +15,10 @@ from utility.delta_e_benchmark import (
     DEFAULT_MODEL_SPECS,
     DEFAULT_REGION_ORDER,
     ENERGY_INPUT_MODEL_SPECS,
+    UNIFIED_VS_REGIONAL_MODEL_SPECS,
     _assemble_model_metric_rows,
     _compute_tool_shift_ev,
+    _extract_training_summary,
     _filter_model_specs,
     build_benchmark_model_config,
     build_ratio_recipe_bounds,
@@ -192,6 +194,46 @@ class TestBuildBenchmarkModelConfig(unittest.TestCase):
                     cfg["training"]["train_config"]["use_energy_input_channels"],
                     expected_e,
                 )
+
+    def test_unified_vs_regional_preset_validation(self) -> None:
+        """All 4 unified-vs-regional preset specs validate and propagate flags."""
+        self.assertEqual(len(UNIFIED_VS_REGIONAL_MODEL_SPECS), 4)
+        for spec in UNIFIED_VS_REGIONAL_MODEL_SPECS:
+            with self.subTest(label=spec["label"]):
+                cfg = build_benchmark_model_config(
+                    spec, self.recipe_bounds, self.bench_cfg
+                )
+                expected_u = bool(spec["unified_model"])
+                expected_e = bool(spec["use_energy_input_channels"])
+                self.assertEqual(cfg["global"]["unified_model"], expected_u)
+                self.assertEqual(cfg["dataset"]["unified_model"], expected_u)
+                self.assertEqual(cfg["training"]["unified_model"], expected_u)
+                self.assertEqual(
+                    cfg["global"]["use_energy_input_channels"], expected_e
+                )
+                self.assertEqual(
+                    cfg["training"]["train_config"]["use_film"],
+                    bool(spec["use_film"]),
+                )
+
+    def test_extract_training_summary_unified_and_regional(self) -> None:
+        """Summary extractor handles both unified ('all') and regional dicts."""
+        ep_u, loss_u = _extract_training_summary(
+            {"histories": {"all": {"val_loss": [1.0, 0.5]}}, "val_evaluation": {"all": 0.5}}
+        )
+        self.assertEqual(ep_u, 2)
+        self.assertAlmostEqual(loss_u, 0.5)
+        ep_r, loss_r = _extract_training_summary(
+            {
+                "histories": {
+                    "Si2p": {"val_loss": [1.0, 0.4, 0.2]},
+                    "Ti2p": {"val_loss": [1.0]},
+                },
+                "val_evaluation": {"Si2p": 0.2, "Ti2p": 0.6},
+            }
+        )
+        self.assertEqual(ep_r, 2)
+        self.assertAlmostEqual(loss_r, 0.4)
 
     def test_energy_input_rejected_for_1homo_models(self) -> None:
         """resnet_1homo and 1homo reject use_energy_input_channels=True."""
@@ -401,6 +443,9 @@ class TestEmptyAndEdgeCases(unittest.TestCase):
         plt.close(fig_m)
         fig_r = plot_per_region_error_vs_delta_e(df_e)
         plt.close(fig_r)
+        style_reg = _style_for_model("resnet", True, True, False)
+        self.assertNotEqual(style_reg["color"], style_on["color"])
+        self.assertNotEqual(style_reg["marker"], style_on["marker"])
 
 
 class TestRunDeltaEBenchmarkIntegration(unittest.TestCase):
@@ -515,6 +560,70 @@ class TestRunDeltaEBenchmarkIntegration(unittest.TestCase):
                 self.assertIn(region, report_text)
             self.assertIn("0.6667", report_text)
             self.assertIn("0.3333", report_text)
+
+    def test_minimal_regional_resnet_benchmark(self) -> None:
+        """Minimal regional (unified_model=False) run succeeds end-to-end."""
+        # Build minimal PMG -> PMG_E overlay YAML in a temporary directory.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            exp_yaml = tmp_path / "mini_reg.yaml"
+            mini_exp = {
+                "data_generation": {
+                    "material_recipes": {
+                        "PMG": {"TiN_RCP": {"K4": 4, "J5": 4}},
+                        "PMG_E": {"TiN_RCP": {"K4": 2, "J5": 2}},
+                    }
+                },
+                "pairing": {
+                    "material_time_threshold_hours": {"PMG": 24.0, "PMG_E": 24.0},
+                    "time_threshold_hours": 24.0,
+                },
+                "splitting": {
+                    "method": "material",
+                    "material_splits": {
+                        "PMG": {"train": 0.5, "val": 0.5},
+                        "PMG_E": {"test": 1.0},
+                    },
+                },
+            }
+            exp_yaml.write_text(
+                yaml.safe_dump(mini_exp, sort_keys=False), encoding="utf-8"
+            )
+
+            # Run 1-ratio regional resnet with FiLM and energy channels on.
+            reg_spec = [
+                s
+                for s in UNIFIED_VS_REGIONAL_MODEL_SPECS
+                if not s["unified_model"]
+            ]
+            result = run_delta_e_benchmark(
+                {
+                    "experiment_path": str(exp_yaml),
+                    "ratios": [2.0],
+                    "n_points": 61,
+                    "epochs_override": 2,
+                    "model_specs": reg_spec,
+                    "output_directory": str(tmp_path / "outputs"),
+                    "generate_plots": True,
+                }
+            )
+            df_ov = result["df_overall"]
+            self.assertEqual(len(df_ov), 3)
+            self.assertTrue((df_ov["epochs_trained"] == 2).all())
+            self.assertTrue((~df_ov["unified_model"]).all())
+            self.assertTrue(
+                np.all(np.isfinite(df_ov["best_val_loss"].to_numpy()))
+            )
+            self.assertTrue(
+                np.all(
+                    np.isfinite(
+                        df_ov[
+                            "chebyshev_error_peak_normalized_percentage"
+                        ].to_numpy()
+                    )
+                )
+            )
+            self.assertEqual(len(result["plot_paths"]), 3)
 
 
 if __name__ == "__main__":
