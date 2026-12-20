@@ -2,6 +2,8 @@
 transformation models.
 """
 
+from collections.abc import Iterator
+import contextlib
 import copy
 import math
 import warnings
@@ -28,6 +30,7 @@ from models.factory import (
 )
 from models.film import build_model_film_condition
 from models.inference import (
+    _model_encodes_energy,
     predict_sliding_window_spectrum,
     predict_sliding_window_tensor,
     resolve_window_and_stride,
@@ -189,7 +192,7 @@ def _run_epoch(
             )
             cond = _batch_cond(model, batch, device)
             if is_train:
-                optimizer.zero_grad()
+                optimizer.zero_grad(set_to_none=True)
             yp = _forward_model(model, x, cond, energy_dev)
             loss = _calculate_batch_loss(
                 criterion, yp, y,
@@ -204,6 +207,273 @@ def _run_epoch(
         label = "Training" if is_train else "Validation"
         raise ValueError(f"{label} dataloader is empty.")
     return total_loss / num_samples
+
+
+@contextlib.contextmanager
+def _scoped_cpu_threads(max_threads: int) -> Iterator[None]:
+    """Temporarily cap PyTorch CPU threads without raising current count."""
+    prev_threads = torch.get_num_threads()
+    capped = max_threads >= 1 and prev_threads > max_threads
+    if capped:
+        torch.set_num_threads(max_threads)
+    try:
+        yield
+    finally:
+        if capped:
+            torch.set_num_threads(prev_threads)
+
+
+def _clone_state_dict(model: nn.Module) -> dict[str, torch.Tensor]:
+    """Snapshot model state tensors without deepcopy Python overhead."""
+    return {k: v.detach().clone() for k, v in model.state_dict().items()}
+
+
+def _prepare_pair_cache(
+    dataset: SpectrumPairDataset,
+    model: nn.Module,
+    criterion: SpectralLoss,
+    device: torch.device,
+) -> dict[str, Any]:
+    """Build contiguous tensor and precomputed FiLM cache for pair dataset."""
+    n_samples = len(dataset)
+    cond = (
+        build_model_film_condition(
+            model,
+            dataset.metadata,
+            device=device,
+            energy_bounds=dataset.energy_bounds,
+            num_samples=n_samples,
+        )
+        if getattr(model, "use_film", False)
+        else None
+    )
+    return {
+        "kind": "pair",
+        "n": n_samples,
+        "x": dataset.x.to(device),
+        "y": dataset.y.to(device),
+        "energy": (
+            dataset.energy.to(device) if dataset.energy is not None else None
+        ),
+        "cond": cond,
+        "meta": dataset.metadata if criterion.region_weights else None,
+    }
+
+
+def _prepare_patch_cache(
+    dataset: SpectrumPatchDataset,
+    model: nn.Module,
+    criterion: SpectralLoss,
+    device: torch.device,
+) -> dict[str, Any]:
+    """Build patch-index and precomputed FiLM cache for single-backed set."""
+    n_samples = len(dataset)
+    full_ds = dataset.full_datasets[0]
+    cond = (
+        build_model_film_condition(
+            model,
+            dataset.meta_list,
+            device=device,
+            energy_bounds=dataset.energy_bounds,
+            region_energy_bounds=dataset.region_energy_bounds,
+            num_samples=n_samples,
+        )
+        if getattr(model, "use_film", False)
+        else None
+    )
+    return {
+        "kind": "patch",
+        "n": n_samples,
+        "full_x": full_ds.x.to(device),
+        "full_y": full_ds.y.to(device),
+        "full_energy": (
+            full_ds.energy.to(device) if full_ds.energy is not None else None
+        ),
+        "patch_indices": dataset.patch_indices,
+        "max_vals": dataset.max_vals.to(device),
+        "cond": cond,
+        "meta": dataset.meta_list if criterion.region_weights else None,
+    }
+
+
+def _prepare_tensor_epoch_cache(
+    dataset: Any,
+    model: nn.Module,
+    criterion: SpectralLoss,
+    device: torch.device,
+) -> dict[str, Any] | None:
+    """Cache in-memory pair/patch tensors and FiLM cond, or return None."""
+    if dataset is None or len(dataset) == 0:
+        return None
+    if isinstance(dataset, SpectrumPairDataset):
+        return _prepare_pair_cache(dataset, model, criterion, device)
+    if (
+        isinstance(dataset, SpectrumPatchDataset)
+        and len(dataset.full_datasets) == 1
+        and isinstance(dataset.full_datasets[0], SpectrumPairDataset)
+    ):
+        return _prepare_patch_cache(dataset, model, criterion, device)
+    return None
+
+
+def _slice_cond_and_meta(
+    cond: dict[str, torch.Tensor] | None,
+    meta: list[Any] | None,
+    idx_tensor: torch.Tensor | None,
+    start: int,
+    end: int,
+) -> tuple[dict[str, torch.Tensor] | None, list[Any] | None]:
+    """Slice precomputed FiLM condition tensors and optional metadata list."""
+    sel: slice | torch.Tensor = (
+        slice(start, end) if idx_tensor is None else idx_tensor
+    )
+    b_cond = (
+        {
+            k: (v[sel] if isinstance(v, torch.Tensor) else v)
+            for k, v in cond.items()
+        }
+        if cond is not None
+        else None
+    )
+    if meta is None:
+        return b_cond, None
+    b_meta = (
+        meta[start:end]
+        if idx_tensor is None
+        else [meta[i] for i in idx_tensor.tolist()]
+    )
+    return b_cond, b_meta
+
+
+def _slice_patch_batch(
+    cache: dict[str, Any],
+    idx_tensor: torch.Tensor | None,
+    start: int,
+    end: int,
+) -> tuple[
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor | None,
+    torch.Tensor,
+]:
+    """Gather patch tensors and max scales from a single-backed cache."""
+    idxs = (
+        list(range(start, end)) if idx_tensor is None else idx_tensor.tolist()
+    )
+    coords = [cache["patch_indices"][i] for i in idxs]
+    full_x, full_y, full_e = (
+        cache["full_x"],
+        cache["full_y"],
+        cache["full_energy"],
+    )
+    bx = torch.stack([full_x[s_i, :, s:e] for s_i, s, e in coords], dim=0)
+    by = torch.stack([full_y[s_i, :, s:e] for s_i, s, e in coords], dim=0)
+    be = (
+        torch.stack([full_e[s_i, :, s:e] for s_i, s, e in coords], dim=0)
+        if full_e is not None
+        else None
+    )
+    sel: slice | torch.Tensor = (
+        slice(start, end) if idx_tensor is None else idx_tensor
+    )
+    return bx, by, be, cache["max_vals"][sel]
+
+
+def _slice_cached_batch(
+    cache: dict[str, Any],
+    idx_tensor: torch.Tensor | None,
+    start: int,
+    end: int,
+) -> tuple[
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor | None,
+    torch.Tensor | None,
+    dict[str, torch.Tensor] | None,
+    list[Any] | None,
+]:
+    """Slice one mini-batch directly from a precomputed pair or patch cache."""
+    b_cond, b_meta = _slice_cond_and_meta(
+        cache["cond"], cache["meta"], idx_tensor, start, end
+    )
+    if cache["kind"] == "pair":
+        sel: slice | torch.Tensor = (
+            slice(start, end) if idx_tensor is None else idx_tensor
+        )
+        e_all = cache["energy"]
+        be = e_all[sel] if e_all is not None else None
+        return cache["x"][sel], cache["y"][sel], be, None, b_cond, b_meta
+
+    bx, by, be, bmax = _slice_patch_batch(cache, idx_tensor, start, end)
+    return bx, by, be, bmax, b_cond, b_meta
+
+
+def _step_cached_batch(
+    model: nn.Module,
+    batch: tuple[
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor | None,
+        torch.Tensor | None,
+        dict[str, torch.Tensor] | None,
+        list[Any] | None,
+    ],
+    criterion: SpectralLoss,
+    optimizer: torch.optim.Optimizer | None,
+    pass_model: bool,
+) -> tuple[float, int]:
+    """Execute one forward/loss (and optional backward) cached batch step."""
+    bx, by, be, bmax, bcond, bmeta = batch
+    if optimizer is not None:
+        optimizer.zero_grad(set_to_none=True)
+    yp = _forward_model(model, bx, bcond, be)
+    loss = _calculate_batch_loss(
+        criterion,
+        yp,
+        by,
+        {
+            "model": model if pass_model else None,
+            "max_val": bmax,
+            "meta": bmeta,
+        },
+    )
+    if optimizer is not None:
+        loss.backward()
+        optimizer.step()
+    return loss.item(), len(bx)
+
+
+def _run_cached_epoch(
+    model: nn.Module,
+    cache: dict[str, Any],
+    criterion: SpectralLoss,
+    exec_ctx: dict[str, Any],
+) -> float:
+    """Run one train or eval epoch directly over precomputed tensor cache."""
+    optimizer: torch.optim.Optimizer | None = exec_ctx.get("optimizer")
+    is_train = optimizer is not None
+    pass_model = is_train or bool(exec_ctx.get("pass_model_on_eval", False))
+    base_bs = int(exec_ctx["batch_size"])
+    batch_size = base_bs if is_train else max(base_bs, 256)
+    n_samples = int(cache["n"])
+    if n_samples == 0:
+        label = "Training" if is_train else "Validation"
+        raise ValueError(f"{label} cached dataset is empty.")
+
+    model.train(is_train)
+    perm = torch.randperm(n_samples) if is_train else None
+    total_loss, seen = 0.0, 0
+    with torch.set_grad_enabled(is_train):
+        for start in range(0, n_samples, batch_size):
+            end = min(start + batch_size, n_samples)
+            idx = perm[start:end] if perm is not None else None
+            batch = _slice_cached_batch(cache, idx, start, end)
+            loss_val, count = _step_cached_batch(
+                model, batch, criterion, optimizer, pass_model
+            )
+            total_loss += loss_val * count
+            seen += count
+    return total_loss / seen
 
 
 def train_one_epoch(
@@ -466,6 +736,19 @@ def _evaluate_sliding_window_sample_by_sample(
     return total / len(full_val_dataset)
 
 
+def _extract_dataset_metadata(dataset: Any) -> list[Any]:
+    """Extract per-sample metadata list directly or through nested Subsets."""
+    if (
+        isinstance(dataset, SpectrumPairDataset)
+        and len(dataset.metadata) == len(dataset)
+    ):
+        return dataset.metadata
+    if hasattr(dataset, "dataset") and hasattr(dataset, "indices"):
+        parent_meta = _extract_dataset_metadata(dataset.dataset)
+        return [parent_meta[i] for i in dataset.indices]
+    return [dataset[idx].get("meta") for idx in range(len(dataset))]
+
+
 def _vectorized_sliding_window_predict(
     model: nn.Module,
     val_x: torch.Tensor,
@@ -475,6 +758,7 @@ def _vectorized_sliding_window_predict(
     clamp_non_negative: bool = True,
     batch_size: int = 64,
     energy: torch.Tensor | None = None,
+    cond: dict[str, torch.Tensor] | None = None,
 ) -> torch.Tensor:
     """Predict and reconstruct full spectra using vectorized window batches
     in PyTorch.
@@ -487,7 +771,7 @@ def _vectorized_sliding_window_predict(
         "batch_size": batch_size,
     }
     return predict_sliding_window_tensor(
-        model, val_x, config=p_cfg, energy=energy
+        model, val_x, config=p_cfg, energy=energy, cond=cond
     )
 
 
@@ -495,23 +779,105 @@ def _try_prepare_vectorized_sw_inputs(
     model: nn.Module,
     full_val_dataset: Any,
     cfg: dict[str, Any],
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None] | None:
-    """Prepare homogeneous (x, y, energy) tensors for fast SW evaluation."""
-    if getattr(model, "use_film", False):
-        return None
+    device: torch.device,
+) -> tuple[
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor | None,
+    dict[str, torch.Tensor] | None,
+] | None:
+    """Prepare homogeneous (x, y, energy, cond) tensors for fast SW eval."""
     tensors = _extract_dataset_tensors(full_val_dataset)
     if tensors is None:
         return None
     val_x, val_y = tensors
     resolve_window_and_stride(cfg, seq_len=val_x.shape[-1])
+    needs_energy = (
+        getattr(model, "accepts_energy", False) or _model_encodes_energy(model)
+    )
     val_energy = (
         _extract_dataset_energy(full_val_dataset, tuple(val_x.shape))
-        if getattr(model, "accepts_energy", False)
+        if needs_energy
         else None
     )
     if getattr(model, "requires_energy", False) and val_energy is None:
         return None
-    return val_x, val_y, val_energy
+
+    val_cond: dict[str, torch.Tensor] | None = None
+    if getattr(model, "use_film", False):
+        if _model_encodes_energy(model) and val_energy is None:
+            return None
+        val_meta = _extract_dataset_metadata(full_val_dataset)
+        val_bounds = (
+            torch.stack([val_energy[:, 0, 0], val_energy[:, 0, -1]], dim=-1)
+            if val_energy is not None
+            else None
+        )
+        val_cond = build_model_film_condition(
+            model,
+            val_meta,
+            device=device,
+            energy_bounds=val_bounds,
+            num_samples=len(val_x),
+        )
+    return val_x, val_y, val_energy, val_cond
+
+
+def _prepare_sw_val_cache(
+    model: nn.Module,
+    val_dataset: Any,
+    criterion: SpectralLoss,
+    eval_cfg: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Precompute tensors and FiLM cond once for vectorized SW validation."""
+    if val_dataset is None or len(val_dataset) == 0:
+        return None
+    device: torch.device = eval_cfg["device"]
+    prepared = _try_prepare_vectorized_sw_inputs(
+        model, val_dataset, eval_cfg, device
+    )
+    if prepared is None:
+        return None
+    val_x, val_y, val_energy, val_cond = prepared
+    metadata = (
+        _extract_dataset_metadata(val_dataset)
+        if criterion.region_weights
+        else None
+    )
+    return {
+        "val_x": val_x,
+        "val_y": val_y.to(device=device),
+        "val_energy": val_energy,
+        "val_cond": val_cond,
+        "metadata": metadata,
+    }
+
+
+def _evaluate_sw_from_cache(
+    model: nn.Module,
+    cache: dict[str, Any],
+    criterion: SpectralLoss,
+    eval_cfg: dict[str, Any],
+) -> float:
+    """Evaluate reconstructed sliding-window loss using cached val tensors."""
+    model.eval()
+    recon = _vectorized_sliding_window_predict(
+        model,
+        cache["val_x"],
+        int(eval_cfg["window_size"]),
+        int(eval_cfg["stride"]),
+        eval_cfg["device"],
+        clamp_non_negative=bool(eval_cfg.get("clamp_non_negative", True)),
+        batch_size=int(eval_cfg.get("batch_size", 64)),
+        energy=cache["val_energy"],
+        cond=cache["val_cond"],
+    )
+    val_y_dev = cache["val_y"].to(dtype=recon.dtype)
+    return float(
+        _calculate_batch_loss(
+            criterion, recon, val_y_dev, {"meta": cache["metadata"]}
+        ).item()
+    )
 
 
 def evaluate_sliding_window(
@@ -531,12 +897,14 @@ def evaluate_sliding_window(
     model.eval()
 
     # Fall back to sample-by-sample path or run vectorized batch evaluation.
-    prepared = _try_prepare_vectorized_sw_inputs(model, full_val_dataset, cfg)
+    prepared = _try_prepare_vectorized_sw_inputs(
+        model, full_val_dataset, cfg, device
+    )
     if prepared is None:
         return _evaluate_sliding_window_sample_by_sample(
             model, full_val_dataset, crit, cfg, device, w_size, s_step
         )
-    val_x, val_y, val_energy = prepared
+    val_x, val_y, val_energy, val_cond = prepared
 
     recon = _vectorized_sliding_window_predict(
         model,
@@ -547,10 +915,11 @@ def evaluate_sliding_window(
         clamp_non_negative=bool(cfg.get("clamp_non_negative", True)),
         batch_size=int(cfg.get("batch_size", 64)),
         energy=val_energy,
+        cond=val_cond,
     )
     val_y_dev = val_y.to(device=device, dtype=recon.dtype)
     metadata = (
-        [full_val_dataset[idx].get("meta") for idx in range(len(full_val_dataset))]
+        _extract_dataset_metadata(full_val_dataset)
         if crit.region_weights
         else None
     )
@@ -878,6 +1247,61 @@ def _log_epoch_progress(
     )
 
 
+def _prepare_epoch_caches(
+    model: nn.Module,
+    val_dataset: SpectrumPairDataset | None,
+    criterion: SpectralLoss,
+    exec_cfg: dict[str, Any],
+    eval_cfg: dict[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
+    """Build train, full-spectrum val, and SW val caches before training."""
+    device: torch.device = exec_cfg["device"]
+    has_val = bool(exec_cfg["has_val"])
+    use_sw = bool(exec_cfg["use_sw"])
+    train_cache = _prepare_tensor_epoch_cache(
+        exec_cfg.get("train_dataset"), model, criterion, device
+    )
+    val_cache = (
+        _prepare_tensor_epoch_cache(val_dataset, model, criterion, device)
+        if has_val and not use_sw
+        else None
+    )
+    sw_val_cache = (
+        _prepare_sw_val_cache(model, val_dataset, criterion, eval_cfg)
+        if has_val and use_sw
+        else None
+    )
+    return train_cache, val_cache, sw_val_cache
+
+
+def _eval_epoch_loss(
+    model: nn.Module,
+    val_loader: DataLoader | None,
+    val_dataset: SpectrumPairDataset | None,
+    criterion: SpectralLoss,
+    caches: tuple[dict[str, Any] | None, dict[str, Any] | None],
+    ctx: dict[str, Any],
+) -> float:
+    """Dispatch validation through cached SW, cached pair, or DataLoader."""
+    val_cache, sw_val_cache = caches
+    if sw_val_cache is not None:
+        return _evaluate_sw_from_cache(
+            model, sw_val_cache, criterion, ctx["eval_cfg"]
+        )
+    if val_cache is not None:
+        return _run_cached_epoch(model, val_cache, criterion, ctx["val_ctx"])
+    return _evaluate_validation_epoch(
+        model,
+        val_loader,
+        val_dataset,
+        criterion,
+        bool(ctx["has_val"]),
+        bool(ctx["use_sw"]),
+        ctx["run_cfg"],
+        ctx["eval_cfg"],
+    )
+
+
 def _execute_training_epochs(
     model: nn.Module,
     train_loader: DataLoader,
@@ -903,6 +1327,7 @@ def _execute_training_epochs(
     }
     best_loss, best_epoch, best_state, pat_count = float("inf"), 0, None, 0
     run_cfg = {"device": device}
+    batch_size = int(exec_cfg.get("batch_size", 16))
     eval_cfg = {
         "device": device,
         "window_size": int(exec_cfg["w_size"]),
@@ -910,48 +1335,75 @@ def _execute_training_epochs(
         "clamp_non_negative": bool(exec_cfg.get("clamp_non_negative", True)),
     }
 
+    # Precompute contiguous tensor and FiLM caches once before the epoch loop.
+    train_cache, val_cache, sw_val_cache = _prepare_epoch_caches(
+        model, val_dataset, criterion, exec_cfg, eval_cfg
+    )
+    train_ctx = {
+        "device": device,
+        "optimizer": optimizer,
+        "batch_size": batch_size,
+    }
+    eval_dispatch_ctx = {
+        "has_val": has_val,
+        "use_sw": use_sw,
+        "run_cfg": run_cfg,
+        "eval_cfg": eval_cfg,
+        "val_ctx": {"device": device, "batch_size": batch_size},
+    }
+
     # Train and evaluate over epochs with dynamic LR and early stopping.
-    for epoch in range(1, epochs + 1):
-        tr_loss = train_one_epoch(
-            model, train_loader, optimizer, criterion, config=run_cfg
-        )
-        val_loss = _evaluate_validation_epoch(
-            model, val_loader, val_dataset, criterion, has_val, use_sw, run_cfg, eval_cfg
-        )
-        mon_loss = val_loss if has_val else tr_loss
-
-        history["train_loss"].append(tr_loss)
-        history["val_loss"].append(val_loss)
-        history["learning_rate"].append(optimizer.param_groups[0]["lr"])
-
-        if not math.isfinite(mon_loss):
-            warnings.warn(
-                f"Training diverged at epoch {epoch} with NaN/Inf loss "
-                f"({mon_loss}). Stopping early."
-            )
-            break
-
-        if mon_loss < best_loss:
-            best_loss, best_epoch = mon_loss, epoch
-            best_state = copy.deepcopy(model.state_dict())
-            pat_count = 0
-        else:
-            pat_count += 1
-
-        if _step_plateau_scheduler(
-            scheduler, optimizer, mon_loss, epoch, has_val, verbose
-        ):
-            pat_count = 0
-        _log_epoch_progress(epoch, epochs, tr_loss, val_loss, has_val, verbose)
-
-        if pat_count >= patience:
-            if verbose:
-                t_str = "best val_loss" if has_val else "best train_loss"
-                print(
-                    f"Early stopping at epoch {epoch} (best epoch: "
-                    f"{best_epoch}, {t_str}: {format_loss_log10(best_loss)})"
+    with _scoped_cpu_threads(4):
+        for epoch in range(1, epochs + 1):
+            tr_loss = (
+                _run_cached_epoch(model, train_cache, criterion, train_ctx)
+                if train_cache is not None
+                else train_one_epoch(
+                    model, train_loader, optimizer, criterion, config=run_cfg
                 )
-            break
+            )
+            val_loss = _eval_epoch_loss(
+                model,
+                val_loader,
+                val_dataset,
+                criterion,
+                (val_cache, sw_val_cache),
+                eval_dispatch_ctx,
+            )
+            mon_loss = val_loss if has_val else tr_loss
+
+            history["train_loss"].append(tr_loss)
+            history["val_loss"].append(val_loss)
+            history["learning_rate"].append(optimizer.param_groups[0]["lr"])
+
+            if not math.isfinite(mon_loss):
+                warnings.warn(
+                    f"Training diverged at epoch {epoch} with NaN/Inf loss "
+                    f"({mon_loss}). Stopping early."
+                )
+                break
+
+            if mon_loss < best_loss:
+                best_loss, best_epoch = mon_loss, epoch
+                best_state = _clone_state_dict(model)
+                pat_count = 0
+            else:
+                pat_count += 1
+
+            if _step_plateau_scheduler(
+                scheduler, optimizer, mon_loss, epoch, has_val, verbose
+            ):
+                pat_count = 0
+            _log_epoch_progress(epoch, epochs, tr_loss, val_loss, has_val, verbose)
+
+            if pat_count >= patience:
+                if verbose:
+                    t_str = "best val_loss" if has_val else "best train_loss"
+                    print(
+                        f"Early stopping at epoch {epoch} (best epoch: "
+                        f"{best_epoch}, {t_str}: {format_loss_log10(best_loss)})"
+                    )
+                break
 
     # Restore best checkpoint weights before returning.
     if best_state is not None:
@@ -1155,6 +1607,8 @@ def train_model_region(
     exec_cfg, exec_meta = _prepare_training_execution(
         cfg, lr_params, device, use_sw, has_val, w_size, s_step, seq_len
     )
+    exec_cfg["batch_size"] = exec_meta["batch_size"]
+    exec_cfg["train_dataset"] = train_loader.dataset
     best_loss, best_epoch, history = _execute_training_epochs(
         model, train_loader, val_loader, optimizer, scheduler, criterion, val_dataset, exec_cfg
     )

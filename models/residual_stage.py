@@ -6,7 +6,6 @@ to predict the residual r = I_target - I_pred_1 using reconstructed-spectrum
 loss L(I_pred_1 + r_pred, I_target).
 """
 
-import copy
 import math
 from typing import Any
 
@@ -19,7 +18,15 @@ from torch.optim.lr_scheduler import CosineAnnealingLR, ReduceLROnPlateau
 from models.cost import SpectralLoss
 from models.dataset import SpectrumPairDataset, create_dataloaders
 from models.resnet import ResNet1D
-from models.trainer import _batch_cond, _calculate_batch_loss, format_loss_log10
+from models.trainer import (
+    _batch_cond,
+    _calculate_batch_loss,
+    _clone_state_dict,
+    _prepare_tensor_epoch_cache,
+    _run_cached_epoch,
+    _scoped_cpu_threads,
+    format_loss_log10,
+)
 from utility.bundle import SpectralDataBundle
 from utility.evaluation import calculate_prediction_metrics
 from utility.quantification import calculate_atomic_percentage_split_statistics
@@ -282,7 +289,7 @@ def _train_second_stage_epoch(
     running_loss = 0.0
     n_seen = 0
     for batch in train_loader:
-        optimizer.zero_grad()
+        optimizer.zero_grad(set_to_none=True)
         loss = _run_batch_step(model, batch, criterion, device)
         loss.backward()
         optimizer.step()
@@ -354,6 +361,24 @@ def _prepare_second_stage_loaders(
     return train_loader, None, False
 
 
+def _eval_second_stage_epoch(
+    model: ResidualCorrectionWrapper,
+    val_cache: dict[str, Any] | None,
+    val_loader: Any,
+    criterion: SpectralLoss,
+    val_ctx: dict[str, Any],
+    fallback_loss: float,
+) -> float:
+    """Evaluate Stage 9B validation loss via tensor cache or DataLoader."""
+    if val_cache is not None:
+        return _run_cached_epoch(model, val_cache, criterion, val_ctx)
+    if val_loader is not None:
+        return _evaluate_loader_loss(
+            model, val_loader, criterion, val_ctx["device"]
+        )
+    return fallback_loss
+
+
 def _train_single_residual_model(
     ds_bundle: dict[str, Any],
     criterion: SpectralLoss,
@@ -380,49 +405,73 @@ def _train_single_residual_model(
     model = ResidualCorrectionWrapper(seq_len, train_cfg).to(device)
     optimizer, scheduler = _build_optimizer_and_scheduler(model, train_cfg)
 
+    train_cache = _prepare_tensor_epoch_cache(
+        ds_bundle["dataset_train"], model, criterion, device
+    )
+    val_cache = (
+        _prepare_tensor_epoch_cache(
+            ds_bundle.get("dataset_val"), model, criterion, device
+        )
+        if has_val
+        else None
+    )
+    train_ctx = {
+        "device": device,
+        "optimizer": optimizer,
+        "batch_size": batch_size,
+    }
+    val_ctx = {
+        "device": device,
+        "batch_size": batch_size,
+        "pass_model_on_eval": True,
+    }
+
     history: dict[str, list[float]] = {"train_loss": [], "val_loss": []}
     best_loss = math.inf
     best_epoch = 0
-    best_state = copy.deepcopy(model.state_dict())
+    best_state = _clone_state_dict(model)
     stale_epochs = 0
 
     # Iterate epochs with validation tracking and best-checkpoint restoration.
-    for epoch in range(1, epochs + 1):
-        train_loss = _train_second_stage_epoch(
-            model, train_loader, optimizer, criterion, device
-        )
-        val_loss = (
-            _evaluate_loader_loss(model, val_loader, criterion, device)
-            if val_loader is not None
-            else train_loss
-        )
-        history["train_loss"].append(train_loss)
-        history["val_loss"].append(val_loss)
-
-        if val_loss < best_loss:
-            best_loss = val_loss
-            best_epoch = epoch
-            best_state = copy.deepcopy(model.state_dict())
-            stale_epochs = 0
-        else:
-            stale_epochs += 1
-
-        _step_second_stage_scheduler(
-            scheduler, optimizer, val_loss, epoch, has_val, verbose
-        )
-        if verbose:
-            _log_second_stage_epoch_progress(
-                epoch, epochs, train_loss, val_loss, has_val
-            )
-
-        if patience > 0 and stale_epochs >= patience:
-            if verbose:
-                t_str = "best val_loss" if has_val else "best train_loss"
-                print(
-                    f"Early stopping at epoch {epoch} (best epoch: {best_epoch}, "
-                    f"{t_str}: {format_loss_log10(best_loss)})"
+    with _scoped_cpu_threads(4):
+        for epoch in range(1, epochs + 1):
+            train_loss = (
+                _run_cached_epoch(model, train_cache, criterion, train_ctx)
+                if train_cache is not None
+                else _train_second_stage_epoch(
+                    model, train_loader, optimizer, criterion, device
                 )
-            break
+            )
+            val_loss = _eval_second_stage_epoch(
+                model, val_cache, val_loader, criterion, val_ctx, train_loss
+            )
+            history["train_loss"].append(train_loss)
+            history["val_loss"].append(val_loss)
+
+            if val_loss < best_loss:
+                best_loss = val_loss
+                best_epoch = epoch
+                best_state = _clone_state_dict(model)
+                stale_epochs = 0
+            else:
+                stale_epochs += 1
+
+            _step_second_stage_scheduler(
+                scheduler, optimizer, val_loss, epoch, has_val, verbose
+            )
+            if verbose:
+                _log_second_stage_epoch_progress(
+                    epoch, epochs, train_loss, val_loss, has_val
+                )
+
+            if patience > 0 and stale_epochs >= patience:
+                if verbose:
+                    t_str = "best val_loss" if has_val else "best train_loss"
+                    print(
+                        f"Early stopping at epoch {epoch} (best epoch: {best_epoch}, "
+                        f"{t_str}: {format_loss_log10(best_loss)})"
+                    )
+                break
 
     model.load_state_dict(best_state)
     return model, history, best_loss
