@@ -1,0 +1,18 @@
+Starting delta-E benchmark: ratios=[1.0, 1.5, 2.0, 3.0, 4.0], n_points=401, models=1, output_dir=output/20261221_021617_delta_e_benchmark
+
+=== Ratio 1.00 | delta E (eV): Si2p:0.1000, Cl2p:0.1000, O1s:0.1000, N1s:0.1000, Ti2p:0.1000 ===
+  [resnet_regional_film_on_energy_on] cheb= 10.83% | peak= 2.03% | at%_mae= 4.21% | epochs=100 | time=147.4s
+
+=== Ratio 1.50 | delta E (eV): Si2p:0.0667, Cl2p:0.0738, O1s:0.0816, N1s:0.0904, Ti2p:0.1000 ===
+  [resnet_regional_film_on_energy_on] cheb= 10.81% | peak= 3.54% | at%_mae= 1.47% | epochs=100 | time=162.9s
+
+=== Ratio 2.00 | delta E (eV): Si2p:0.0500, Cl2p:0.0595, O1s:0.0707, N1s:0.0841, Ti2p:0.1000 ===
+  [resnet_regional_film_on_energy_on] cheb= 12.80% | peak= 3.52% | at%_mae= 0.85% | epochs=100 | time=162.8s
+
+=== Ratio 3.00 | delta E (eV): Si2p:0.0333, Cl2p:0.0439, O1s:0.0577, N1s:0.0760, Ti2p:0.1000 ===
+  [resnet_regional_film_on_energy_on] cheb= 10.54% | peak= 2.74% | at%_mae= 0.66% | epochs=100 | time=161.6s
+
+=== Ratio 4.00 | delta E (eV): Si2p:0.0250, Cl2p:0.0354, O1s:0.0500, N1s:0.0707, Ti2p:0.1000 ===
+  [resnet_regional_film_on_energy_on] cheb= 11.10% | peak= 2.44% | at%_mae= 0.83% | epochs=100 | time=165.8s
+
+Benchmark complete. Artifacts written to: output/20261221_021617_delta_e_benchmark
