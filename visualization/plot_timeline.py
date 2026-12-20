@@ -1,7 +1,6 @@
 """Timeline plotting module for measurement sessions, intensity drift,
 and GP flux."""
 
-from pathlib import Path
 from typing import Any
 import matplotlib.pyplot as plt
 import numpy as np
@@ -17,7 +16,10 @@ from visualization.common import (
     _derive_tool_die_shades,
     _finalize_plot,
     _finish_fig,
+    _format_gp_group_label,
     _prepare_canvas,
+    _resolve_gp_plot_die,
+    _save_figure,
 )
 
 __all__ = [
@@ -29,6 +31,16 @@ __all__ = [
     "plot_flux_and_averaged_intensity_vs_time",
     "plot_gp_die_flux_timeline",
 ]
+
+
+def _pick_available_level(
+    ts: float, last_t: dict[int, float], max_lvl: int, thresh: float
+) -> int:
+    """Return the lowest level whose previous timestamp clears thresh."""
+    for level in range(max_lvl):
+        if (ts - last_t[level]) >= thresh:
+            return level
+    return min(range(max_lvl), key=lambda level: last_t[level])
 
 
 def _calculate_staggered_levels(
@@ -52,7 +64,7 @@ def _calculate_staggered_levels(
     list[int]
         Assigned level indices (0 to max_levels - 1) for each timestamp.
     """
-    if not times or len(times) == 1:
+    if len(times) <= 1:
         return [0] if times else []
     max_lvl = max(1, int(max_levels))
     t_span = (max(times) - min(times)).total_seconds()
@@ -62,16 +74,10 @@ def _calculate_staggered_levels(
     assigned = []
     last_t = {lvl: -1e18 for lvl in range(max_lvl)}
     for t in times:
-        lvl = next(
-            (
-                l
-                for l in range(max_lvl)
-                if (t.timestamp() - last_t[l]) >= thresh
-            ),
-            min(range(max_lvl), key=lambda l: last_t[l]),
-        )
+        ts = t.timestamp()
+        lvl = _pick_available_level(ts, last_t, max_lvl, thresh)
         assigned.append(lvl)
-        last_t[lvl] = t.timestamp()
+        last_t[lvl] = ts
     return assigned
 
 
@@ -220,7 +226,7 @@ def _group_sessions_by_material(
             .drop_duplicates("measurement_id")
             .sort_values("time")
         )
-        return [("All Materials", src_df, tgt_df)]
+        return [("All Materials", src_df, tgt_df)] if not (src_df.empty and tgt_df.empty) else []
 
     groups: list[tuple[str, pd.DataFrame, pd.DataFrame]] = []
     for mat in sorted(df["material"].dropna().astype(str).unique()):
@@ -238,6 +244,26 @@ def _group_sessions_by_material(
         if not src_df.empty or not tgt_df.empty:
             groups.append((mat, src_df, tgt_df))
     return groups
+
+
+def _create_pairing_canvas(
+    cfg: dict[str, Any], event_counts: list[int]
+) -> tuple[plt.Figure, list[plt.Axes]]:
+    """Create or reuse figure and axes list for pairing timeline panels."""
+    n_panels = len(event_counts)
+    if cfg.get("ax") is not None and n_panels == 1:
+        ax_arg = cfg["ax"]
+        return ax_arg.figure, [ax_arg]
+    fig_h = max(3.5, 0.28 * sum(event_counts) + 1.4 * n_panels)
+    fig, axes_arr = plt.subplots(
+        n_panels,
+        1,
+        figsize=(12.0, fig_h),
+        sharex=True,
+        gridspec_kw={"height_ratios": event_counts},
+        squeeze=False,
+    )
+    return fig, list(axes_arr[:, 0])
 
 
 def plot_pairing_timeline(
@@ -278,6 +304,7 @@ def plot_pairing_timeline(
     _check_meta(df_meta, {"tool", "measurement_id", "time"})
     from utility.config_schema import GlobalConfig
 
+    # Resolve tools and parse datetime columns before grouping by material.
     global_defaults = GlobalConfig()
     cfg, df = plot_config or {}, df_meta.copy()
     src_tool = cfg.get("source_tool", global_defaults.source_tool)
@@ -287,31 +314,15 @@ def plot_pairing_timeline(
             df[col] = pd.to_datetime(df[col])
 
     groups = _group_sessions_by_material(df, src_tool, tgt_tool)
-    if not groups or all(s.empty and t.empty for _, s, t in groups):
+    if not groups:
         raise ValueError(
             f"No measurements found for tools '{src_tool}' or '{tgt_tool}'."
         )
 
+    # Render one chronological dumbbell panel per material group.
     label_fontsize = int(cfg.get("label_fontsize", 8))
     event_counts = [max(len(_build_pairing_events(s, t)[0]), 1) for _, s, t in groups]
-    n_panels = len(groups)
-
-    if cfg.get("ax") is not None and n_panels == 1:
-        ax_arg = cfg["ax"]
-        fig = ax_arg.figure
-        axes = [ax_arg]
-    else:
-        fig_h = max(3.5, 0.28 * sum(event_counts) + 1.4 * n_panels)
-        fig, axes_arr = plt.subplots(
-            n_panels,
-            1,
-            figsize=(12.0, fig_h),
-            sharex=True,
-            gridspec_kw={"height_ratios": event_counts},
-            squeeze=False,
-        )
-        axes = list(axes_arr[:, 0])
-
+    fig, axes = _create_pairing_canvas(cfg, event_counts)
     for ax, (mat_name, src_df, tgt_df) in zip(axes, groups):
         _render_pairing_panel(
             ax, mat_name, src_df, tgt_df, src_tool, tgt_tool, label_fontsize
@@ -323,15 +334,97 @@ def plot_pairing_timeline(
     )
     fig.suptitle(fig_title, fontsize=11, fontweight="bold")
     fig.tight_layout(rect=[0.0, 0.0, 1.0, 0.96])
-
-    if cfg.get("save_path"):
-        save_path = Path(str(cfg["save_path"]))
-        save_path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(save_path, dpi=int(cfg.get("dpi", 300)), bbox_inches="tight")
+    _save_figure(fig, cfg, default_dpi=300, bbox_inches="tight")
     if cfg.get("show"):
         plt.show()
 
-    return fig, (axes[0] if n_panels == 1 else np.asarray(axes))
+    return fig, (axes[0] if len(groups) == 1 else np.asarray(axes))
+
+
+def _apply_metadata_filters(
+    df_meta: pd.DataFrame, comb: dict[str, Any]
+) -> pd.DataFrame:
+    """Validate and apply metadata equality filters, matching int/str dies."""
+    df = df_meta.copy()
+    for key, val in comb.items():
+        if key not in df.columns:
+            raise KeyError(
+                f"Filter key '{key}' not found in df_meta columns: {list(df.columns)}"
+            )
+        mask = (
+            (df["die"] == val) | (df["die"] == str(val))
+            if key == "die" and str(val).isdigit()
+            else (df[key] == val)
+        )
+        df = df[mask]
+    return df
+
+
+def _resolve_die_filter_value(
+    cfg: dict[str, Any], filts: dict[str, Any]
+) -> Any:
+    """Resolve die filter preserving explicit None in cfg over filts."""
+    val = cfg["die"] if "die" in cfg else filts.get("die")
+    return int(val) if val is not None and str(val).isdigit() else val
+
+
+def _filter_intensity_time_df(
+    df_meta: pd.DataFrame, cfg: dict[str, Any]
+) -> tuple[pd.DataFrame, str | None, Any, dict[str, Any]]:
+    """Apply region, die, and extra metadata filters for time-series plots."""
+    if df_meta.empty:
+        raise ValueError("df_meta cannot be empty")
+    filts = dict(cfg.get("filters") or {})
+    reg = cfg.get("region") or filts.get("region")
+    t_reg = str(reg) if reg is not None else None
+    t_die = _resolve_die_filter_value(cfg, filts)
+    comb = dict(filts)
+    if t_reg is not None:
+        comb["region"] = t_reg
+    if t_die is not None:
+        comb["die"] = t_die
+    df = _apply_metadata_filters(df_meta, comb)
+    if df.empty:
+        raise ValueError(
+            f"No spectra match filters (region={t_reg!r}, die={t_die!r}, filters={comb})."
+        )
+    return df, t_reg, t_die, filts
+
+
+def _resolve_intensity_hue(
+    df: pd.DataFrame, hue: str
+) -> tuple[str, list[Any] | None]:
+    """Prepare hue column and deterministic category order for scatter plots."""
+    if hue == "die":
+        fmt = lambda x: f"Die {int(x)}" if str(x).isdigit() else f"Die {x}"
+        df["_hue"] = df["die"].apply(fmt)
+        order = [fmt(x) for x in sorted(df["die"].dropna().unique())]
+        return "_hue", order
+    order = (
+        sorted(df[hue].dropna().unique()) if hue in ("tool", "region") else None
+    )
+    return hue, order
+
+
+def _build_intensity_title(
+    cfg: dict[str, Any],
+    d_title: str,
+    t_reg: str | None,
+    t_die: Any,
+    filts: dict[str, Any],
+) -> str:
+    """Format default title incorporating active region, die, and filters."""
+    if cfg.get("title"):
+        return str(cfg["title"])
+    tags = [f"Region: {t_reg}"] if t_reg else []
+    if t_die is not None:
+        tags.append(f"Die: {t_die}")
+    tags.extend(
+        f"{str(k).capitalize()}: {v}"
+        for k, v in filts.items()
+        if k not in ("region", "die")
+    )
+    return f"{d_title} ({', '.join(tags)})" if tags else d_title
 
 
 def _render_intensity_time_series(
@@ -342,51 +435,11 @@ def _render_intensity_time_series(
     d_ylabel: str,
 ) -> tuple[plt.Figure, plt.Axes]:
     """Resolve criteria, filter df_meta, compute y series, and render plot."""
-    if df_meta.empty:
-        raise ValueError("df_meta cannot be empty")
-    filts = dict(cfg.get("filters") or {})
-    r = cfg.get("region") or filts.get("region")
-    t_reg = str(r) if r is not None else None
-    d = cfg.get("die") if "die" in cfg else filts.get("die")
-    t_die = int(d) if d is not None and str(d).isdigit() else d
-    comb = {
-        **filts,
-        **({"region": t_reg} if t_reg is not None else {}),
-        **({"die": t_die} if t_die is not None else {}),
-    }
-    df = df_meta.copy()
-    for k, v in comb.items():
-        if k not in df.columns:
-            raise KeyError(
-                f"Filter key '{k}' not found in df_meta columns: {list(df.columns)}"
-            )
-        if k == "die" and str(v).isdigit():
-            df = df[(df["die"] == v) | (df["die"] == str(v))]
-        else:
-            df = df[df[k] == v]
-    if df.empty:
-        raise ValueError(
-            f"No spectra match filters (region={t_reg!r}, die={t_die!r}, filters={comb})."
-        )
+    # Filter metadata, compute series, and plot styled scatter timeline.
+    df, t_reg, t_die, filts = _filter_intensity_time_df(df_meta, cfg)
     df["time"] = pd.to_datetime(df["time"])
     df["_y"] = y_calc(df)
-    hue = str(cfg.get("hue", "tool"))
-    if hue == "die":
-        df["_hue"] = df["die"].apply(
-            lambda x: f"Die {int(x)}" if str(x).isdigit() else f"Die {x}"
-        )
-        p_hue = "_hue"
-        h_order = [
-            f"Die {int(x)}" if str(x).isdigit() else f"Die {x}"
-            for x in sorted(df["die"].dropna().unique())
-        ]
-    else:
-        p_hue = hue
-        h_order = (
-            sorted(df[hue].dropna().unique())
-            if hue in ("tool", "region")
-            else None
-        )
+    p_hue, h_order = _resolve_intensity_hue(df, str(cfg.get("hue", "tool")))
     fig, ax = _prepare_canvas(
         cfg.get("ax"), figsize=tuple(cfg.get("figsize", (10, 5.5)))
     )
@@ -404,22 +457,11 @@ def _render_intensity_time_series(
     )
     plt.setp(ax.get_xticklabels(), rotation=25, ha="right")
     ax.legend(bbox_to_anchor=(1.02, 1), loc="upper left", borderaxespad=0.0)
-    tags = (
-        ([f"Region: {t_reg}"] if t_reg else [])
-        + ([f"Die: {t_die}"] if t_die is not None else [])
-        + [
-            f"{str(k).capitalize()}: {v}"
-            for k, v in filts.items()
-            if k not in ("region", "die")
-        ]
-    )
-    tag_suffix = f" ({', '.join(tags)})" if tags else ""
-    title = cfg.get("title") or f"{d_title}{tag_suffix}"
     _finalize_plot(
         ax,
         cfg,
         fig=fig,
-        title=title,
+        title=_build_intensity_title(cfg, d_title, t_reg, t_die, filts),
         xlabel="Measurement Time",
         ylabel=cfg.get("ylabel") or d_ylabel,
         invert_x=False,
@@ -588,6 +630,217 @@ def plot_normalized_max_intensity_vs_time(
     )
 
 
+def _aggregate_flux_and_intensity(
+    ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
+    df_meta: pd.DataFrame,
+    cfg: dict[str, Any],
+) -> tuple[pd.DataFrame, str | None]:
+    """Filter region and aggregate die-level flux and mean intensity."""
+    t_reg = cfg.get("region")
+    work_df = df_meta.copy()
+    if t_reg is not None:
+        if "region" not in df_meta.columns:
+            raise KeyError(
+                "df_meta must contain 'region' column when region is specified."
+            )
+        work_df = work_df[work_df["region"] == t_reg]
+        if work_df.empty:
+            raise ValueError(f"No spectra match region='{t_reg}' in df_meta.")
+
+    die_groups = cfg.get(
+        "die_groups",
+        {"center": [0], "donut": [5, 6, 7, 8], "edge": [1, 2, 3, 4]},
+    )
+    die_to_group = {
+        k: group
+        for group, d_list in die_groups.items()
+        for d in d_list
+        for k in (d, int(d) if str(d).isdigit() else d, str(d))
+    }
+    # Compute integrated flux and mean intensity grouped by die/measurement.
+    idx = work_df["spectrum_index"].astype(int).values
+    work_df["time"] = pd.to_datetime(work_df["time"])
+    work_df["total_flux"] = integrate_spectral_flux(
+        ary_intensity[idx], ary_energy[idx], axis=-1
+    )
+    work_df["_int_sum"] = np.sum(ary_intensity[idx], axis=1)
+    agg = work_df.groupby(
+        ["measurement_id", "die", "tool", "time"], as_index=False
+    ).agg({"total_flux": "sum", "_int_sum": "sum", "spectrum_index": "count"})
+    agg["avg_intensity"] = agg["_int_sum"] / (
+        agg["spectrum_index"] * ary_intensity.shape[1]
+    )
+    agg["die_group"] = agg["die"].map(lambda d: die_to_group.get(d, "donut"))
+    return agg, t_reg
+
+
+def _infer_paired_tools(
+    df_meta: pd.DataFrame, u_tools: list[Any], cfg: dict[str, Any]
+) -> tuple[Any, Any]:
+    """Infer source and target tool names from config, metadata, or list."""
+    paired = (
+        df_meta.dropna(subset=["target_tool"])
+        if "target_tool" in df_meta
+        else pd.DataFrame()
+    )
+    fallback_src = (
+        paired["tool"].iloc[0]
+        if not paired.empty
+        else (u_tools[0] if u_tools else None)
+    )
+    fallback_tgt = (
+        paired["target_tool"].iloc[0]
+        if not paired.empty
+        else (u_tools[1] if len(u_tools) > 1 else None)
+    )
+    return (
+        cfg.get("source_tool") or fallback_src,
+        cfg.get("target_tool") or fallback_tgt,
+    )
+
+
+def _resolve_tool_die_shades(
+    df_meta: pd.DataFrame, u_tools: list[Any], cfg: dict[str, Any]
+) -> dict[Any, dict[str, str]]:
+    """Derive 3-tier center/donut/edge color palettes per tool."""
+    s_tool, t_tool = _infer_paired_tools(df_meta, u_tools, cfg)
+    custom_colors = cfg.get("tool_base_colors") or {}
+    palette = {
+        **dict(
+            zip(u_tools, ["tab:blue", "tab:green", "tab:purple", "tab:orange"])
+        ),
+        **custom_colors,
+    }
+    for tool, color in ((s_tool, "black"), (t_tool, "red")):
+        if tool and tool not in custom_colors:
+            palette[tool] = color
+    return {t: _derive_tool_die_shades(palette[t]) for t in u_tools}
+
+
+def _plot_flux_intensity_traces(
+    panels: list[tuple[plt.Axes, str]],
+    agg: pd.DataFrame,
+    u_tools: list[Any],
+    tool_shades: dict[Any, dict[str, str]],
+    conn: bool,
+) -> None:
+    """Plot scatter points and optional connecting lines for each tool group."""
+    styles = {
+        "center": (50.0, 0.95, 3, "-", 1.4),
+        "donut": (38.0, 0.85, 2, "--", 1.0),
+        "edge": (32.0, 0.75, 2, ":", 1.0),
+    }
+    for tool in u_tools:
+        t_df = agg[agg["tool"] == tool]
+        shades = tool_shades[tool]
+        for group in ("edge", "donut", "center"):
+            sub = t_df[t_df["die_group"] == group]
+            if sub.empty:
+                continue
+            size, alpha, zorder, _, _ = styles[group]
+            for ax, col in panels:
+                ax.scatter(
+                    sub["time"],
+                    sub[col],
+                    color=shades[group],
+                    s=size,
+                    alpha=alpha,
+                    zorder=zorder,
+                )
+        if not conn:
+            continue
+        _connect_die_group_lines(panels, t_df, shades, styles)
+
+
+def _connect_die_group_lines(
+    panels: list[tuple[plt.Axes, str]],
+    t_df: pd.DataFrame,
+    shades: dict[str, str],
+    styles: dict[str, tuple[float, float, int, str, float]],
+) -> None:
+    """Connect chronological observations per die within a single tool."""
+    for _, d_sub in t_df.groupby("die"):
+        d_sub = d_sub.sort_values("time")
+        if len(d_sub) < 2:
+            continue
+        group = d_sub["die_group"].iloc[0]
+        _, _, _, ls, lw = styles.get(group, (0, 0, 0, "-", 1.0))
+        for ax, col in panels:
+            ax.plot(
+                d_sub["time"],
+                d_sub[col],
+                color=shades.get(group, "#777777"),
+                ls=ls,
+                lw=lw,
+                alpha=0.65,
+                zorder=1,
+            )
+
+
+def _finalize_flux_intensity_panels(
+    fig: plt.Figure,
+    ax_flux: plt.Axes,
+    ax_int: plt.Axes,
+    u_tools: list[Any],
+    tool_shades: dict[Any, dict[str, str]],
+    t_reg: str | None,
+    cfg: dict[str, Any],
+) -> None:
+    """Attach legend, panel labels, and finish flux/intensity timeline."""
+    # Build 3-tier die-group legend handles and format both panels.
+    labels = {
+        "center": "Center (Die 0)",
+        "donut": "Donut (Dies 5-8)",
+        "edge": "Edge (Dies 1-4)",
+    }
+    handles = [
+        plt.Line2D(
+            [0],
+            [0],
+            marker="o",
+            color="none",
+            markerfacecolor=tool_shades[t][g],
+            markeredgecolor=tool_shades[t][g],
+            markersize=7 if g == "center" else 5.5,
+            label=f"{t} - {labels[g]}",
+        )
+        for t in u_tools
+        for g in ("center", "donut", "edge")
+    ]
+    r_tag = f" [{t_reg}]" if t_reg is not None else " [All Regions]"
+    for ax, lbl, key in (
+        (ax_flux, "Total Flux", "title_flux"),
+        (ax_int, "Averaged Intensity", "title_intensity"),
+    ):
+        unit = "counts · eV" if "Flux" in lbl else "counts"
+        _finalize_plot(
+            ax,
+            title=cfg.get(key, f"{lbl} vs. Time{r_tag}"),
+            ylabel=f"{lbl}{r_tag} ({unit})",
+            invert_x=False,
+            grid_alpha=0.5,
+        )
+    ax_flux.legend(
+        handles=handles,
+        bbox_to_anchor=(1.02, 1),
+        loc="upper left",
+        borderaxespad=0.0,
+        fontsize=8.5,
+        framealpha=0.9,
+    )
+    ax_int.set_xlabel("Measurement Time")
+    plt.setp(ax_int.get_xticklabels(), rotation=25, ha="right")
+    _finish_fig(
+        fig,
+        cfg,
+        cfg.get(
+            "title",
+            f"Measurement Total Flux and Averaged Intensity Timeline{r_tag}",
+        ),
+    )
+
+
 def plot_flux_and_averaged_intensity_vs_time(
     ary_intensity: np.ndarray,
     ary_energy: np.ndarray,
@@ -655,172 +908,34 @@ def plot_flux_and_averaged_intensity_vs_time(
         df_meta, {"spectrum_index", "measurement_id", "die", "tool", "time"}
     )
 
+    # Aggregate die flux and render both shaded timeline panels.
     cfg = plot_config or {}
-    t_reg = cfg.get("region")
-    work_df = df_meta.copy()
-    if t_reg is not None:
-        if "region" not in df_meta.columns:
-            raise KeyError(
-                "df_meta must contain 'region' column when region is specified."
-            )
-        work_df = work_df[work_df["region"] == t_reg]
-        if work_df.empty:
-            raise ValueError(f"No spectra match region='{t_reg}' in df_meta.")
-
-    die_groups = cfg.get(
-        "die_groups",
-        {"center": [0], "donut": [5, 6, 7, 8], "edge": [1, 2, 3, 4]},
+    agg, t_reg = _aggregate_flux_and_intensity(
+        ary_intensity, ary_energy, df_meta, cfg
     )
-    die_to_group = {
-        k: g
-        for g, d_list in die_groups.items()
-        for d in d_list
-        for k in (d, int(d) if str(d).isdigit() else d, str(d))
-    }
-
-    idx = work_df["spectrum_index"].astype(int).values
-    work_df["time"] = pd.to_datetime(work_df["time"])
-    work_df["total_flux"] = integrate_spectral_flux(
-        ary_intensity[idx], ary_energy[idx], axis=-1
-    )
-    work_df["_int_sum"] = np.sum(ary_intensity[idx], axis=1)
-
-    agg = work_df.groupby(
-        ["measurement_id", "die", "tool", "time"], as_index=False
-    ).agg(
-        {"total_flux": "sum", "_int_sum": "sum", "spectrum_index": "count"}
-    )
-    agg["avg_intensity"] = agg["_int_sum"] / (
-        agg["spectrum_index"] * ary_intensity.shape[1]
-    )
-    agg["die_group"] = agg["die"].map(lambda d: die_to_group.get(d, "donut"))
-
     u_tools = list(pd.Series(agg["tool"].dropna().unique()))
-    p_s = (
-        df_meta.dropna(subset=["target_tool"])
-        if "target_tool" in df_meta
-        else pd.DataFrame()
-    )
-    s_tool = cfg.get("source_tool") or (
-        p_s["tool"].iloc[0]
-        if not p_s.empty
-        else (u_tools[0] if u_tools else None)
-    )
-    t_tool = cfg.get("target_tool") or (
-        p_s["target_tool"].iloc[0]
-        if not p_s.empty
-        else (u_tools[1] if len(u_tools) > 1 else None)
-    )
-    pal = {
-        **dict(
-            zip(u_tools, ["tab:blue", "tab:green", "tab:purple", "tab:orange"])
-        ),
-        **(cfg.get("tool_base_colors") or {}),
-    }
-    pal.update(
-        {
-            t: c
-            for t, c in [(s_tool, "black"), (t_tool, "red")]
-            if t and t not in (cfg.get("tool_base_colors") or {})
-        }
-    )
-    tool_shades = {t: _derive_tool_die_shades(pal[t]) for t in u_tools}
-
+    tool_shades = _resolve_tool_die_shades(df_meta, u_tools, cfg)
     fig, (ax_flux, ax_int) = _prepare_canvas(
         cfg.get("axes"), cfg.get("figsize", (10, 7)), 2, 1, sharex=True
     )
-    panels = [(ax_flux, "total_flux"), (ax_int, "avg_intensity")]
-    conn = bool(cfg.get("connect_lines", False))
-    styles = {
-        "center": (50.0, 0.95, 3, "-", 1.4),
-        "donut": (38.0, 0.85, 2, "--", 1.0),
-        "edge": (32.0, 0.75, 2, ":", 1.0),
-    }
-
-    for t in u_tools:
-        t_df = agg[agg["tool"] == t]
-        t_sh = tool_shades[t]
-        for g in ("edge", "donut", "center"):
-            sub = t_df[t_df["die_group"] == g]
-            if not sub.empty:
-                s, a, zo, _, _ = styles[g]
-                for ax, col in panels:
-                    ax.scatter(
-                        sub["time"],
-                        sub[col],
-                        color=t_sh[g],
-                        s=s,
-                        alpha=a,
-                        zorder=zo,
-                    )
-        if conn:
-            for _, d_sub in t_df.groupby("die"):
-                d_sub = d_sub.sort_values("time")
-                if len(d_sub) >= 2:
-                    g = d_sub["die_group"].iloc[0]
-                    _, _, _, ls, lw = styles.get(g, (0, 0, 0, "-", 1.0))
-                    for ax, col in panels:
-                        ax.plot(
-                            d_sub["time"],
-                            d_sub[col],
-                            color=t_sh.get(g, "#777777"),
-                            ls=ls,
-                            lw=lw,
-                            alpha=0.65,
-                            zorder=1,
-                        )
-
-    labels = {
-        "center": "Center (Die 0)",
-        "donut": "Donut (Dies 5-8)",
-        "edge": "Edge (Dies 1-4)",
-    }
-    hnds = [
-        plt.Line2D(
-            [0],
-            [0],
-            marker="o",
-            color="none",
-            markerfacecolor=tool_shades[t][g],
-            markeredgecolor=tool_shades[t][g],
-            markersize=7 if g == "center" else 5.5,
-            label=f"{t} - {labels.get(g, g.capitalize())}",
-        )
-        for t in u_tools
-        for g in ("center", "donut", "edge")
-    ]
-    r_tag = f" [{t_reg}]" if t_reg is not None else " [All Regions]"
-    for ax, lbl, k in [
-        (ax_flux, "Total Flux", "title_flux"),
-        (ax_int, "Averaged Intensity", "title_intensity"),
-    ]:
-        _finalize_plot(
-            ax,
-            title=cfg.get(k, f"{lbl} vs. Time{r_tag}"),
-            ylabel=f"{lbl}{r_tag} ({'counts · eV' if 'Flux' in lbl else 'counts'})",
-            invert_x=False,
-            grid_alpha=0.5,
-        )
-
-    ax_flux.legend(
-        handles=hnds,
-        bbox_to_anchor=(1.02, 1),
-        loc="upper left",
-        borderaxespad=0.0,
-        fontsize=8.5,
-        framealpha=0.9,
+    _plot_flux_intensity_traces(
+        [(ax_flux, "total_flux"), (ax_int, "avg_intensity")],
+        agg,
+        u_tools,
+        tool_shades,
+        bool(cfg.get("connect_lines", False)),
     )
-    ax_int.set_xlabel("Measurement Time")
-    plt.setp(ax_int.get_xticklabels(), rotation=25, ha="right")
-    _finish_fig(
-        fig,
-        cfg,
-        cfg.get(
-            "title",
-            f"Measurement Total Flux and Averaged Intensity Timeline{r_tag}",
-        ),
+    _finalize_flux_intensity_panels(
+        fig, ax_flux, ax_int, u_tools, tool_shades, t_reg, cfg
     )
     return fig, (ax_flux, ax_int)
+
+
+def _matches_gp_filter(value: Any, filter_value: Any) -> bool:
+    """Return True when value satisfies an optional GP group filter."""
+    if not filter_value or str(filter_value).lower() == "all":
+        return True
+    return value == filter_value
 
 
 def _group_gp_bundle_keys(
@@ -832,140 +947,181 @@ def _group_gp_bundle_keys(
     rcp_filter = plot_sec.get("recipe", cfg.get("recipe"))
 
     grouped: dict[tuple[str | None, str | None], list[Any]] = {}
-    for k in datasets:
-        if isinstance(k, tuple) and len(k) == 3:
-            _, mat_v, rcp_v = k
-            if mat_filter and str(mat_filter).lower() != "all" and mat_v != mat_filter:
+    for key in datasets:
+        if isinstance(key, tuple) and len(key) == 3:
+            _, mat_v, rcp_v = key
+            if not (
+                _matches_gp_filter(mat_v, mat_filter)
+                and _matches_gp_filter(rcp_v, rcp_filter)
+            ):
                 continue
-            if rcp_filter and str(rcp_filter).lower() != "all" and rcp_v != rcp_filter:
-                continue
-            grouped.setdefault((mat_v, rcp_v), []).append(k)
+            grouped.setdefault((mat_v, rcp_v), []).append(key)
         else:
-            grouped.setdefault((None, None), []).append(k)
+            grouped.setdefault((None, None), []).append(key)
     return grouped
+
+
+def _resolve_gp_timeline_data(
+    gp_bundle: dict[str, Any], plot_die: int
+) -> dict[Any, dict[str, Any] | None]:
+    """Return cached GP timeline arrays or compute them via models.gp_flux."""
+    plot_data = gp_bundle.get("plot_data") or {}
+    die_cache = plot_data.get(int(plot_die)) or {}
+    cached = die_cache.get("timeline")
+    if isinstance(cached, dict) and all(
+        key in cached for key in gp_bundle["datasets"]
+    ):
+        return cached
+    from models.gp_flux import compute_gp_die_flux_timeline_data
+
+    return compute_gp_die_flux_timeline_data(gp_bundle, plot_die=int(plot_die))
+
+
+def _scatter_gp_split_observations(
+    ax: plt.Axes,
+    d_sub: pd.DataFrame,
+    target_col: str,
+    pts_pred: np.ndarray,
+    split_colors: dict[str, str],
+) -> None:
+    """Scatter split-colored points and annotate relative error."""
+    times = d_sub["time_days"].to_numpy()
+    values = d_sub[target_col].to_numpy()
+    for split_name, color in split_colors.items():
+        mask = (d_sub["split"] == split_name).to_numpy()
+        if np.any(mask):
+            ax.scatter(
+                times[mask],
+                values[mask],
+                color=color,
+                s=55,
+                edgecolors="black",
+                linewidth=0.8,
+                label=f"{split_name.capitalize()} Data",
+                zorder=4,
+            )
+    for t_val, y_val, y_pred in zip(times, values, pts_pred):
+        pct_err = ((y_pred - y_val) / max(y_val, 1e-8)) * 100.0
+        ax.annotate(
+            f"{pct_err:+.1f}%",
+            (t_val, y_val),
+            textcoords="offset points",
+            xytext=(0, 7),
+            ha="center",
+            fontsize=7.5,
+            fontweight="bold",
+            color="#222222",
+            zorder=5,
+        )
 
 
 def _render_gp_timeline_panel(
     ax: plt.Axes,
     key: Any,
     ds: dict[str, Any],
-    model_pair: tuple[Any, Any],
+    timeline_entry: dict[str, Any] | None,
     panel_cfg: dict[str, Any],
 ) -> None:
     """Render one tool panel of the GP die-flux prediction timeline."""
-    import torch
-    from models.gp_flux import predict_gp_die_flux
-
-    tool_name = str(key[0]) if isinstance(key, tuple) else str(key)
-    mat_v = key[1] if isinstance(key, tuple) and len(key) == 3 else None
-    rcp_v = key[2] if isinstance(key, tuple) and len(key) == 3 else None
-    grp_parts = [str(p) for p in (mat_v, rcp_v) if p is not None]
-    grp_tag = f" | {'-'.join(grp_parts)}" if grp_parts else ""
-
     plot_die = int(panel_cfg["plot_die"])
-    ref_date = panel_cfg["ref_date"]
-    split_colors = panel_cfg["split_colors"]
-    model, likelihood = model_pair
-    die_df, scaler, target_col = ds["die_df"], ds["scaler"], ds["target_column"]
-
-    d_sub = die_df[die_df["die_idx"] == plot_die].sort_values("time_days")
-    if d_sub.empty:
-        ax.set_title(f"Tool {tool_name}{grp_tag} (Die {plot_die} - No Data)")
+    label = f"Tool {_format_gp_group_label(key)}"
+    d_sub = ds["die_df"][ds["die_df"]["die_idx"] == plot_die].sort_values(
+        "time_days"
+    )
+    if d_sub.empty or timeline_entry is None:
+        ax.set_title(f"{label} (Die {plot_die} - No Data)")
         return
 
-    # Evaluate continuous posterior mean and 95% confidence band.
-    t_min, t_max = float(d_sub["time_days"].min()), float(d_sub["time_days"].max())
-    span = max(t_max - t_min, 1.0)
-    grid_t = np.linspace(t_min - 0.05 * span, t_max + 0.05 * span, 200)
-    grid_x = torch.tensor(
-        np.column_stack([grid_t, np.full_like(grid_t, plot_die)]),
-        dtype=torch.float32,
-    )
-    pred_mean, pred_lower, pred_upper = predict_gp_die_flux(
-        model, likelihood, grid_x, scaler
-    )
+    # Plot posterior mean curve, 95% band, and split-colored observations.
+    grid_t = timeline_entry["grid_t"]
     ax.plot(
-        grid_t, pred_mean, color="black", linestyle="-", linewidth=1.6,
-        label="GP Mean Prediction", zorder=2,
+        grid_t,
+        timeline_entry["pred_mean"],
+        color="black",
+        linestyle="-",
+        linewidth=1.6,
+        label="GP Mean Prediction",
+        zorder=2,
     )
     ax.fill_between(
-        grid_t, pred_lower, pred_upper, color="gray", alpha=0.25,
-        label="95% Confidence (±2σ)", zorder=1,
+        grid_t,
+        timeline_entry["pred_lower"],
+        timeline_entry["pred_upper"],
+        color="gray",
+        alpha=0.25,
+        label="95% Confidence (±2σ)",
+        zorder=1,
     )
-
-    # Scatter observations by split and annotate percentage prediction errors.
-    pts_x = torch.tensor(
-        d_sub[["time_days", "die_idx"]].to_numpy(dtype=np.float32)
+    _scatter_gp_split_observations(
+        ax,
+        d_sub,
+        ds["target_column"],
+        timeline_entry["pts_pred"],
+        panel_cfg["split_colors"],
     )
-    pts_pred, _, _ = predict_gp_die_flux(model, likelihood, pts_x, scaler)
-    for split_name, color in split_colors.items():
-        mask = (d_sub["split"] == split_name).to_numpy()
-        if np.any(mask):
-            ax.scatter(
-                d_sub["time_days"].to_numpy()[mask],
-                d_sub[target_col].to_numpy()[mask],
-                color=color, s=55, edgecolors="black", linewidth=0.8,
-                label=f"{split_name.capitalize()} Data", zorder=4,
-            )
-
-    for t_val, y_val, y_pred in zip(
-        d_sub["time_days"].to_numpy(), d_sub[target_col].to_numpy(), pts_pred
-    ):
-        pct_err = ((y_pred - y_val) / max(y_val, 1e-8)) * 100.0
-        ax.annotate(
-            f"{pct_err:+.1f}%", (t_val, y_val), textcoords="offset points",
-            xytext=(0, 7), ha="center", fontsize=7.5, fontweight="bold",
-            color="#222222", zorder=5,
-        )
-
-    ax.set_title(
-        f"Tool {tool_name}{grp_tag} (Die {plot_die})",
-        fontsize=11, fontweight="bold",
-    )
-    ax.set_xlabel(f"Elapsed Time from {ref_date} (days)", fontsize=9.5)
+    ax.set_title(f"{label} (Die {plot_die})", fontsize=11, fontweight="bold")
+    ax.set_xlabel(f"Elapsed Time from {panel_cfg['ref_date']} (days)", fontsize=9.5)
     ax.set_ylabel("Total Die Flux (counts · eV)", fontsize=9.5)
     ax.grid(True, linestyle="--", alpha=0.5)
     ax.legend(loc="best", fontsize=8.5, framealpha=0.9)
+
+
+def _resolve_gp_timeline_layout(
+    datasets: dict[Any, Any], grouped_keys: dict[Any, list[Any]]
+) -> tuple[int, int]:
+    """Validate GP timeline group counts and return (n_rows, n_cols)."""
+    if not grouped_keys:
+        raise ValueError("No GP die-flux datasets match the requested filter.")
+    n_rows = len(grouped_keys)
+    max_cols = max(len(v) for v in grouped_keys.values())
+    has_tuple_keys = any(isinstance(k, tuple) for k in datasets)
+    if n_rows == 1 and max_cols < 2 and not has_tuple_keys:
+        raise ValueError(
+            f"Expected at least 2 tools in gp_bundle, got {max_cols}."
+        )
+    return n_rows, max(2, max_cols)
+
+
+def _build_gp_timeline_panel_cfg(
+    cfg: dict[str, Any], plot_die: int
+) -> dict[str, Any]:
+    """Build panel display config with default split colors."""
+    return {
+        "plot_die": plot_die,
+        "ref_date": cfg.get("reference_date", "2026-01-01"),
+        "split_colors": {
+            "train": "tab:blue",
+            "val": "tab:orange",
+            "test": "limegreen",
+            **(cfg.get("split_colors") or {}),
+        },
+    }
 
 
 def plot_gp_die_flux_timeline(
     gp_bundle: dict[str, Any],
     plot_config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, Any]:
-    """Plot GP die-flux prediction timeline panels for each (material, recipe)."""
+    """Plot GP die-flux prediction timeline panels per (material, recipe)."""
     if "models" not in gp_bundle or "datasets" not in gp_bundle:
         raise ValueError("gp_bundle must contain 'models' and 'datasets' keys.")
 
-    cfg = {**(gp_bundle.get("config", {})), **(plot_config or {})}
-    plot_die = int(cfg.get("plot", {}).get("plot_die", cfg.get("plot_die", 0)))
-    ref_date = cfg.get("reference_date", "2026-01-01")
-    datasets, models_dict = gp_bundle["datasets"], gp_bundle["models"]
-
+    base_cfg = gp_bundle.get("config") or {}
+    cfg = {**base_cfg, **(plot_config or {})}
+    plot_die = _resolve_gp_plot_die(base_cfg, plot_config)
+    datasets = gp_bundle["datasets"]
+    # Group bundle keys, resolve cached timeline data, and render panels.
     grouped_keys = _group_gp_bundle_keys(datasets, cfg)
-    if not grouped_keys:
-        raise ValueError("No GP die-flux datasets match the requested filter.")
+    n_rows, n_cols = _resolve_gp_timeline_layout(datasets, grouped_keys)
+    timeline_data = _resolve_gp_timeline_data(gp_bundle, plot_die)
 
-    n_rows = len(grouped_keys)
-    max_cols = max(len(v) for v in grouped_keys.values())
-    if n_rows == 1 and max_cols < 2 and not any(isinstance(k, tuple) for k in datasets):
-        raise ValueError(
-            f"Expected at least 2 tools in gp_bundle, got {max_cols}."
-        )
-    n_cols = max(2, max_cols)
     fig, axes_grid = plt.subplots(
-        n_rows, n_cols,
+        n_rows,
+        n_cols,
         figsize=cfg.get("figsize", (7.0 * n_cols, 5.0 * n_rows)),
         squeeze=False,
     )
-    panel_cfg = {
-        "plot_die": plot_die,
-        "ref_date": ref_date,
-        "split_colors": {
-            "train": "tab:blue", "val": "tab:orange", "test": "limegreen",
-            **(cfg.get("split_colors") or {}),
-        },
-    }
-
+    panel_cfg = _build_gp_timeline_panel_cfg(cfg, plot_die)
     for row_idx, keys in enumerate(grouped_keys.values()):
         for col_idx in range(n_cols):
             ax = axes_grid[row_idx, col_idx]
@@ -974,7 +1130,7 @@ def plot_gp_die_flux_timeline(
                 continue
             key = keys[col_idx]
             _render_gp_timeline_panel(
-                ax, key, datasets[key], models_dict[key], panel_cfg
+                ax, key, datasets[key], timeline_data.get(key), panel_cfg
             )
 
     fig_title = cfg.get(

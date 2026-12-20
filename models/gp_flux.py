@@ -13,6 +13,7 @@ import gpytorch
 import numpy as np
 import pandas as pd
 import torch
+from linear_operator.utils.cholesky import psd_safe_cholesky
 
 if hasattr(torch.sparse, "check_sparse_tensor_invariants"):
     torch.sparse.check_sparse_tensor_invariants.enable()
@@ -563,6 +564,175 @@ def evaluate_gp_die_flux_models(
     return pd.DataFrame(records)
 
 
+def _expand_product_terms(
+    kernel: gpytorch.kernels.ProductKernel,
+) -> list[tuple[str, Any]]:
+    """Expand a product kernel into labeled multiplicative covariance terms."""
+    terms: list[tuple[str, Any]] = [("", None)]
+    for child in kernel.kernels:
+        child_terms = _expand_kernel_terms(child)
+        terms = [
+            (
+                f"{name} × {child_name}" if name else child_name,
+                child_kernel if product is None else product * child_kernel,
+            )
+            for name, product in terms
+            for child_name, child_kernel in child_terms
+        ]
+    return terms
+
+
+def _expand_kernel_terms(
+    kernel: gpytorch.kernels.Kernel,
+) -> list[tuple[str, Any]]:
+    """Expand additive and product covariance kernels into labeled terms."""
+    if isinstance(kernel, gpytorch.kernels.AdditiveKernel):
+        return [
+            term for child in kernel.kernels for term in _expand_kernel_terms(child)
+        ]
+    if isinstance(kernel, gpytorch.kernels.ProductKernel):
+        return _expand_product_terms(kernel)
+    base = (
+        kernel.base_kernel
+        if isinstance(kernel, gpytorch.kernels.ScaleKernel)
+        else kernel
+    )
+    return [(type(base).__name__, kernel)]
+
+
+def _build_die_time_grid(
+    die_df: pd.DataFrame, plot_die: int, n_grid: int
+) -> tuple[pd.DataFrame, np.ndarray | None]:
+    """Extract sorted rows for plot_die and build an evaluation time grid."""
+    rows = die_df[die_df["die_idx"] == plot_die].sort_values("time_days")
+    if rows.empty:
+        return rows, None
+    start = float(rows["time_days"].min())
+    end = float(rows["time_days"].max())
+    span = max(end - start, 1.0)
+    grid_t = np.linspace(start - 0.05 * span, end + 0.05 * span, n_grid)
+    return rows, grid_t
+
+
+def compute_gp_die_flux_timeline_data(
+    gp_bundle: dict[str, Any],
+    plot_die: int = 0,
+    n_grid: int = 200,
+) -> dict[Any, dict[str, Any] | None]:
+    """Compute GP posterior curve and point predictions as pure NumPy arrays."""
+    timeline_data: dict[Any, dict[str, Any] | None] = {}
+    for key, ds in gp_bundle["datasets"].items():
+        rows, grid_t = _build_die_time_grid(ds["die_df"], int(plot_die), n_grid)
+        if grid_t is None:
+            timeline_data[key] = None
+            continue
+        model, likelihood = gp_bundle["models"][key]
+        grid_x = torch.tensor(
+            np.column_stack([grid_t, np.full_like(grid_t, plot_die)]),
+            dtype=torch.float32,
+        )
+        pred_mean, pred_lower, pred_upper = predict_gp_die_flux(
+            model, likelihood, grid_x, ds["scaler"]
+        )
+        pts_x = torch.tensor(
+            rows[["time_days", "die_idx"]].to_numpy(dtype=np.float32)
+        )
+        pts_pred, _, _ = predict_gp_die_flux(
+            model, likelihood, pts_x, ds["scaler"]
+        )
+        timeline_data[key] = {
+            "grid_t": grid_t,
+            "pred_mean": np.asarray(pred_mean, dtype=float),
+            "pred_lower": np.asarray(pred_lower, dtype=float),
+            "pred_upper": np.asarray(pred_upper, dtype=float),
+            "pts_pred": np.asarray(pts_pred, dtype=float),
+        }
+    return timeline_data
+
+
+def _compute_single_kernel_contributions(
+    model: DieFluxExactGPModel,
+    likelihood: gpytorch.likelihoods.GaussianLikelihood,
+    dataset: dict[str, Any],
+    plot_die: int,
+    n_grid: int,
+) -> dict[str, Any] | None:
+    """Decompose GP posterior mean into baseline and additive kernel terms."""
+    _, times = _build_die_time_grid(dataset["die_df"], plot_die, n_grid)
+    if times is None:
+        return None
+    evaluation = torch.tensor(
+        np.column_stack([times, np.full_like(times, plot_die)]),
+        dtype=torch.float32,
+    )
+    train_x = model.train_inputs[0]
+    with torch.no_grad():
+        # Solve (K + sigma^2 I) alpha = y - m(x) once for all kernel terms.
+        covariance = model.covar_module(train_x, train_x).to_dense()
+        covariance += (
+            torch.eye(len(train_x), dtype=train_x.dtype) * likelihood.noise
+        )
+        residual = model.train_targets - model.mean_module(train_x)
+        factor = psd_safe_cholesky(covariance)
+        weights = torch.cholesky_solve(residual.unsqueeze(-1), factor).squeeze(-1)
+        scale = float(dataset["scaler"]["std"])
+        mean_shift = float(dataset["scaler"]["mean"])
+        baseline = (
+            model.mean_module(evaluation).cpu().numpy() * scale + mean_shift
+        )
+        total = baseline.copy()
+        terms: list[tuple[str, np.ndarray]] = []
+        for index, (name, kernel) in enumerate(
+            _expand_kernel_terms(model.covar_module), 1
+        ):
+            contribution = (
+                (kernel(evaluation, train_x).to_dense() @ weights).cpu().numpy()
+                * scale
+            )
+            total = total + contribution
+            terms.append((f"{name} {index}", contribution))
+    return {
+        "times": times,
+        "baseline": baseline,
+        "total": total,
+        "terms": terms,
+    }
+
+
+def compute_gp_kernel_contributions(
+    gp_bundle: dict[str, Any],
+    plot_die: int = 0,
+    n_grid: int = 200,
+) -> dict[Any, dict[str, Any] | None]:
+    """Compute additive posterior mean kernel contributions per GP group."""
+    contributions: dict[Any, dict[str, Any] | None] = {}
+    for key, dataset in gp_bundle["datasets"].items():
+        model, likelihood = gp_bundle["models"][key]
+        contributions[key] = _compute_single_kernel_contributions(
+            model, likelihood, dataset, int(plot_die), n_grid
+        )
+    return contributions
+
+
+def _precompute_gp_plot_data(
+    gp_bundle: dict[str, Any], cfg: dict[str, Any]
+) -> dict[int, dict[str, Any]]:
+    """Precompute NumPy plot arrays for the configured GP plot_die."""
+    plot_sec = cfg.get("plot") if isinstance(cfg.get("plot"), dict) else {}
+    raw_die = plot_sec.get("plot_die")
+    if raw_die is None:
+        raw_die = cfg.get("plot_die")
+    plot_die = 0 if raw_die is None else int(raw_die)
+    return {
+        plot_die: {
+            "timeline": compute_gp_die_flux_timeline_data(gp_bundle, plot_die),
+            "kernel_contributions": compute_gp_kernel_contributions(
+                gp_bundle, plot_die
+            ),
+        }
+    }
+
+
 def run_gp_flux_pipeline(
     df_meta: pd.DataFrame,
     config: dict[str, Any] | None = None,
@@ -631,9 +801,12 @@ def run_gp_flux_pipeline(
             "(tool, material, recipe) group."
         )
 
+    # Evaluate metrics and precompute plot arrays for the configured die.
     df_metrics = evaluate_gp_die_flux_models(models_dict, datasets_dict)
-    return {
+    gp_bundle: dict[str, Any] = {
         "models": models_dict,
         "datasets": datasets_dict,
         "config": cfg,
-    }, df_metrics
+    }
+    gp_bundle["plot_data"] = _precompute_gp_plot_data(gp_bundle, cfg)
+    return gp_bundle, df_metrics
