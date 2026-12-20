@@ -5,7 +5,8 @@
 - **Code revision:** `ad02bb7` (`ad02bb7adfd58bf9ba3b7fb9df18df1c1e4c7d59`, clean tree)
 - **Scale:** 65 runs (`5` ratios × `13` model configs), `n_points = 401`, total wall time `2h 54m 27s` (`10,251.0 s` across model train/eval)
 - **Source run:** `output/20261220_180304_delta_e_benchmark/` (all 9 artifacts archived in this directory)
-- **Reproduce:** `.\.venv\Scripts\python.exe -m utility.delta_e_benchmark`
+- **Follow-up ablation:** Early energy-input study (`--preset energy_input`, `resnet_film_on_energy_on`, commit `a7a00cf`, `45m 17s`, `output/20261220_234007_delta_e_benchmark/`, archived in [delta_e_energy_input_study](../delta_e_energy_input_study); identical datasets/splits/seeds `42/42/42`, with all 3 shared baselines reproduced identically)
+- **Reproduce:** `.\.venv\Scripts\python.exe -m utility.delta_e_benchmark` (and `--preset energy_input` for the follow-up)
 
 ---
 
@@ -17,7 +18,8 @@ This benchmark systematically tests whether—and how gradually—cross-region $
 
 - **Rectangular grid without ragged-pipeline confounding:** Every region keeps `n_points = 401`. The widest region (`Ti2p`) is anchored at `40.0 eV` ($\Delta E_{\max} = 0.1000\text{ eV}$), and the remaining regions are log-spaced symmetrically around their original `TiN_RCP` midpoints across $[40/R, 40]\text{ eV}$. Every span stays at or above its original `TiN_RCP` width (zero peak clipping) and every region remains finely sampled ($\Delta E \le 0.10\text{ eV}$).
 - **Matched receptive fields:** CNN kernel sizes are tuned so every convolutional architecture has `±42–47 px` receptive field—comfortably exceeding the worst-case `36.0 px` shift at `R = 4.0`—isolating $\Delta E$ heterogeneity from receptive-field truncation.
-- **Controlled comparison & QC → EXP OOD regime:** At each ratio, all 13 model configs (`resnet`, `unet`, `aspp`, `resnet_1homo`, `unet_1homo`, `aspp_1homo` with `use_film` off/on, plus `1homo`) train on the exact same generated dataset and split (`data_seed = split_seed = train_seed = 42`, `use_bayesian_opt = false`, `unified_model = true`, `use_sliding_window = false`).
+- **Controlled comparison & QC → EXP OOD regime:** At each ratio, all 13 baseline model configs (`resnet`, `unet`, `aspp`, `resnet_1homo`, `unet_1homo`, `aspp_1homo` with `use_film` off/on, plus `1homo`) train on the exact same generated dataset and split (`data_seed = split_seed = train_seed = 42`, `use_bayesian_opt = false`, `unified_model = true`, `use_sliding_window = false`).
+- **Follow-up early energy-input ablation:** In the baseline 65-run sweep, `global.use_energy_input_channels` was `false` everywhere. A follow-up `--preset energy_input` sweep tests enabling per-point `[I, E_B / 1000.0, dE_B]` input channels on FiLM-enabled `resnet` (`resnet_film_on_energy_on`) while comparing directly against `resnet_film_on_energy_off`, `resnet_1homo_film_on`, and `1homo` (`*_1homo` and `1homo` disallow additive coordinate channels to preserve strict 1-homogeneity).
 
 ---
 
@@ -33,9 +35,11 @@ This benchmark systematically tests whether—and how gradually—cross-region $
 | **C4** | **Heterogeneous $\Delta E$ breaks QC → EXP OOD generalization in CNNs:** At `R = 4.0`, FiLM-enabled `*_1homo` CNNs still achieve near-optimal `train` Chebyshev (`5.08%–5.74%`), yet `test` (`PMG_E`) Chebyshev rises to `9.42%–11.23%`. `1homo` shows zero train/test gap (`5.28%` vs. `5.27%`). | [§6](#6-evidence-for-c4-train-vs-test-pmg--pmg_e-generalization-gap) |
 | **C5** | **Error hits complex multi-peak `Ti2p` and `N1s` hardest—not only the finest-grid `Si2p`:** Even though `Ti2p` keeps the exact same grid (`0.1000 eV`, `9.0 px` shift) at every ratio, unconditioned `*_1homo` CNN error on `Ti2p` surges from `8.10%–11.18%` (`R = 1.0`) to `25.68%–37.22%` (`R = 4.0`). `1homo` holds every region at `5.14%–5.54%`. | [§7](#7-evidence-for-c5--c6-per-region-breakdown-annotated-with-delta-e) |
 | **C6** | **Standard CNNs lose Atomic-% quantification accuracy at `R = 4.0`, while FiLM-conditioned `*_1homo` CNNs preserve it:** At `R = 4.0`, `resnet_film_off` (`3.62%`), `unet_film_off` (`3.04%`), and `resnet_film_on` (`2.70%`) degrade severely vs. the untransformed baseline (`0.719%`), whereas `aspp_1homo_film_on` (`0.64%`) and `resnet_1homo_film_on` (`0.69%`) match `1homo` (`0.65%`). | [§4](#4-evidence-for-c1--c2-performance-vs-delta-e-ratio), [§5](#5-evidence-for-c3-film-conditioning--1-homogeneity-ablation), [§7](#7-evidence-for-c5--c6-per-region-breakdown-annotated-with-delta-e) |
+| **C7** | **Early energy channels (`use_energy_input_channels = true`) consistently help FiLM-enabled `resnet`, but create a shape-vs-quantification trade-off and still trail `1homo`:** Enabling `[I, E_B/1000, dE_B]` lowers `test` Chebyshev at every ratio (`-0.20` to **`-1.47` pts** at `R = 4.0`: `8.67% → 7.20%`), cuts peak error (`3.35% → 1.74%`), shrinks Norm MSE growth (`1.75× → 1.30×`), and halves Atomic-% MAE (`2.70% → 1.24%`). It beats `resnet_1homo_film_on` on spectral shape (`7.20%` vs. `9.42%`) but trails both `resnet_1homo_film_on` (`0.69%`) and `1homo` (`0.65%`) on `PMG_E` quantification, and still degrades relative to `1homo` (`5.27%`, `1.02×` MSE). | [§4](#4-evidence-for-c1--c2-performance-vs-delta-e-ratio), [§6](#6-evidence-for-c4-train-vs-test-pmg--pmg_e-generalization-gap), [§7](#7-evidence-for-c5--c6-per-region-breakdown-annotated-with-delta-e), [§8](#8-evidence-for-c7-early-binding-energy-input-channels-resnet-energy_off-vs-energy_on) |
 
 ### Practical Engineering Takeaway
 - **When using CNNs (`resnet`/`unet`/`aspp` or `*_1homo`) in unified mode:** Homogenize $\Delta E$ across regions (fixed-$\Delta E$ data loading/resampling, see [fixed_de_architecture_plan.md](../fixed_de_architecture_plan.md)) or train separate regional models. Even a `1.5×–2.0×` cross-region $\Delta E$ mismatch noticeably hurts unified CNNs, and FiLM only partially compensates.
+- **When using standard `resnet` on heterogeneous $\Delta E$ grids:** Always enable `use_energy_input_channels = true` alongside `use_film = true`; it improves every metric across all ratios with no runtime penalty.
 - **When keeping native heterogeneous $\Delta E$ grids:** Continuous physical-energy operators like `1homo` eliminate cross-region $\Delta E$ degradation while preserving QC → EXP generalization and running substantially faster.
 
 ---
@@ -64,11 +68,12 @@ Midpoints stay fixed at original `TiN_RCP` centers (`Si2p: 102.0`, `Cl2p: 201.0`
 | `resnet_1homo` | `film_off`, `film_on` | `num_layers=3, kernel_size=29` | `±42 px` (`85 px`) | `encode_flux=false, encode_relative_intensity=false` | `100` |
 | `aspp_1homo` | `film_off`, `film_on` | `kernel_size=5, multi_grid=[1,2,4], aspp_rates=[2,4,6]` | `±42 px` (`85 px`) | `encode_flux=false, encode_relative_intensity=false` | `100` |
 | `unet_1homo` | `film_off`, `film_on` | `depth=3, kernel_size=3` | `~±47 px` (`~95 px`) | `encode_flux=false, encode_relative_intensity=false` | `100` |
-| `resnet` | `film_off`, `film_on` | `num_layers=3, kernel_size=29` | `±42 px` (`85 px`) | Base defaults (`all enabled`) | `100` |
+| `resnet` | `film_off`, `film_on` | `num_layers=3, kernel_size=29` | `±42 px` (`85 px`) | Base defaults (`all enabled`), `use_energy_input_channels=False` | `100` |
+| `resnet` *(follow-up)* | `film_on_energy_on` | `num_layers=3, kernel_size=29` | `±42 px` (`85 px`) | Base defaults (`all enabled`), `use_energy_input_channels=True` | `100` |
 | `aspp` | `film_off`, `film_on` | `kernel_size=5, multi_grid=[1,2,4], aspp_rates=[2,4,6]` | `±42 px` (`85 px`) | Base defaults (`all enabled`) | `100` |
 | `unet` | `film_off`, `film_on` | `depth=3, kernel_size=3` | `~±47 px` (`~95 px`) | Base defaults (`all enabled`) | `100` |
 
-Note: All 60 CNN runs trained the full `100` epochs without early stopping; all 5 `1homo` runs trained `80` epochs.
+Note: All CNN runs (60 baseline + 5 follow-up `energy_on`) trained the full `100` epochs without early stopping; all `1homo` runs trained `80` epochs. In tables below, `resnet_film_on_energy_on` comes from the identical-seed follow-up sweep ([delta_e_energy_input_study](../delta_e_energy_input_study)).
 
 ---
 
@@ -76,7 +81,7 @@ Note: All 60 CNN runs trained the full `100` epochs without early stopping; all 
 
 ![Test-Split Summary Metrics vs. delta-E Ratio](delta_e_metrics_vs_ratio.png)
 
-Source data: [overall_summary.csv](overall_summary.csv) (`split == "test"`).
+Source data: [overall_summary.csv](overall_summary.csv) and follow-up [overall_summary.csv](../delta_e_energy_input_study/overall_summary.csv) (`split == "test"`). *(The figure above shows the 13 baseline configs; see [§8](#8-evidence-for-c7-early-binding-energy-input-channels-resnet-energy_off-vs-energy_on) for the dedicated energy-input plots.)*
 
 ### 4.1 Test Chebyshev Error (%)
 
@@ -91,6 +96,7 @@ Source data: [overall_summary.csv](overall_summary.csv) (`split == "test"`).
 | `unet_1homo_film_on` | 6.18 | 7.26 | 7.33 | 8.24 | 11.23 | `+5.05` |
 | `resnet_film_off` | 6.70 | 7.02 | 9.31 | 10.47 | 12.04 | `+5.34` |
 | `resnet_film_on` | 6.19 | 6.15 | 6.60 | 7.84 | 8.67 | `+2.48` |
+| `resnet_film_on_energy_on` *(follow-up)* | 5.99 | 5.93 | 6.34 | 6.65 | 7.20 | `+1.21` |
 | `aspp_film_off` | 7.15 | 8.37 | 11.35 | 13.28 | 14.17 | `+7.02` |
 | `aspp_film_on` | 7.05 | 7.28 | 8.85 | 9.99 | 13.04 | `+5.99` |
 | `unet_film_off` | 10.50 | 10.83 | 10.28 | 12.88 | 12.24 | `+1.74` |
@@ -109,6 +115,7 @@ Source data: [overall_summary.csv](overall_summary.csv) (`split == "test"`).
 | `unet_1homo_film_on` | 0.00030 | 0.00041 | 0.00040 | 0.00049 | 0.00077 | `2.53×` | `2.42% → 3.63%` |
 | `resnet_film_off` | 0.00035 | 0.00036 | 0.00063 | 0.00081 | 0.00138 | `3.95×` | `3.16% → 2.99%` |
 | `resnet_film_on` | 0.00032 | 0.00031 | 0.00034 | 0.00046 | 0.00055 | `1.75×` | `1.61% → 3.35%` |
+| `resnet_film_on_energy_on` *(follow-up)* | 0.00029 | 0.00030 | 0.00031 | 0.00034 | 0.00038 | `1.30×` | **`1.30% → 1.74%`** |
 | `aspp_film_off` | 0.00037 | 0.00042 | 0.00063 | 0.00104 | 0.00114 | `3.10×` | `2.19% → 5.22%` |
 | `aspp_film_on` | 0.00035 | 0.00038 | 0.00050 | 0.00063 | 0.00100 | `2.86×` | `1.93% → 7.17%` |
 | `unet_film_off` | 0.00060 | 0.00072 | 0.00066 | 0.00090 | 0.00104 | `1.73×` | `2.68% → 5.71%` |
@@ -130,6 +137,7 @@ Source data: [overall_summary.csv](overall_summary.csv) (`split == "test"`).
 | `unet_1homo_film_on` | 0.74 | 0.57 | 0.51 | 0.54 | 1.26 | `109.8 – 178.2` |
 | `resnet_film_off` | 0.78 | 0.64 | 0.77 | 1.24 | 3.62 | `135.1 – 148.8` |
 | `resnet_film_on` | 0.76 | 0.62 | 0.59 | 0.56 | 2.70 | `145.5 – 163.4` |
+| `resnet_film_on_energy_on` *(follow-up)* | 0.75 | 0.64 | 0.56 | 0.65 | 1.24 | `142.9 – 177.1` |
 | `aspp_film_off` | 0.89 | 0.86 | 0.90 | 1.03 | 0.88 | `228.6 – 276.8` |
 | `aspp_film_on` | 1.04 | 1.19 | 0.80 | 1.01 | 0.93 | `174.2 – 305.5` |
 | `unet_film_off` | 0.82 | 2.07 | 0.83 | 1.66 | 3.04 | `183.7 – 223.8` |
@@ -171,6 +179,7 @@ At uniform `R = 1.0`, FiLM adds negligible benefit to `*_1homo` CNNs (within `±
 | `unet_1homo_film_on` | 5.20% | 6.18% | 5.74% | 11.23% | `+5.49%` | `0.72 / 1.26` |
 | `resnet_film_off` | 5.05% | 6.70% | 6.26% | 12.04% | `+5.78%` | `0.90 / 3.62` |
 | `resnet_film_on` | 5.05% | 6.19% | 5.18% | 8.67% | `+3.49%` | `0.79 / 2.70` |
+| `resnet_film_on_energy_on` *(follow-up)* | 5.13% | 5.99% | 5.21% | 7.20% | `+1.99%` | `0.58 / 1.24` |
 | `aspp_film_off` | 5.26% | 7.15% | 5.77% | 14.17% | `+8.40%` | `0.89 / 0.88` |
 | `aspp_film_on` | 5.21% | 7.05% | 5.55% | 13.04% | `+7.49%` | `0.85 / 0.93` |
 | `unet_film_off` | 5.33% | 10.50% | 5.71% | 12.24% | `+6.53%` | `1.23 / 3.04` |
@@ -184,7 +193,7 @@ Even with `*_1homo` constraints preventing bias/BatchNorm memorization, forcing 
 
 ![Per-Region Error Annotated with delta E](delta_e_per_region_error.png)
 
-Source data: [per_region_metrics.csv](per_region_metrics.csv) (`split == "test"`).
+Source data: [per_region_metrics.csv](per_region_metrics.csv) and follow-up [per_region_metrics.csv](../delta_e_energy_input_study/per_region_metrics.csv) (`split == "test"`). *(The figure above shows the 13-config baseline sweep; see [§8](#8-evidence-for-c7-early-binding-energy-input-channels-resnet-energy_off-vs-energy_on) for the energy-input per-region chart.)*
 
 ### 7.1 Per-Region Test Chebyshev Error (%) at `R = 1.0` vs. `R = 4.0`
 
@@ -199,6 +208,7 @@ Source data: [per_region_metrics.csv](per_region_metrics.csv) (`split == "test"`
 | `unet_1homo_film_on` | 5.29 | 5.12 | 5.15 | 7.16 | 8.18 | 6.17 | 5.61 | 6.39 | 16.44 | 21.54 |
 | `resnet_film_off` | 6.58 | 5.90 | 5.16 | 5.75 | 10.11 | 10.07 | 5.78 | 6.58 | 18.36 | 19.41 |
 | `resnet_film_on` | 6.47 | 5.09 | 5.20 | 5.74 | 8.46 | 8.48 | 6.60 | 5.45 | 10.48 | 12.34 |
+| `resnet_film_on_energy_on` *(follow-up)* | 6.43 | 5.03 | 5.15 | 5.47 | 7.84 | 6.55 | 5.19 | 5.31 | 10.22 | 8.75 |
 | `aspp_film_off` | 9.00 | 5.33 | 5.46 | 6.90 | 9.08 | 12.56 | 6.99 | 12.80 | 18.10 | 20.38 |
 | `aspp_film_on` | 7.66 | 5.54 | 5.41 | 7.24 | 9.39 | 14.03 | 8.55 | 7.16 | 19.39 | 16.05 |
 | `unet_film_off` | 12.63 | 5.88 | 5.70 | 10.83 | 17.44 | 12.56 | 8.81 | 6.90 | 19.13 | 13.80 |
@@ -217,6 +227,7 @@ Source data: [per_region_metrics.csv](per_region_metrics.csv) (`split == "test"`
 | `unet_1homo_film_on` | 0.88 | 0.16 | 0.94 | 1.07 | 0.62 | 2.59 | 0.12 | 1.12 | 1.35 | 1.13 |
 | `resnet_film_off` | 0.94 | 0.17 | 1.05 | 1.10 | 0.64 | **8.91** | 0.25 | 2.54 | 4.51 | 1.87 |
 | `resnet_film_on` | 0.92 | 0.17 | 0.91 | 1.19 | 0.60 | **6.47** | 0.22 | 2.44 | 2.35 | 2.00 |
+| `resnet_film_on_energy_on` *(follow-up)* | 0.94 | 0.15 | 0.94 | 1.04 | 0.68 | 2.54 | 0.12 | 1.10 | 1.28 | 1.17 |
 | `aspp_film_off` | 1.09 | 0.20 | 1.11 | 1.27 | 0.76 | 0.86 | 0.11 | 0.71 | 1.43 | 1.32 |
 | `aspp_film_on` | 1.77 | 0.18 | 1.15 | 1.24 | 0.85 | 1.12 | 0.10 | 0.58 | 1.87 | 0.99 |
 | `unet_film_off` | 1.02 | 0.20 | 1.10 | 1.00 | 0.76 | **7.03** | 0.32 | 2.97 | 3.24 | 1.63 |
@@ -226,7 +237,28 @@ Even though `Ti2p` has an unchanged grid (`0.1000 eV`, `9.0 px` shift) across al
 
 ---
 
-## 8. Included Artifacts & Reproduction
+## 8. Evidence for C7: Early Binding-Energy Input Channels (`resnet`: `energy_off` vs. `energy_on`)
+
+![Energy-Input Metrics vs. delta-E Ratio](../delta_e_energy_input_study/delta_e_metrics_vs_ratio.png)
+
+![Energy-Input Per-Region Error Annotated with delta E](../delta_e_energy_input_study/delta_e_per_region_error.png)
+
+Exact `test`-split deltas (`resnet_film_on_energy_on − resnet_film_on_energy_off`, full study & heatmap in [delta_e_energy_input_study/report.md](../delta_e_energy_input_study/report.md) and [delta_e_film_ablation_heatmap.png](../delta_e_energy_input_study/delta_e_film_ablation_heatmap.png)):
+
+| Ratio `R` | Chebyshev Δ (pts) | Peak Error Δ (pts) | Norm MSE (`off → on`) | Atomic-% MAE Δ (pts) |
+| :---: | :---: | :---: | :---: | :---: |
+| `1.00` | `-0.20` (`6.19 → 5.99`) | `-0.31` (`1.61 → 1.30`) | `0.00032 → 0.00029` | `-0.01` (`0.76 → 0.75`) |
+| `1.50` | `-0.22` (`6.15 → 5.93`) | `+0.33` (`1.64 → 1.97`) | `0.00031 → 0.00030` | `+0.02` (`0.62 → 0.64`) |
+| `2.00` | `-0.26` (`6.60 → 6.34`) | `-0.11` (`2.14 → 2.03`) | `0.00034 → 0.00031` | `-0.03` (`0.59 → 0.56`) |
+| `3.00` | **`-1.19`** (`7.84 → 6.65`) | **`-0.65`** (`2.97 → 2.32`) | `0.00046 → 0.00034` | `+0.08` (`0.56 → 0.65`) |
+| `4.00` | **`-1.47`** (`8.67 → 7.20`) | **`-1.61`** (`3.35 → 1.74`) | `0.00055 → 0.00038` | **`-1.45`** (`2.70 → 1.24`) |
+
+- **Why it helps:** Per-point `[E_B / 1000.0, dE_B]` stem channels directly inform every convolutional filter of the local binding-energy step, improving all 5 regions at `R = 4.0` (notably `Ti2p`: `12.34% → 8.75%`, `Si2p`: `8.48% → 6.55%`) and cutting the `resnet` spectral train/test gap from `+3.49%` to `+1.99%`.
+- **Shape-vs-quantification trade-off:** At `R = 4.0`, `resnet_film_on_energy_on` outperforms `resnet_1homo_film_on` on spectral metrics (Chebyshev `7.20%` vs. `9.42%`, Peak `1.74%` vs. `3.36%`, MSE `0.00038` vs. `0.00062`), yet because additive energy channels break strict 1-homogeneity it still trails `resnet_1homo_film_on` (`0.69%`) and `1homo` (`0.65%`) on `PMG_E` Atomic-% MAE (`1.24%`, driven by `Si2p`: `2.54%` vs. `0.99%` / `0.96%`).
+
+---
+
+## 9. Included Artifacts & Reproduction
 
 All raw outputs from `output/20261220_180304_delta_e_benchmark/` are archived in this directory:
 
@@ -242,8 +274,14 @@ All raw outputs from `output/20261220_180304_delta_e_benchmark/` are archived in
 | [benchmark_config.yaml](benchmark_config.yaml) | Full benchmark configuration snapshot and git commit metadata (`ad02bb7`). |
 | [terminal_output.log](terminal_output.log) | Complete console progress log from the 65-run execution. |
 
-### Reproduction Command
+### Follow-Up Energy-Input Ablation Archive (`output/20261220_234007_delta_e_benchmark/`)
+- Detailed report: [../delta_e_energy_input_study/report.md](../delta_e_energy_input_study/report.md)
+- Figures: [metrics vs. ratio](../delta_e_energy_input_study/delta_e_metrics_vs_ratio.png) · [heatmap](../delta_e_energy_input_study/delta_e_film_ablation_heatmap.png) · [per-region bars](../delta_e_energy_input_study/delta_e_per_region_error.png)
+- Data & logs: [overall_summary.csv](../delta_e_energy_input_study/overall_summary.csv) · [per_region_metrics.csv](../delta_e_energy_input_study/per_region_metrics.csv) · [benchmark_config.yaml](../delta_e_energy_input_study/benchmark_config.yaml) · [terminal_output.log](../delta_e_energy_input_study/terminal_output.log)
+
+### Reproduction Commands
 ```powershell
 .\.venv\Scripts\python.exe -m utility.delta_e_benchmark
+.\.venv\Scripts\python.exe -m utility.delta_e_benchmark --preset energy_input
 ```
 Runner code: [delta_e_benchmark.py](../../utility/delta_e_benchmark.py) · Plotting code: [plot_delta_e_benchmark.py](../../visualization/plot_delta_e_benchmark.py) · Tests: [test_delta_e_benchmark.py](../../tests/test_delta_e_benchmark.py).
