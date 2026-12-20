@@ -147,13 +147,10 @@ def _validate_meta_indexing(df_meta: pd.DataFrame, required: set[str]) -> None:
         )
 
 
-def _select_spectra(
-    df_meta: pd.DataFrame,
-    cfg: dict[str, Any],
-) -> pd.DataFrame:
-    """Select df_meta rows to analyse by split, die, and region."""
-    _validate_meta_indexing(df_meta, {"spectrum_index", "die", "region"})
-    unpaired_split = cfg.get("unpaired_split")
+def _resolve_effective_splits(
+    df_meta: pd.DataFrame, unpaired_split: str | None
+) -> pd.Series:
+    """Validate split labels and fill unpaired rows when configured."""
     if unpaired_split is not None and unpaired_split not in _VALID_SPLITS:
         raise ValueError(
             f"unpaired_split must be None or one of {_VALID_SPLITS}, "
@@ -165,8 +162,9 @@ def _select_spectra(
             ~unpaired & ~df_meta["split"].isin(_VALID_SPLITS), "split"
         ]
         if not invalid.empty:
+            bad_labels = sorted(invalid.unique().astype(str))
             raise ValueError(
-                f"Invalid split labels {sorted(invalid.unique().astype(str))}; "
+                f"Invalid split labels {bad_labels}; "
                 f"valid labels: {_VALID_SPLITS} or missing (unpaired)."
             )
         split = df_meta["split"].astype(object).where(~unpaired, None)
@@ -179,7 +177,36 @@ def _select_spectra(
         split = pd.Series([None] * len(df_meta), index=df_meta.index, dtype=object)
 
     if unpaired_split is not None:
-        split = split.where(split.notna(), unpaired_split)
+        return split.where(split.notna(), unpaired_split)
+    return split
+
+
+def _filter_by_dies_and_regions(
+    selected: pd.DataFrame, cfg: dict[str, Any], splits: list[str]
+) -> pd.DataFrame:
+    """Validate and apply optional die and region filters to selected rows."""
+    for column, key in (("die", "dies"), ("region", "regions")):
+        if cfg.get(key) is None:
+            continue
+        absent = set(cfg[key]) - set(selected[column].unique())
+        if absent:
+            avail = sorted(selected[column].unique())
+            raise ValueError(
+                f"{key.capitalize()} {sorted(absent)} not found in splits "
+                f"{splits}; available {key}: {avail}."
+            )
+        selected = selected[selected[column].isin(cfg[key])]
+    return selected
+
+
+def _select_spectra(
+    df_meta: pd.DataFrame,
+    cfg: dict[str, Any],
+) -> pd.DataFrame:
+    """Select df_meta rows to analyse by split, die, and region."""
+    _validate_meta_indexing(df_meta, {"spectrum_index", "die", "region"})
+    unpaired_split = cfg.get("unpaired_split")
+    split = _resolve_effective_splits(df_meta, unpaired_split)
 
     splits = cfg.get("splits") or list(_VALID_SPLITS)
     bad_splits = [s for s in splits if s not in _VALID_SPLITS]
@@ -187,24 +214,34 @@ def _select_spectra(
         raise ValueError(
             f"Invalid splits {bad_splits}; valid splits: {_VALID_SPLITS}."
         )
-    selected = df_meta[split.isin(splits)]
-    for column, key in (("die", "dies"), ("region", "regions")):
-        if cfg.get(key) is None:
-            continue
-        absent = set(cfg[key]) - set(selected[column].unique())
-        if absent:
-            raise ValueError(
-                f"{key.capitalize()} {sorted(absent)} not found in splits "
-                f"{splits}; available {key}: "
-                f"{sorted(selected[column].unique())}."
-            )
-        selected = selected[selected[column].isin(cfg[key])]
+    selected = _filter_by_dies_and_regions(
+        df_meta[split.isin(splits)], cfg, splits
+    )
     if selected.empty:
         raise ValueError(
             f"No spectra selected (splits={splits}, dies={cfg.get('dies')}, "
             f"regions={cfg.get('regions')}, unpaired_split={unpaired_split})."
         )
     return selected
+
+
+def resolve_allowed_denoise_tools(cfg: dict[str, Any]) -> set[str]:
+    """Resolve allowed tool names for denoising from apply_to and tool keys."""
+    apply_to = str(cfg.get("apply_to", "both")).lower()
+    if apply_to not in _VALID_APPLY_TO:
+        raise ValueError(
+            f"Invalid apply_to={apply_to!r}; choose one of {_VALID_APPLY_TO}."
+        )
+    from utility.config_schema import GlobalConfig
+
+    global_defaults = GlobalConfig()
+    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
+    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
+    if apply_to == "source":
+        return {source_tool}
+    if apply_to == "target":
+        return {target_tool}
+    return {source_tool, target_tool}
 
 
 def _select_denoise_rows(
@@ -215,24 +252,7 @@ def _select_denoise_rows(
     _validate_meta_indexing(
         df_meta, {"spectrum_index", "tool", "die", "region"}
     )
-    apply_to = str(cfg.get("apply_to", "both")).lower()
-    if apply_to not in _VALID_APPLY_TO:
-        raise ValueError(
-            f"Invalid apply_to={apply_to!r}; choose one of {_VALID_APPLY_TO}."
-        )
-
-    from utility.config_schema import GlobalConfig
-
-    global_defaults = GlobalConfig()
-    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
-    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
-    if apply_to == "source":
-        allowed_tools = {source_tool}
-    elif apply_to == "target":
-        allowed_tools = {target_tool}
-    else:
-        allowed_tools = {source_tool, target_tool}
-
+    allowed_tools = resolve_allowed_denoise_tools(cfg)
     selected = df_meta[df_meta["tool"].astype(str).isin(allowed_tools)]
     regions = cfg.get("regions")
     if regions is not None:

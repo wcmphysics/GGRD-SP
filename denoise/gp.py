@@ -449,24 +449,32 @@ def denoise_spectrum_gp(
     return mean_curve, confidence_curve, summary_tuple
 
 
-def _fit_and_summarize_batch_gp(
+def _build_batched_gp_model(
     energies: np.ndarray,
     intensities: np.ndarray,
-    metas: list[dict[str, Any]],
+    labels: list[str],
     cfg: dict[str, Any],
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Fit B spectra simultaneously with one batched exact GP."""
-    batch_size = len(metas)
-    labels = [f"spectrum meta={meta}" for meta in metas]
+) -> tuple[
+    SpectrumExactGPModel,
+    gpytorch.likelihoods.GaussianLikelihood,
+    torch.Tensor,
+    torch.Tensor,
+    np.ndarray,
+    np.ndarray,
+]:
+    """Validate batch spectra and construct a batched exact GP model."""
+    batch_size = len(labels)
     prepared = [
         _validate_spectrum(e, i, lbl)
         for e, i, lbl in zip(energies, intensities, labels)
     ]
     energies_arr = np.stack([p[0] for p in prepared])
     intensities_arr = np.stack([p[1] for p in prepared])
-    spacing, energy_range, scales = (
-        np.array([p[k] for p in prepared]) for k in (2, 3, 4)
-    )
+    spacing = np.array([p[2] for p in prepared])
+    energy_range = np.array([p[3] for p in prepared])
+    scales = np.array([p[4] for p in prepared])
+
+    # Center energies and normalize intensities before initializing GP model.
     device = torch.device(cfg["device"])
     train_x = torch.tensor(
         energies_arr - energies_arr.mean(axis=1, keepdims=True), device=device
@@ -489,7 +497,18 @@ def _fit_and_summarize_batch_gp(
         scaled.mean(axis=1), device=device
     ).reshape(constant.shape)
     constant.data.copy_(initial_mean)
+    return model, likelihood, train_x, train_y, weights, scales
 
+
+def _train_batched_gp_model(
+    model: SpectrumExactGPModel,
+    train_x: torch.Tensor,
+    train_y: torch.Tensor,
+    labels: list[str],
+    cfg: dict[str, Any],
+) -> None:
+    """Optimize batched GP exact marginal log-likelihood via Adam."""
+    batch_size = len(labels)
     model.train()
     optimizer = torch.optim.Adam(
         model.parameters(), lr=cfg["training"]["learning_rate"]
@@ -514,6 +533,18 @@ def _fit_and_summarize_batch_gp(
         loss.sum().backward()
         optimizer.step()
 
+
+def _predict_and_summarize_batched_gp(
+    model: SpectrumExactGPModel,
+    likelihood: gpytorch.likelihoods.GaussianLikelihood,
+    train_x: torch.Tensor,
+    weights: np.ndarray,
+    scales: np.ndarray,
+    labels: list[str],
+    cfg: dict[str, Any],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Evaluate posterior curves, validate finiteness/noise, and compute SNR."""
+    batch_size = len(labels)
     model.eval()
     with torch.no_grad(), gpytorch.settings.debug(False):
         latent = model(train_x)
@@ -532,11 +563,14 @@ def _fit_and_summarize_batch_gp(
         cfg["confidence_z"] * np.sqrt(variance) * scales[:, None]
     )
     noise_sigma = np.sqrt(noise_variance * weights.mean(axis=1)) * scales
+
+    # Verify posterior curves and learned noise floors for every spectrum.
     for idx in range(batch_size):
-        if not (
+        finite_ok = (
             np.isfinite(mean_curves[idx]).all()
             and np.isfinite(confidence_curves[idx]).all()
-        ):
+        )
+        if not finite_ok:
             raise RuntimeError(
                 f"{labels[idx]}: GP prediction produced non-finite values."
             )
@@ -548,19 +582,33 @@ def _fit_and_summarize_batch_gp(
                 "bound, so the spectrum may be noise-free or the kernel too "
                 "flexible. Consider raising kernel 'min_lengthscale_points'."
             )
-    if cfg["snr_definition"] == "range":
-        strength = mean_curves.max(axis=1) - mean_curves.min(axis=1)
-    else:
-        strength = mean_curves.std(axis=1)
+    strength = (
+        mean_curves.max(axis=1) - mean_curves.min(axis=1)
+        if cfg["snr_definition"] == "range"
+        else mean_curves.std(axis=1)
+    )
     summary = np.stack(
-        [
-            noise_sigma,
-            strength / noise_sigma,
-            lengthscale.reshape(batch_size),
-        ],
+        [noise_sigma, strength / noise_sigma, lengthscale.reshape(batch_size)],
         axis=1,
     )
     return mean_curves, confidence_curves, summary
+
+
+def _fit_and_summarize_batch_gp(
+    energies: np.ndarray,
+    intensities: np.ndarray,
+    metas: list[dict[str, Any]],
+    cfg: dict[str, Any],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Fit B spectra simultaneously with one batched exact GP."""
+    labels = [f"spectrum meta={meta}" for meta in metas]
+    model, likelihood, train_x, train_y, weights, scales = (
+        _build_batched_gp_model(energies, intensities, labels, cfg)
+    )
+    _train_batched_gp_model(model, train_x, train_y, labels, cfg)
+    return _predict_and_summarize_batched_gp(
+        model, likelihood, train_x, weights, scales, labels, cfg
+    )
 
 
 def _analyse_sequential_gp(

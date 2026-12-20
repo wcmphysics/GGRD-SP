@@ -16,6 +16,7 @@ from denoise.common import (
     _VALID_METHODS,
     _select_denoise_rows,
     _select_spectra,
+    resolve_allowed_denoise_tools,
 )
 from denoise.fourier import (
     _resolve_fourier_config,
@@ -39,6 +40,7 @@ from denoise.wavelet import (
 )
 from utility.quantification import (
     DEFAULT_SCOFIELD_RSF,
+    _mean_std,
     calculate_atomic_percentages,
 )
 
@@ -47,6 +49,13 @@ _BATCH_DENOISE_REGISTRY = {
     "wavelet": denoise_batch_wavelet,
     "fourier": denoise_batch_fourier,
     "gp": denoise_batch_gp,
+}
+
+_METHOD_RESOLVERS = {
+    "savgol": _resolve_savgol_config,
+    "wavelet": _resolve_wavelet_config,
+    "fourier": _resolve_fourier_config,
+    "gp": _resolve_gp_config,
 }
 
 _NEW_META_COLUMNS: tuple[str, ...] = (
@@ -80,6 +89,28 @@ def get_default_noise_analysis_config() -> dict[str, Any]:
     }
 
 
+def _validate_known_config_keys(
+    user_cfg: dict[str, Any], valid_keys: dict[str, Any], label: str
+) -> None:
+    """Raise ValueError if user_cfg contains keys outside valid_keys."""
+    for key in user_cfg:
+        if key not in valid_keys:
+            raise ValueError(
+                f"Unknown {label} config key '{key}'. "
+                f"Valid keys: {sorted(valid_keys)}"
+            )
+
+
+def _validate_non_empty_filters(user_cfg: dict[str, Any]) -> None:
+    """Ensure splits/dies/regions filters are None or non-empty lists."""
+    for key in ("splits", "dies", "regions"):
+        val = user_cfg.get(key)
+        if val is not None and (isinstance(val, str) or len(val) == 0):
+            raise ValueError(
+                f"'{key}' must be None or a non-empty list, got {val!r}."
+            )
+
+
 def _resolve_noise_analysis_config(
     config: dict[str, Any] | None,
 ) -> dict[str, Any]:
@@ -88,39 +119,25 @@ def _resolve_noise_analysis_config(
         return config
     cfg = get_default_noise_analysis_config()
     user_cfg = copy.deepcopy(config or {})
-    for key in user_cfg:
-        if key not in cfg:
-            raise ValueError(
-                f"Unknown noise analysis config key '{key}'. "
-                f"Valid keys: {sorted(cfg)}"
-            )
-    for key in ("splits", "dies", "regions"):
-        val = user_cfg.get(key)
-        if val is not None and (isinstance(val, str) or len(val) == 0):
-            raise ValueError(
-                f"'{key}' must be None or a non-empty list, got {val!r}."
-            )
+    _validate_known_config_keys(user_cfg, cfg, "noise analysis")
+    _validate_non_empty_filters(user_cfg)
+
     method = str(user_cfg.get("method", cfg["method"])).lower()
     if method not in _VALID_METHODS:
         raise ValueError(
             f"Invalid noise analysis method={method!r}; "
             f"choose one of {_VALID_METHODS}."
         )
-    for sub_method, resolver in (
-        ("savgol", _resolve_savgol_config),
-        ("wavelet", _resolve_wavelet_config),
-        ("fourier", _resolve_fourier_config),
-    ):
+    for sub_method in ("savgol", "wavelet", "fourier"):
         if sub_method in user_cfg:
             sub_dict = user_cfg.pop(sub_method)
             if not isinstance(sub_dict, dict):
                 raise ValueError(
                     f"'{sub_method}' config must be a dict, got {sub_dict!r}."
                 )
-            cfg[sub_method] = resolver(sub_dict)
+            cfg[sub_method] = _METHOD_RESOLVERS[sub_method](sub_dict)
 
-    gp_resolved = _resolve_gp_config(user_cfg)
-    cfg.update(gp_resolved)
+    cfg.update(_resolve_gp_config(user_cfg))
     cfg["method"] = method
     cfg["_resolved"] = True
     return cfg
@@ -147,6 +164,70 @@ def _analyse_chunk_by_method(
     sub_cfg.setdefault("snr_definition", cfg["snr_definition"])
     sub_cfg.setdefault("confidence_z", cfg["confidence_z"])
     return runner(energies, intensities, metas, sub_cfg)
+
+
+def _build_noise_chunks(
+    n_rows: int, batch_size: int, workers: int
+) -> list[tuple[int, int]]:
+    """Compute (start, stop) chunk ranges for noise analysis dispatch."""
+    if batch_size > 1:
+        chunk_size = batch_size
+    elif workers > 1:
+        chunk_size = math.ceil(n_rows / (workers * 4))
+    else:
+        chunk_size = 1
+    return [
+        (start, min(start + chunk_size, n_rows))
+        for start in range(0, n_rows, chunk_size)
+    ]
+
+
+def _execute_noise_analysis_chunks(
+    ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
+    selected: pd.DataFrame,
+    cfg: dict[str, Any],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Run noise analysis chunks sequentially or with a process pool."""
+    spectrum_indices = selected["spectrum_index"].to_numpy()
+    n_rows, n_points = len(selected), ary_intensity.shape[1]
+    ary_signal = np.empty((n_rows, n_points), dtype=np.float64)
+    ary_noise = np.empty((n_rows, n_points), dtype=np.float64)
+    summary = np.empty((n_rows, 3), dtype=np.float64)
+    metas = selected.to_dict("records")
+    workers = cfg["num_workers"]
+    chunks = _build_noise_chunks(n_rows, cfg["batch_size"], workers)
+
+    def chunk_args(start: int, stop: int) -> tuple[Any, ...]:
+        rows = spectrum_indices[start:stop]
+        return ary_energy[rows], ary_intensity[rows], metas[start:stop], cfg
+
+    # Execute chunks across worker processes when num_workers > 1.
+    desc = f"{cfg['method'].upper()} noise analysis"
+    with tqdm(total=n_rows, desc=desc, disable=not cfg["show_progress"]) as bar:
+        if workers <= 1:
+            for start, stop in chunks:
+                res = _analyse_chunk_by_method(*chunk_args(start, stop))
+                ary_signal[start:stop], ary_noise[start:stop], summary[start:stop] = res
+                bar.update(stop - start)
+            return ary_signal, ary_noise, summary
+        with ProcessPoolExecutor(
+            max_workers=workers, initializer=_init_worker
+        ) as pool:
+            futures = {
+                pool.submit(_analyse_chunk_by_method, *chunk_args(*c)): c
+                for c in chunks
+            }
+            try:
+                for future in as_completed(futures):
+                    start, stop = futures[future]
+                    res = future.result()
+                    ary_signal[start:stop], ary_noise[start:stop], summary[start:stop] = res
+                    bar.update(stop - start)
+            except BaseException:
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+    return ary_signal, ary_noise, summary
 
 
 def perform_spectral_noise_analysis(
@@ -193,68 +274,16 @@ def perform_spectral_noise_analysis(
             f"({ary_intensity.shape[0]} rows)."
         )
 
-    n_rows, n_points = len(selected), ary_intensity.shape[1]
-    ary_signal = np.empty((n_rows, n_points), dtype=np.float64)
-    ary_noise = np.empty((n_rows, n_points), dtype=np.float64)
-    summary = np.empty((n_rows, 3), dtype=np.float64)
-    metas = selected.to_dict("records")
-    workers = cfg["num_workers"]
-    if cfg["batch_size"] > 1:
-        chunk_size = cfg["batch_size"]
-    elif workers > 1:
-        chunk_size = math.ceil(n_rows / (workers * 4))
-    else:
-        chunk_size = 1
-    chunks = [
-        (start, min(start + chunk_size, n_rows))
-        for start in range(0, n_rows, chunk_size)
-    ]
-
-    def chunk_args(start: int, stop: int) -> tuple[Any, ...]:
-        rows = spectrum_indices[start:stop]
-        return ary_energy[rows], ary_intensity[rows], metas[start:stop], cfg
-
-    desc = f"{cfg['method'].upper()} noise analysis"
-    with tqdm(
-        total=n_rows, desc=desc, disable=not cfg["show_progress"]
-    ) as bar:
-        if workers > 1:
-            with ProcessPoolExecutor(
-                max_workers=workers, initializer=_init_worker
-            ) as pool:
-                futures = {
-                    pool.submit(_analyse_chunk_by_method, *chunk_args(*c)): c
-                    for c in chunks
-                }
-                try:
-                    for future in as_completed(futures):
-                        start, stop = futures[future]
-                        (
-                            ary_signal[start:stop],
-                            ary_noise[start:stop],
-                            summary[start:stop],
-                        ) = future.result()
-                        bar.update(stop - start)
-                except BaseException:
-                    pool.shutdown(wait=False, cancel_futures=True)
-                    raise
-        else:
-            for start, stop in chunks:
-                result = _analyse_chunk_by_method(*chunk_args(start, stop))
-                (
-                    ary_signal[start:stop],
-                    ary_noise[start:stop],
-                    summary[start:stop],
-                ) = result
-                bar.update(stop - start)
-
+    ary_signal, ary_noise, summary = _execute_noise_analysis_chunks(
+        ary_intensity, ary_energy, selected, cfg
+    )
     df_out = df_meta.copy()
     df_out["noise_analysis_index"] = pd.array(
         [pd.NA] * len(df_out), dtype="Int64"
     )
     for column in _NEW_META_COLUMNS[1:]:
         df_out[column] = np.nan
-    df_out.loc[selected.index, "noise_analysis_index"] = np.arange(n_rows)
+    df_out.loc[selected.index, "noise_analysis_index"] = np.arange(len(selected))
     for column, values in zip(_NEW_META_COLUMNS[1:], summary.T):
         df_out.loc[selected.index, column] = values
     return ary_signal, ary_noise, df_out
@@ -311,28 +340,19 @@ def get_default_denoise_config() -> dict[str, Any]:
     }
 
 
-def _resolve_denoise_config(config: dict[str, Any] | None) -> dict[str, Any]:
-    """Validate and merge user denoising configuration over defaults."""
-    if config is not None and config.get("_resolved"):
-        return config
-    cfg = get_default_denoise_config()
-    user_cfg = copy.deepcopy(config or {})
-    for key in user_cfg:
-        if key not in cfg:
-            raise ValueError(
-                f"Unknown denoise config key '{key}'. "
-                f"Valid keys: {sorted(cfg)}"
-            )
+def _validate_denoise_top_level_flags(
+    user_cfg: dict[str, Any], cfg: dict[str, Any]
+) -> tuple[str, str]:
+    """Validate apply_denoise, method, apply_to, and snr_definition keys."""
     if not isinstance(user_cfg.get("apply_denoise", False), bool):
         raise ValueError(
-            f"apply_denoise must be a boolean, "
+            "apply_denoise must be a boolean, "
             f"got {user_cfg.get('apply_denoise')!r}."
         )
     method = str(user_cfg.get("method", cfg["method"])).lower()
     if method not in _VALID_METHODS:
         raise ValueError(
-            f"Invalid denoise method={method!r}; "
-            f"choose one of {_VALID_METHODS}."
+            f"Invalid denoise method={method!r}; choose one of {_VALID_METHODS}."
         )
     apply_to = str(user_cfg.get("apply_to", cfg["apply_to"])).lower()
     if apply_to not in _VALID_APPLY_TO:
@@ -345,12 +365,14 @@ def _resolve_denoise_config(config: dict[str, Any] | None) -> dict[str, Any]:
             f"Invalid snr_definition={snr_def!r}; "
             f"choose one of {_SNR_DEFINITIONS}."
         )
-    for sub_name, resolver in (
-        ("savgol", _resolve_savgol_config),
-        ("wavelet", _resolve_wavelet_config),
-        ("fourier", _resolve_fourier_config),
-        ("gp", _resolve_gp_config),
-    ):
+    return method, apply_to
+
+
+def _resolve_denoise_subconfigs(
+    user_cfg: dict[str, Any], cfg: dict[str, Any]
+) -> None:
+    """Resolve method-specific sub-configs inheriting shared SNR settings."""
+    for sub_name, resolver in _METHOD_RESOLVERS.items():
         sub_val = user_cfg.pop(sub_name, None)
         if sub_val is not None and not isinstance(sub_val, dict):
             raise ValueError(
@@ -362,6 +384,17 @@ def _resolve_denoise_config(config: dict[str, Any] | None) -> dict[str, Any]:
                 merged_sub[shared_key] = user_cfg[shared_key]
         if merged_sub:
             cfg[sub_name] = resolver(merged_sub)
+
+
+def _resolve_denoise_config(config: dict[str, Any] | None) -> dict[str, Any]:
+    """Validate and merge user denoising configuration over defaults."""
+    if config is not None and config.get("_resolved"):
+        return config
+    cfg = get_default_denoise_config()
+    user_cfg = copy.deepcopy(config or {})
+    _validate_known_config_keys(user_cfg, cfg, "denoise")
+    method, apply_to = _validate_denoise_top_level_flags(user_cfg, cfg)
+    _resolve_denoise_subconfigs(user_cfg, cfg)
 
     region_configs = user_cfg.pop("region_configs", None)
     if region_configs is not None:
@@ -376,6 +409,31 @@ def _resolve_denoise_config(config: dict[str, Any] | None) -> dict[str, Any]:
     cfg["apply_to"] = apply_to
     cfg["_resolved"] = True
     return cfg
+
+
+def _merge_region_method_override(
+    base_method_cfg: dict[str, Any],
+    override: dict[str, Any],
+    method: str,
+    region: str,
+) -> None:
+    """Merge per-region override dict into base_method_cfg (GP-aware)."""
+    if not isinstance(override, dict):
+        raise ValueError(
+            f"region_configs[{region!r}][{method!r}] must be a dict."
+        )
+    if method != "gp":
+        base_method_cfg.update(override)
+        return
+    for nested in ("kernel", "training"):
+        if nested in override:
+            base_method_cfg[nested] = {
+                **base_method_cfg.get(nested, {}),
+                **override[nested],
+            }
+    for k, v in override.items():
+        if k not in ("kernel", "training"):
+            base_method_cfg[k] = v
 
 
 def _resolve_region_denoise_spec(
@@ -404,35 +462,41 @@ def _resolve_region_denoise_spec(
     base_method_cfg = copy.deepcopy(cfg[method])
     base_method_cfg.pop("_resolved", None)
     if method in reg_override:
-        if not isinstance(reg_override[method], dict):
-            raise ValueError(
-                f"region_configs[{region!r}][{method!r}] must be a dict."
-            )
-        if method == "gp":
-            for nested in ("kernel", "training"):
-                if nested in reg_override[method]:
-                    base_method_cfg[nested] = {
-                        **base_method_cfg.get(nested, {}),
-                        **reg_override[method][nested],
-                    }
-            other_gp = {
-                k: v
-                for k, v in reg_override[method].items()
-                if k not in ("kernel", "training")
-            }
-            base_method_cfg.update(other_gp)
-        else:
-            base_method_cfg.update(reg_override[method])
-
+        _merge_region_method_override(
+            base_method_cfg, reg_override[method], method, region
+        )
     base_method_cfg.setdefault("snr_definition", cfg["snr_definition"])
     base_method_cfg.setdefault("confidence_z", cfg["confidence_z"])
-    resolvers = {
-        "savgol": _resolve_savgol_config,
-        "wavelet": _resolve_wavelet_config,
-        "fourier": _resolve_fourier_config,
-        "gp": _resolve_gp_config,
-    }
-    return method, resolvers[method](base_method_cfg)
+    return method, _METHOD_RESOLVERS[method](base_method_cfg)
+
+
+def _denoise_single_region_group(
+    region_name: str,
+    df_region: pd.DataFrame,
+    ary_energy: np.ndarray,
+    ary_intensity_raw: np.ndarray,
+    ary_intensity_out: np.ndarray,
+    cfg: dict[str, Any],
+) -> None:
+    """Denoise one region group into ary_intensity_out (chunking large GP)."""
+    method, method_cfg = _resolve_region_denoise_spec(region_name, cfg)
+    reg_indices = df_region["spectrum_index"].to_numpy(dtype=int)
+    reg_metas = df_region.to_dict("records")
+    runner = _BATCH_DENOISE_REGISTRY[method]
+    batch_sz = int(method_cfg.get("batch_size", 0)) if method == "gp" else 0
+    step = batch_sz if (batch_sz > 0 and len(reg_indices) > batch_sz) else len(reg_indices)
+    for start in range(0, len(reg_indices), step):
+        sl = slice(start, start + step)
+        chunk_idx = reg_indices[sl]
+        denoised_chunk, _, _ = runner(
+            ary_energy[chunk_idx],
+            ary_intensity_raw[chunk_idx],
+            reg_metas[sl],
+            method_cfg,
+        )
+        ary_intensity_out[chunk_idx] = denoised_chunk.astype(
+            ary_intensity_out.dtype
+        )
 
 
 def denoise_regional_spectra(
@@ -468,6 +532,7 @@ def denoise_regional_spectra(
         - ary_intensity_denoised: Array with configured regions denoised and
           all other spectra unchanged.
     """
+    # Resolve and validate denoising configuration and input array shapes.
     cfg = _resolve_denoise_config(config)
     if ary_intensity.shape != ary_energy.shape or ary_intensity.ndim != 2:
         raise ValueError(
@@ -477,7 +542,6 @@ def denoise_regional_spectra(
 
     ary_intensity_non_denoised = copy.deepcopy(ary_intensity)
     ary_intensity_denoised = copy.deepcopy(ary_intensity)
-
     selected = _select_denoise_rows(df_meta, cfg)
     if selected.empty:
         return (
@@ -497,48 +561,130 @@ def denoise_regional_spectra(
             f"({ary_intensity.shape[0]} rows)."
         )
 
+    # Denoise each selected region group and return active/raw/denoised copies.
     for region_name, df_region in selected.groupby("region", sort=False):
-        method, method_cfg = _resolve_region_denoise_spec(
-            str(region_name), cfg
+        _denoise_single_region_group(
+            str(region_name),
+            df_region,
+            ary_energy,
+            ary_intensity_non_denoised,
+            ary_intensity_denoised,
+            cfg,
         )
-        reg_indices = df_region["spectrum_index"].to_numpy(dtype=int)
-        reg_metas = df_region.to_dict("records")
-        runner = _BATCH_DENOISE_REGISTRY[method]
-        batch_sz = int(method_cfg.get("batch_size", 0)) if method == "gp" else 0
-        if batch_sz > 0 and len(reg_indices) > batch_sz:
-            for start in range(0, len(reg_indices), batch_sz):
-                sl = slice(start, start + batch_sz)
-                chunk_idx = reg_indices[sl]
-                denoised_chunk, _, _ = runner(
-                    ary_energy[chunk_idx],
-                    ary_intensity_non_denoised[chunk_idx],
-                    reg_metas[sl],
-                    method_cfg,
-                )
-                ary_intensity_denoised[chunk_idx] = denoised_chunk.astype(
-                    ary_intensity_denoised.dtype
-                )
-        else:
-            denoised_signals, _, _ = runner(
-                ary_energy[reg_indices],
-                ary_intensity_non_denoised[reg_indices],
-                reg_metas,
-                method_cfg,
-            )
-            ary_intensity_denoised[reg_indices] = denoised_signals.astype(
-                ary_intensity_denoised.dtype
-            )
 
-    if cfg["apply_denoise"]:
-        ary_intensity_active = copy.deepcopy(ary_intensity_denoised)
-    else:
-        ary_intensity_active = copy.deepcopy(ary_intensity_non_denoised)
-
+    ary_intensity_active = copy.deepcopy(
+        ary_intensity_denoised if cfg["apply_denoise"] else ary_intensity_non_denoised
+    )
     return (
         ary_intensity_active,
         ary_intensity_non_denoised,
         ary_intensity_denoised,
     )
+
+
+def _extract_row_denoise_records(
+    row: pd.Series,
+    session_info: pd.DataFrame,
+    element_cols: list[str],
+    has_recipe: bool,
+    has_split: bool,
+) -> list[dict[str, Any]]:
+    """Extract raw vs denoised element records for one merged die row."""
+    meas_id = str(row["measurement_id"])
+    tool_val = str(session_info.loc[meas_id, "tool"])
+    raw_split = session_info.loc[meas_id, "split"] if has_split else None
+    split_val = str(raw_split) if pd.notna(raw_split) else "unpaired"
+    suffix_len = len("_atomic_percentage")
+    # Iterate over element columns and append valid raw/denoised comparisons.
+    records: list[dict[str, Any]] = []
+    for col in element_cols:
+        raw_v = row[f"{col}_non_denoised"]
+        den_v = row[f"{col}_denoised"]
+        if pd.isna(raw_v) or pd.isna(den_v):
+            continue
+        region_name = col[:-suffix_len]
+        val_raw, val_den = float(raw_v), float(den_v)
+        diff_val = val_den - val_raw
+        rec: dict[str, Any] = {
+            "measurement_id": meas_id,
+            "material": str(row["material"]),
+            "tool": tool_val,
+            "split": split_val,
+            "die": int(row["die"]),
+            "region": region_name,
+            "element": region_name,
+            "non_denoised_atomic_percentage": val_raw,
+            "denoised_atomic_percentage": val_den,
+            "diff_atomic_percentage": diff_val,
+            "abs_diff_atomic_percentage": abs(diff_val),
+        }
+        if has_recipe:
+            rec["recipe"] = str(row["recipe"])
+        records.append(rec)
+    return records
+
+
+def _collect_denoise_atomic_samples(
+    df_raw_die: pd.DataFrame,
+    df_den_die: pd.DataFrame,
+    df_filtered: pd.DataFrame,
+) -> pd.DataFrame:
+    """Build per-(measurement_id, die, region) raw vs denoised comparison."""
+    info_cols = ["measurement_id", "tool"]
+    if "split" in df_filtered.columns:
+        info_cols.append("split")
+    session_info = (
+        df_filtered[info_cols]
+        .drop_duplicates(subset=["measurement_id"])
+        .set_index("measurement_id")
+    )
+    has_recipe = "recipe" in df_raw_die.columns
+    merge_keys = (
+        ["measurement_id", "material", "recipe", "die"]
+        if has_recipe
+        else ["measurement_id", "material", "die"]
+    )
+    element_cols = [
+        col for col in df_raw_die.columns if col.endswith("_atomic_percentage")
+    ]
+    merged = df_raw_die.merge(
+        df_den_die, on=merge_keys, suffixes=("_non_denoised", "_denoised")
+    )
+    has_split = "split" in session_info.columns
+
+    sample_records: list[dict[str, Any]] = []
+    for _, row in merged.iterrows():
+        sample_records.extend(
+            _extract_row_denoise_records(
+                row, session_info, element_cols, has_recipe, has_split
+            )
+        )
+    return pd.DataFrame(sample_records)
+
+
+def _summarize_denoise_atomic_samples(df_samples: pd.DataFrame) -> pd.DataFrame:
+    """Aggregate sample-level denoise atomic-% differences per region."""
+    summary_records: list[dict[str, Any]] = []
+    for region_name, grp in df_samples.groupby("region", sort=False):
+        raw_mean, raw_std = _mean_std(grp["non_denoised_atomic_percentage"], decimals=4)
+        den_mean, den_std = _mean_std(grp["denoised_atomic_percentage"], decimals=4)
+        diff_mean, diff_std = _mean_std(grp["diff_atomic_percentage"], decimals=4)
+        mae, mae_std = _mean_std(grp["abs_diff_atomic_percentage"], decimals=4)
+        summary_records.append(
+            {
+                "region": str(region_name),
+                "n_samples": len(grp),
+                "non_denoised_mean": raw_mean,
+                "non_denoised_std": raw_std,
+                "denoised_mean": den_mean,
+                "denoised_std": den_std,
+                "diff_mean": diff_mean,
+                "diff_std": diff_std,
+                "mae": mae,
+                "mae_std": mae_std,
+            }
+        )
+    return pd.DataFrame(summary_records)
 
 
 def compare_denoised_atomic_percentages(
@@ -572,6 +718,7 @@ def compare_denoised_atomic_percentages(
           'diff_atomic_percentage', and 'abs_diff_atomic_percentage'.
         - df_summary: Per-region summary table with mean and std of MAE.
     """
+    # Validate input pair and filter metadata rows for configured tool scope.
     if not (isinstance(intensity_pair, tuple) and len(intensity_pair) == 2):
         raise ValueError(
             "intensity_pair must be a 2-tuple of "
@@ -579,19 +726,10 @@ def compare_denoised_atomic_percentages(
         )
     ary_non_denoised, ary_denoised = intensity_pair
     cfg = dict(config or {})
-    from utility.config_schema import DenoiseConfig, GlobalConfig
+    from utility.config_schema import GlobalConfig
 
     global_defaults = GlobalConfig()
-    apply_to = str(cfg.get("apply_to", DenoiseConfig().apply_to)).lower()
-    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
-    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
-    if apply_to == "source":
-        allowed_tools = {source_tool}
-    elif apply_to == "target":
-        allowed_tools = {target_tool}
-    else:
-        allowed_tools = {source_tool, target_tool}
-
+    allowed_tools = resolve_allowed_denoise_tools(cfg)
     df_filtered = df_meta[
         df_meta["tool"].astype(str).isin(allowed_tools)
     ].copy()
@@ -607,6 +745,7 @@ def compare_denoised_atomic_percentages(
     if isinstance(cfg.get("quantification"), dict):
         quant_cfg.update(cfg["quantification"])
 
+    # Quantify raw and denoised arrays and summarize regional differences.
     df_raw_die, _ = calculate_atomic_percentages(
         ary_energy, ary_non_denoised, df_filtered, config=quant_cfg
     )
@@ -616,90 +755,9 @@ def compare_denoised_atomic_percentages(
         df_filtered,
         config=dict(quant_cfg, warn_normalization=False),
     )
-
-    session_info = (
-        df_filtered[["measurement_id", "tool"] + (["split"] if "split" in df_filtered.columns else [])]
-        .drop_duplicates(subset=["measurement_id"])
-        .set_index("measurement_id")
+    df_samples = _collect_denoise_atomic_samples(
+        df_raw_die, df_den_die, df_filtered
     )
-
-    has_recipe = "recipe" in df_raw_die.columns
-    merge_keys = (
-        ["measurement_id", "material", "recipe", "die"]
-        if has_recipe
-        else ["measurement_id", "material", "die"]
-    )
-    element_cols = [
-        col
-        for col in df_raw_die.columns
-        if col.endswith("_atomic_percentage")
-    ]
-    merged = df_raw_die.merge(
-        df_den_die,
-        on=merge_keys,
-        suffixes=("_non_denoised", "_denoised"),
-    )
-
-    sample_records: list[dict[str, Any]] = []
-    for _, row in merged.iterrows():
-        meas_id = str(row["measurement_id"])
-        tool_val = str(session_info.loc[meas_id, "tool"])
-        split_val = (
-            str(session_info.loc[meas_id, "split"])
-            if "split" in session_info.columns
-            and pd.notna(session_info.loc[meas_id, "split"])
-            else "unpaired"
-        )
-        for col in element_cols:
-            raw_v = row[f"{col}_non_denoised"]
-            den_v = row[f"{col}_denoised"]
-            if pd.isna(raw_v) or pd.isna(den_v):
-                continue
-            region_name = col[: -len("_atomic_percentage")]
-            val_raw = float(raw_v)
-            val_den = float(den_v)
-            diff_val = val_den - val_raw
-            rec: dict[str, Any] = {
-                "measurement_id": meas_id,
-                "material": str(row["material"]),
-                "tool": tool_val,
-                "split": split_val,
-                "die": int(row["die"]),
-                "region": region_name,
-                "element": region_name,
-                "non_denoised_atomic_percentage": val_raw,
-                "denoised_atomic_percentage": val_den,
-                "diff_atomic_percentage": diff_val,
-                "abs_diff_atomic_percentage": abs(diff_val),
-            }
-            if has_recipe:
-                rec["recipe"] = str(row["recipe"])
-            sample_records.append(rec)
-
-    df_samples = pd.DataFrame(sample_records)
     if df_samples.empty:
         return pd.DataFrame(), pd.DataFrame()
-
-    summary_records: list[dict[str, Any]] = []
-    for region_name, grp in df_samples.groupby("region", sort=False):
-        abs_err = grp["abs_diff_atomic_percentage"]
-        diff_err = grp["diff_atomic_percentage"]
-        raw_vals = grp["non_denoised_atomic_percentage"]
-        den_vals = grp["denoised_atomic_percentage"]
-        ddof = 1 if len(grp) > 1 else 0
-        summary_records.append(
-            {
-                "region": str(region_name),
-                "n_samples": len(grp),
-                "non_denoised_mean": round(float(raw_vals.mean()), 4),
-                "non_denoised_std": round(float(raw_vals.std(ddof=ddof)), 4),
-                "denoised_mean": round(float(den_vals.mean()), 4),
-                "denoised_std": round(float(den_vals.std(ddof=ddof)), 4),
-                "diff_mean": round(float(diff_err.mean()), 4),
-                "diff_std": round(float(diff_err.std(ddof=ddof)), 4),
-                "mae": round(float(abs_err.mean()), 4),
-                "mae_std": round(float(abs_err.std(ddof=ddof)), 4),
-            }
-        )
-
-    return df_samples, pd.DataFrame(summary_records)
+    return df_samples, _summarize_denoise_atomic_samples(df_samples)
