@@ -5,8 +5,9 @@
 - **Code revision:** `ad02bb7` (`ad02bb7adfd58bf9ba3b7fb9df18df1c1e4c7d59`, clean tree)
 - **Scale:** 65 runs (`5` ratios × `13` model configs), `n_points = 401`, total wall time `2h 54m 27s` (`10,251.0 s` across model train/eval)
 - **Source run:** `output/20261220_180304_delta_e_benchmark/` (all 9 artifacts archived in this directory)
-- **Follow-up ablation:** Early energy-input study (`--preset energy_input`, `resnet_film_on_energy_on`, commit `a7a00cf`, `45m 17s`, `output/20261220_234007_delta_e_benchmark/`, archived in [delta_e_energy_input_study](../delta_e_energy_input_study); identical datasets/splits/seeds `42/42/42`, with all 3 shared baselines reproduced identically)
-- **Reproduce:** `.\.venv\Scripts\python.exe -m utility.delta_e_benchmark` (and `--preset energy_input` for the follow-up)
+- **Follow-up ablation 1 (Early energy input):** Early energy-input study (`--preset energy_input`, `resnet_film_on_energy_on`, commit `a7a00cf`, `45m 17s`, `output/20261220_234007_delta_e_benchmark/`, archived in [delta_e_energy_input_study](../delta_e_energy_input_study); identical datasets/splits/seeds `42/42/42`, with all 3 shared baselines reproduced identically)
+- **Follow-up ablation 2 (Unified vs. regional):** Regional `resnet` study (`--preset unified_vs_regional --models resnet_regional_film_on_energy_on`, commit `9fcf66a`, `13m 48s`, `output/20261221_021617_delta_e_benchmark/`, archived & combined in [delta_e_unified_vs_regional_study](../delta_e_unified_vs_regional_study); identical `delta_e_grid_schedule.csv` and `atomic_percentage_base_mae` max abs diff `0.0` under seeds `42/42/42`)
+- **Reproduce:** `.\.venv\Scripts\python.exe -m utility.delta_e_benchmark` (plus `--preset energy_input` and `--preset unified_vs_regional` for the follow-ups)
 
 ---
 
@@ -20,6 +21,7 @@ This benchmark systematically tests whether—and how gradually—cross-region $
 - **Matched receptive fields:** CNN kernel sizes are tuned so every convolutional architecture has `±42–47 px` receptive field—comfortably exceeding the worst-case `36.0 px` shift at `R = 4.0`—isolating $\Delta E$ heterogeneity from receptive-field truncation.
 - **Controlled comparison & QC → EXP OOD regime:** At each ratio, all 13 baseline model configs (`resnet`, `unet`, `aspp`, `resnet_1homo`, `unet_1homo`, `aspp_1homo` with `use_film` off/on, plus `1homo`) train on the exact same generated dataset and split (`data_seed = split_seed = train_seed = 42`, `use_bayesian_opt = false`, `unified_model = true`, `use_sliding_window = false`).
 - **Follow-up early energy-input ablation:** In the baseline 65-run sweep, `global.use_energy_input_channels` was `false` everywhere. A follow-up `--preset energy_input` sweep tests enabling per-point `[I, E_B / 1000.0, dE_B]` input channels on FiLM-enabled `resnet` (`resnet_film_on_energy_on`) while comparing directly against `resnet_film_on_energy_off`, `resnet_1homo_film_on`, and `1homo` (`*_1homo` and `1homo` disallow additive coordinate channels to preserve strict 1-homogeneity).
+- **Follow-up unified vs. regional ablation:** A second follow-up (`--preset unified_vs_regional --models resnet_regional_film_on_energy_on`) tests setting `unified_model = false` on FiLM + energy-channel `resnet`—training 5 dedicated per-region networks—against unified `resnet_film_on_energy_on`, `resnet_1homo_film_on`, and `1homo` to check whether isolating each region eliminates cross-region $\Delta E$ interference.
 
 ---
 
@@ -36,9 +38,10 @@ This benchmark systematically tests whether—and how gradually—cross-region $
 | **C5** | **Error hits complex multi-peak `Ti2p` and `N1s` hardest—not only the finest-grid `Si2p`:** Even though `Ti2p` keeps the exact same grid (`0.1000 eV`, `9.0 px` shift) at every ratio, unconditioned `*_1homo` CNN error on `Ti2p` surges from `8.10%–11.18%` (`R = 1.0`) to `25.68%–37.22%` (`R = 4.0`). `1homo` holds every region at `5.14%–5.54%`. | [§7](#7-evidence-for-c5--c6-per-region-breakdown-annotated-with-delta-e) |
 | **C6** | **Standard CNNs lose Atomic-% quantification accuracy at `R = 4.0`, while FiLM-conditioned `*_1homo` CNNs preserve it:** At `R = 4.0`, `resnet_film_off` (`3.62%`), `unet_film_off` (`3.04%`), and `resnet_film_on` (`2.70%`) degrade severely vs. the untransformed baseline (`0.719%`), whereas `aspp_1homo_film_on` (`0.64%`) and `resnet_1homo_film_on` (`0.69%`) match `1homo` (`0.65%`). | [§4](#4-evidence-for-c1--c2-performance-vs-delta-e-ratio), [§5](#5-evidence-for-c3-film-conditioning--1-homogeneity-ablation), [§7](#7-evidence-for-c5--c6-per-region-breakdown-annotated-with-delta-e) |
 | **C7** | **Early energy channels (`use_energy_input_channels = true`) consistently help FiLM-enabled `resnet`, but create a shape-vs-quantification trade-off and still trail `1homo`:** Enabling `[I, E_B/1000, dE_B]` lowers `test` Chebyshev at every ratio (`-0.20` to **`-1.47` pts** at `R = 4.0`: `8.67% → 7.20%`), cuts peak error (`3.35% → 1.74%`), shrinks Norm MSE growth (`1.75× → 1.30×`), and halves Atomic-% MAE (`2.70% → 1.24%`). It beats `resnet_1homo_film_on` on spectral shape (`7.20%` vs. `9.42%`) but trails both `resnet_1homo_film_on` (`0.69%`) and `1homo` (`0.65%`) on `PMG_E` quantification, and still degrades relative to `1homo` (`5.27%`, `1.02×` MSE). | [§4](#4-evidence-for-c1--c2-performance-vs-delta-e-ratio), [§6](#6-evidence-for-c4-train-vs-test-pmg--pmg_e-generalization-gap), [§7](#7-evidence-for-c5--c6-per-region-breakdown-annotated-with-delta-e), [§8](#8-evidence-for-c7-early-binding-energy-input-channels-resnet-energy_off-vs-energy_on) |
+| **C8** | **Training separate per-region `resnet` models (`unified_model = false`) worsens spectral accuracy at every ratio and breaks QC → EXP generalization:** `resnet_regional_film_on_energy_on` raises `test` Chebyshev error by **`+3.89` to `+6.46` pts** (`10.54%–12.80%` vs. `5.93%–7.20%`) and Norm MSE by **`2.04×–3.20×`** relative to unified `resnet_film_on_energy_on`—even at uniform `R = 1.0` (`5.99% → 10.83%` Cheb, `0.75% → 4.21%` At.% MAE from `Si2p` `10.19%`)—because 5× smaller per-model datasets cause severe QC → EXP overfitting (`+5.34%` to `+5.77%` train/test Chebyshev gap) with virtually identical wall time (`147.4–165.8 s`). It edges out unified `resnet` only on `R = 4.0` Atomic-% MAE (`0.83%` vs. `1.24%`), while still trailing `resnet_1homo_film_on` (`0.69%`) and `1homo` (`0.65%`). | [§4](#4-evidence-for-c1--c2-performance-vs-delta-e-ratio), [§6](#6-evidence-for-c4-train-vs-test-pmg--pmg_e-generalization-gap), [§7](#7-evidence-for-c5--c6-per-region-breakdown-annotated-with-delta-e), [§9](#9-evidence-for-c8-unified-vs-regional-resnet-unified_model-true-vs-false) |
 
 ### Practical Engineering Takeaway
-- **When using CNNs (`resnet`/`unet`/`aspp` or `*_1homo`) in unified mode:** Homogenize $\Delta E$ across regions (fixed-$\Delta E$ data loading/resampling, see [fixed_de_architecture_plan.md](../fixed_de_architecture_plan.md)) or train separate regional models. Even a `1.5×–2.0×` cross-region $\Delta E$ mismatch noticeably hurts unified CNNs, and FiLM only partially compensates.
+- **When using CNNs (`resnet`/`unet`/`aspp` or `*_1homo`) in unified mode:** Keep `unified_model = true` and homogenize $\Delta E$ across regions (fixed-$\Delta E$ data loading/resampling, see [fixed_de_architecture_plan.md](../fixed_de_architecture_plan.md)). Do **not** split `resnet` into separate per-region models (`unified_model = false`), which sacrifices cross-region weight-sharing regularization and breaks QC → EXP generalization even when $\Delta E$ is uniform (`R = 1.0`). Even a `1.5×–2.0×` cross-region $\Delta E$ mismatch noticeably hurts unified CNNs, and FiLM only partially compensates.
 - **When using standard `resnet` on heterogeneous $\Delta E$ grids:** Always enable `use_energy_input_channels = true` alongside `use_film = true`; it improves every metric across all ratios with no runtime penalty.
 - **When keeping native heterogeneous $\Delta E$ grids:** Continuous physical-energy operators like `1homo` eliminate cross-region $\Delta E$ degradation while preserving QC → EXP generalization and running substantially faster.
 
@@ -70,10 +73,11 @@ Midpoints stay fixed at original `TiN_RCP` centers (`Si2p: 102.0`, `Cl2p: 201.0`
 | `unet_1homo` | `film_off`, `film_on` | `depth=3, kernel_size=3` | `~±47 px` (`~95 px`) | `encode_flux=false, encode_relative_intensity=false` | `100` |
 | `resnet` | `film_off`, `film_on` | `num_layers=3, kernel_size=29` | `±42 px` (`85 px`) | Base defaults (`all enabled`), `use_energy_input_channels=False` | `100` |
 | `resnet` *(follow-up)* | `film_on_energy_on` | `num_layers=3, kernel_size=29` | `±42 px` (`85 px`) | Base defaults (`all enabled`), `use_energy_input_channels=True` | `100` |
+| `resnet` *(follow-up, regional)* | `regional_film_on_energy_on` | `num_layers=3, kernel_size=29` | `±42 px` (`85 px`) | Base defaults (`all enabled`), `unified_model=False`, `use_energy_input_channels=True` | `100` |
 | `aspp` | `film_off`, `film_on` | `kernel_size=5, multi_grid=[1,2,4], aspp_rates=[2,4,6]` | `±42 px` (`85 px`) | Base defaults (`all enabled`) | `100` |
 | `unet` | `film_off`, `film_on` | `depth=3, kernel_size=3` | `~±47 px` (`~95 px`) | Base defaults (`all enabled`) | `100` |
 
-Note: All CNN runs (60 baseline + 5 follow-up `energy_on`) trained the full `100` epochs without early stopping; all `1homo` runs trained `80` epochs. In tables below, `resnet_film_on_energy_on` comes from the identical-seed follow-up sweep ([delta_e_energy_input_study](../delta_e_energy_input_study)).
+Note: All CNN runs (60 baseline + 5 unified `energy_on` + 5 regional `energy_on`) trained the full `100` epochs without early stopping; all `1homo` runs trained `80` epochs. In tables below, `resnet_film_on_energy_on` comes from the identical-seed follow-up sweep ([delta_e_energy_input_study](../delta_e_energy_input_study)) and `resnet_regional_film_on_energy_on` comes from [delta_e_unified_vs_regional_study](../delta_e_unified_vs_regional_study).
 
 ---
 
@@ -81,7 +85,7 @@ Note: All CNN runs (60 baseline + 5 follow-up `energy_on`) trained the full `100
 
 ![Test-Split Summary Metrics vs. delta-E Ratio](delta_e_metrics_vs_ratio.png)
 
-Source data: [overall_summary.csv](overall_summary.csv) and follow-up [overall_summary.csv](../delta_e_energy_input_study/overall_summary.csv) (`split == "test"`). *(The figure above shows the 13 baseline configs; see [§8](#8-evidence-for-c7-early-binding-energy-input-channels-resnet-energy_off-vs-energy_on) for the dedicated energy-input plots.)*
+Source data: [overall_summary.csv](overall_summary.csv), [energy_input overall_summary.csv](../delta_e_energy_input_study/overall_summary.csv), and [unified_vs_regional overall_summary.csv](../delta_e_unified_vs_regional_study/overall_summary.csv) (`split == "test"`). *(The figure above shows the 13 baseline configs; see [§8](#8-evidence-for-c7-early-binding-energy-input-channels-resnet-energy_off-vs-energy_on) and [§9](#9-evidence-for-c8-unified-vs-regional-resnet-unified_model-true-vs-false) for the dedicated follow-up plots.)*
 
 ### 4.1 Test Chebyshev Error (%)
 
@@ -97,6 +101,7 @@ Source data: [overall_summary.csv](overall_summary.csv) and follow-up [overall_s
 | `resnet_film_off` | 6.70 | 7.02 | 9.31 | 10.47 | 12.04 | `+5.34` |
 | `resnet_film_on` | 6.19 | 6.15 | 6.60 | 7.84 | 8.67 | `+2.48` |
 | `resnet_film_on_energy_on` *(follow-up)* | 5.99 | 5.93 | 6.34 | 6.65 | 7.20 | `+1.21` |
+| `resnet_regional_film_on_energy_on` *(follow-up)* | 10.83 | 10.81 | 12.80 | 10.54 | 11.10 | `+0.27` |
 | `aspp_film_off` | 7.15 | 8.37 | 11.35 | 13.28 | 14.17 | `+7.02` |
 | `aspp_film_on` | 7.05 | 7.28 | 8.85 | 9.99 | 13.04 | `+5.99` |
 | `unet_film_off` | 10.50 | 10.83 | 10.28 | 12.88 | 12.24 | `+1.74` |
@@ -116,6 +121,7 @@ Source data: [overall_summary.csv](overall_summary.csv) and follow-up [overall_s
 | `resnet_film_off` | 0.00035 | 0.00036 | 0.00063 | 0.00081 | 0.00138 | `3.95×` | `3.16% → 2.99%` |
 | `resnet_film_on` | 0.00032 | 0.00031 | 0.00034 | 0.00046 | 0.00055 | `1.75×` | `1.61% → 3.35%` |
 | `resnet_film_on_energy_on` *(follow-up)* | 0.00029 | 0.00030 | 0.00031 | 0.00034 | 0.00038 | `1.30×` | **`1.30% → 1.74%`** |
+| `resnet_regional_film_on_energy_on` *(follow-up)* | 0.00064 | 0.00072 | 0.00099 | 0.00069 | 0.00080 | `1.25×` | `2.03% → 2.44%` |
 | `aspp_film_off` | 0.00037 | 0.00042 | 0.00063 | 0.00104 | 0.00114 | `3.10×` | `2.19% → 5.22%` |
 | `aspp_film_on` | 0.00035 | 0.00038 | 0.00050 | 0.00063 | 0.00100 | `2.86×` | `1.93% → 7.17%` |
 | `unet_film_off` | 0.00060 | 0.00072 | 0.00066 | 0.00090 | 0.00104 | `1.73×` | `2.68% → 5.71%` |
@@ -138,6 +144,7 @@ Source data: [overall_summary.csv](overall_summary.csv) and follow-up [overall_s
 | `resnet_film_off` | 0.78 | 0.64 | 0.77 | 1.24 | 3.62 | `135.1 – 148.8` |
 | `resnet_film_on` | 0.76 | 0.62 | 0.59 | 0.56 | 2.70 | `145.5 – 163.4` |
 | `resnet_film_on_energy_on` *(follow-up)* | 0.75 | 0.64 | 0.56 | 0.65 | 1.24 | `142.9 – 177.1` |
+| `resnet_regional_film_on_energy_on` *(follow-up)* | 4.21 | 1.47 | 0.85 | 0.66 | 0.83 | `147.4 – 165.8` |
 | `aspp_film_off` | 0.89 | 0.86 | 0.90 | 1.03 | 0.88 | `228.6 – 276.8` |
 | `aspp_film_on` | 1.04 | 1.19 | 0.80 | 1.01 | 0.93 | `174.2 – 305.5` |
 | `unet_film_off` | 0.82 | 2.07 | 0.83 | 1.66 | 3.04 | `183.7 – 223.8` |
@@ -180,6 +187,7 @@ At uniform `R = 1.0`, FiLM adds negligible benefit to `*_1homo` CNNs (within `±
 | `resnet_film_off` | 5.05% | 6.70% | 6.26% | 12.04% | `+5.78%` | `0.90 / 3.62` |
 | `resnet_film_on` | 5.05% | 6.19% | 5.18% | 8.67% | `+3.49%` | `0.79 / 2.70` |
 | `resnet_film_on_energy_on` *(follow-up)* | 5.13% | 5.99% | 5.21% | 7.20% | `+1.99%` | `0.58 / 1.24` |
+| `resnet_regional_film_on_energy_on` *(follow-up)* | 5.49% | 10.83% | 5.32% | 11.10% | `+5.77%` | `0.70 / 0.83` |
 | `aspp_film_off` | 5.26% | 7.15% | 5.77% | 14.17% | `+8.40%` | `0.89 / 0.88` |
 | `aspp_film_on` | 5.21% | 7.05% | 5.55% | 13.04% | `+7.49%` | `0.85 / 0.93` |
 | `unet_film_off` | 5.33% | 10.50% | 5.71% | 12.24% | `+6.53%` | `1.23 / 3.04` |
@@ -193,7 +201,7 @@ Even with `*_1homo` constraints preventing bias/BatchNorm memorization, forcing 
 
 ![Per-Region Error Annotated with delta E](delta_e_per_region_error.png)
 
-Source data: [per_region_metrics.csv](per_region_metrics.csv) and follow-up [per_region_metrics.csv](../delta_e_energy_input_study/per_region_metrics.csv) (`split == "test"`). *(The figure above shows the 13-config baseline sweep; see [§8](#8-evidence-for-c7-early-binding-energy-input-channels-resnet-energy_off-vs-energy_on) for the energy-input per-region chart.)*
+Source data: [per_region_metrics.csv](per_region_metrics.csv), [energy_input per_region_metrics.csv](../delta_e_energy_input_study/per_region_metrics.csv), and [unified_vs_regional per_region_metrics.csv](../delta_e_unified_vs_regional_study/per_region_metrics.csv) (`split == "test"`). *(The figure above shows the 13-config baseline sweep; see [§8](#8-evidence-for-c7-early-binding-energy-input-channels-resnet-energy_off-vs-energy_on) and [§9](#9-evidence-for-c8-unified-vs-regional-resnet-unified_model-true-vs-false) for the follow-up per-region charts.)*
 
 ### 7.1 Per-Region Test Chebyshev Error (%) at `R = 1.0` vs. `R = 4.0`
 
@@ -209,6 +217,7 @@ Source data: [per_region_metrics.csv](per_region_metrics.csv) and follow-up [per
 | `resnet_film_off` | 6.58 | 5.90 | 5.16 | 5.75 | 10.11 | 10.07 | 5.78 | 6.58 | 18.36 | 19.41 |
 | `resnet_film_on` | 6.47 | 5.09 | 5.20 | 5.74 | 8.46 | 8.48 | 6.60 | 5.45 | 10.48 | 12.34 |
 | `resnet_film_on_energy_on` *(follow-up)* | 6.43 | 5.03 | 5.15 | 5.47 | 7.84 | 6.55 | 5.19 | 5.31 | 10.22 | 8.75 |
+| `resnet_regional_film_on_energy_on` *(follow-up)* | 11.32 | 15.86 | 5.33 | 12.00 | 9.64 | 10.72 | 13.00 | 5.51 | 14.30 | 11.96 |
 | `aspp_film_off` | 9.00 | 5.33 | 5.46 | 6.90 | 9.08 | 12.56 | 6.99 | 12.80 | 18.10 | 20.38 |
 | `aspp_film_on` | 7.66 | 5.54 | 5.41 | 7.24 | 9.39 | 14.03 | 8.55 | 7.16 | 19.39 | 16.05 |
 | `unet_film_off` | 12.63 | 5.88 | 5.70 | 10.83 | 17.44 | 12.56 | 8.81 | 6.90 | 19.13 | 13.80 |
@@ -228,6 +237,7 @@ Source data: [per_region_metrics.csv](per_region_metrics.csv) and follow-up [per
 | `resnet_film_off` | 0.94 | 0.17 | 1.05 | 1.10 | 0.64 | **8.91** | 0.25 | 2.54 | 4.51 | 1.87 |
 | `resnet_film_on` | 0.92 | 0.17 | 0.91 | 1.19 | 0.60 | **6.47** | 0.22 | 2.44 | 2.35 | 2.00 |
 | `resnet_film_on_energy_on` *(follow-up)* | 0.94 | 0.15 | 0.94 | 1.04 | 0.68 | 2.54 | 0.12 | 1.10 | 1.28 | 1.17 |
+| `resnet_regional_film_on_energy_on` *(follow-up)* | **10.19** | 0.33 | 3.69 | 3.24 | 3.58 | 1.12 | 0.13 | 0.96 | 1.21 | 0.73 |
 | `aspp_film_off` | 1.09 | 0.20 | 1.11 | 1.27 | 0.76 | 0.86 | 0.11 | 0.71 | 1.43 | 1.32 |
 | `aspp_film_on` | 1.77 | 0.18 | 1.15 | 1.24 | 0.85 | 1.12 | 0.10 | 0.58 | 1.87 | 0.99 |
 | `unet_film_off` | 1.02 | 0.20 | 1.10 | 1.00 | 0.76 | **7.03** | 0.32 | 2.97 | 3.24 | 1.63 |
@@ -258,7 +268,28 @@ Exact `test`-split deltas (`resnet_film_on_energy_on − resnet_film_on_energy_o
 
 ---
 
-## 9. Included Artifacts & Reproduction
+## 9. Evidence for C8: Unified vs. Regional `resnet` (`unified_model`: `True` vs. `False`)
+
+![Unified-vs-Regional Metrics vs. delta-E Ratio](../delta_e_unified_vs_regional_study/delta_e_metrics_vs_ratio.png)
+
+![Unified-vs-Regional Per-Region Error Annotated with delta E](../delta_e_unified_vs_regional_study/delta_e_per_region_error.png)
+
+Exact `test`-split deltas (`resnet_regional_film_on_energy_on − resnet_unified_film_on_energy_on`, full study & heatmap in [delta_e_unified_vs_regional_study/report.md](../delta_e_unified_vs_regional_study/report.md) and [delta_e_film_ablation_heatmap.png](../delta_e_unified_vs_regional_study/delta_e_film_ablation_heatmap.png)):
+
+| Ratio `R` | Chebyshev Δ (pts) | Peak Error Δ (pts) | Norm MSE (`unified → regional`) | Atomic-% MAE Δ (pts) |
+| :---: | :---: | :---: | :---: | :---: |
+| `1.00` | **`+4.84`** (`5.99 → 10.83`) | `+0.73` (`1.30 → 2.03`) | `0.00029 → 0.00064` (`2.19×`) | **`+3.46`** (`0.75 → 4.21`) |
+| `1.50` | **`+4.88`** (`5.93 → 10.81`) | `+1.57` (`1.97 → 3.54`) | `0.00030 → 0.00072` (`2.40×`) | `+0.83` (`0.64 → 1.47`) |
+| `2.00` | **`+6.46`** (`6.34 → 12.80`) | `+1.49` (`2.03 → 3.52`) | `0.00031 → 0.00099` (`3.20×`) | `+0.28` (`0.56 → 0.85`) |
+| `3.00` | **`+3.89`** (`6.65 → 10.54`) | `+0.42` (`2.32 → 2.74`) | `0.00034 → 0.00069` (`2.04×`) | `+0.01` (`0.65 → 0.66`) |
+| `4.00` | **`+3.90`** (`7.20 → 11.10`) | `+0.70` (`1.74 → 2.44`) | `0.00038 → 0.00080` (`2.11×`) | **`-0.41`** (`1.24 → 0.83`) |
+
+- **Why regional fails even at `R = 1.0`:** When every region shares the exact same `ΔE = 0.1000 eV` (zero cross-region $\Delta E$ interference), splitting into 5 dedicated networks gives each model `5×` fewer training spectra with zero cross-region weight sharing. That causes severe QC → EXP overfitting (`+5.34%` train/test Chebyshev gap at `R = 1.0`, `+5.77%` at `R = 4.0`) while saving no wall time (`800.4 s` summed across 5 ratios vs. `828.5 s` for unified `resnet`).
+- **`Si2p` Atomic-% trajectory creates one narrow `R = 4.0` crossover:** At `R = 1.0`, regional `Si2p` hits `10.19%` Atomic-% MAE (cascading into `4.21%` overall). As `Si2p`'s energy window narrows across `R = 1.0 → 4.0`, regional `Si2p` Atomic-% MAE recovers (`10.19% → 2.75% → 1.28% → 0.86% → 1.12%`) while unified `resnet`'s `Si2p` degrades (`0.94% → 2.54%`), leaving regional `resnet` ahead of unified `resnet` on overall `R = 4.0` Atomic-% MAE (`0.83%` vs. `1.24%`), though both still trail `resnet_1homo_film_on` (`0.69%`) and `1homo` (`0.65%`).
+
+---
+
+## 10. Included Artifacts & Reproduction
 
 All raw outputs from `output/20261220_180304_delta_e_benchmark/` are archived in this directory:
 
@@ -279,9 +310,15 @@ All raw outputs from `output/20261220_180304_delta_e_benchmark/` are archived in
 - Figures: [metrics vs. ratio](../delta_e_energy_input_study/delta_e_metrics_vs_ratio.png) · [heatmap](../delta_e_energy_input_study/delta_e_film_ablation_heatmap.png) · [per-region bars](../delta_e_energy_input_study/delta_e_per_region_error.png)
 - Data & logs: [overall_summary.csv](../delta_e_energy_input_study/overall_summary.csv) · [per_region_metrics.csv](../delta_e_energy_input_study/per_region_metrics.csv) · [benchmark_config.yaml](../delta_e_energy_input_study/benchmark_config.yaml) · [terminal_output.log](../delta_e_energy_input_study/terminal_output.log)
 
+### Follow-Up Unified-vs-Regional Ablation Archive (`output/20261221_021617_delta_e_benchmark/`)
+- Detailed report: [../delta_e_unified_vs_regional_study/report.md](../delta_e_unified_vs_regional_study/report.md)
+- Combined figures: [metrics vs. ratio](../delta_e_unified_vs_regional_study/delta_e_metrics_vs_ratio.png) · [heatmap](../delta_e_unified_vs_regional_study/delta_e_film_ablation_heatmap.png) · [per-region bars](../delta_e_unified_vs_regional_study/delta_e_per_region_error.png)
+- Combined data & verbatim regional logs: [overall_summary.csv](../delta_e_unified_vs_regional_study/overall_summary.csv) · [per_region_metrics.csv](../delta_e_unified_vs_regional_study/per_region_metrics.csv) · [benchmark_config.yaml](../delta_e_unified_vs_regional_study/regional_run/benchmark_config.yaml) · [terminal_output.log](../delta_e_unified_vs_regional_study/regional_run/terminal_output.log)
+
 ### Reproduction Commands
 ```powershell
 .\.venv\Scripts\python.exe -m utility.delta_e_benchmark
 .\.venv\Scripts\python.exe -m utility.delta_e_benchmark --preset energy_input
+.\.venv\Scripts\python.exe -m utility.delta_e_benchmark --preset unified_vs_regional
 ```
 Runner code: [delta_e_benchmark.py](../../utility/delta_e_benchmark.py) · Plotting code: [plot_delta_e_benchmark.py](../../visualization/plot_delta_e_benchmark.py) · Tests: [test_delta_e_benchmark.py](../../tests/test_delta_e_benchmark.py).
