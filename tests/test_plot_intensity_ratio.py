@@ -39,15 +39,15 @@ def _make_pair_meta_rows(
     include_xy: bool,
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Build paired source and target metadata row dicts for one spectrum."""
-    # Construct base paired source and target metadata dictionaries.
+    # Construct base paired source/target dicts and optional t7/XY fields.
     src_row: dict[str, object] = {
         "spectrum_index": pair_ctx["src_idx"],
         "target_spectrum_index": pair_ctx["tgt_idx"],
         "tool": "K4",
         "target_tool": "J5",
-        "material": "ALO",
-        "measurement_id": f"ALO-S-{pair_ctx['sess']:03d}",
-        "target_measurement_id": f"ALO-T-{pair_ctx['sess']:03d}",
+        "material": pair_ctx["material"],
+        "measurement_id": f"{pair_ctx['material']}-S-{pair_ctx['sess']:03d}",
+        "target_measurement_id": f"{pair_ctx['material']}-T-{pair_ctx['sess']:03d}",
         "region": pair_ctx["reg"],
         "time": pair_ctx["src_time"],
         "target_time": pair_ctx["tgt_time"],
@@ -59,8 +59,8 @@ def _make_pair_meta_rows(
         "target_spectrum_index": np.nan,
         "tool": "J5",
         "target_tool": np.nan,
-        "material": "ALO",
-        "measurement_id": f"ALO-T-{pair_ctx['sess']:03d}",
+        "material": pair_ctx["material"],
+        "measurement_id": f"{pair_ctx['material']}-T-{pair_ctx['sess']:03d}",
         "target_measurement_id": np.nan,
         "region": pair_ctx["reg"],
         "time": pair_ctx["tgt_time"],
@@ -127,6 +127,7 @@ def _build_synthetic_paired_dataset(
                         "sess": sess,
                         "src_idx": idx,
                         "tgt_idx": idx + 1,
+                        "material": "ALO" if sess % 3 != 0 else "ALO_E",
                         "reg": reg,
                         "src_time": src_time,
                         "tgt_time": tgt_time,
@@ -259,7 +260,7 @@ class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
         plt.close("all")
 
     def test_all_six_plots_render_and_save(self) -> None:
-        """End-to-end plot_intensity_ratio_diagnostics writes all 6 PNGs."""
+        """End-to-end diagnostics write 5 multi-view + 3 overlay PNGs."""
         ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
         with tempfile.TemporaryDirectory() as tmpdir:
             figs = plot_intensity_ratio_diagnostics(
@@ -272,17 +273,44 @@ class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
                     "metric": "net_area",
                 },
             )
-            self.assertEqual(len(figs), 6)
+            # 5 multi-view figures + 3 non-anchor per-region spectral overlays.
+            self.assertEqual(len(figs), 8)
+            self.assertEqual(len(figs[0].axes), 6)  # 3 rows x 2 materials
+            self.assertEqual(len(figs[1].axes), 15)  # 3 rows x (3 + 2 cbars)
+            self.assertEqual(len(figs[2].axes), 3)  # 3 non-anchor regions
+            self.assertEqual(len(figs[3].axes), 9)  # 3 region rows x 3 panels
             expected_files = (
                 "intensity_ratio_calendar_timeline.png",
                 "intensity_ratio_spatial_xy.png",
-                "intensity_ratio_spectral_overlay.png",
                 "intensity_ratio_signed_time_diff.png",
                 "intensity_ratio_t7_reuse_residuals.png",
                 "intensity_ratio_variance_decomposition.png",
+                "intensity_ratio_spectral_overlay_Al2p.png",
+                "intensity_ratio_spectral_overlay_C1s.png",
+                "intensity_ratio_spectral_overlay_Si2p.png",
             )
             for fname in expected_files:
                 self.assertTrue((Path(tmpdir) / fname).is_file())
+
+    def test_multimaterial_and_order_coloring_labels(self) -> None:
+        """Verifies material legends in reuse plot and order labels in lag."""
+        ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
+        df_ratios = compute_paired_intensity_ratios(
+            ary_i, ary_e, df_meta, config={"source_tool": "K4"}
+        )
+        fig_lag = plot_ratio_vs_signed_time_diff(df_ratios)
+        lag_labels = fig_lag.axes[0].get_legend_handles_labels()[1]
+        self.assertTrue(any("Source first" in lbl for lbl in lag_labels))
+        self.assertTrue(any("Target first" in lbl for lbl in lag_labels))
+
+        fig_reuse = plot_ratio_t7_reuse_and_residuals(df_ratios)
+        # Panel B (index 1) and Panel C (index 2) carry material legends.
+        panel_b_labels = fig_reuse.axes[1].get_legend_handles_labels()[1]
+        panel_c_labels = fig_reuse.axes[2].get_legend_handles_labels()[1]
+        self.assertIn("ALO", panel_b_labels)
+        self.assertIn("ALO_E", panel_b_labels)
+        self.assertIn("ALO", panel_c_labels)
+        self.assertIn("ALO_E", panel_c_labels)
 
     def test_plot_fallbacks_without_xy_t7_or_excursion(self) -> None:
         """Plots handle missing die_x/die_y, t7_code, or excursion rows."""
