@@ -20,6 +20,8 @@ from visualization.plot_split_distribution import (
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_energy_shift import plot_energy_shift_diagnostics
 from visualization.plot_intensity_ratio import plot_intensity_ratio_diagnostics
+from visualization.plot_spot_overlap import plot_spot_overlap_diagnostics
+from utility.intensity_ratio import compute_paired_intensity_ratios
 from visualization.plot_gp_flux_components import plot_gp_flux_kernel_contributions
 from visualization.plot_noise_analysis import (
     plot_denoise_atomic_percentage_mae,
@@ -69,6 +71,7 @@ DEFAULT_PLOT_TOGGLES: dict[str, bool] = {
     "denoise_comparison": False,
     "energy_shift_diagnostics": True,
     "intensity_ratio_diagnostics": True,
+    "spot_overlap_diagnostics": True,
 }
 
 
@@ -339,41 +342,119 @@ def _render_energy_shift_plots(
         rendered.append("energy_shift_diagnostics")
 
 
-def _render_intensity_ratio_plots(
-    plot_toggles: dict[str, bool],
-    pipeline_data: dict[str, Any],
-    cfg: dict[str, Any],
-    rendered: list[str],
-) -> None:
-    """Render cross-tool intensity ratio diagnostic plots."""
-    df_meta = pipeline_data.get("df_meta")
-    ary_intensity = pipeline_data.get("ary_intensity")
-    ary_energy = pipeline_data.get("ary_energy")
-    if (
-        not plot_toggles.get("intensity_ratio_diagnostics")
-        or ary_intensity is None
-        or ary_energy is None
-        or df_meta is None
-        or "target_spectrum_index" not in df_meta.columns
-    ):
-        return
+def _ratio_compute_signature(plot_cfg: dict[str, Any]) -> dict[str, Any]:
+    """Extract ratio-computation keys to check df_ratios shareability."""
+    keys = (
+        "source_tool",
+        "anchor_region",
+        "target_region",
+        "example_region",
+        "excursion_window",
+        "excursion_mad_threshold",
+        "excursion_metric",
+        "metric",
+        "eps",
+        "shirley_config",
+    )
+    return {k: plot_cfg.get(k) for k in keys if k in plot_cfg}
 
-    ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
-    ratio_overrides = cfg.get("intensity_ratio_diagnostics") or {}
+
+def _build_ratio_suite_cfg(
+    ctx: dict[str, Any],
+    overrides: dict[str, Any],
+    precomputed: Any,
+) -> dict[str, Any]:
+    """Assemble plot_config dict for ratio or spot-overlap diagnostics."""
     plot_cfg: dict[str, Any] = {
         "source_tool": ctx["source_tool"],
         "example_region": ctx["example_region"],
         "die": ctx["die"],
         "output_dir": ctx["output_dir"],
-        **ratio_overrides,
+        **overrides,
     }
-    if pipeline_data.get("df_intensity_ratios") is not None:
-        plot_cfg["df_ratios"] = pipeline_data["df_intensity_ratios"]
-    figs = plot_intensity_ratio_diagnostics(
-        ary_intensity, ary_energy, df_meta, plot_config=plot_cfg
+    if precomputed is not None:
+        plot_cfg["df_ratios"] = precomputed
+    return plot_cfg
+
+
+def _has_paired_ratio_inputs(pipeline_data: dict[str, Any]) -> bool:
+    """Return True when intensity, energy, and paired metadata are present."""
+    df_meta = pipeline_data.get("df_meta")
+    return (
+        pipeline_data.get("ary_intensity") is not None
+        and pipeline_data.get("ary_energy") is not None
+        and df_meta is not None
+        and "target_spectrum_index" in df_meta.columns
     )
-    if figs:
+
+
+def _prepare_shared_ratio_cfgs(
+    pipeline_data: dict[str, Any],
+    cfg: dict[str, Any],
+    run_ratio: bool,
+    run_overlap: bool,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build configs and compute shared df_ratios once when compatible."""
+    ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
+    precomputed = pipeline_data.get("df_intensity_ratios")
+    ratio_cfg = _build_ratio_suite_cfg(
+        ctx, cfg.get("intensity_ratio_diagnostics") or {}, precomputed
+    )
+    overlap_cfg = _build_ratio_suite_cfg(
+        ctx, cfg.get("spot_overlap_diagnostics") or {}, precomputed
+    )
+    can_share = (
+        precomputed is None
+        and run_ratio
+        and run_overlap
+        and _ratio_compute_signature(ratio_cfg)
+        == _ratio_compute_signature(overlap_cfg)
+    )
+    if can_share:
+        metric = str(ratio_cfg.get("metric", "peak"))
+        shared_cfg = {
+            **ratio_cfg,
+            "excursion_metric": str(ratio_cfg.get("excursion_metric", metric)),
+        }
+        shared_df = compute_paired_intensity_ratios(
+            pipeline_data["ary_intensity"],
+            pipeline_data["ary_energy"],
+            pipeline_data["df_meta"],
+            config=shared_cfg,
+        )
+        ratio_cfg["df_ratios"] = shared_df
+        overlap_cfg["df_ratios"] = shared_df
+    return ratio_cfg, overlap_cfg
+
+
+def _render_intensity_and_overlap_plots(
+    plot_toggles: dict[str, bool],
+    pipeline_data: dict[str, Any],
+    cfg: dict[str, Any],
+    rendered: list[str],
+) -> None:
+    """Render intensity ratio and spot-overlap diagnostics with shared data."""
+    if not _has_paired_ratio_inputs(pipeline_data):
+        return
+    run_ratio = bool(plot_toggles.get("intensity_ratio_diagnostics"))
+    run_overlap = bool(plot_toggles.get("spot_overlap_diagnostics"))
+    if not (run_ratio or run_overlap):
+        return
+
+    ratio_cfg, overlap_cfg = _prepare_shared_ratio_cfgs(
+        pipeline_data, cfg, run_ratio, run_overlap
+    )
+    ary_i = pipeline_data["ary_intensity"]
+    ary_e = pipeline_data["ary_energy"]
+    df_meta = pipeline_data["df_meta"]
+    if run_ratio and plot_intensity_ratio_diagnostics(
+        ary_i, ary_e, df_meta, plot_config=ratio_cfg
+    ):
         rendered.append("intensity_ratio_diagnostics")
+    if run_overlap and plot_spot_overlap_diagnostics(
+        ary_i, ary_e, df_meta, plot_config=overlap_cfg
+    ):
+        rendered.append("spot_overlap_diagnostics")
 
 
 def _dispatch_timeline_plots(
@@ -386,7 +467,7 @@ def _dispatch_timeline_plots(
     _render_pairing_and_intensity_timelines(plot_toggles, pipeline_data, cfg, rendered)
     _render_gp_flux_timelines(plot_toggles, pipeline_data, cfg, rendered)
     _render_energy_shift_plots(plot_toggles, pipeline_data, cfg, rendered)
-    _render_intensity_ratio_plots(plot_toggles, pipeline_data, cfg, rendered)
+    _render_intensity_and_overlap_plots(plot_toggles, pipeline_data, cfg, rendered)
 
 
 def _has_spectral_inputs(pipeline_data: dict[str, Any]) -> bool:
