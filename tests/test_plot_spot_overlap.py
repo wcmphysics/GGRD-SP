@@ -380,10 +380,42 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
         self.assertTrue(np.isnan(m3["target_prior_shot_min_distance"]))
 
     def test_dispatcher_shares_df_ratios_across_both_suites(self) -> None:
-        """Both suites share a single compute_paired_intensity_ratios call."""
+        """Both suites share one compute call and save all PNGs when enabled."""
         # Dispatch both suites together and assert ratios are computed once.
         self.assertTrue(DEFAULT_PLOT_TOGGLES["spot_overlap_diagnostics"])
         ary_i, ary_e, df_meta = _build_overlap_dataset()
+        toggles = {
+            k: k in ("intensity_ratio_diagnostics", "spot_overlap_diagnostics")
+            for k in DEFAULT_PLOT_TOGGLES
+        }
+        expected_pngs = {
+            "intensity_ratio_calendar_timeline.png",
+            "intensity_ratio_spatial_xy.png",
+            "intensity_ratio_signed_time_diff.png",
+            "intensity_ratio_t7_reuse_residuals.png",
+            "intensity_ratio_variance_decomposition.png",
+            "intensity_ratio_spectral_overlay_Al2p.png",
+            "intensity_ratio_spectral_overlay_C1s.png",
+            "spot_overlap_distance_by_order.png",
+            "spot_overlap_binned_spread.png",
+            "spot_overlap_distance_vs_time.png",
+            "spot_overlap_delta_xy_map.png",
+            "spot_overlap_multiregion_and_shape.png",
+            "spot_overlap_prior_shot_distance.png",
+        }
+        with tempfile.TemporaryDirectory() as tmpdir_off:
+            rendered_off = dispatch_visualizations(
+                {"ary_intensity": ary_i, "ary_energy": ary_e, "df_meta": df_meta},
+                config={
+                    "show_plots": False,
+                    "output_directory": tmpdir_off,
+                    "source_tool": "K4",
+                    "plots": toggles,
+                },
+            )
+            self.assertEqual(rendered_off, [])
+            self.assertEqual(list(Path(tmpdir_off).glob("*.png")), [])
+
         with tempfile.TemporaryDirectory() as tmpdir:
             with patch(
                 "visualization.dispatcher.compute_paired_intensity_ratios",
@@ -399,14 +431,7 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
                         "show_plots": True,
                         "output_directory": tmpdir,
                         "source_tool": "K4",
-                        "plots": {
-                            k: k
-                            in (
-                                "intensity_ratio_diagnostics",
-                                "spot_overlap_diagnostics",
-                            )
-                            for k in DEFAULT_PLOT_TOGGLES
-                        },
+                        "plots": toggles,
                     },
                 )
             self.assertEqual(mock_compute.call_count, 1)
@@ -414,6 +439,8 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
                 set(rendered),
                 {"intensity_ratio_diagnostics", "spot_overlap_diagnostics"},
             )
+            saved_pngs = {p.name for p in Path(tmpdir).glob("*.png")}
+            self.assertEqual(saved_pngs, expected_pngs)
 
 
 if __name__ == "__main__":
