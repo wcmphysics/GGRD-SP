@@ -462,6 +462,30 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             self.assertEqual(grp["thickness"].nunique(), 1)
             self.assertEqual(grp["temperature"].nunique(), 1)
 
+    def test_die_xy_coordinates_bounds_jitter_and_determinism(self) -> None:
+        """Verify die_x/die_y lie in [-150, 150], share per die, and jitter."""
+        cfg = _single_material_cfg(tool_counts={"J4": 4, "J5": 4}, n_die=3, seed=77)
+        _, _, meta1 = generate_pseudo_measurements(cfg)
+        _, _, meta2 = generate_pseudo_measurements(cfg)
+
+        for col in ("die_x", "die_y"):
+            self.assertIn(col, meta1.columns)
+            self.assertTrue(((meta1[col] >= -150.0) & (meta1[col] <= 150.0)).all())
+            np.testing.assert_array_equal(meta1[col].to_numpy(), meta2[col].to_numpy())
+
+        # All regions within the same (measurement_id, die) share coordinates.
+        for _, grp in meta1.groupby(["measurement_id", "die"]):
+            self.assertEqual(grp["die_x"].nunique(), 1)
+            self.assertEqual(grp["die_y"].nunique(), 1)
+
+        # Across measurements, each die clusters within +-0.75 mm of its center.
+        per_die = meta1.drop_duplicates(subset=["measurement_id", "die"])
+        for _, grp in per_die.groupby("die"):
+            self.assertGreater(grp["die_x"].nunique(), 1)
+            self.assertGreater(grp["die_y"].nunique(), 1)
+            self.assertLessEqual(grp["die_x"].max() - grp["die_x"].min(), 1.500001)
+            self.assertLessEqual(grp["die_y"].max() - grp["die_y"].min(), 1.500001)
+
 
 class TestSpectralVisualization(unittest.TestCase):
     """Test suite for pseudo-measurement plotting and tool comparison."""
