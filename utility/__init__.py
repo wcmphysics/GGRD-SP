@@ -25,6 +25,10 @@ from utility.energy_shift import (
     compute_paired_energy_shifts,
     estimate_peak_energy,
 )
+from utility.intensity_ratio import (
+    compute_paired_intensity_ratios,
+    compute_ratio_variance_decomposition,
+)
 from utility.evaluation import (
     calculate_prediction_metrics,
     format_side_by_side_metrics,
@@ -154,6 +158,8 @@ __all__ = [
     "reconstruct_from_patches",
     # Metrics
     "compute_paired_energy_shifts",
+    "compute_paired_intensity_ratios",
+    "compute_ratio_variance_decomposition",
     "estimate_peak_energy",
     "calculate_prediction_metrics",
     "format_side_by_side_metrics",
