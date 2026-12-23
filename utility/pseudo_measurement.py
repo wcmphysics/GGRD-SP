@@ -30,6 +30,10 @@ DEFAULT_DIE_FACTORS_NMG: dict[int, float] = {
     8: 0.98,  # Mid (Die 8)
 }
 
+DIE_POSITION_MIN_MM: float = -150.0
+DIE_POSITION_MAX_MM: float = 150.0
+DIE_POSITION_JITTER_MM: float = 0.75
+
 
 def _parse_start_time(start_time: str | datetime) -> datetime:
     """Parse start_time string or return datetime directly."""
@@ -861,6 +865,40 @@ def _resolve_die_scales_config(
     return die_base_factors, die_rep_std
 
 
+def _build_nominal_die_positions(
+    n_die: int,
+    die_pos_rng: np.random.Generator,
+) -> dict[int, tuple[float, float]]:
+    """Sample nominal (x, y) wafer coordinates in mm for each die index."""
+    low = DIE_POSITION_MIN_MM + DIE_POSITION_JITTER_MM
+    high = DIE_POSITION_MAX_MM - DIE_POSITION_JITTER_MM
+    return {
+        die_idx: (
+            float(die_pos_rng.uniform(low, high)),
+            float(die_pos_rng.uniform(low, high)),
+        )
+        for die_idx in range(n_die)
+    }
+
+
+def _sample_die_position(
+    die_idx: int,
+    nominal_positions: dict[int, tuple[float, float]],
+    die_pos_rng: np.random.Generator,
+) -> tuple[float, float]:
+    """Sample jittered (die_x, die_y) around a die's nominal wafer center."""
+    nom_x, nom_y = nominal_positions[die_idx]
+    dx = float(
+        die_pos_rng.uniform(-DIE_POSITION_JITTER_MM, DIE_POSITION_JITTER_MM)
+    )
+    dy = float(
+        die_pos_rng.uniform(-DIE_POSITION_JITTER_MM, DIE_POSITION_JITTER_MM)
+    )
+    die_x = float(np.clip(nom_x + dx, DIE_POSITION_MIN_MM, DIE_POSITION_MAX_MM))
+    die_y = float(np.clip(nom_y + dy, DIE_POSITION_MIN_MM, DIE_POSITION_MAX_MM))
+    return die_x, die_y
+
+
 def _sample_die_scale(
     die_idx: int,
     die_base_factors: dict[int, float],
@@ -954,6 +992,11 @@ def _synthesize_tool_sessions(
             die_scale = _sample_die_scale(
                 die_idx, gen_state["die_base_factors"], gen_state["die_rep_std"], rng
             )
+            die_x, die_y = _sample_die_position(
+                die_idx,
+                gen_state["nominal_die_positions"],
+                gen_state["die_pos_rng"],
+            )
             total_scale = float(tool_scale * time_scale * die_scale)
             synth_ctx["total_scale"] = total_scale
             for reg_name in rcp_regions:
@@ -973,6 +1016,8 @@ def _synthesize_tool_sessions(
                         "t7_code": t7_code,
                         "time": pd.Timestamp(meas_time),
                         "die": die_idx,
+                        "die_x": die_x,
+                        "die_y": die_y,
                         "region": reg_name,
                         "n_points": n_points,
                         "thickness": thickness,
@@ -1027,6 +1072,9 @@ def generate_pseudo_measurements(
     wafer_rng = np.random.default_rng(
         None if seed is None else np.random.SeedSequence([int(seed), 1])
     )
+    die_pos_rng = np.random.default_rng(
+        None if seed is None else np.random.SeedSequence([int(seed), 2])
+    )
     base_time = _parse_start_time(
         merged_config.get("start_time", "2026-01-01 00:00:00")
     )
@@ -1048,6 +1096,8 @@ def generate_pseudo_measurements(
         "meas_per_t7": int(merged_config.get("measurements_per_t7_code", 10)),
         "rng": rng,
         "wafer_rng": wafer_rng,
+        "die_pos_rng": die_pos_rng,
+        "nominal_die_positions": _build_nominal_die_positions(n_die, die_pos_rng),
         "base_time": base_time,
         "die_base_factors": die_base_factors,
         "die_rep_std": die_rep_std,
