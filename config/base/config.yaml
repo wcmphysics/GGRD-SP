@@ -180,6 +180,7 @@ visualization:
     gp_die_flux_kernel_contributions: false
     gp_die_flux_timeline: false
     gp_hyperparameter_convergence: false
+    intensity_ratio_diagnostics: true
     max_intensity: false
     normalized_max_intensity: false
     pairing_timeline: false

@@ -18,6 +18,15 @@ from visualization.plot_energy_shift import (
     plot_energy_shift_vs_time,
     plot_target_vs_source_peak_energy,
 )
+from visualization.plot_intensity_ratio import (
+    plot_intensity_ratio_diagnostics,
+    plot_ratio_calendar_timeline,
+    plot_ratio_spatial_xy,
+    plot_ratio_spectral_overlay,
+    plot_ratio_t7_reuse_and_residuals,
+    plot_ratio_variance_decomposition,
+    plot_ratio_vs_signed_time_diff,
+)
 from visualization.plot_fourier_comparison import plot_fourier_comparison
 from visualization.plot_gp_flux_components import plot_gp_flux_kernel_contributions
 from visualization.plot_noise_analysis import (
@@ -53,6 +62,13 @@ __all__ = [
     "plot_energy_shift_diagnostics",
     "plot_energy_shift_vs_die",
     "plot_energy_shift_vs_time",
+    "plot_intensity_ratio_diagnostics",
+    "plot_ratio_calendar_timeline",
+    "plot_ratio_spatial_xy",
+    "plot_ratio_spectral_overlay",
+    "plot_ratio_t7_reuse_and_residuals",
+    "plot_ratio_variance_decomposition",
+    "plot_ratio_vs_signed_time_diff",
     "plot_fourier_comparison",
     "plot_gp_flux_kernel_contributions",
     "plot_denoise_spectrum_comparison",
