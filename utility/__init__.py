@@ -28,6 +28,7 @@ from utility.energy_shift import (
 from utility.intensity_ratio import (
     compute_paired_intensity_ratios,
     compute_ratio_variance_decomposition,
+    compute_spot_distance_spread_summary,
 )
 from utility.evaluation import (
     calculate_prediction_metrics,
@@ -160,6 +161,7 @@ __all__ = [
     "compute_paired_energy_shifts",
     "compute_paired_intensity_ratios",
     "compute_ratio_variance_decomposition",
+    "compute_spot_distance_spread_summary",
     "estimate_peak_energy",
     "calculate_prediction_metrics",
     "format_side_by_side_metrics",

@@ -20,6 +20,7 @@ from utility.shirley import calculate_shirley_background
 __all__ = [
     "compute_paired_intensity_ratios",
     "compute_ratio_variance_decomposition",
+    "compute_spot_distance_spread_summary",
 ]
 
 _VALID_METRICS: tuple[str, ...] = ("peak", "net_area")
@@ -103,12 +104,22 @@ def _resolve_target_region(
     return non_anchor[0] if non_anchor else available_regions[0]
 
 
+def _safe_to_datetime(series: pd.Series) -> pd.Series:
+    """Parse timestamps robustly, handling mixed tz-aware/naive strings."""
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return series
+    try:
+        return pd.to_datetime(series, errors="coerce")
+    except ValueError:
+        return pd.to_datetime(series, format="mixed", utc=True, errors="coerce")
+
+
 def _build_spectrum_lookups(
     df_meta: pd.DataFrame,
 ) -> tuple[dict[int, pd.Timestamp], dict[int, float], dict[int, float]]:
     """Build O(1) lookups by spectrum_index for time, die_x, and die_y."""
     spec_idx = df_meta["spectrum_index"].to_numpy(dtype=int)
-    times = pd.to_datetime(df_meta["time"])
+    times = _safe_to_datetime(df_meta["time"])
     time_map = dict(zip(spec_idx, times))
     x_map = (
         dict(zip(spec_idx, pd.to_numeric(df_meta["die_x"], errors="coerce")))
@@ -484,7 +495,336 @@ def compute_paired_intensity_ratios(
     df_out = _attach_double_ratios(pd.DataFrame(records), anchor_region, eps)
     df_out["target_region"] = target_region
     df_out["is_excursion"] = _flag_excursion_rows(df_out, target_region, cfg)
+    return _attach_prior_shot_and_center_distances(df_out, df_meta)
+
+
+def _extract_unique_shots(df_meta: pd.DataFrame) -> pd.DataFrame:
+    """Extract one row per physical (measurement, die) shot across tools."""
+    # Normalize timestamps, coordinates, and shot identifiers across tools.
+    work = df_meta.copy()
+    work["time_dt"] = _safe_to_datetime(work["time"])
+    work["die_x_num"] = pd.to_numeric(work["die_x"], errors="coerce")
+    work["die_y_num"] = pd.to_numeric(work["die_y"], errors="coerce")
+    tool_s = work["tool"].astype(str) if "tool" in work.columns else "unknown"
+    if "measurement_id" in work.columns:
+        work["shot_key"] = np.where(
+            work["measurement_id"].notna(),
+            work["measurement_id"].astype(str),
+            tool_s + "|" + work["time_dt"].astype(str),
+        )
+    else:
+        work["shot_key"] = tool_s + "|" + work["time_dt"].astype(str)
+
+    # Preserve missing t7_code as None so unknown wafers are never grouped.
+    if "t7_code" in work.columns:
+        work["t7_key"] = work["t7_code"].where(work["t7_code"].notna(), None)
+    else:
+        work["t7_key"] = None
+
+    return (
+        work.groupby(["shot_key", "die"], as_index=False, dropna=False)
+        .agg(
+            t7_key=("t7_key", "first"),
+            time_dt=("time_dt", "min"),
+            die_x_num=("die_x_num", "first"),
+            die_y_num=("die_y_num", "first"),
+        )
+    )
+
+
+def _compute_group_prior_distances(grp: pd.DataFrame) -> dict[Any, float]:
+    """Compute min Euclidean distance to strictly earlier shots in a group."""
+    ordered = grp.sort_values(["time_dt", "shot_key"], kind="mergesort")
+    times = ordered["time_dt"].to_numpy()
+    xs = ordered["die_x_num"].to_numpy(dtype=np.float64)
+    ys = ordered["die_y_num"].to_numpy(dtype=np.float64)
+    shot_keys = ordered["shot_key"].tolist()
+    dies = ordered["die"].tolist()
+    result: dict[tuple[Any, Any], float] = {}
+    for k in range(len(ordered)):
+        key = (shot_keys[k], dies[k])
+        if not (np.isfinite(xs[k]) and np.isfinite(ys[k]) and pd.notna(times[k])):
+            result[key] = np.nan
+            continue
+        prior = (
+            (times < times[k])
+            & np.isfinite(xs)
+            & np.isfinite(ys)
+        )
+        if not np.any(prior):
+            result[key] = np.nan
+            continue
+        dists = np.hypot(xs[k] - xs[prior], ys[k] - ys[prior])
+        result[key] = float(np.min(dists))
+    return result
+
+
+def _compute_die_center_distances(shots: pd.DataFrame) -> dict[Any, float]:
+    """Compute Euclidean distance from each die's median (die_x, die_y)."""
+    medians = (
+        shots.dropna(subset=["die_x_num", "die_y_num"])
+        .groupby("die")[["die_x_num", "die_y_num"]]
+        .median()
+    )
+    center_map: dict[tuple[Any, Any], float] = {}
+    for row in shots.itertuples(index=False):
+        key = (row.shot_key, row.die)
+        if (
+            row.die not in medians.index
+            or not np.isfinite(row.die_x_num)
+            or not np.isfinite(row.die_y_num)
+        ):
+            center_map[key] = np.nan
+            continue
+        mx = float(medians.loc[row.die, "die_x_num"])
+        my = float(medians.loc[row.die, "die_y_num"])
+        center_map[key] = float(np.hypot(row.die_x_num - mx, row.die_y_num - my))
+    return center_map
+
+
+def _build_shot_key_by_spectrum(df_meta: pd.DataFrame) -> dict[int, tuple[Any, Any]]:
+    """Map spectrum_index to (shot_key, die) matching _extract_unique_shots."""
+    work = df_meta.copy()
+    time_s = _safe_to_datetime(work["time"]).astype(str)
+    tool_s = work["tool"].astype(str) if "tool" in work.columns else "unknown"
+    if "measurement_id" in work.columns:
+        keys = np.where(
+            work["measurement_id"].notna(),
+            work["measurement_id"].astype(str),
+            tool_s + "|" + time_s,
+        )
+    else:
+        keys = (tool_s + "|" + time_s).to_numpy()
+    return {
+        int(idx): (str(sk), d)
+        for idx, sk, d in zip(
+            work["spectrum_index"].to_numpy(dtype=int),
+            keys,
+            work["die"].tolist(),
+        )
+    }
+
+
+def _map_shot_values(
+    shot_keys: list[tuple[Any, Any] | None],
+    value_map: dict[tuple[Any, Any], float],
+) -> list[float]:
+    """Map a list of optional (shot_key, die) tuples through value_map."""
+    return [
+        value_map.get(key, np.nan) if key is not None else np.nan
+        for key in shot_keys
+    ]
+
+
+def _has_finite_die_xy(df_meta: pd.DataFrame) -> bool:
+    """Return True when both die_x and die_y exist with non-null entries."""
+    if not {"die_x", "die_y"}.issubset(df_meta.columns):
+        return False
+    has_x = pd.to_numeric(df_meta["die_x"], errors="coerce").notna().any()
+    has_y = pd.to_numeric(df_meta["die_y"], errors="coerce").notna().any()
+    return bool(has_x and has_y)
+
+
+def _attach_prior_shot_and_center_distances(
+    df_out: pd.DataFrame,
+    df_meta: pd.DataFrame,
+) -> pd.DataFrame:
+    """Attach prior-shot min distances and die-center offsets to df_out."""
+    out_cols = (
+        "source_prior_shot_min_distance",
+        "target_prior_shot_min_distance",
+        "source_die_center_distance",
+        "target_die_center_distance",
+    )
+    if not _has_finite_die_xy(df_meta):
+        for col in out_cols:
+            df_out[col] = np.nan
+        return df_out
+
+    # Deduplicate shots across tools; skip null t7_key when t7_code is used.
+    shots = _extract_unique_shots(df_meta)
+    use_t7 = shots["t7_key"].notna().any()
+    group_cols = ["t7_key", "die"] if use_t7 else ["die"]
+    prior_map: dict[tuple[Any, Any], float] = {}
+    for _, grp in shots.groupby(group_cols, dropna=use_t7):
+        prior_map.update(_compute_group_prior_distances(grp))
+    center_map = _compute_die_center_distances(shots)
+
+    # Map shot-level distances back onto paired source and target spectrum rows.
+    spec_to_shot = _build_shot_key_by_spectrum(df_meta)
+    src_shots = [
+        spec_to_shot.get(int(i))
+        for i in df_out["source_spectrum_index"].to_numpy(dtype=int)
+    ]
+    tgt_shots = [
+        spec_to_shot.get(int(i))
+        for i in df_out["target_spectrum_index"].to_numpy(dtype=int)
+    ]
+    df_out["source_prior_shot_min_distance"] = _map_shot_values(
+        src_shots, prior_map
+    )
+    df_out["target_prior_shot_min_distance"] = _map_shot_values(
+        tgt_shots, prior_map
+    )
+    df_out["source_die_center_distance"] = _map_shot_values(
+        src_shots, center_map
+    )
+    df_out["target_die_center_distance"] = _map_shot_values(
+        tgt_shots, center_map
+    )
     return df_out
+
+
+def _bootstrap_std_ci(
+    vals: np.ndarray,
+    n_bootstrap: int,
+    rng: np.random.Generator,
+) -> tuple[float, float]:
+    """Compute bootstrap 95% CI for sample standard deviation (ddof=1)."""
+    n_vals = vals.size
+    if n_vals < 3 or n_bootstrap <= 0:
+        return np.nan, np.nan
+    indices = rng.integers(0, n_vals, size=(n_bootstrap, n_vals))
+    boot_stds = np.std(vals[indices], axis=1, ddof=1)
+    return float(np.quantile(boot_stds, 0.025)), float(
+        np.quantile(boot_stds, 0.975)
+    )
+
+
+def _format_bin_label(lo: float, hi: float) -> str:
+    """Format half-open distance bin label in mm."""
+    if not np.isfinite(hi):
+        return f"≥{lo:g}"
+    return f"[{lo:g}, {hi:g})"
+
+
+def _summarize_distance_bin(
+    log_vals: np.ndarray,
+    ratio_vals: np.ndarray,
+    n_bootstrap: int,
+    rng: np.random.Generator,
+) -> dict[str, float | int]:
+    """Compute sample count, std, bootstrap CI, IQR, and median for one bin."""
+    n_samples = int(log_vals.size)
+    if n_samples == 0:
+        return {
+            "n_samples": 0,
+            "std_log_ratio": np.nan,
+            "std_ci_low": np.nan,
+            "std_ci_high": np.nan,
+            "iqr_ratio": np.nan,
+            "median_ratio": np.nan,
+        }
+    std_val = float(np.std(log_vals, ddof=1)) if n_samples >= 2 else np.nan
+    ci_lo, ci_hi = _bootstrap_std_ci(log_vals, n_bootstrap, rng)
+    q25, q50, q75 = np.quantile(ratio_vals, [0.25, 0.5, 0.75])
+    return {
+        "n_samples": n_samples,
+        "std_log_ratio": std_val,
+        "std_ci_low": ci_lo,
+        "std_ci_high": ci_hi,
+        "iqr_ratio": float(q75 - q25),
+        "median_ratio": float(q50),
+    }
+
+
+def _compute_spread_bin_rows(
+    dist_all: np.ndarray,
+    log_all: np.ndarray,
+    ratio_all: np.ndarray,
+    subsets: tuple[tuple[str, np.ndarray], ...],
+    edges: np.ndarray,
+    n_bootstrap: int,
+    rng: np.random.Generator,
+) -> pd.DataFrame:
+    """Compute binned spread and bootstrap CI rows across subset masks."""
+    rows: list[dict[str, Any]] = []
+    n_bins = len(edges) - 1
+    for subset_name, sub_mask in subsets:
+        for b_idx in range(n_bins):
+            lo, hi = float(edges[b_idx]), float(edges[b_idx + 1])
+            upper = dist_all <= hi if b_idx == n_bins - 1 else dist_all < hi
+            in_bin = sub_mask & (dist_all >= lo) & upper
+            stats = _summarize_distance_bin(
+                log_all[in_bin], ratio_all[in_bin], n_bootstrap, rng
+            )
+            rows.append(
+                {
+                    "subset": subset_name,
+                    "bin_index": b_idx,
+                    "bin_label": _format_bin_label(lo, hi),
+                    "bin_low": lo,
+                    "bin_high": hi,
+                    **stats,
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def compute_spot_distance_spread_summary(
+    df_ratios: pd.DataFrame,
+    config: dict[str, Any] | None = None,
+) -> pd.DataFrame:
+    """Summarize double-ratio spread and counts binned by spot distance.
+
+    Parameters
+    ----------
+    df_ratios : pd.DataFrame
+        Output DataFrame from ``compute_paired_intensity_ratios``.
+    config : dict[str, Any] | None, optional
+        Optional settings: ``target_region``, ``metric`` ('peak' or
+        'net_area'), ``bin_edges`` (mm), ``n_bootstrap`` (default 200),
+        and ``seed`` (default 42).
+
+    Returns
+    -------
+    pd.DataFrame
+        Tidy summary table across ``subset`` ('all' or 'normal') and distance
+        bins containing ``bin_index``, ``bin_label``, ``bin_low``, ``bin_high``,
+        ``n_samples``, ``std_log_ratio``, ``std_ci_low``, ``std_ci_high``,
+        ``iqr_ratio``, and ``median_ratio``.
+    """
+    if df_ratios.empty or "inter_tool_spot_distance" not in df_ratios.columns:
+        return pd.DataFrame()
+    cfg = config or {}
+    prefix = _metric_column_prefix(str(cfg.get("metric", "peak")))
+    ratio_col = f"{prefix}_double_ratio"
+    log_col = f"log_{prefix}_double_ratio"
+    default_target = (
+        str(df_ratios["target_region"].iloc[0])
+        if "target_region" in df_ratios.columns
+        else str(df_ratios["region"].iloc[0])
+    )
+    target_region = str(cfg.get("target_region") or default_target)
+    edges = np.asarray(
+        cfg.get("bin_edges", [0.0, 0.1, 0.2, 0.3, 0.5, 0.8, 1.5, np.inf]),
+        dtype=np.float64,
+    )
+    n_bootstrap = int(cfg.get("n_bootstrap", 200))
+    rng = np.random.default_rng(int(cfg.get("seed", 42)))
+
+    # Filter to finite target-region rows before binning across subsets.
+    sub = df_ratios[df_ratios["region"] == target_region].copy()
+    if sub.empty:
+        return pd.DataFrame()
+    dist_all = sub["inter_tool_spot_distance"].to_numpy(dtype=np.float64)
+    ratio_all = sub[ratio_col].to_numpy(dtype=np.float64)
+    log_all = sub[log_col].to_numpy(dtype=np.float64)
+    valid = (
+        np.isfinite(dist_all) & np.isfinite(ratio_all) & np.isfinite(log_all)
+    )
+    if not np.any(valid):
+        return pd.DataFrame()
+
+    exc_mask = (
+        sub["is_excursion"].fillna(False).to_numpy(dtype=bool)
+        if "is_excursion" in sub.columns
+        else np.zeros(len(sub), dtype=bool)
+    )
+    subsets = (("all", valid), ("normal", valid & ~exc_mask))
+    return _compute_spread_bin_rows(
+        dist_all, log_all, ratio_all, subsets, edges, n_bootstrap, rng
+    )
 
 
 def _build_time_features(df_sub: pd.DataFrame) -> np.ndarray:
