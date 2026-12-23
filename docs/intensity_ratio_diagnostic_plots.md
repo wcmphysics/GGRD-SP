@@ -134,3 +134,50 @@ In real cross-tool XPS data (e.g., ALD $\text{Al}_2\text{O}_3$ on blanket wafers
 | Plot 4 strong slope vs. signed `target_time - source_time` | Queue-time adsorption or first-tool beam modification | Retain signed `signed_time_diff_hours` in pairing; tighten pairing window, or condition on signed `Δt` during training and set `Δt = 0` at inference. |
 | Plot 2 Panel C step change at small $d$ | Flood-gun / X-ray halo footprint overlap | Condition on inter-tool distance $d$ (or operational stage offset), rather than raw `(X, Y)`. |
 | High unexplained residual in Plot 6 | Irreducible noise / unmeasured tool state | Log additional tool-health signals (chamber pressure, flood-gun current); use Huber loss or down-weight volatile minor regions so bulk elements stay accurate. |
+
+---
+
+## 5. Multi-Material & Multi-Region Layout Updates (Existing Plots)
+
+The implemented intensity-ratio suite (`visualization/plot_intensity_ratio.py`) uses multi-material and multi-region views so patterns are not obscured by pooling materials or inspecting only a single region:
+
+- **`intensity_ratio_calendar_timeline.png` (`plot_ratio_calendar_timeline`):** `3 rows × M cols` separating all unique `material` values (e.g., 6 panels for 2 materials), with per-material `t7_code` swap markers.
+- **`intensity_ratio_spatial_xy.png` (`plot_ratio_spatial_xy`):** `N_non_anchor rows × 3 cols` (one row per non-anchor spectral region).
+- **`intensity_ratio_spectral_overlay_<region>.png` (`plot_all_ratio_spectral_overlays`):** saves one 2×2 overlay figure per non-anchor spectral region (single-region `plot_ratio_spectral_overlay` remains available directly).
+- **`intensity_ratio_signed_time_diff.png` (`plot_ratio_vs_signed_time_diff`):** one panel per non-anchor spectral region, colored by measurement order (`Source first (Δt ≥ 0)` in blue vs. `Target first (Δt < 0)` in red, with circle vs. triangle markers for Normal vs. Excursion).
+- **`intensity_ratio_t7_reuse_residuals.png` (`plot_ratio_t7_reuse_and_residuals`):** `N_non_anchor rows × 3 cols` (one row per non-anchor region), with **Panel B** and **Panel C** colored by `material`.
+
+---
+
+## 6. Follow-Up Spot-Overlap & Beam-Footprint Diagnostic Plots
+
+When elevated double-ratio fluctuation appears at small inter-tool spot distance ($d < 0.3\text{ mm}$) while marginal `R_r vs. signed Δt` shows little correlation, enable `spot_overlap_diagnostics: true` (`visualization/plot_spot_overlap.py`) to render six follow-up figures. Plots 1–4 and 6 render **one row per non-anchor spectral region**; Plot 5 compares all non-anchor regions side-by-side alongside the target-region shape overlay inside $d < 0.3\text{ mm}$.
+
+1. **`spot_overlap_distance_by_order.png` (`plot_overlap_distance_by_order`):**
+   - Panel A: zoomed `R_r` vs. `inter_tool_spot_distance` (`0–0.8 mm`) split into `Source first (Δt ≥ 0)` vs. `Target first (Δt < 0)` with separate binned medians and shaded IQR bands (`d = 0.3 mm` dashed line).
+   - Panel B: grouped boxplot + jitter comparing `Source first` vs. `Target first` inside `d < 0.3 mm` vs. `d ≥ 0.3 mm` with sample counts.
+   - Answers: whether first-tool beam/flood-gun carbon modification inside `~0.3 mm` splits the two measurement orders into opposite directions.
+
+2. **`spot_overlap_binned_spread.png` (`plot_overlap_binned_spread`):**
+   - Panel A: `std(log R_r)` with deterministic bootstrap 95% CI error bars (and `IQR(R_r)` on twin axis) across `d` bins for **All** vs. **Normal** periods.
+   - Panel B: sample-count `N` bar chart per `d` bin.
+   - Answers: rules out a visual density-funnel artifact and checks whether spread jumps below `0.3 mm` even outside the excursion.
+
+3. **`spot_overlap_distance_vs_time.png` (`plot_overlap_distance_vs_time`):**
+   - Panel A: `inter_tool_spot_distance` vs. calendar `time`, colored by `R_r` (with excursion markers and `d = 0.3 mm` line).
+   - Panel B: `R_r` vs. `d` **excluding `is_excursion`**, colored by `t7_code` (or `t7_reuse_count` when `color_by: "reuse"`).
+   - Answers: checks whether small-$d$ fluctuation is confounded with the 2-week excursion.
+
+4. **`spot_overlap_delta_xy_map.png` (`plot_overlap_delta_xy_map`):**
+   - Two equal-aspect panels (`Source first: Δt ≥ 0` and `Target first: Δt < 0`) of `(delta_die_x, delta_die_y)` zoomed to `±0.5 mm`, colored by `log(R_r)` centered at the normal median (`TwoSlopeNorm`), with a dashed `d = 0.3 mm` circle.
+   - Answers: checks whether the beam/flood-gun overlap footprint is isotropic or directional/elliptical.
+
+5. **`spot_overlap_multiregion_and_shape.png` (`plot_overlap_multiregion_and_shape`):**
+   - Left: grouped bar chart comparing `std(log R_r)` for `d < 0.3 mm` vs. `d ≥ 0.3 mm` across all non-anchor regions.
+   - Right: target-region (`C1s`) target-tool spectral overlay & difference spectrum comparing Bottom 25% vs. Top 25% `R_r` strictly inside `d < 0.3 mm`.
+   - Answers: separates surface-carbon chemical modification (isolated to `C1s` near `284.8 eV`) from geometric/focus effects (affecting bulk regions too).
+
+6. **`spot_overlap_prior_shot_distance.png` (`plot_overlap_prior_shot_distance`):**
+   - Panels A & B: source and target `region / anchor` vs. nearest-prior-shot distance `d_prev_min` across **all earlier measurements** on the same `(t7_code, die)` (both tools, including unpaired shots).
+   - Panel C: `R_r` vs. `(r_target - r_source)` from the die median center, colored by `t7_reuse_count`.
+   - Answers: separates same-pair overlap from cumulative 100-shot reuse burn-in on physical `t7_code` wafers.
