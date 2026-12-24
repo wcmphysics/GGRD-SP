@@ -217,20 +217,33 @@ class TestBuildBenchmarkModelConfig(unittest.TestCase):
                 )
 
     def test_extract_training_summary_unified_and_regional(self) -> None:
-        """Summary extractor handles both unified ('all') and regional dicts."""
+        """Summary extractor handles both unified ('all') and regional runs."""
+        from utility.contracts import TrainingResult
+
         ep_u, loss_u = _extract_training_summary(
-            {"histories": {"all": {"val_loss": [1.0, 0.5]}}, "val_evaluation": {"all": 0.5}}
+            TrainingResult(
+                models={},
+                val_evaluation={"all": 0.5},
+                histories={"all": {"val_loss": [1.0, 0.5]}},
+                bayesian_opt_results={},
+                unified=True,
+                model_type="resnet",
+            )
         )
         self.assertEqual(ep_u, 2)
         self.assertAlmostEqual(loss_u, 0.5)
         ep_r, loss_r = _extract_training_summary(
-            {
-                "histories": {
+            TrainingResult(
+                models={},
+                val_evaluation={"Si2p": 0.2, "Ti2p": 0.6},
+                histories={
                     "Si2p": {"val_loss": [1.0, 0.4, 0.2]},
                     "Ti2p": {"val_loss": [1.0]},
                 },
-                "val_evaluation": {"Si2p": 0.2, "Ti2p": 0.6},
-            }
+                bayesian_opt_results={},
+                unified=False,
+                model_type="resnet",
+            )
         )
         self.assertEqual(ep_r, 2)
         self.assertAlmostEqual(loss_r, 0.4)

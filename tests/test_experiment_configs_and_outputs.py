@@ -218,11 +218,18 @@ class TestRunOutputAndVisualizationArchiving(unittest.TestCase):
             ary_e = np.tile(np.linspace(450.0, 470.0, 16), (2, 1))
             ary_i = np.ones((2, 16))
             from utility.bundle import SpectralDataBundle
-            from utility.contracts import VisualizationInputs
+            from utility.contracts import TrainingResult, VisualizationInputs
 
             data = VisualizationInputs(
                 data_original=SpectralDataBundle(ary_i, ary_e, df_meta),
-                training_results={"histories": {"Ti2p": {"train_loss": [1.0, 0.5], "val_loss": [1.1, 0.6]}}},
+                training_results=TrainingResult(
+                    models={},
+                    val_evaluation={},
+                    histories={"Ti2p": {"train_loss": [1.0, 0.5], "val_loss": [1.1, 0.6]}},
+                    bayesian_opt_results={},
+                    unified=False,
+                    model_type="resnet",
+                ),
             )
             toggles = {k: False for k in DEFAULT_PLOT_TOGGLES}
             toggles["training_history"] = True

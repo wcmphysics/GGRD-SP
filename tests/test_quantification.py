@@ -7,7 +7,6 @@ import pandas as pd
 from utility.pseudo_measurement import generate_pseudo_measurements
 from utility.flux_and_intensity import compute_die_total_flux
 from utility.quantification import (
-    DEFAULT_SCOFIELD_RSF,
     calculate_atomic_percentage_split_statistics,
     calculate_atomic_percentages,
     calculate_shirley_background,
@@ -16,6 +15,15 @@ from utility.quantification import (
     get_default_quantification_config,
     load_rsf_table,
 )
+
+_TEST_RSF_TABLE: dict[str, float] = {
+    "Al2p": 0.537,
+    "Ti2p": 2.001,
+    "O1s": 0.78,
+    "C1s": 0.296,
+    "Cl2p": 0.891,
+    "Hf4f": 7.52,
+}
 from visualization import (
     plot_atomic_percentage_distributions,
     plot_atomic_percentage_mae,
@@ -168,7 +176,7 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
         meas_id = "TiAlC-RCP_NMG_A-M-J4-00000"
         df_per_die, df_summary = calculate_atomic_percentages(
             self.bundle,
-            config={"measurement_id": meas_id},
+            config={"measurement_id": meas_id, "rsf_table": _TEST_RSF_TABLE},
         )
         at_cols = [c for c in df_per_die.columns if c.endswith("_atomic_percentage")]
         self.assertEqual(len(df_per_die), 3)
@@ -176,8 +184,8 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
         self.assertEqual(list(df_summary["metric"]), ["mean", "std"])
 
         # RSF override alters relative atomic percentages
-        custom_rsf = dict(DEFAULT_SCOFIELD_RSF)
-        custom_rsf["Al2p"] = DEFAULT_SCOFIELD_RSF["Al2p"] * 2.0
+        custom_rsf = dict(_TEST_RSF_TABLE)
+        custom_rsf["Al2p"] = _TEST_RSF_TABLE["Al2p"] * 2.0
         df_custom, _ = calculate_atomic_percentages(
             self.bundle,
             config={"measurement_id": meas_id, "rsf_table": custom_rsf},
@@ -191,62 +199,83 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
         flat_int = np.full_like(self.ary_int, 10.0)
         df_flat, _ = calculate_atomic_percentages(
             SpectralDataBundle(flat_int, self.ary_ene, self.meta_df),
-            config={"measurement_id": meas_id},
+            config={"measurement_id": meas_id, "rsf_table": _TEST_RSF_TABLE},
         )
         self.assertTrue((df_flat[at_cols] == 0.0).all().all())
         self.assertFalse(df_flat.isna().any().any())
 
     def test_quantification_defensive_errors_and_rsf_loading(self) -> None:
-        """Verify error handling on invalid RSF and verify RSF table loading."""
+        """Verify error handling on invalid/missing RSF and RSF table loading."""
+        import utility
+        import utility.quantification as quant_mod
+
+        # DEFAULT_SCOFIELD_RSF must no longer be exported anywhere.
+        self.assertFalse(hasattr(utility, "DEFAULT_SCOFIELD_RSF"))
+        self.assertFalse(hasattr(quant_mod, "DEFAULT_SCOFIELD_RSF"))
+
         # Non-positive RSF
         with self.assertRaises(ValueError):
             calculate_atomic_percentages(
                 self.bundle, config={"rsf_table": {"Al2p": -1.0}}
             )
-        # Missing RSF table
-        with self.assertRaises(KeyError):
-            calculate_atomic_percentages(
-                self.bundle, config={"rsf_table": None, "measurement_id": "M1"}
-            )
+        # Missing or empty RSF table fails early with ValueError.
+        for bad_cfg in (
+            {"measurement_id": "M1"},
+            {"rsf_table": None, "measurement_id": "M1"},
+            {"rsf_table": {}, "measurement_id": "M1"},
+        ):
+            with self.subTest(bad_cfg=bad_cfg):
+                with self.assertRaises(ValueError):
+                    calculate_atomic_percentages(self.bundle, config=bad_cfg)
+        default_q_cfg = get_default_quantification_config()
+        self.assertIsNone(default_q_cfg.get("rsf_table"))
+        with self.assertRaises(ValueError):
+            calculate_atomic_percentages(self.bundle, config=default_q_cfg)
         # Non-matching filter raises ValueError (not NameError).
         with self.assertRaisesRegex(ValueError, "No spectra found matching"):
             calculate_atomic_percentages(
                 self.bundle,
-                config={"measurement_id": "NON_EXISTENT"},
+                config={
+                    "measurement_id": "NON_EXISTENT",
+                    "rsf_table": _TEST_RSF_TABLE,
+                },
             )
         # Missing element RSF in table raises KeyError naming the missing region
         with self.assertRaises(KeyError):
             calculate_atomic_percentages(
                 self.bundle,
-                config={"rsf_table": {"Al2p": 0.537}, "measurement_id": "TiAlC-RCP_NMG_A-M-J4-00000"}
+                config={
+                    "rsf_table": {"Al2p": 0.537},
+                    "measurement_id": "TiAlC-RCP_NMG_A-M-J4-00000",
+                },
             )
 
         # Normalization mode warning via explicit config (no df_meta.attrs)
         with self.assertWarns(UserWarning):
             calculate_atomic_percentages(
                 self.bundle,
-                config={"measurement_id": "TiAlC-RCP_NMG_A-M-J4-00000",
-                        "normalization_mode": "by_regional_max_intensity_of_source"}
+                config={
+                    "measurement_id": "TiAlC-RCP_NMG_A-M-J4-00000",
+                    "normalization_mode": "by_regional_max_intensity_of_source",
+                    "rsf_table": _TEST_RSF_TABLE,
+                },
             )
 
-        # load_rsf_table and _LazyScofieldRSF checks
-        rsf_table = load_rsf_table()
-        self.assertIn("Ti2p", rsf_table)
+        # load_rsf_table requires an explicit dict or YAML path.
+        with self.assertRaises(TypeError):
+            load_rsf_table()  # type: ignore[call-arg]
+        with self.assertRaises(ValueError):
+            load_rsf_table(None)  # type: ignore[arg-type]
         loaded = load_rsf_table({"quantification": {"rsf_table": {"C1s": 1.23}}})
         self.assertEqual(loaded["C1s"], 1.23)
+        with self.assertRaises(ValueError):
+            load_rsf_table({"quantification": {"rsf_table": {}}})
         with self.assertRaises(FileNotFoundError):
             load_rsf_table("nonexistent_path_123.yaml")
 
-        # Lazy RSF dunder checks
-        from utility.quantification import DEFAULT_SCOFIELD_RSF
-        self.assertTrue(bool(DEFAULT_SCOFIELD_RSF))
-        self.assertIn("Al2p", repr(DEFAULT_SCOFIELD_RSF))
-        self.assertIn("Al2p", str(DEFAULT_SCOFIELD_RSF))
-        self.assertEqual(DEFAULT_SCOFIELD_RSF, load_rsf_table())
-
     def test_split_statistics_and_side_by_side_reporting(self) -> None:
         """Verify split-level statistical aggregation and side-by-side formatting."""
-        from models.inference import format_predicted_measurement_id
+        from models.prediction_metadata import format_predicted_measurement_id
 
         meta_orig = self.meta_df.copy()
         meta_orig.loc[
@@ -280,7 +309,7 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
         df_samples, df_summary = calculate_atomic_percentage_split_statistics(
             SpectralDataBundle(self.ary_int, self.ary_ene, meta_orig),
             SpectralDataBundle(ary_pred, self.ary_ene[:len(meta_pred)], meta_pred),
-            config={"splits": ["train", "test"]},
+            config={"splits": ["train", "test"], "rsf_table": _TEST_RSF_TABLE},
         )
         self.assertFalse(df_samples.empty)
         self.assertIn("mae", df_summary.columns)
@@ -318,7 +347,9 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
             "seed": 42,
         }
         bundle = generate_pseudo_measurements(cfg)
-        df_die, _ = calculate_atomic_percentages(bundle)
+        df_die, _ = calculate_atomic_percentages(
+            bundle, config={"rsf_table": _TEST_RSF_TABLE}
+        )
         tialc_row = df_die[df_die["material"] == "TiAlC"].iloc[0]
         hfo2_row = df_die[df_die["material"] == "HfO2"].iloc[0]
         # Unprobed regions must be NaN, while probed regions sum to 100%

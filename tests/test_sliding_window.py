@@ -10,14 +10,19 @@ from torch.utils.data import Dataset, Subset
 from models.bayesian_opt import optimize_model_hyperparameters
 from models.cost import SpectralLoss
 from models.dataset import SpectrumPairDataset, SpectrumPatchDataset
-from models.inference import (
-    _predict_sliding_window_region,
+from models.inference import _predict_sliding_window_region
+from models.resnet import ResNet1D
+from models.sliding_window_inference import (
     predict_sliding_window_spectra,
     predict_sliding_window_spectrum,
     predict_sliding_window_tensor,
 )
-from models.resnet import ResNet1D
-from models.trainer import evaluate_sliding_window, train_model_region
+from models.sw_eval import (
+    evaluate_sliding_window,
+    evaluate_sliding_window_sample_by_sample,
+)
+from models.trainer import train_model_region
+from utility.contracts import RegionTrainResult, TrainedModelEntry
 
 _DEFAULT_RESNET_FIXED_CONFIG = {
     "dropout": 0.0,
@@ -117,9 +122,9 @@ class TestSlidingWindowPipeline(unittest.TestCase):
                 "verbose": False,
             },
         )
-        self.assertIn("model", train_res)
-        self.assertIn("best_val_loss", train_res)
-        self.assertEqual(len(train_res["history"]["train_loss"]), 2)
+        self.assertIsInstance(train_res, RegionTrainResult)
+        self.assertIsNotNone(train_res.model)
+        self.assertEqual(len(train_res.history["train_loss"]), 2)
 
     def test_sliding_window_parameter_validations(self) -> None:
         """Verify validation errors for invalid sliding window parameters."""
@@ -303,7 +308,11 @@ class TestSlidingWindowPipeline(unittest.TestCase):
         )
         orig_indices = np.arange(len(rx))
         reg_pred = _predict_sliding_window_region(
-            model_entry=model,
+            TrainedModelEntry(
+                model=model,
+                window_size=cfg["window_size"],
+                stride=cfg["stride"],
+            ),
             region_x=rx,
             orig_indices=orig_indices,
             group=group,
@@ -314,7 +323,6 @@ class TestSlidingWindowPipeline(unittest.TestCase):
 
     def test_vectorized_film_sw_eval_parity(self) -> None:
         """Verify vectorized FiLM SW eval matches sample-by-sample path."""
-        from models.trainer import _evaluate_sliding_window_sample_by_sample
 
         rng = np.random.default_rng(7)
         n_samples, n_points = 4, 40
@@ -373,10 +381,19 @@ class TestSlidingWindowPipeline(unittest.TestCase):
         crit = SpectralLoss({"w_mse": 1.0, "l2_weight": 0.0})
         eval_cfg = {"window_size": 12, "stride": 5, "batch_size": 4}
         loss_vec = evaluate_sliding_window(model, ds, crit, config=eval_cfg)
-        loss_seq = _evaluate_sliding_window_sample_by_sample(
-            model, ds, crit, eval_cfg, torch.device("cpu"), 12, 5
+        loss_seq = evaluate_sliding_window_sample_by_sample(
+            model, ds, crit, eval_cfg
         )
         self.assertAlmostEqual(loss_vec, loss_seq, places=5)
+
+        # Energy-conditioned SW inference must fail early when energy is None.
+        energy_model = ResNet1D(
+            12, config={**film_cfg, "film_shortcut": False}
+        )
+        with self.assertRaisesRegex(ValueError, "energy"):
+            predict_sliding_window_spectra(
+                energy_model, x_arr, config=eval_cfg, energy=None
+            )
 
     def test_spectrum_pair_energy_bounds_caching(self) -> None:
         """Verify cached energy_bounds matches endpoints, single-pt, empty."""

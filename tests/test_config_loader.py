@@ -254,6 +254,28 @@ class TestConfigLoader(unittest.TestCase):
         self.assertIn("denoise_comparison", rendered)
         mock_plot.assert_called_once()
 
+    def test_second_stage_nested_film_and_quantification_propagation(self) -> None:
+        """Stage 9B receives isolated film_config and quantification copies."""
+        cfg = load_config("config/pmg_2nd_stage.yaml", validate=True)
+        sec = cfg["second_stage"]
+        self.assertIn("film_config", sec)
+        self.assertIsNot(sec["film_config"], sec["film"])
+        self.assertIsNot(sec["film_config"], cfg["film"])
+        self.assertIsNot(
+            sec["prediction"]["film_config"], sec["film_config"]
+        )
+        self.assertNotIn("encode_thickness", sec["train_config"])
+        self.assertEqual(sec["quantification"], cfg["quantification"])
+        self.assertIsNot(sec["quantification"], cfg["quantification"])
+        self.assertEqual(
+            sec["metrics_report"]["quantification_config"],
+            cfg["quantification"],
+        )
+        self.assertIsNot(
+            sec["metrics_report"]["quantification_config"],
+            cfg["quantification"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -380,7 +380,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
         res = train_second_stage_models(datasets, criterion, config=sec_cfg)
         bundle_pred_2nd, ary_res = predict_second_stage_spectra(
-            res["models"], bundle_pred_1st, config=sec_cfg["prediction"]
+            res.models, bundle_pred_1st, config=sec_cfg["prediction"]
         )
 
         # QC rows ('none') must keep zero residual and identical predictions
@@ -399,6 +399,8 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         )
         self.assertFalse(tables["spectral_comparison_2nd_model"].empty)
         self.assertFalse(tables["atomic_comparison_2nd_model"].empty)
+        self.assertIn("atomic_percentage_samples_2nd_model", tables)
+        self.assertFalse(tables["atomic_percentage_samples_2nd_model"].empty)
 
     def test_unified_and_regional_layouts(self) -> None:
         self._run_layout(unified_model=True)
@@ -456,10 +458,10 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         )
         criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
         res = train_second_stage_models(datasets, criterion, config=sec_cfg)
-        self.assertEqual(res["models"]["all"].film_gen.num_hidden_layers, 3)
-        self.assertEqual(res["models"]["all"].film_gen.in_dim, 4)
+        self.assertEqual(res.models["all"].film_gen.num_hidden_layers, 3)
+        self.assertEqual(res.models["all"].film_gen.in_dim, 4)
         bundle_pred_2nd, _ = predict_second_stage_spectra(
-            res["models"], bundle_pred_with_xy, config=sec_cfg["prediction"]
+            res.models, bundle_pred_with_xy, config=sec_cfg["prediction"]
         )
         self.assertEqual(
             bundle_pred_2nd.ary_intensity.shape,
@@ -532,7 +534,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
             datasets, criterion, config=sec_cfg, encoding_spec=prep_res.encoding_spec
         )
         bundle_pred_2nd, _ = predict_second_stage_spectra(
-            res["models"],
+            res.models,
             bundle_pred_from_model,
             config=sec_cfg["prediction"],
             encoding_spec=prep_res.encoding_spec,
@@ -541,6 +543,51 @@ class TestSecondStageEndToEnd(unittest.TestCase):
             bundle_pred_2nd.ary_intensity.shape,
             bundle_pred_from_model.ary_intensity.shape,
         )
+
+    def test_stage_9b_option_b_scheduler_and_fail_early_guards(self) -> None:
+        """Verify BaseSpectralModel1D, cosine scheduler, and fail-early checks."""
+        from models.layers import BaseSpectralModel1D
+
+        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        datasets = build_second_stage_datasets(
+            bundle_target, bundle_pred_1st, config={"unified_model": True}
+        )
+        criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
+        base_train = {
+            "resnet_channel": 8,
+            "num_layers": 2,
+            "kernel_size": 3,
+            "dropout": 0.0,
+            "use_batch_norm": False,
+            "padding_mode": "reflect",
+            "use_film": False,
+            "learning_rate": 0.005,
+            "epochs": 2,
+            "batch_size": 4,
+            "patience": 5,
+            "verbose": False,
+        }
+        res = train_second_stage_models(
+            datasets,
+            criterion,
+            config={"train_config": {**base_train, "scheduler_type": "cosine"}},
+        )
+        self.assertIsInstance(res.models["all"], BaseSpectralModel1D)
+        self.assertIn("learning_rate", res.histories["all"])
+
+        with self.assertRaisesRegex(ValueError, "Unknown scheduler_type"):
+            train_second_stage_models(
+                datasets,
+                criterion,
+                config={"train_config": {**base_train, "scheduler_type": "bad"}},
+            )
+
+        with self.assertRaises(KeyError):
+            predict_second_stage_spectra(
+                {"OtherRegion": res.models["all"]},
+                bundle_pred_1st,
+                config={"clamp_non_negative": True},
+            )
 
 
 if __name__ == "__main__":

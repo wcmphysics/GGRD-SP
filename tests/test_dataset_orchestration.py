@@ -87,10 +87,10 @@ class TestDatasetOrchestration(unittest.TestCase):
         self.assertIn("Ti2p", res)
         for reg in ["Al2p", "Ti2p"]:
             bundle = res[reg]
-            self.assertEqual(bundle["full_spectrum_length"], self.n_points)
-            self.assertEqual(bundle["window_size_points"], self.n_points)
-            self.assertGreater(len(bundle["dataset_train"]), 0)
-            self.assertGreater(len(bundle["dataset_val"]), 0)
+            self.assertEqual(bundle.full_spectrum_length, self.n_points)
+            self.assertEqual(bundle.window_size_points, self.n_points)
+            self.assertGreater(len(bundle.dataset_train), 0)
+            self.assertGreater(len(bundle.dataset_val), 0)
 
     def test_create_regional_datasets_with_sliding_window(self) -> None:
         """Verify regional datasets creation with sliding windows."""
@@ -108,8 +108,8 @@ class TestDatasetOrchestration(unittest.TestCase):
         )
         for reg in ["Al2p", "Ti2p"]:
             bundle = res[reg]
-            self.assertLess(bundle["window_size_points"], self.n_points)
-            self.assertGreater(len(bundle["dataset_train"]), 0)
+            self.assertLess(bundle.window_size_points, self.n_points)
+            self.assertGreater(len(bundle.dataset_train), 0)
 
     def test_create_unified_dataset(self) -> None:
         """Verify unified multi-region dataset construction."""
@@ -123,11 +123,11 @@ class TestDatasetOrchestration(unittest.TestCase):
                 "use_sliding_window": False,
             },
         )
-        self.assertIn("dataset_train", bundle)
-        self.assertIn("dataset_val", bundle)
-        self.assertIn("dataset_test", bundle)
-        self.assertEqual(bundle["full_spectrum_length"], self.n_points)
-        self.assertEqual(len(bundle["regions"]), 2)
+        self.assertIsNotNone(bundle.dataset_train)
+        self.assertIsNotNone(bundle.dataset_val)
+        self.assertIsNotNone(bundle.dataset_test)
+        self.assertEqual(bundle.full_spectrum_length, self.n_points)
+        self.assertEqual(len(bundle.regions), 2)
 
 
 class TestPatchConcatenate(unittest.TestCase):

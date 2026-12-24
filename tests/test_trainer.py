@@ -12,14 +12,15 @@ from torch.utils.data import DataLoader
 
 from models.cost import SpectralLoss
 from models.dataset import SpectrumPairDataset, SpectrumPatchDataset, default_spectrum_collate
-from models.inference import predict_spectra
-from models.trainer import (
-    _calculate_batch_loss,
+from models.epoch_runner import (
+    calculate_batch_loss as _calculate_batch_loss,
     evaluate,
-    evaluate_sliding_window,
-    train_model_region,
     train_one_epoch,
 )
+from models.inference import predict_spectra
+from models.sw_eval import evaluate_sliding_window
+from models.trainer import train_model_region
+from utility.contracts import RegionTrainResult
 
 
 class DummyConstantModel(nn.Module):
@@ -90,7 +91,8 @@ class TestReduceLROnPlateau(unittest.TestCase):
             "verbose": False,
         }
         res = train_model_region(self.train_ds, self.val_ds, config=config)
-        lr_history = res["history"]["learning_rate"]
+        self.assertIsInstance(res, RegionTrainResult)
+        lr_history = res.history["learning_rate"]
         self.assertAlmostEqual(lr_history[-1], custom_min_lr, places=5)
 
         # Test default floor (initial_lr / 10000.0)
@@ -106,7 +108,7 @@ class TestReduceLROnPlateau(unittest.TestCase):
             },
         )
         self.assertAlmostEqual(
-            res_default["config"]["min_learning_rate"], 2e-3 / 10000.0, places=8
+            res_default.config["min_learning_rate"], 2e-3 / 10000.0, places=8
         )
 
     def test_validation_fallback_and_scheduler_toggle(self) -> None:
@@ -131,9 +133,9 @@ class TestReduceLROnPlateau(unittest.TestCase):
                         "verbose": False,
                     },
                 )
-                self.assertEqual(len(res["history"]["train_loss"]), 4)
-                self.assertTrue(all(np.isnan(vl) for vl in res["history"]["val_loss"]))
-                self.assertLess(res["history"]["learning_rate"][-1], init_lr)
+                self.assertEqual(len(res.history["train_loss"]), 4)
+                self.assertTrue(all(np.isnan(vl) for vl in res.history["val_loss"]))
+                self.assertLess(res.history["learning_rate"][-1], init_lr)
 
         # Subtest 2: Disabled scheduler maintains constant learning rate
         res_disabled = train_model_region(
@@ -148,7 +150,7 @@ class TestReduceLROnPlateau(unittest.TestCase):
                 "verbose": False,
             },
         )
-        for lr_val in res_disabled["history"]["learning_rate"]:
+        for lr_val in res_disabled.history["learning_rate"]:
             self.assertEqual(lr_val, init_lr)
 
     def test_invalid_scheduler_parameters_and_warnings(self) -> None:
@@ -282,11 +284,11 @@ class TestCPUExecution(unittest.TestCase):
                 config={"model": self.model, "epochs": 1, "verbose": False},
             )
             predicted, _, _ = predict_spectra(
-                {"Al2p": result["model"]},
+                {"Al2p": result.model},
                 (self.intensity, self.energy, self.metadata),
                 config={"source_tool": "J4"},
             )
-        self.assertEqual(next(result["model"].parameters()).device.type, "cpu")
+        self.assertEqual(next(result.model.parameters()).device.type, "cpu")
         np.testing.assert_equal(predicted.shape, self.intensity.shape)
 
     def test_explicit_non_cpu_devices_rejected(self) -> None:
@@ -306,7 +308,7 @@ class TestCPUExecution(unittest.TestCase):
         """Verify nested Subset, channel checks, 1D bounds, prebuilt caps."""
         from torch.utils.data import Subset
         from models.film import FiLMGenerator, build_model_film_condition
-        from models.inference import predict_sliding_window_tensor
+        from models.sliding_window_inference import predict_sliding_window_tensor
 
         x = np.arange(30, dtype=np.float32).reshape(3, 10)
         ds = SpectrumPairDataset(x, x)
@@ -346,7 +348,7 @@ class TestCPUExecution(unittest.TestCase):
                 "verbose": False,
             },
         )
-        self.assertIs(res["model"], custom_net)
+        self.assertIs(res.model, custom_net)
 
         no_sw_net = nn.Conv1d(1, 1, 1)
         no_sw_net.supports_sliding_window = False
@@ -392,12 +394,12 @@ class TestCPUExecution(unittest.TestCase):
 
     def test_cached_epoch_parity_and_scoped_threads(self) -> None:
         """Verify cached epoch eval matches DataLoader and threads restore."""
-        from models.resnet import ResNet1D
-        from models.trainer import (
-            _prepare_tensor_epoch_cache,
-            _run_cached_epoch,
-            _scoped_cpu_threads,
+        from models.epoch_runner import (
+            prepare_tensor_epoch_cache as _prepare_tensor_epoch_cache,
+            run_cached_epoch as _run_cached_epoch,
+            scoped_cpu_threads as _scoped_cpu_threads,
         )
+        from models.resnet import ResNet1D
 
         rng = np.random.default_rng(3)
         x_arr = rng.uniform(0.5, 2.0, (6, 16)).astype(np.float32)
@@ -543,19 +545,17 @@ class TestCPUExecution(unittest.TestCase):
                 "verbose": False,
             },
         )
-        self.assertEqual(len(res["history"]["val_loss"]), 2)
-        self.assertTrue(np.all(np.isfinite(res["history"]["val_loss"])))
+        self.assertEqual(len(res.history["val_loss"]), 2)
+        self.assertTrue(np.all(np.isfinite(res.history["val_loss"])))
 
-    def test_multi_backed_patch_cache_returns_none_and_stage2_l2_parity(self) -> None:
-        """Verify multi-backed patch fallback and Stage 9B L2 eval parity."""
-        from models.residual_stage import (
-            ResidualCorrectionWrapper,
-            _evaluate_loader_loss,
+    def test_multi_backed_patch_cache_returns_none_and_cached_l2_parity(self) -> None:
+        """Verify multi-backed patch fallback and cached epoch L2 parity."""
+        from models.epoch_runner import (
+            prepare_tensor_epoch_cache,
+            run_cached_epoch,
+            run_dataloader_epoch,
         )
-        from models.trainer import (
-            _prepare_tensor_epoch_cache,
-            _run_cached_epoch,
-        )
+        from models.residual_stage import ResidualCorrectionWrapper
 
         # Concatenated multi-backed SpectrumPatchDataset must fall back to DataLoader.
         ds_a = SpectrumPairDataset(torch.randn(2, 12), torch.randn(2, 12))
@@ -568,12 +568,12 @@ class TestCPUExecution(unittest.TestCase):
         )
         crit = SpectralLoss({"l2_weight": 0.1})
         self.assertIsNone(
-            _prepare_tensor_epoch_cache(
+            prepare_tensor_epoch_cache(
                 merged, nn.Conv1d(1, 1, 1), crit, torch.device("cpu")
             )
         )
 
-        # Stage 9B cached eval with pass_model_on_eval=True matches loader L2 loss.
+        # Cached eval without L2 (Option B default) matches run_dataloader_epoch.
         wrapper = ResidualCorrectionWrapper(
             12,
             {
@@ -589,24 +589,83 @@ class TestCPUExecution(unittest.TestCase):
         loader = DataLoader(
             ds_a, batch_size=2, collate_fn=default_spectrum_collate
         )
-        loss_loader = _evaluate_loader_loss(
-            wrapper, loader, crit, torch.device("cpu")
+        loss_loader = run_dataloader_epoch(
+            wrapper, loader, crit, {"device": torch.device("cpu")}
         )
-        cache = _prepare_tensor_epoch_cache(
+        cache = prepare_tensor_epoch_cache(
             ds_a, wrapper, crit, torch.device("cpu")
         )
         self.assertIsNotNone(cache)
-        loss_cached = _run_cached_epoch(
+        loss_cached = run_cached_epoch(
             wrapper,
             cache,
             crit,
             {
                 "device": torch.device("cpu"),
                 "batch_size": 2,
-                "pass_model_on_eval": True,
+                "pass_model_on_eval": False,
             },
         )
         self.assertAlmostEqual(loss_cached, loss_loader, places=5)
+
+    def test_patch_dataset_auto_enables_sliding_window(self) -> None:
+        """SpectrumPatchDataset enables SW even when flag is omitted."""
+        patch_ds = SpectrumPatchDataset(self.dataset, window_size=4, stride=2)
+        res = train_model_region(
+            patch_ds,
+            self.dataset,
+            config={
+                "model_type": "resnet",
+                "resnet_channel": 4,
+                "kernel_size": 3,
+                "dropout": 0.0,
+                "use_batch_norm": False,
+                "padding_mode": "reflect",
+                "use_film": False,
+                "epochs": 1,
+                "batch_size": 4,
+                "verbose": False,
+            },
+        )
+        self.assertEqual(res.window_size, 4)
+        self.assertEqual(res.stride, 2)
+
+    def test_optimizer_relative_lr_precedence_and_min_guard(self) -> None:
+        """Top-level relative_learning_rate overrides nested film_config."""
+        from models.epoch_runner import build_optimizer_and_scheduler
+
+        class _DummyScaled(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.base = nn.Linear(4, 4)
+                self.film_gen = nn.Linear(4, 4)
+
+        m = _DummyScaled()
+        opt, sched = build_optimizer_and_scheduler(
+            m,
+            {
+                "learning_rate": 1e-2,
+                "min_learning_rate": 1e-5,
+                "relative_learning_rate": 0.25,
+                "film_config": {"relative_learning_rate": 0.05},
+                "scaled_film_lr_attr": "film_gen",
+                "scheduler_type": "cosine",
+                "epochs": 10,
+            },
+        )
+        self.assertAlmostEqual(opt.param_groups[1]["lr"], 2.5e-3)
+        self.assertAlmostEqual(sched.eta_min, 1e-5)
+
+        with self.assertRaisesRegex(ValueError, "lower than min_learning_rate"):
+            build_optimizer_and_scheduler(
+                m,
+                {
+                    "learning_rate": 1e-4,
+                    "min_learning_rate": 5e-5,
+                    "relative_learning_rate": 0.1,
+                    "scaled_film_lr_attr": "film_gen",
+                },
+            )
 
 
 if __name__ == "__main__":

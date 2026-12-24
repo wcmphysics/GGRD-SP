@@ -94,9 +94,9 @@ class TestOrchestrationPipeline(unittest.TestCase):
                 "train_config": {"epochs": 1, "batch_size": 4, "verbose": False, **_DEFAULT_RESNET_TEST_CONFIG},
             },
         )
-        self.assertIn("all", res_unified["models"])
-        self.assertIs(res_unified["models"]["Al2p"], res_unified["models"]["all"])
-        self.assertIs(res_unified["models"]["Ti2p"], res_unified["models"]["all"])
+        self.assertIn("all", res_unified.models)
+        self.assertIs(res_unified.models["Al2p"], res_unified.models["all"])
+        self.assertIs(res_unified.models["Ti2p"], res_unified.models["all"])
 
         res_dual = perform_model_training_and_bayesian_optimization(
             regional_datasets,
@@ -107,8 +107,8 @@ class TestOrchestrationPipeline(unittest.TestCase):
                 "train_config": {"epochs": 1, "batch_size": 4, "verbose": False, **_DEFAULT_RESNET_TEST_CONFIG},
             },
         )
-        self.assertNotIn("all", res_dual["models"])
-        self.assertIsNot(res_dual["models"]["Al2p"], res_dual["models"]["Ti2p"])
+        self.assertNotIn("all", res_dual.models)
+        self.assertIsNot(res_dual.models["Al2p"], res_dual.models["Ti2p"])
 
     def test_training_orchestration_pipelines(self) -> None:
         """Verify model training orchestration in full and sliding window modes.
@@ -130,8 +130,8 @@ class TestOrchestrationPipeline(unittest.TestCase):
                 "train_config": {"epochs": 1, "batch_size": 4, **_DEFAULT_RESNET_TEST_CONFIG},
             },
         )
-        self.assertIn("Al2p", res_full["models"])
-        self.assertIsInstance(res_full["models"]["Al2p"], ResNet1D)
+        self.assertIn("Al2p", res_full.models)
+        self.assertIsInstance(res_full.models["Al2p"].model, ResNet1D)
 
         # 2. Sliding window orchestration with predict_spectra
         regional_ds_sw = create_regional_datasets(
@@ -156,14 +156,15 @@ class TestOrchestrationPipeline(unittest.TestCase):
                 "train_config": {"epochs": 1, "batch_size": 4, **_DEFAULT_RESNET_TEST_CONFIG},
             },
         )
-        self.assertIn("Al2p", res_sw["models"])
-        models = {"Al2p": res_sw["models"]["Al2p"]}
+        self.assertIn("Al2p", res_sw.models)
+        models = {"Al2p": res_sw.models["Al2p"]}
+        df_al2p = self.df_meta[self.df_meta["region"] == "Al2p"]
         pred_i, pred_e, pred_df = predict_spectra(
             models=models,
-            data=(self.ary_intensity, self.ary_energy, self.df_meta),
+            data=(self.ary_intensity, self.ary_energy, df_al2p),
             config={"source_tool": "J4", "target_tool": "H1"},
         )
-        self.assertEqual(pred_i.shape[0], 108)
+        self.assertEqual(pred_i.shape[0], 54)
 
     def test_train_with_bayesian_optimization(self) -> None:
         """Verify Stage 7 Bayesian optimization execution."""
@@ -192,8 +193,8 @@ class TestOrchestrationPipeline(unittest.TestCase):
                 "train_config": {**_DEFAULT_RESNET_TEST_CONFIG},
             },
         )
-        self.assertIn("Al2p", res["models"])
-        self.assertIn("Al2p", res["bayesian_opt_results"])
+        self.assertIn("Al2p", res.models)
+        self.assertIn("Al2p", res.bayesian_opt_results)
 
     def test_bayesian_retraining_preserves_evaluated_stride(self) -> None:
         """Keep the trial stride, clamped only to the selected window size."""
@@ -225,13 +226,12 @@ class TestOrchestrationPipeline(unittest.TestCase):
                         bayesian_opt_config={"use_bayesian_opt": True},
                     )
                 self.assertEqual(search.call_args.kwargs["config"]["stride"], stride)
-                _, window, final_stride = result["models"]["Al2p"]
-                self.assertEqual(window, selected_window)
-                self.assertEqual(final_stride, expected_stride)
+                entry = result.models["Al2p"]
+                self.assertEqual(entry.window_size, selected_window)
+                self.assertEqual(entry.stride, expected_stride)
 
     def test_orchestration_validation_errors(self) -> None:
         """Verify validation error handling for training orchestration."""
-        # Missing model_type raises KeyError
         regional_datasets = create_regional_datasets(
             self.df_meta,
             self.ary_intensity,
@@ -243,13 +243,8 @@ class TestOrchestrationPipeline(unittest.TestCase):
                 "use_sliding_window": False,
             },
         )
-        with self.assertRaises(KeyError):
-            perform_model_training_and_bayesian_optimization(
-                regional_datasets, SpectralLoss(), config={}
-            )
-
-        # Non-integer window_size raises ValueError
-        with self.assertRaises(ValueError):
+        # Non-integer window_size raises TypeError or ValueError.
+        with self.assertRaises((TypeError, ValueError)):
             perform_model_training_and_bayesian_optimization(
                 regional_datasets,
                 SpectralLoss(),

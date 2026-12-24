@@ -253,6 +253,29 @@ class TestIntensityStandardization(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     inverse_standardize_spectral_intensity(bundle, rms=bad_rms)
 
+        # Missing 'split' column raises ValueError on inverse standardization.
+        with self.assertRaises(ValueError):
+            inverse_standardize_spectral_intensity(
+                SpectralDataBundle(
+                    ary_int, ary_eng, df_meta.drop(columns=["split"])
+                ),
+                rms=2.0,
+            )
+
+        # Inactive split labels ('none', 'unpaired', 'unassigned', NaN) untouched.
+        df_mixed = df_meta.copy()
+        df_mixed["intensity_standardization_rms"] = 2.0
+        inactive_labels = ("none", "unpaired", "unassigned", np.nan)
+        for i, lbl in enumerate(inactive_labels):
+            df_mixed.loc[df_mixed.index[i], "split"] = lbl
+        inv_mixed = inverse_standardize_spectral_intensity(
+            SpectralDataBundle(ary_int.copy(), ary_eng, df_mixed), rms=2.0
+        )
+        np.testing.assert_array_equal(
+            inv_mixed.ary_intensity[: len(inactive_labels)],
+            ary_int[: len(inactive_labels)],
+        )
+
         df_dup = df_meta.copy()
         df_dup.loc[df_dup.index[1], "spectrum_index"] = 0
         with self.assertRaises(ValueError):

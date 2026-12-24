@@ -163,6 +163,9 @@ class TestModelContracts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m(torch.randn(2, 24))
         finally:
+            from models.factory import MODEL_REGISTRATIONS
+
+            MODEL_REGISTRATIONS.pop("_test_dummy_spectral", None)
             MODEL_REGISTRY.pop("_test_dummy_spectral", None)
 
     def test_forward_shapes_l2_and_gradients_all_models(self) -> None:
@@ -286,8 +289,20 @@ class TestModelContracts(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     train_model_region(ds, ds, config={"model_type": model_type, **cfg})
                 with self.assertRaises(ValueError):
+                    from utility.contracts import DatasetBundle
+
                     perform_model_training_and_bayesian_optimization(
-                        {"Al2p": {"dataset_train": ds, "dataset_val": ds}},
+                        {
+                            "Al2p": DatasetBundle(
+                                dataset_train=ds,
+                                dataset_val=ds,
+                                dataset_test=None,
+                                dataset_train_full=ds,
+                                window_size_points=24,
+                                sliding_stride_points=24,
+                                full_spectrum_length=24,
+                            )
+                        },
                         SpectralLoss(),
                         config={"model_type": model_type, "use_sliding_window": True, "train_config": cfg},
                     )
@@ -305,6 +320,39 @@ class TestModelContracts(unittest.TestCase):
         aspp = ASPPModule1D(16, 16, aspp_rates=(3, 6, 9), kernel_size=3)
         self.assertEqual(len(aspp.atrous_branches), 3)
         self.assertEqual(aspp(torch.randn(2, 16, 40)).shape, (2, 16, 40))
+
+    def test_model_registry_lockstep_and_dynamic_registration(self) -> None:
+        """MODEL_SPECS matches MODEL_REGISTRATIONS and register_model works."""
+        import models.factory as factory_mod
+        from models.bo_search_space import resolve_active_search_keys
+        from schemas.model_specs import MODEL_SPECS
+
+        self.assertFalse(hasattr(factory_mod, "MODEL_CLASS_MAP"))
+        self.assertEqual(
+            set(MODEL_SPECS.keys()), set(factory_mod.MODEL_REGISTRATIONS.keys())
+        )
+
+        class _DummyCustomModel(nn.Module):
+            supports_sliding_window = False
+            supports_energy_input_channels = False
+
+            def __init__(self, seq_len: int, config: dict | None = None) -> None:
+                super().__init__()
+                self.seq_len = seq_len
+
+            def forward(self, x: torch.Tensor, **kwargs) -> torch.Tensor:
+                return x
+
+        name = "_test_dynamic_custom_arch"
+        try:
+            factory_mod.register_model(name, _DummyCustomModel)
+            inst = instantiate_model(name, 16, {})
+            self.assertIsInstance(inst, _DummyCustomModel)
+            keys = resolve_active_search_keys(name, False)
+            self.assertIn("learning_rate", keys)
+        finally:
+            factory_mod.MODEL_REGISTRATIONS.pop(name, None)
+            factory_mod.MODEL_REGISTRY.pop(name, None)
 
 
 if __name__ == "__main__":

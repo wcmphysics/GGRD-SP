@@ -192,8 +192,14 @@ class TestEnergyInputChannelsSlidingWindowAndPipeline(unittest.TestCase):
         group = pd.DataFrame(
             {"region": ["Ti2p"] * len(self.x), "region_index": [0] * len(self.x)}
         )
+        from utility.contracts import TrainedModelEntry
+
         reg = _predict_sliding_window_region(
-            model_entry=model,
+            TrainedModelEntry(
+                model=model,
+                window_size=sw_cfg["window_size"],
+                stride=sw_cfg["stride"],
+            ),
             region_x=self.x,
             orig_indices=np.arange(len(self.x)),
             group=group,

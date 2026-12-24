@@ -9,7 +9,12 @@ import numpy as np
 import pandas as pd
 
 from utility.bundle import SpectralDataBundle
-from utility.contracts import VisualizationInputs
+from utility.contracts import (
+    GPFluxResult,
+    SecondStageResult,
+    TrainingResult,
+    VisualizationInputs,
+)
 from visualization.dispatcher import (
     DEFAULT_PLOT_TOGGLES,
     dispatch_visualizations,
@@ -47,7 +52,14 @@ class TestVisualizationDispatcher(unittest.TestCase):
         self.pipeline_data = VisualizationInputs(
             data_original=self.bundle_orig,
             data_predicted=self.bundle_orig,
-            training_results={"histories": {"Al2p": {"train_loss": [1.0], "val_loss": [0.9]}}},
+            training_results=TrainingResult(
+                models={},
+                val_evaluation={},
+                histories={"Al2p": {"train_loss": [1.0], "val_loss": [0.9]}},
+                bayesian_opt_results={},
+                unified=False,
+                model_type="resnet",
+            ),
             df_atomic_percentage_samples=pd.DataFrame({"Al": [50.0], "O": [50.0]}),
         )
 
@@ -148,9 +160,15 @@ class TestVisualizationDispatcher(unittest.TestCase):
         mock_gp_timeline: unittest.mock.MagicMock,
     ) -> None:
         """Verify gp_die_flux_timeline dispatches plot_gp_die_flux_timeline."""
-        gp_bundle = {"models": {}, "datasets": {}}
+        gp_result = GPFluxResult(
+            models={},
+            datasets={},
+            config={},
+            plot_data={},
+            df_metrics=pd.DataFrame(),
+        )
         gp_flux_cfg = {"plots": {"gp_die_flux_timeline": True}}
-        data = replace(self.pipeline_data, gp_bundle=gp_bundle)
+        data = replace(self.pipeline_data, gp_result=gp_result)
         cfg = {
             "show_plots": True,
             "gp_flux_config": gp_flux_cfg,
@@ -162,7 +180,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
         rendered = dispatch_visualizations(data, config=cfg)
         self.assertIn("gp_die_flux_timeline", rendered)
         mock_gp_timeline.assert_called_once_with(
-            gp_bundle,
+            gp_result,
             {**gp_flux_cfg, "save_path": "output/gp_die_flux_timeline.png"},
         )
 
@@ -400,9 +418,11 @@ class TestVisualizationDispatcher(unittest.TestCase):
             self.pipeline_data,
             data_original_2nd=data_orig_2nd,
             data_predicted_2nd=data_2nd,
-            training_results_2nd={
-                "histories": {"Al2p": {"train_loss": [0.5], "val_loss": [0.4]}}
-            },
+            training_results_2nd=SecondStageResult(
+                models={},
+                histories={"Al2p": {"train_loss": [0.5], "val_loss": [0.4]}},
+                best_val_losses={"Al2p": 0.4},
+            ),
             df_atomic_percentage_samples_2nd=pd.DataFrame(
                 {"Al": [50.0], "O": [50.0]}
             ),

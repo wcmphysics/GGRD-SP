@@ -10,16 +10,21 @@ import torch
 matplotlib.use("Agg")  # Non-interactive backend for testing
 
 from models.gp_flux import (
-    DieFluxExactGPModel,
-    SigmoidStepKernel,
-    build_composite_kernel,
     build_gp_flux_dataset,
-    evaluate_gp_die_flux_models,
     get_default_gp_flux_config,
-    predict_gp_die_flux,
     run_gp_flux_pipeline,
     train_gp_die_flux_model,
 )
+from models.gp_flux_analysis import (
+    evaluate_gp_die_flux_models,
+    predict_gp_die_flux,
+)
+from models.gp_flux_kernel import (
+    DieFluxExactGPModel,
+    SigmoidStepKernel,
+    build_composite_kernel,
+)
+from utility.contracts import GPFluxResult
 from utility.flux_and_intensity import calculate_flux_and_intensity
 from utility.pairing import pair_source_target_spectra
 from utility.pseudo_measurement import generate_pseudo_measurements
@@ -224,12 +229,12 @@ class TestGPFluxPipeline(unittest.TestCase):
         cfg = {
             "training": {"num_iterations": 15, "learning_rate": 0.05},
         }
-        bundle, df_metrics = run_gp_flux_pipeline(self.df_meta, cfg)
+        gp_res = run_gp_flux_pipeline(self.df_meta, cfg)
+        self.assertIsInstance(gp_res, GPFluxResult)
+        df_metrics = gp_res.df_metrics
 
-        self.assertIn("models", bundle)
-        self.assertIn("datasets", bundle)
-        self.assertIn(("J4", "TiAlC", "RCP_NMG_A"), bundle["models"])
-        self.assertIn(("J5", "TiAlC", "RCP_NMG_A"), bundle["models"])
+        self.assertIn(("J4", "TiAlC", "RCP_NMG_A"), gp_res.models)
+        self.assertIn(("J5", "TiAlC", "RCP_NMG_A"), gp_res.models)
 
         # Check metrics DataFrame columns
         expected_cols = [
@@ -258,8 +263,8 @@ class TestGPFluxPipeline(unittest.TestCase):
                 "time_jump": [{"initial_step_time_days": 5.0}, {"initial_step_time_days": 10.0}],
             },
         }
-        bundle, _ = run_gp_flux_pipeline(self.df_meta, cfg)
-        fig, (ax_s, ax_t) = plot_gp_die_flux_timeline(bundle, cfg)
+        gp_res = run_gp_flux_pipeline(self.df_meta, cfg)
+        fig, (ax_s, ax_t) = plot_gp_die_flux_timeline(gp_res, cfg)
 
         self.assertIsNotNone(fig)
         self.assertIsNotNone(ax_s)
@@ -269,16 +274,16 @@ class TestGPFluxPipeline(unittest.TestCase):
 
         # Verify custom split_colors support
         cfg_custom = {**cfg, "split_colors": {"test": "limegreen"}}
-        fig_cust, _ = plot_gp_die_flux_timeline(bundle, cfg_custom)
+        fig_cust, _ = plot_gp_die_flux_timeline(gp_res, cfg_custom)
         self.assertIsNotNone(fig_cust)
 
         # Contributions and baseline must reconstruct the actual posterior mean.
-        fig_components, axes = plot_gp_flux_kernel_contributions(bundle, cfg)
-        for axis, (tool, dataset) in zip(axes, bundle["datasets"].items()):
+        fig_components, axes = plot_gp_flux_kernel_contributions(gp_res, cfg)
+        for axis, (tool, dataset) in zip(axes, gp_res.datasets.items()):
             total_line = next(line for line in axis.lines if line.get_label() == "Total prediction")
             times = total_line.get_xdata()
             inputs = torch.tensor(np.column_stack([times, np.zeros_like(times)]), dtype=torch.float32)
-            model, likelihood = bundle["models"][tool]
+            model, likelihood = gp_res.models[tool]
             expected, _, _ = predict_gp_die_flux(model, likelihood, inputs, dataset["scaler"])
             np.testing.assert_allclose(total_line.get_ydata(), expected, rtol=1e-4, atol=1e-2)
         self.assertIsNotNone(fig_components)
@@ -287,45 +292,48 @@ class TestGPFluxPipeline(unittest.TestCase):
         """Verify pipeline correctly identifies tools when rows are inverted."""
         inverted_meta = self.df_meta.sort_values(by="tool", ascending=False)
         cfg = {"training": {"num_iterations": 5, "learning_rate": 0.05}}
-        bundle, _ = run_gp_flux_pipeline(inverted_meta, cfg)
-        self.assertIn(("J4", "TiAlC", "RCP_NMG_A"), bundle["models"])
-        self.assertIn(("J5", "TiAlC", "RCP_NMG_A"), bundle["models"])
+        gp_res = run_gp_flux_pipeline(inverted_meta, cfg)
+        self.assertIn(("J4", "TiAlC", "RCP_NMG_A"), gp_res.models)
+        self.assertIn(("J5", "TiAlC", "RCP_NMG_A"), gp_res.models)
 
     def test_gp_plot_data_cache_and_die_override_fallback(self) -> None:
         """Verify plot_data cache reuse and plot_die override fallback."""
+        from dataclasses import replace
         from unittest.mock import patch
 
         cfg = {
             "training": {"num_iterations": 5, "learning_rate": 0.05},
             "plot": {"plot_die": 0},
         }
-        bundle, _ = run_gp_flux_pipeline(self.df_meta, cfg)
-        self.assertIn("plot_data", bundle)
-        self.assertIn(0, bundle["plot_data"])
+        gp_res = run_gp_flux_pipeline(self.df_meta, cfg)
+        self.assertIn(0, gp_res.plot_data)
 
-        with patch("models.gp_flux.predict_gp_die_flux") as mock_pred:
-            fig_cached, _ = plot_gp_die_flux_timeline(bundle, cfg)
-            fig_kernel, _ = plot_gp_flux_kernel_contributions(bundle, cfg)
+        with patch("models.gp_flux_analysis.predict_gp_die_flux") as mock_pred:
+            fig_cached, _ = plot_gp_die_flux_timeline(gp_res, cfg)
+            fig_kernel, _ = plot_gp_flux_kernel_contributions(gp_res, cfg)
             self.assertEqual(mock_pred.call_count, 0)
             self.assertIsNotNone(fig_cached)
             self.assertIsNotNone(fig_kernel)
 
+        gp_analysis = __import__(
+            "models.gp_flux_analysis",
+            fromlist=[
+                "compute_gp_die_flux_timeline_data",
+                "compute_gp_kernel_contributions",
+            ],
+        )
         with patch(
-            "models.gp_flux.compute_gp_die_flux_timeline_data",
-            wraps=__import__(
-                "models.gp_flux", fromlist=["compute_gp_die_flux_timeline_data"]
-            ).compute_gp_die_flux_timeline_data,
+            "models.gp_flux_analysis.compute_gp_die_flux_timeline_data",
+            wraps=gp_analysis.compute_gp_die_flux_timeline_data,
         ) as mock_tl, patch(
-            "models.gp_flux.compute_gp_kernel_contributions",
-            wraps=__import__(
-                "models.gp_flux", fromlist=["compute_gp_kernel_contributions"]
-            ).compute_gp_kernel_contributions,
+            "models.gp_flux_analysis.compute_gp_kernel_contributions",
+            wraps=gp_analysis.compute_gp_kernel_contributions,
         ) as mock_kc:
             fig_die1, (ax_s, _) = plot_gp_die_flux_timeline(
-                bundle, {**cfg, "plot": {"plot_die": 1}}
+                gp_res, {**cfg, "plot": {"plot_die": 1}}
             )
             fig_k1, _ = plot_gp_flux_kernel_contributions(
-                bundle, {**cfg, "plot": {"plot_die": 1}}
+                gp_res, {**cfg, "plot": {"plot_die": 1}}
             )
             self.assertEqual(mock_tl.call_count, 1)
             self.assertEqual(mock_kc.call_count, 1)
@@ -334,33 +342,54 @@ class TestGPFluxPipeline(unittest.TestCase):
             self.assertIsNotNone(fig_k1)
 
             # Top-level plot_die must supersede base config plot.plot_die.
-            _, (ax_top, _) = plot_gp_die_flux_timeline(bundle, {"plot_die": 1})
-            _, axes_top = plot_gp_flux_kernel_contributions(bundle, {"plot_die": 1})
+            _, (ax_top, _) = plot_gp_die_flux_timeline(gp_res, {"plot_die": 1})
+            _, axes_top = plot_gp_flux_kernel_contributions(gp_res, {"plot_die": 1})
             self.assertIn("Die 1", ax_top.get_title())
             self.assertIn("Die 1", axes_top[0].get_title())
 
-            # plot=None, plot_data=None, and partial cache fall back safely.
+            # Empty plot_data and partial cache fall back cleanly.
             _, (ax_none, _) = plot_gp_die_flux_timeline(
-                {**bundle, "plot_data": None}, {"plot": None}
+                replace(gp_res, plot_data={}), {"plot": None}
             )
             self.assertIn("Die 0", ax_none.get_title())
-            partial_bundle = {
-                **bundle,
-                "plot_data": {0: {"timeline": {}, "kernel_contributions": {}}},
-            }
+            partial_res = replace(
+                gp_res,
+                plot_data={0: {"timeline": {}, "kernel_contributions": {}}},
+            )
             mock_tl.reset_mock()
             mock_kc.reset_mock()
-            plot_gp_die_flux_timeline(partial_bundle, cfg)
-            plot_gp_flux_kernel_contributions(partial_bundle, cfg)
+            plot_gp_die_flux_timeline(partial_res, cfg)
+            plot_gp_flux_kernel_contributions(partial_res, cfg)
             self.assertEqual(mock_tl.call_count, 1)
             self.assertEqual(mock_kc.call_count, 1)
 
         # Empty datasets dict must not crash subplot creation.
-        fig_empty, axes_empty = plot_gp_flux_kernel_contributions(
-            {"models": {}, "datasets": {}, "config": bundle["config"]}, cfg
+        empty_res = GPFluxResult(
+            models={},
+            datasets={},
+            config=gp_res.config,
+            plot_data={},
+            df_metrics=pd.DataFrame(),
         )
+        fig_empty, axes_empty = plot_gp_flux_kernel_contributions(empty_res, cfg)
         self.assertIsNotNone(fig_empty)
         self.assertEqual(axes_empty, ())
+
+    def test_gp_fail_early_on_unknown_kernel_and_single_tool(self) -> None:
+        """Fail early on unknown time/die kernel types or < 2 inferred tools."""
+        with self.assertRaisesRegex(ValueError, "time_continuous kernel type"):
+            build_composite_kernel(
+                {"time_continuous": [{"type": "invalid_kern"}]}
+            )
+        with self.assertRaisesRegex(ValueError, "die kernel type"):
+            build_composite_kernel(
+                {"die": {"type": "invalid_die"}}
+            )
+        single_tool_meta = self.df_meta[self.df_meta["tool"] == "J4"].drop(
+            columns=["target_tool"], errors="ignore"
+        )
+        with self.assertRaisesRegex(ValueError, "explicit 'source_tool'"):
+            run_gp_flux_pipeline(single_tool_meta, {})
 
     def test_multi_material_recipe_separate_gp_models(self) -> None:
         """Verify separate GP models are trained per (tool, material, recipe)."""
@@ -399,15 +428,16 @@ class TestGPFluxPipeline(unittest.TestCase):
             sb,
             {"source_tool": "J4", "target_tool": "J5", "seed": 7},
         )
-        bundle, df_m = run_gp_flux_pipeline(
+        gp_res = run_gp_flux_pipeline(
             split_res.bundle.df_meta,
             {"training": {"num_iterations": 5, "learning_rate": 0.05}},
         )
-        self.assertEqual(len(bundle["models"]), 4)
-        self.assertIn(("J4", "TiAlC", "RCP_A"), bundle["models"])
-        self.assertIn(("J5", "HfO2", "RCP_B"), bundle["models"])
+        df_m = gp_res.df_metrics
+        self.assertEqual(len(gp_res.models), 4)
+        self.assertIn(("J4", "TiAlC", "RCP_A"), gp_res.models)
+        self.assertIn(("J5", "HfO2", "RCP_B"), gp_res.models)
         self.assertEqual(set(df_m["material"].unique()), {"TiAlC", "HfO2"})
-        fig, _ = plot_gp_die_flux_timeline(bundle, {"plot": {"plot_die": 0}})
+        fig, _ = plot_gp_die_flux_timeline(gp_res, {"plot": {"plot_die": 0}})
         self.assertIsNotNone(fig)
 
     def test_convergence_early_stopping_and_thread_restore(self) -> None:

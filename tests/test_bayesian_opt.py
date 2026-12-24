@@ -194,7 +194,15 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
             call_count += 1
             if call_count == 2:
                 raise RuntimeError("Simulated mid-BO crash!")
-            return {"best_val_loss": 0.01 * call_count, "best_epoch": 1}
+            from utility.contracts import RegionTrainResult
+
+            return RegionTrainResult(
+                model=None,
+                best_val_loss=0.01 * call_count,
+                best_epoch=1,
+                history={},
+                config={},
+            )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             with patch("models.trainer.train_model_region", side_effect=_flaky_train):

@@ -199,7 +199,9 @@ class TestNoiseVisualization(unittest.TestCase):
         self.assertEqual(len(lines), 2)
 
         df_samples, df_summary = compare_denoised_atomic_percentages(
-            den_res.bundle_non_denoised, den_res.bundle_denoised
+            den_res.bundle_non_denoised,
+            den_res.bundle_denoised,
+            config={"rsf_table": {"Ti2p": 2.001, "O1s": 0.78, "Al2p": 0.537, "C1s": 0.296, "Cl2p": 0.891}},
         )
         fig_box, ax_box = plot_denoise_atomic_percentage_mae(df_samples)
         self.assertIsInstance(fig_box, matplotlib.figure.Figure)

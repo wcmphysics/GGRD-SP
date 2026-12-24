@@ -343,7 +343,7 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
                         ),
                     },
                 )
-                model = res["model"].eval()
+                model = res.model.eval()
 
                 # OOD test: 5x scaled peak at a shifted chemical state (459.0 eV)
                 x_ood = 5.0 * (torch.exp(-0.5 * ((e_grid - 459.0) / 1.1) ** 2) + 0.15).view(1, 1, -1)
