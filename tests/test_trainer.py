@@ -282,7 +282,9 @@ class TestCPUExecution(unittest.TestCase):
                 config={"model": self.model, "epochs": 1, "verbose": False},
             )
             predicted, _, _ = predict_spectra(
-                {"Al2p": result["model"]}, (self.intensity, self.energy, self.metadata)
+                {"Al2p": result["model"]},
+                (self.intensity, self.energy, self.metadata),
+                config={"source_tool": "J4"},
             )
         self.assertEqual(next(result["model"].parameters()).device.type, "cpu")
         np.testing.assert_equal(predicted.shape, self.intensity.shape)

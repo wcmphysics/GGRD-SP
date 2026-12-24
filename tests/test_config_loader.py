@@ -74,8 +74,10 @@ class TestConfigLoader(unittest.TestCase):
             cfg["standardization"]["source_tool"], cfg["global"]["source_tool"]
         )
         self.assertTrue(cfg["standardization"]["enabled"])
-        self.assertIs(cfg["training"]["film_config"], cfg["film"])
-        self.assertIs(cfg["prediction"]["film_config"], cfg["film"])
+        self.assertEqual(cfg["training"]["film_config"], cfg["film"])
+        self.assertEqual(cfg["prediction"]["film_config"], cfg["film"])
+        self.assertIsNot(cfg["training"]["film_config"], cfg["film"])
+        self.assertIsNot(cfg["prediction"]["film_config"], cfg["film"])
 
     def test_resolve_pipeline_config_propagation_and_overrides(self) -> None:
         """Verify global defaults propagate and explicit overrides persist."""
@@ -122,14 +124,14 @@ class TestConfigLoader(unittest.TestCase):
             resolved["metrics_report"]["metrics"],
         )
         self.assertNotIn("peak_err%", resolved["metrics_report"]["metrics"])
-        # Training and prediction share film_config reference
-        self.assertIs(resolved["training"]["film_config"], resolved["film"])
-        self.assertIs(resolved["prediction"]["film_config"], resolved["film"])
-        # Modifying film modifies training film_config
+        # Training and prediction receive isolated deep copies of film_config
+        self.assertEqual(resolved["training"]["film_config"], resolved["film"])
+        self.assertEqual(resolved["prediction"]["film_config"], resolved["film"])
+        self.assertIsNot(resolved["training"]["film_config"], resolved["film"])
+        self.assertIsNot(resolved["prediction"]["film_config"], resolved["film"])
+        # Modifying film does not mutate training film_config
         resolved["film"]["test_mutability"] = 123
-        self.assertEqual(
-            resolved["training"]["film_config"]["test_mutability"], 123
-        )
+        self.assertNotIn("test_mutability", resolved["training"]["film_config"])
         # Search space lists preserved
         self.assertEqual(
             resolved["bayesian_opt"]["search_space"]["learning_rate"],

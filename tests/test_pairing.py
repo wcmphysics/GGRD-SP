@@ -198,7 +198,7 @@ class TestPairing(unittest.TestCase):
     def test_per_material_threshold_validation(self) -> None:
         """Verify invalid per-material thresholds raise ValueError / ValidationError."""
         from pydantic import ValidationError
-        from utility.config_schema import PairingConfig
+        from schemas.data import PairingConfig
 
         with self.assertRaises(ValueError):
             pair_source_target_spectra(

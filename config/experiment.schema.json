@@ -1037,6 +1037,12 @@
           "title": "Material Recipes",
           "type": "object"
         },
+        "n_die": {
+          "default": 9,
+          "minimum": 1,
+          "title": "N Die",
+          "type": "integer"
+        },
         "n_points": {
           "default": 100,
           "exclusiveMinimum": 1,
@@ -1270,6 +1276,11 @@
       "additionalProperties": true,
       "description": "Regional de-noising execution configuration.",
       "properties": {
+        "apply_denoise": {
+          "default": false,
+          "title": "Apply Denoise",
+          "type": "boolean"
+        },
         "method": {
           "default": "savgol",
           "enum": [
@@ -1297,6 +1308,57 @@
           ],
           "title": "Apply To",
           "type": "string"
+        },
+        "source_tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Tool"
+        },
+        "target_tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Tool"
+        },
+        "material": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material"
+        },
+        "snr_definition": {
+          "default": "range",
+          "enum": [
+            "range",
+            "std"
+          ],
+          "title": "Snr Definition",
+          "type": "string"
+        },
+        "confidence_z": {
+          "default": 1.96,
+          "exclusiveMinimum": 0.0,
+          "title": "Confidence Z",
+          "type": "number"
         },
         "savgol": {
           "$ref": "#/$defs/DenoiseSavgolConfig"
@@ -1399,11 +1461,21 @@
         },
         "rolloff_type": {
           "default": "butterworth",
+          "enum": [
+            "butterworth",
+            "gaussian",
+            "brickwall"
+          ],
           "title": "Rolloff Type",
           "type": "string"
         },
         "padding_mode": {
           "default": "even",
+          "enum": [
+            "even",
+            "odd",
+            "constant"
+          ],
           "title": "Padding Mode",
           "type": "string"
         },
@@ -1435,6 +1507,10 @@
         },
         "noise_model": {
           "default": "homoscedastic",
+          "enum": [
+            "homoscedastic",
+            "poisson_scaled"
+          ],
           "title": "Noise Model",
           "type": "string"
         },
@@ -1449,16 +1525,25 @@
         },
         "confidence_type": {
           "default": "observation",
+          "enum": [
+            "observation",
+            "latent"
+          ],
           "title": "Confidence Type",
           "type": "string"
         },
         "confidence_z": {
           "default": 1.96,
+          "exclusiveMinimum": 0.0,
           "title": "Confidence Z",
           "type": "number"
         },
         "snr_definition": {
           "default": "range",
+          "enum": [
+            "range",
+            "std"
+          ],
           "title": "Snr Definition",
           "type": "string"
         },
@@ -1487,6 +1572,7 @@
         "batch_verify_rtol": {
           "anyOf": [
             {
+              "exclusiveMinimum": 0.0,
               "type": "number"
             },
             {
@@ -1518,6 +1604,13 @@
         },
         "boundary_mode": {
           "default": "interp",
+          "enum": [
+            "interp",
+            "mirror",
+            "nearest",
+            "constant",
+            "wrap"
+          ],
           "title": "Boundary Mode",
           "type": "string"
         },
@@ -1973,7 +2066,7 @@
           "type": "boolean"
         },
         "source_tool": {
-          "default": "J4",
+          "default": "K4",
           "title": "Source Tool",
           "type": "string"
         },
@@ -2134,6 +2227,21 @@
           "default": null,
           "title": "Dies"
         },
+        "regions": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Regions"
+        },
         "batch_size": {
           "default": 64,
           "exclusiveMinimum": 0,
@@ -2141,20 +2249,35 @@
           "type": "integer"
         },
         "unpaired_split": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": "train",
-          "title": "Unpaired Split",
-          "type": "string"
+          "title": "Unpaired Split"
         },
         "kernel": {
           "$ref": "#/$defs/NoiseKernelConfig"
         },
         "noise_model": {
           "default": "homoscedastic",
+          "enum": [
+            "homoscedastic",
+            "poisson_scaled"
+          ],
           "title": "Noise Model",
           "type": "string"
         },
         "confidence_type": {
           "default": "observation",
+          "enum": [
+            "observation",
+            "latent"
+          ],
           "title": "Confidence Type",
           "type": "string"
         },
@@ -2171,6 +2294,12 @@
       "properties": {
         "type": {
           "default": "matern52",
+          "enum": [
+            "rbf",
+            "matern12",
+            "matern32",
+            "matern52"
+          ],
           "title": "Type",
           "type": "string"
         },
@@ -2741,6 +2870,16 @@
           ],
           "default": null,
           "title": "Target Tool"
+        },
+        "allow_unassigned": {
+          "default": false,
+          "title": "Allow Unassigned",
+          "type": "boolean"
+        },
+        "split_column": {
+          "default": "split",
+          "title": "Split Column",
+          "type": "string"
         },
         "direct_assignment": {
           "anyOf": [

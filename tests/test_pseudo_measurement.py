@@ -520,7 +520,7 @@ class TestSpectralVisualization(unittest.TestCase):
             self.ary_ene,
             self.ary_int,
             self.meta_df,
-            compare_config={"region": "Al2p", "die": 0},
+            compare_config={"region": "Al2p", "die": 0, "tools": ["J4", "J5"]},
         )
         self.assertEqual(len(ax_t.lines), 2)
 

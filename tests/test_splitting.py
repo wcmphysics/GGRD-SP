@@ -672,7 +672,7 @@ class TestMaterialSplitting(unittest.TestCase):
             )
 
         # Unknown split key in material_splits entry.
-        with self.assertRaisesRegex(ValueError, "Unknown split key"):
+        with self.assertRaisesRegex(ValueError, "Extra inputs are not permitted"):
             split_measurement_sessions(
                 df_meta,
                 {

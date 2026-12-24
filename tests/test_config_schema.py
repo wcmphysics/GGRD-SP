@@ -9,20 +9,19 @@ import unittest
 from pydantic import ValidationError
 import yaml
 
-from utility.config_loader import load_config
-from utility.config_schema import (
+from schemas.common import GlobalConfig, strip_required_recursive
+from schemas.data import DataGenerationConfig, SplittingConfig, StandardizationConfig
+from schemas.denoise import DenoiseSavgolConfig
+from schemas.pipeline import PipelineConfig
+from schemas.training import (
     BayesianOptConfig,
     BayesianSearchSpaceConfig,
-    DataGenerationConfig,
-    DenoiseSavgolConfig,
     FiLMConfig,
-    GlobalConfig,
-    PipelineConfig,
     SecondStageConfig,
-    SplittingConfig,
-    StandardizationConfig,
     TrainConfig,
 )
+from utility.config_io import load_model_yaml
+from utility.config_loader import load_config
 
 
 class TestConfigSchema(unittest.TestCase):
@@ -396,6 +395,82 @@ class TestConfigSchema(unittest.TestCase):
                 "num_hidden_layers",
             ):
                 self.assertIn(key, film_props)
+
+    def test_committed_json_schemas_match_pipeline_config(self) -> None:
+        """Committed JSON schemas must stay exactly synced with PipelineConfig."""
+        expected_full = PipelineConfig.model_json_schema()
+        expected_exp = strip_required_recursive(expected_full)
+        committed_full = json.loads(
+            Path("config/config.schema.json").read_text(encoding="utf-8")
+        )
+        committed_exp = json.loads(
+            Path("config/experiment.schema.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(committed_full, expected_full)
+        self.assertEqual(committed_exp, expected_exp)
+
+    def test_global_default_source_tool_matches_base_yaml(self) -> None:
+        """GlobalConfig default source_tool must match config/base/config.yaml."""
+        base_raw = yaml.safe_load(
+            Path("config/base/config.yaml").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            GlobalConfig().source_tool, base_raw["global"]["source_tool"]
+        )
+
+    def test_load_model_yaml_extends_and_errors(self) -> None:
+        """load_model_yaml resolves extends and rejects missing/cyclic parents."""
+        resolved = load_model_yaml("config/base/resnet_1homo.yaml")
+        self.assertNotIn("extends", resolved)
+        self.assertFalse(resolved["train_config"]["use_batch_norm"])
+        self.assertEqual(resolved["train_config"]["kernel_size"], 9)
+        self.assertFalse(resolved["film"]["encode_flux"])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            missing_child = tmp / "missing_parent.yaml"
+            missing_child.write_text("extends: nonexistent.yaml\n", encoding="utf-8")
+            with self.assertRaises(FileNotFoundError):
+                load_model_yaml(missing_child)
+
+            cyc_a = tmp / "a.yaml"
+            cyc_b = tmp / "b.yaml"
+            cyc_a.write_text("extends: b.yaml\n", encoding="utf-8")
+            cyc_b.write_text("extends: a.yaml\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Circular 'extends'"):
+                load_model_yaml(cyc_a)
+
+            abs_child = tmp / "abs.yaml"
+            abs_parent = Path("config/base/resnet.yaml").resolve()
+            abs_child.write_text(f"extends: '{abs_parent}'\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "must be relative"):
+                load_model_yaml(abs_child)
+
+            esc_child = tmp / "esc.yaml"
+            esc_child.write_text("extends: ../outside.yaml\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "escapes"):
+                load_model_yaml(esc_child)
+
+    def test_strict_data_gen_and_splitting_edge_cases(self) -> None:
+        """Reject boolean/float tool counts, bool ratios, and bad direct IDs."""
+        with self.assertRaises(ValidationError):
+            DataGenerationConfig(
+                materials={"M": {"regions": ["Ti2p"]}},
+                recipes={"R": {"Ti2p": [450.0, 470.0]}},
+                material_recipes={"M": {"R": {"K4": True, "J5": 2.0}}},
+            )
+        with self.assertRaises(ValidationError):
+            SplittingConfig(train_ratio=True, val_ratio=0.0, test_ratio=0.0)
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            SplittingConfig(
+                method="direct",
+                direct_assignment={"train": ["  M1  "], "val": ["M1"], "test": []},
+            )
+        with self.assertRaisesRegex(ValueError, "empty measurement ID"):
+            SplittingConfig(
+                method="direct",
+                direct_assignment={"train": [" "], "val": ["M2"], "test": []},
+            )
 
 
 if __name__ == "__main__":

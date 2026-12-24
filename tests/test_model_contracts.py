@@ -131,7 +131,7 @@ class TestModelContracts(unittest.TestCase):
 
     def test_registry_covers_expected_architectures(self) -> None:
         """All 11 active architectures match MODEL_SPECS and capability sets."""
-        import utility.config_io as cio
+        import schemas.model_specs as cio
 
         self.assertEqual(set(cio.MODEL_SPECS.keys()), set(MODEL_REGISTRY.keys()))
         self.assertEqual(

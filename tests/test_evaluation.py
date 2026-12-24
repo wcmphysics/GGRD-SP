@@ -312,6 +312,20 @@ class TestEvaluationMetrics(unittest.TestCase):
         ]
         self.assertEqual(list(df_res.columns), expected_cols)
 
+    def test_format_side_by_side_metrics_missing_column_fails_early(self) -> None:
+        """Verify missing MSE column raises ValueError instead of falling back."""
+        df_unnorm = pd.DataFrame([{"region": "Al2p", "split": "train", "MSE": 0.05}])
+        with self.assertRaisesRegex(ValueError, "MSE_normalized_by_target"):
+            format_side_by_side_metrics(
+                df_unnorm, config={"metrics": ["mse_normalized_by_target"]}
+            )
+
+        df_norm = pd.DataFrame(
+            [{"region": "Al2p", "split": "train", "MSE_normalized_by_target": 0.05}]
+        )
+        with self.assertRaisesRegex(ValueError, "'MSE'"):
+            format_side_by_side_metrics(df_norm, config={"metrics": ["mse"]})
+
     def test_near_zero_denominator_warning(self) -> None:
         """Verify UserWarning is emitted when max_true is below 1e-12."""
         intensity_zero = np.zeros((2, self.n_points))

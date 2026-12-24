@@ -18,7 +18,7 @@ from models.dataset import SpectrumPairDataset
 from models.orchestration import perform_model_training_and_bayesian_optimization
 from models.cost import SpectralLoss
 from utility.config_loader import MODEL_CONFIG_MAP, load_yaml, merge_dedicated_model_config
-from utility.config_schema import BayesianOptConfig, BayesianSearchSpaceConfig
+from schemas.training import BayesianOptConfig, BayesianSearchSpaceConfig
 
 
 class TestBayesianSearchSpaceSchema(unittest.TestCase):

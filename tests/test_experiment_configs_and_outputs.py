@@ -37,8 +37,9 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
 
     def test_all_root_experiment_configs_validate(self) -> None:
         """Every YAML in config/ and config/base/ model YAMLs must validate."""
-        from utility.config_loader import MODEL_CONFIG_MAP, load_yaml
-        from utility.config_schema import BayesianOptConfig
+        from schemas.model_specs import MODEL_CONFIG_MAP
+        from schemas.training import BayesianOptConfig
+        from utility.config_io import load_model_yaml
 
         exp_files = sorted(DEFAULT_CONFIG_DIR.glob("*.yaml"))
         self.assertGreaterEqual(len(exp_files), 4)
@@ -50,7 +51,7 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
 
         for model_type, filename in MODEL_CONFIG_MAP.items():
             with self.subTest(model_type=model_type, file=filename):
-                raw = load_yaml(DEFAULT_CONFIG_DIR / "base" / filename)
+                raw = load_model_yaml(DEFAULT_CONFIG_DIR / "base" / filename)
                 bo_cfg = BayesianOptConfig.model_validate(raw["bayesian_opt"])
                 self.assertGreater(len(bo_cfg.search_space.model_dump(exclude_none=True)), 0)
 
