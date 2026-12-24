@@ -6,40 +6,44 @@ to predict the residual r = I_target - I_pred_1 using reconstructed-spectrum
 loss L(I_pred_1 + r_pred, I_target).
 """
 
-import math
 from typing import Any
 
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn as nn
-from torch.optim.lr_scheduler import CosineAnnealingLR, ReduceLROnPlateau
 
 from models.cost import SpectralLoss
-from models.dataset import SpectrumPairDataset, create_dataloaders
-from models.resnet import ResNet1D
-from models.trainer import (
-    _batch_cond,
-    _calculate_batch_loss,
-    _clone_state_dict,
-    _prepare_tensor_epoch_cache,
-    _run_cached_epoch,
-    _scoped_cpu_threads,
-    format_loss_log10,
+from models.dataset import (
+    build_pair_datasets_for_split_column,
+    create_dataloaders,
 )
+from models.epoch_runner import (
+    build_optimizer_and_scheduler,
+    run_training_loop,
+)
+from models.inference import predict_batched_full_spectrum
+from models.layers import BaseSpectralModel1D, resolve_model_device
+from models.resnet import ResNet1D
 from utility.bundle import SpectralDataBundle
-from utility.contracts import DatasetEncodingSpec
+from utility.contracts import (
+    DatasetBundle,
+    DatasetEncodingSpec,
+    SecondStageResult,
+)
 from utility.evaluation import calculate_prediction_metrics
 from utility.quantification import calculate_atomic_percentage_split_statistics
 
 
-class ResidualCorrectionWrapper(nn.Module):
+class ResidualCorrectionWrapper(BaseSpectralModel1D):
     """Wrap a shortcut-free ResNet1D to predict additive spectral residuals.
 
     ``predict_residual`` returns ``r_pred = backbone(x, cond, energy)``,
     while ``forward`` returns ``x + r_pred`` so existing reconstructed-spectrum
     losses compare ``I_pred_1 + r_pred`` directly against ``I_target``.
     """
+
+    supports_sliding_window: bool = False
+    supports_energy_input_channels: bool = False
 
     def __init__(
         self,
@@ -87,269 +91,27 @@ class ResidualCorrectionWrapper(nn.Module):
         return self.backbone.get_l2_regularization()
 
 
-def _build_target_row_lookup(df_target: pd.DataFrame) -> dict[int, int]:
-    """Map target spectrum_index values to row positions in ary_intensity."""
-    if "spectrum_index" not in df_target.columns:
-        return {idx: idx for idx in range(len(df_target))}
-    return {
-        int(spec_idx): row_pos
-        for row_pos, spec_idx in enumerate(df_target["spectrum_index"])
-    }
-
-
-def _make_pair_dataset_for_rows(
-    df_subset: pd.DataFrame,
-    bundle_pred_1st: SpectralDataBundle,
-    bundle_target: SpectralDataBundle,
-    target_lookup: dict[int, int],
-) -> SpectrumPairDataset | None:
-    """Construct a full-spectrum SpectrumPairDataset for a df_meta subset."""
-    if df_subset.empty:
-        return None
-    pred_rows = df_subset["spectrum_index"].astype(int).to_numpy()
-    tgt_spec_ids = df_subset["target_spectrum_index"].astype(int).to_numpy()
-    tgt_rows = np.array([target_lookup[sid] for sid in tgt_spec_ids], dtype=int)
-
-    x_arr = bundle_pred_1st.ary_intensity[pred_rows]
-    y_arr = bundle_target.ary_intensity[tgt_rows]
-    e_arr = bundle_pred_1st.ary_energy[pred_rows]
-    meta_records = df_subset.to_dict(orient="records")
-    return SpectrumPairDataset(
-        x_arr, y_arr, energy=e_arr, metadata=meta_records
-    )
-
-
 def build_second_stage_datasets(
     bundle_target: SpectralDataBundle,
     bundle_pred_1st: SpectralDataBundle,
     config: dict[str, Any] | None = None,
-) -> dict[str, dict[str, Any]]:
-    """Build Stage 9B datasets from 1st-model predictions and target spectra.
-
-    Parameters
-    ----------
-    bundle_target : SpectralDataBundle
-        Normalized target bundle containing ground-truth target spectra.
-    bundle_pred_1st : SpectralDataBundle
-        Normalized 1st-model prediction bundle containing ``I_pred_1`` and
-        ``split_2nd_model`` metadata.
-    config : dict[str, Any] | None, optional
-        Second-stage configuration dictionary (uses ``unified_model``).
-
-    Returns
-    -------
-    dict[str, dict[str, Any]]
-        Mapping from ``"all"`` (unified) or region name to dataset bundle
-        with ``dataset_train``, ``dataset_val``, ``dataset_test``, and
-        ``full_spectrum_length``.
-    """
+) -> dict[str, DatasetBundle]:
+    """Build Stage 9B datasets from 1st-model predictions and target spectra."""
     cfg = config or {}
-    df_pred = bundle_pred_1st.df_meta
-    if "split_2nd_model" not in df_pred.columns:
-        raise KeyError(
-            "bundle_pred_1st.df_meta is missing 'split_2nd_model' column. "
-            "Ensure Stage 3 2nd-stage splitting ran before Stage 9B."
-        )
-
-    # Filter paired rows participating in 2nd-stage train/val/test.
-    valid_mask = (
-        df_pred["split_2nd_model"].isin(["train", "val", "test"])
-        & df_pred["target_spectrum_index"].notna()
-    )
-    df_active = df_pred[valid_mask].copy()
-    if df_active.empty:
-        raise ValueError(
-            "No paired rows found with split_2nd_model in "
-            "['train', 'val', 'test']."
-        )
-
-    target_lookup = _build_target_row_lookup(bundle_target.df_meta)
-    unified_model = bool(cfg.get("unified_model", True))
-    groups = (
-        [("all", df_active)]
-        if unified_model
-        else sorted(df_active.groupby("region"), key=lambda item: str(item[0]))
-    )
-
-    # Build train/val/test SpectrumPairDatasets per group.
-    datasets: dict[str, dict[str, Any]] = {}
-    for key, df_group in groups:
-        key_str = str(key)
-        ds_train = _make_pair_dataset_for_rows(
-            df_group[df_group["split_2nd_model"] == "train"],
-            bundle_pred_1st,
-            bundle_target,
-            target_lookup,
-        )
-        if ds_train is None or len(ds_train) == 0:
-            raise ValueError(
-                f"2nd-stage group '{key_str}' has 0 training samples "
-                "(split_2nd_model == 'train')."
-            )
-        ds_val = _make_pair_dataset_for_rows(
-            df_group[df_group["split_2nd_model"] == "val"],
-            bundle_pred_1st,
-            bundle_target,
-            target_lookup,
-        )
-        ds_test = _make_pair_dataset_for_rows(
-            df_group[df_group["split_2nd_model"] == "test"],
-            bundle_pred_1st,
-            bundle_target,
-            target_lookup,
-        )
-        datasets[key_str] = {
-            "dataset_train": ds_train,
-            "dataset_val": ds_val,
-            "dataset_test": ds_test,
-            "full_spectrum_length": int(ds_train.x.shape[-1]),
-        }
-    return datasets
-
-
-def _build_optimizer_and_scheduler(
-    model: ResidualCorrectionWrapper,
-    cfg: dict[str, Any],
-) -> tuple[torch.optim.Optimizer, Any]:
-    """Create Adam optimizer with optional FiLM LR scaling and LR scheduler."""
-    lr = float(cfg.get("learning_rate", 1e-3))
-    rel_film_lr = float(cfg.get("relative_learning_rate", 0.1))
-    film_params = (
-        list(model.film_gen.parameters())
-        if model.film_gen is not None
-        else []
-    )
-    film_ids = {id(p) for p in film_params}
-    base_params = [p for p in model.parameters() if id(p) not in film_ids]
-    param_groups = [{"params": base_params, "lr": lr}]
-    if film_params:
-        param_groups.append({"params": film_params, "lr": lr * rel_film_lr})
-
-    optimizer = torch.optim.Adam(param_groups)
-    sched_type = str(cfg.get("scheduler_type", "plateau")).lower()
-    if sched_type == "cosine":
-        epochs = int(cfg.get("epochs", 100))
-        scheduler: Any = CosineAnnealingLR(
-            optimizer, T_max=max(1, epochs), eta_min=lr * 1e-2
-        )
-    else:
-        scheduler = ReduceLROnPlateau(
-            optimizer, mode="min", factor=0.5, patience=5, min_lr=lr * 1e-3
-        )
-    return optimizer, scheduler
-
-
-def _run_batch_step(
-    model: ResidualCorrectionWrapper,
-    batch: dict[str, Any],
-    criterion: SpectralLoss,
-    device: torch.device,
-) -> torch.Tensor:
-    """Execute one forward + loss evaluation for a Stage 9B batch."""
-    x = batch["x"].to(device)
-    y = batch["y"].to(device)
-    energy = batch["energy"].to(device) if "energy" in batch else None
-    cond = _batch_cond(model, batch, device)
-    y_pred = model(x, cond=cond, energy=energy)
-    return _calculate_batch_loss(
-        criterion,
-        y_pred,
-        y,
-        {"model": model, "meta": batch.get("meta")},
-    )
-
-
-def _evaluate_loader_loss(
-    model: ResidualCorrectionWrapper,
-    loader: Any,
-    criterion: SpectralLoss,
-    device: torch.device,
-) -> float:
-    """Compute average reconstructed-spectrum loss over a DataLoader."""
-    model.eval()
-    total_loss = 0.0
-    total_samples = 0
-    with torch.no_grad():
-        for batch in loader:
-            loss = _run_batch_step(model, batch, criterion, device)
-            n_items = len(batch["x"])
-            total_loss += float(loss.item()) * n_items
-            total_samples += n_items
-    return total_loss / max(1, total_samples)
-
-
-def _train_second_stage_epoch(
-    model: ResidualCorrectionWrapper,
-    train_loader: Any,
-    optimizer: torch.optim.Optimizer,
-    criterion: SpectralLoss,
-    device: torch.device,
-) -> float:
-    """Run one training epoch and return sample-weighted average loss."""
-    model.train()
-    running_loss = 0.0
-    n_seen = 0
-    for batch in train_loader:
-        optimizer.zero_grad(set_to_none=True)
-        loss = _run_batch_step(model, batch, criterion, device)
-        loss.backward()
-        optimizer.step()
-        n_items = len(batch["x"])
-        running_loss += float(loss.item()) * n_items
-        n_seen += n_items
-    return running_loss / max(1, n_seen)
-
-
-def _step_second_stage_scheduler(
-    scheduler: Any,
-    optimizer: torch.optim.Optimizer,
-    val_loss: float,
-    epoch: int,
-    has_val: bool,
-    verbose: bool,
-) -> None:
-    """Step LR scheduler and log ReduceLROnPlateau reductions."""
-    prev_lr = optimizer.param_groups[0]["lr"]
-    if isinstance(scheduler, ReduceLROnPlateau):
-        scheduler.step(val_loss)
-        cur_lr = optimizer.param_groups[0]["lr"]
-        if cur_lr < prev_lr and verbose:
-            lbl = "Val Loss" if has_val else "Train Loss"
-            print(
-                f"Epoch {epoch:3d}: ReduceLROnPlateau reduced LR from "
-                f"{prev_lr:.2e} to {cur_lr:.2e} ({lbl})."
-            )
-    else:
-        scheduler.step()
-
-
-def _log_second_stage_epoch_progress(
-    epoch: int,
-    epochs: int,
-    train_loss: float,
-    val_loss: float,
-    has_val: bool,
-) -> None:
-    """Print 1st-stage-style epoch progress for 2nd-stage residual training."""
-    if not (epoch % 10 == 0 or epoch in (1, epochs)):
-        return
-    tr_str = format_loss_log10(train_loss)
-    v_str = (
-        format_loss_log10(val_loss)
-        if has_val
-        else f"{tr_str} (No validation set; monitoring Train Loss)"
-    )
-    print(
-        f"Epoch {epoch:3d}/{epochs:3d} - Train Loss: {tr_str}, Val Loss: {v_str}"
+    return build_pair_datasets_for_split_column(
+        bundle_pred_1st,
+        bundle_target,
+        "split_2nd_model",
+        unified_model=bool(cfg.get("unified_model", True)),
     )
 
 
 def _prepare_second_stage_loaders(
-    ds_bundle: dict[str, Any], batch_size: int
+    ds_bundle: DatasetBundle, batch_size: int
 ) -> tuple[Any, Any, bool]:
     """Create train/validation DataLoaders and return has_val flag."""
-    ds_train = ds_bundle["dataset_train"]
-    ds_val = ds_bundle.get("dataset_val")
+    ds_train = ds_bundle.dataset_train
+    ds_val = ds_bundle.dataset_val
     has_val = ds_val is not None and len(ds_val) > 0
     if has_val:
         train_loader, val_loader = create_dataloaders(
@@ -362,37 +124,38 @@ def _prepare_second_stage_loaders(
     return train_loader, None, False
 
 
-def _eval_second_stage_epoch(
-    model: ResidualCorrectionWrapper,
-    val_cache: dict[str, Any] | None,
-    val_loader: Any,
-    criterion: SpectralLoss,
-    val_ctx: dict[str, Any],
-    fallback_loss: float,
-) -> float:
-    """Evaluate Stage 9B validation loss via tensor cache or DataLoader."""
-    if val_cache is not None:
-        return _run_cached_epoch(model, val_cache, criterion, val_ctx)
-    if val_loader is not None:
-        return _evaluate_loader_loss(
-            model, val_loader, criterion, val_ctx["device"]
-        )
-    return fallback_loss
+def _resolve_second_stage_model_cfg(
+    train_cfg: dict[str, Any],
+    film_cfg: dict[str, Any],
+    use_film: bool,
+) -> dict[str, Any]:
+    """Combine isolated nested film_config with Stage 9B train_config."""
+    model_cfg = {**film_cfg, **train_cfg, "use_film": use_film}
+    if use_film and "energy_scale_ev" in film_cfg:
+        model_cfg["energy_scale_ev"] = film_cfg["energy_scale_ev"]
+    return model_cfg
 
 
 def _train_single_residual_model(
-    ds_bundle: dict[str, Any],
+    ds_bundle: DatasetBundle,
     criterion: SpectralLoss,
     train_cfg: dict[str, Any],
+    film_cfg: dict[str, Any],
     group_name: str = "all",
 ) -> tuple[ResidualCorrectionWrapper, dict[str, list[float]], float]:
-    """Train one ResidualCorrectionWrapper with early stopping."""
-    seq_len = int(ds_bundle["full_spectrum_length"])
+    """Train one ResidualCorrectionWrapper via shared epoch_runner loop."""
+    seq_len = int(ds_bundle.full_spectrum_length)
     batch_size = int(train_cfg.get("batch_size", 32))
     epochs = int(train_cfg.get("epochs", 100))
     patience = int(train_cfg.get("patience", 20))
     verbose = bool(train_cfg.get("verbose", True))
-    device = torch.device(str(train_cfg.get("device", "cpu")))
+    use_film = bool(
+        train_cfg.get("use_film", film_cfg.get("use_film", False))
+    )
+    model_cfg = _resolve_second_stage_model_cfg(train_cfg, film_cfg, use_film)
+    device = resolve_model_device(
+        config=train_cfg, enforce_cpu=True, context_label="Stage 9B training"
+    )
     train_loader, val_loader, has_val = _prepare_second_stage_loaders(
         ds_bundle, batch_size
     )
@@ -403,112 +166,74 @@ def _train_single_residual_model(
             f"(epochs={epochs}, patience={patience})..."
         )
 
-    model = ResidualCorrectionWrapper(seq_len, train_cfg).to(device)
-    optimizer, scheduler = _build_optimizer_and_scheduler(model, train_cfg)
-
-    train_cache = _prepare_tensor_epoch_cache(
-        ds_bundle["dataset_train"], model, criterion, device
-    )
-    val_cache = (
-        _prepare_tensor_epoch_cache(
-            ds_bundle.get("dataset_val"), model, criterion, device
-        )
-        if has_val
-        else None
-    )
-    train_ctx = {
-        "device": device,
-        "optimizer": optimizer,
-        "batch_size": batch_size,
+    model = ResidualCorrectionWrapper(seq_len, model_cfg).to(device)
+    opt_cfg = {
+        **train_cfg,
+        "learning_rate": float(train_cfg.get("learning_rate", 1e-3)),
+        "min_learning_rate": float(train_cfg.get("min_learning_rate", 1e-6)),
+        "film_config": film_cfg,
+        "scaled_film_lr_attr": "film_gen",
     }
-    val_ctx = {
+    optimizer, scheduler = build_optimizer_and_scheduler(model, opt_cfg)
+    loop_cfg = {
+        "criterion": criterion,
+        "epochs": epochs,
+        "has_val": has_val,
+        "patience": patience,
         "device": device,
+        "verbose": verbose,
         "batch_size": batch_size,
-        "pass_model_on_eval": True,
+        "train_dataset": ds_bundle.dataset_train,
+        "val_dataset": ds_bundle.dataset_val if has_val else None,
+        "include_l2_in_val": False,
+        "reset_patience_on_lr_drop": True,
     }
-
-    history: dict[str, list[float]] = {"train_loss": [], "val_loss": []}
-    best_loss = math.inf
-    best_epoch = 0
-    best_state = _clone_state_dict(model)
-    stale_epochs = 0
-
-    # Iterate epochs with validation tracking and best-checkpoint restoration.
-    with _scoped_cpu_threads(4):
-        for epoch in range(1, epochs + 1):
-            train_loss = (
-                _run_cached_epoch(model, train_cache, criterion, train_ctx)
-                if train_cache is not None
-                else _train_second_stage_epoch(
-                    model, train_loader, optimizer, criterion, device
-                )
-            )
-            val_loss = _eval_second_stage_epoch(
-                model, val_cache, val_loader, criterion, val_ctx, train_loss
-            )
-            history["train_loss"].append(train_loss)
-            history["val_loss"].append(val_loss)
-
-            if val_loss < best_loss:
-                best_loss = val_loss
-                best_epoch = epoch
-                best_state = _clone_state_dict(model)
-                stale_epochs = 0
-            else:
-                stale_epochs += 1
-
-            _step_second_stage_scheduler(
-                scheduler, optimizer, val_loss, epoch, has_val, verbose
-            )
-            if verbose:
-                _log_second_stage_epoch_progress(
-                    epoch, epochs, train_loss, val_loss, has_val
-                )
-
-            if patience > 0 and stale_epochs >= patience:
-                if verbose:
-                    t_str = "best val_loss" if has_val else "best train_loss"
-                    print(
-                        f"Early stopping at epoch {epoch} (best epoch: {best_epoch}, "
-                        f"{t_str}: {format_loss_log10(best_loss)})"
-                    )
-                break
-
-    model.load_state_dict(best_state)
+    best_loss, _, history = run_training_loop(
+        model, train_loader, val_loader, optimizer, scheduler, loop_cfg
+    )
     return model, history, best_loss
 
 
 def train_second_stage_models(
-    datasets: dict[str, dict[str, Any]],
+    datasets: dict[str, DatasetBundle],
     criterion: SpectralLoss,
     config: dict[str, Any] | None = None,
     encoding_spec: DatasetEncodingSpec | None = None,
-) -> dict[str, Any]:
+) -> SecondStageResult:
     """Train Stage 9B residual correction models without Bayesian optimization."""
     cfg = config or {}
     base_train_cfg = dict(cfg.get("train_config") or cfg)
+    raw_film_cfg = cfg.get("film_config")
+    film_cfg = (
+        encoding_spec.merge_into(raw_film_cfg)
+        if encoding_spec is not None
+        else dict(raw_film_cfg or {})
+    )
     train_cfg = (
         encoding_spec.merge_into(base_train_cfg)
         if encoding_spec is not None
         else base_train_cfg
     )
+    if "use_film" in cfg:
+        train_cfg["use_film"] = bool(cfg["use_film"])
+
     models_map: dict[str, ResidualCorrectionWrapper] = {}
     histories_map: dict[str, dict[str, list[float]]] = {}
     best_losses: dict[str, float] = {}
 
     for key, ds_bundle in datasets.items():
         model, history, best_loss = _train_single_residual_model(
-            ds_bundle, criterion, train_cfg, group_name=key
+            ds_bundle, criterion, train_cfg, film_cfg, group_name=key
         )
         models_map[key] = model
         histories_map[key] = history
         best_losses[key] = best_loss
 
-    return {
-        "models": models_map,
-        "histories": histories_map,
-        "best_val_losses": best_losses,
-    }
+    return SecondStageResult(
+        models=models_map,
+        histories=histories_map,
+        best_val_losses=best_losses,
+    )
 
 
 def predict_second_stage_spectra(
@@ -541,7 +266,7 @@ def predict_second_stage_spectra(
     df_active = df_meta[active_mask]
     is_unified = "all" in models_2nd
 
-    # Predict residual per region (or unified) and reconstruct I_pred_1 + r_pred.
+    # Predict residual per region/unified and reconstruct I_pred_1 + r_pred.
     groups = (
         [("all", df_active)]
         if is_unified
@@ -549,26 +274,22 @@ def predict_second_stage_spectra(
     )
     for key, df_group in groups:
         key_str = str(key)
-        if key_str not in models_2nd or df_group.empty:
+        if df_group.empty:
             continue
-        model = models_2nd[key_str]
-        model.eval()
-        device = next(model.parameters()).device
+        if key_str not in models_2nd:
+            raise KeyError(
+                f"Active Stage 9B group {key_str!r} is missing from models_2nd "
+                f"(available keys: {sorted(models_2nd.keys())})."
+            )
         row_indices = df_group["spectrum_index"].astype(int).to_numpy()
-        x_np = bundle_pred_1st.ary_intensity[row_indices]
-        e_np = bundle_pred_1st.ary_energy[row_indices]
-        x_t = torch.as_tensor(x_np, dtype=torch.float32, device=device).unsqueeze(1)
-        e_t = torch.as_tensor(e_np, dtype=torch.float32, device=device).unsqueeze(1)
-        meta_records = df_group.to_dict(orient="records")
-        cond = _batch_cond(
-            model,
-            {"x": x_t, "energy": e_t, "meta": meta_records},
-            device,
-            n=len(df_group),
-        )
-        with torch.no_grad():
-            r_pred = model.predict_residual(x_t, cond=cond, energy=e_t)
-        r_np = r_pred.squeeze(1).cpu().numpy().astype(np.float32)
+        r_np = predict_batched_full_spectrum(
+            models_2nd[key_str],
+            bundle_pred_1st.ary_intensity[row_indices],
+            bundle_pred_1st.ary_energy[row_indices],
+            df_group,
+            config=cfg,
+            residual_only=True,
+        ).astype(np.float32)
         ary_residual[row_indices] = r_np
         updated = ary_pred_2nd[row_indices] + r_np
         if clamp_non_negative:
@@ -615,40 +336,13 @@ def _merge_stage_comparison_tables(
     return merged
 
 
-def evaluate_second_stage_comparison(
-    bundle_target: SpectralDataBundle,
-    bundle_pred_1st: SpectralDataBundle,
-    bundle_pred_2nd: SpectralDataBundle,
-    config: dict[str, Any] | None = None,
-) -> dict[str, pd.DataFrame]:
-    """Compare 1st-model and 2-layer predictions on split_2nd_model splits.
-
-    Returns spectral metrics and atomic percentage MAE tables for both
-    models plus side-by-side delta summaries.
-    """
-    cfg = config or {}
-    report_cfg = {
-        **dict(cfg.get("metrics_report") or cfg),
-        "group_by": ["split", "region"],
-    }
-    eval_target = _rebind_split_column_for_eval(bundle_target, "split_2nd_model")
-    eval_1st = _rebind_split_column_for_eval(bundle_pred_1st, "split_2nd_model")
-    eval_2nd = _rebind_split_column_for_eval(bundle_pred_2nd, "split_2nd_model")
-
-    _, summary_1st = calculate_prediction_metrics(
-        eval_target, eval_1st, config=report_cfg
-    )
-    df_metrics_2nd, summary_2nd = calculate_prediction_metrics(
-        eval_target, eval_2nd, config=report_cfg
-    )
-
-    _, atomic_sum_1st = calculate_atomic_percentage_split_statistics(
-        eval_target, eval_1st, config=report_cfg
-    )
-    _, atomic_sum_2nd = calculate_atomic_percentage_split_statistics(
-        eval_target, eval_2nd, config=report_cfg
-    )
-
+def build_second_stage_comparison_tables(
+    summary_1st: pd.DataFrame,
+    summary_2nd: pd.DataFrame,
+    atomic_sum_1st: pd.DataFrame,
+    atomic_sum_2nd: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Build side-by-side Stage 9 vs. 9B spectral and atomic-% delta tables."""
     metric_cols = [
         c
         for c in (
@@ -675,10 +369,59 @@ def evaluate_second_stage_comparison(
     atomic_comparison = _merge_stage_comparison_tables(
         atomic_sum_1st, atomic_sum_2nd, atomic_group_cols, atomic_cols
     )
+    return spectral_comparison, atomic_comparison
 
+
+def evaluate_second_stage_comparison(
+    bundle_target: SpectralDataBundle,
+    bundle_pred_1st: SpectralDataBundle,
+    bundle_pred_2nd: SpectralDataBundle,
+    config: dict[str, Any] | None = None,
+) -> dict[str, pd.DataFrame]:
+    """Compare 1st-model and 2-layer predictions on split_2nd_model splits.
+
+    Returns spectral metrics, atomic percentage sample and summary tables,
+    plus side-by-side delta summaries so Stage 11-12 can reuse them once.
+    """
+    cfg = config or {}
+    report_cfg = {
+        **dict(cfg.get("metrics_report") or cfg),
+        "group_by": ["split", "region"],
+    }
+    if "quantification_config" not in report_cfg and "quantification" in cfg:
+        report_cfg["quantification_config"] = cfg["quantification"]
+    if "normalization_mode" in cfg and "normalization_mode" not in report_cfg:
+        report_cfg["normalization_mode"] = cfg["normalization_mode"]
+
+    eval_target = _rebind_split_column_for_eval(bundle_target, "split_2nd_model")
+    eval_1st = _rebind_split_column_for_eval(bundle_pred_1st, "split_2nd_model")
+    eval_2nd = _rebind_split_column_for_eval(bundle_pred_2nd, "split_2nd_model")
+
+    _, summary_1st = calculate_prediction_metrics(
+        eval_target, eval_1st, config=report_cfg
+    )
+    df_metrics_2nd, summary_2nd = calculate_prediction_metrics(
+        eval_target, eval_2nd, config=report_cfg
+    )
+
+    _, atomic_sum_1st = calculate_atomic_percentage_split_statistics(
+        eval_target, eval_1st, config=report_cfg
+    )
+    df_ap_samples_2nd, atomic_sum_2nd = (
+        calculate_atomic_percentage_split_statistics(
+            eval_target, eval_2nd, config=report_cfg
+        )
+    )
+
+    spectral_comparison, atomic_comparison = (
+        build_second_stage_comparison_tables(
+            summary_1st, summary_2nd, atomic_sum_1st, atomic_sum_2nd
+        )
+    )
     return {
         "prediction_metrics_2nd_model": df_metrics_2nd,
         "prediction_metrics_summary_2nd_model": summary_2nd,
+        "atomic_percentage_samples_2nd_model": df_ap_samples_2nd,
         "atomic_percentage_summary_2nd_model": atomic_sum_2nd,
         "spectral_comparison_2nd_model": spectral_comparison,
         "atomic_comparison_2nd_model": atomic_comparison,
@@ -687,6 +430,7 @@ def evaluate_second_stage_comparison(
 
 __all__ = [
     "ResidualCorrectionWrapper",
+    "build_second_stage_comparison_tables",
     "build_second_stage_datasets",
     "evaluate_second_stage_comparison",
     "predict_second_stage_spectra",

@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 
+from utility.contracts import GPFluxResult
 from utility.flux_and_intensity import (
     compute_die_total_flux,
     integrate_spectral_flux,
@@ -938,7 +939,7 @@ def _matches_gp_filter(value: Any, filter_value: Any) -> bool:
     return value == filter_value
 
 
-def _group_gp_bundle_keys(
+def _group_gp_result_keys(
     datasets: dict[Any, Any], cfg: dict[str, Any]
 ) -> dict[tuple[str | None, str | None], list[Any]]:
     """Group GP bundle dataset keys by (material, recipe) applying filters."""
@@ -962,19 +963,18 @@ def _group_gp_bundle_keys(
 
 
 def _resolve_gp_timeline_data(
-    gp_bundle: dict[str, Any], plot_die: int
+    gp_result: GPFluxResult, plot_die: int
 ) -> dict[Any, dict[str, Any] | None]:
-    """Return cached GP timeline arrays or compute them via models.gp_flux."""
-    plot_data = gp_bundle.get("plot_data") or {}
-    die_cache = plot_data.get(int(plot_die)) or {}
+    """Return cached GP timeline arrays or compute them via gp_flux_analysis."""
+    die_cache = gp_result.plot_data.get(int(plot_die)) or {}
     cached = die_cache.get("timeline")
     if isinstance(cached, dict) and all(
-        key in cached for key in gp_bundle["datasets"]
+        key in cached for key in gp_result.datasets
     ):
         return cached
-    from models.gp_flux import compute_gp_die_flux_timeline_data
+    from models.gp_flux_analysis import compute_gp_die_flux_timeline_data
 
-    return compute_gp_die_flux_timeline_data(gp_bundle, plot_die=int(plot_die))
+    return compute_gp_die_flux_timeline_data(gp_result, plot_die=int(plot_die))
 
 
 def _scatter_gp_split_observations(
@@ -1077,7 +1077,7 @@ def _resolve_gp_timeline_layout(
     has_tuple_keys = any(isinstance(k, tuple) for k in datasets)
     if n_rows == 1 and max_cols < 2 and not has_tuple_keys:
         raise ValueError(
-            f"Expected at least 2 tools in gp_bundle, got {max_cols}."
+            f"Expected at least 2 tools in gp_result, got {max_cols}."
         )
     return n_rows, max(2, max_cols)
 
@@ -1099,21 +1099,24 @@ def _build_gp_timeline_panel_cfg(
 
 
 def plot_gp_die_flux_timeline(
-    gp_bundle: dict[str, Any],
+    gp_result: GPFluxResult,
     plot_config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, Any]:
     """Plot GP die-flux prediction timeline panels per (material, recipe)."""
-    if "models" not in gp_bundle or "datasets" not in gp_bundle:
-        raise ValueError("gp_bundle must contain 'models' and 'datasets' keys.")
+    if not isinstance(gp_result, GPFluxResult):
+        raise TypeError(
+            "plot_gp_die_flux_timeline requires a GPFluxResult instance, "
+            f"got {type(gp_result).__name__}."
+        )
 
-    base_cfg = gp_bundle.get("config") or {}
+    base_cfg = gp_result.config or {}
     cfg = {**base_cfg, **(plot_config or {})}
     plot_die = _resolve_gp_plot_die(base_cfg, plot_config)
-    datasets = gp_bundle["datasets"]
+    datasets = gp_result.datasets
     # Group bundle keys, resolve cached timeline data, and render panels.
-    grouped_keys = _group_gp_bundle_keys(datasets, cfg)
+    grouped_keys = _group_gp_result_keys(datasets, cfg)
     n_rows, n_cols = _resolve_gp_timeline_layout(datasets, grouped_keys)
-    timeline_data = _resolve_gp_timeline_data(gp_bundle, plot_die)
+    timeline_data = _resolve_gp_timeline_data(gp_result, plot_die)
 
     fig, axes_grid = plt.subplots(
         n_rows,

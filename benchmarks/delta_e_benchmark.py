@@ -20,6 +20,7 @@ import models
 import utility
 from schemas.pipeline import PipelineConfig
 from utility.bundle import SpectralDataBundle
+from utility.contracts import TrainingResult
 from utility.config_io import (
     deep_merge_override,
     load_yaml,
@@ -555,11 +556,11 @@ def _assemble_model_metric_rows(
 
 
 def _extract_training_summary(
-    training_results: dict[str, Any],
+    training_results: TrainingResult,
 ) -> tuple[int, float]:
     """Extract (epochs_trained, best_val_loss) for unified or regional runs."""
-    histories = training_results.get("histories") or {}
-    val_eval = training_results.get("val_evaluation") or {}
+    histories = training_results.histories
+    val_eval = training_results.val_evaluation
     if "all" in histories:
         return (
             len(histories["all"].get("val_loss", [])),
@@ -620,7 +621,7 @@ def _run_single_model_benchmark(
         "session_splits": ratio_data["session_splits"],
     }
     bundle_pred_raw = models.predict_spectra(
-        models=training_results["models"],
+        models=training_results.models,
         data=bundle_model,
         config=pred_cfg,
         encoding_spec=encoding_spec,

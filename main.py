@@ -34,12 +34,15 @@ import utility
 from utility import (
     DatasetEncodingSpec,
     DenoiseResult,
+    GPFluxResult,
     NoiseAnalysisResult,
     NormalizationResult,
     PreprocessResult,
+    SecondStageResult,
     SpectralDataBundle,
     SplitResult,
     StandardizationResult,
+    TrainingResult,
     VisualizationInputs,
 )
 import visualization
@@ -60,8 +63,8 @@ class _SecondStageArtifacts:
     """Outputs of optional Stage 9B residual modeling."""
 
     bundle_pred_2nd: SpectralDataBundle | None
-    results_2nd: dict[str, Any] | None
-    tables_2nd: dict[str, Any]
+    results_2nd: SecondStageResult | None
+    tables_2nd: dict[str, pd.DataFrame]
 
 
 def main() -> None:
@@ -282,6 +285,7 @@ def _run_stage_9b_second_stage_residual(
     bundle_norm: SpectralDataBundle,
     bundle_pred: SpectralDataBundle,
     encoding_spec: DatasetEncodingSpec,
+    norm_mode: str,
 ) -> _SecondStageArtifacts:
     """Execute optional Stage 9B second-stage residual correction modeling."""
     # Build residual datasets and train Stage 9B correction models.
@@ -290,12 +294,10 @@ def _run_stage_9b_second_stage_residual(
         bundle_norm, bundle_pred, config=second_stage_cfg
     )
     for grp_name, ds_b in datasets_2nd.items():
-        n_val = len(ds_b["dataset_val"]) if ds_b["dataset_val"] is not None else 0
-        n_test = (
-            len(ds_b["dataset_test"]) if ds_b["dataset_test"] is not None else 0
-        )
+        n_val = len(ds_b.dataset_val) if ds_b.dataset_val is not None else 0
+        n_test = len(ds_b.dataset_test) if ds_b.dataset_test is not None else 0
         print(
-            f"  [2nd:{grp_name}] train={len(ds_b['dataset_train'])}, "
+            f"  [2nd:{grp_name}] train={len(ds_b.dataset_train)}, "
             f"val={n_val}, test={n_test}"
         )
     criterion_2nd = models.SpectralLoss(config=second_stage_cfg["cost"])
@@ -305,15 +307,19 @@ def _run_stage_9b_second_stage_residual(
         config=second_stage_cfg,
         encoding_spec=encoding_spec,
     )
-    # Predict residual-corrected spectra and compare against Stage 9.
+    # Predict residual-corrected spectra and compare against Stage 9 once.
     bundle_pred_2nd, _ = models.predict_second_stage_spectra(
-        results_2nd["models"],
+        results_2nd.models,
         bundle_pred,
         config=second_stage_cfg["prediction"],
         encoding_spec=encoding_spec,
     )
+    eval_cfg_2nd = {
+        **second_stage_cfg,
+        "normalization_mode": norm_mode,
+    }
     tables_2nd = models.evaluate_second_stage_comparison(
-        bundle_norm, bundle_pred, bundle_pred_2nd, config=second_stage_cfg
+        bundle_norm, bundle_pred, bundle_pred_2nd, config=eval_cfg_2nd
     )
     if not tables_2nd["spectral_comparison_2nd_model"].empty:
         print(
@@ -352,24 +358,24 @@ def _build_second_stage_eval_bundles(
 def _run_stages_6_to_10(
     config: dict[str, Any],
     bundle_norm: SpectralDataBundle,
+    norm_mode: str,
     std_res: StandardizationResult,
     encoding_spec: DatasetEncodingSpec,
     session_splits: dict[str, set[str]],
 ) -> tuple[
-    dict[str, Any],
-    pd.DataFrame,
-    dict[str, Any],
+    GPFluxResult,
+    TrainingResult,
     SpectralDataBundle,
     _SecondStageArtifacts,
 ]:
     """Execute Stages 6-10 (GP flux, dataset, loss, train, predict, 9B)."""
     # Stage 6: GP die-flux drift modeling.
     print("\n=== Stage 6: Die Flux Prediction ===")
-    gp_bundle, df_gp_metrics = models.run_gp_flux_pipeline(
+    gp_result = models.run_gp_flux_pipeline(
         bundle_norm.df_meta, config["gp_flux"]
     )
     print("\nDie Flux Error Performance Summary:")
-    print(df_gp_metrics.to_string(index=False))
+    print(gp_result.df_metrics.to_string(index=False))
 
     # Stages 7-9: dataset construction, loss setup, and model training.
     print("\n=== Stage 7: Regional Dataset Definition & Patch Augmentation ===")
@@ -381,9 +387,11 @@ def _run_stages_6_to_10(
         config=config["dataset"],
     )
     for region_name, ds_b in regional_datasets.items():
+        n_val = len(ds_b.dataset_val) if ds_b.dataset_val is not None else 0
+        n_test = len(ds_b.dataset_test) if ds_b.dataset_test is not None else 0
         print(
-            f"  [{region_name}] train samples={len(ds_b['dataset_train'])}, "
-            f"val={len(ds_b['dataset_val'])}, test={len(ds_b['dataset_test'])}"
+            f"  [{region_name}] train samples={len(ds_b.dataset_train)}, "
+            f"val={n_val}, test={n_test}"
         )
 
     print("\n=== Stage 8: Cost Function Preparation ===")
@@ -408,7 +416,7 @@ def _run_stages_6_to_10(
         "session_splits": session_splits,
     }
     bundle_pred_std = models.predict_spectra(
-        models=training_results["models"],
+        models=training_results.models,
         data=bundle_model,
         config=prediction_cfg,
         encoding_spec=encoding_spec,
@@ -433,14 +441,17 @@ def _run_stages_6_to_10(
     second_stage_cfg = config.get("second_stage", {})
     if bool(second_stage_cfg.get("enabled", False)):
         second_stage_res = _run_stage_9b_second_stage_residual(
-            second_stage_cfg, bundle_norm, bundle_pred, encoding_spec
+            second_stage_cfg,
+            bundle_norm,
+            bundle_pred,
+            encoding_spec,
+            norm_mode,
         )
     else:
         second_stage_res = _SecondStageArtifacts(None, None, {})
 
     return (
-        gp_bundle,
-        df_gp_metrics,
+        gp_result,
         training_results,
         bundle_pred,
         second_stage_res,
@@ -486,18 +497,13 @@ def _run_stages_11_to_12(
         bundle_2nd_eval, bundle_pred_2nd_eval = _build_second_stage_eval_bundles(
             bundle_norm, second_stage_res.bundle_pred_2nd
         )
-        df_metrics_2nd, _ = utility.calculate_prediction_metrics(
-            bundle_2nd_eval,
-            bundle_pred_2nd_eval,
-            config=second_stage_cfg["metrics_report"],
-        )
+        df_metrics_2nd = second_stage_tables["prediction_metrics_2nd_model"]
         print(
             "\nMetrics - 2nd Model:\n",
             utility.format_side_by_side_metrics(
                 df_metrics_2nd, config=second_stage_cfg["metrics_report"]
             ).to_string(index=False),
         )
-        second_stage_tables["prediction_metrics_2nd_model"] = df_metrics_2nd
 
     # Stage 12: atomic-% quantification, peak shifts, and CSV archival.
     print("\n=== Stage 12: Atomic % Quantification ===")
@@ -519,26 +525,17 @@ def _run_stages_11_to_12(
 
     df_ap_samples_2nd: pd.DataFrame | None = None
     if bundle_2nd_eval is not None and bundle_pred_2nd_eval is not None:
-        quant_2nd_cfg = {
-            **second_stage_cfg["metrics_report"],
-            "normalization_mode": norm_mode,
-        }
-        df_ap_samples_2nd, df_ap_summary_2nd = (
-            utility.calculate_atomic_percentage_split_statistics(
-                bundle_2nd_eval, bundle_pred_2nd_eval, config=quant_2nd_cfg
-            )
-        )
+        df_ap_samples_2nd = second_stage_tables[
+            "atomic_percentage_samples_2nd_model"
+        ]
+        df_ap_summary_2nd = second_stage_tables[
+            "atomic_percentage_summary_2nd_model"
+        ]
         print(
             "\nAtomic % - 2nd Model:\n",
             utility.format_side_by_side_atomic_percentages(
                 df_ap_summary_2nd, config=second_stage_cfg["metrics_report"]
             ).to_string(index=False),
-        )
-        second_stage_tables["atomic_percentage_samples_2nd_model"] = (
-            df_ap_samples_2nd
-        )
-        second_stage_tables["atomic_percentage_summary_2nd_model"] = (
-            df_ap_summary_2nd
         )
 
     df_peak_energy_shifts = utility.compute_paired_energy_shifts(
@@ -573,21 +570,25 @@ def _run_pipeline_stages(
     """Execute pipeline stages 1-13 with explicit typed data flow."""
     # Stages 1-12: execute modeling, evaluation, and quantification pipeline.
     split_res, split_res_2nd, source_tool = _run_stages_1_to_3(config)
-    stage4 = _run_stage_4(split_res.bundle, config, show_plots)
+    stage3_bundle = (
+        split_res_2nd.bundle
+        if split_res_2nd is not None
+        else split_res.bundle
+    )
+    stage4 = _run_stage_4(stage3_bundle, config, show_plots)
     active_bundle = (
         stage4.denoise_res.bundle_active
         if stage4.denoise_res is not None
         else stage4.noise_res.bundle
     )
     prep_res, norm_res, std_res = _run_stage_5(active_bundle, config)
-    gp_bundle, df_gp_metrics, training_results, bundle_pred, stage9b = (
-        _run_stages_6_to_10(
-            config,
-            norm_res.bundle,
-            std_res,
-            prep_res.encoding_spec,
-            split_res.session_splits,
-        )
+    gp_result, training_results, bundle_pred, stage9b = _run_stages_6_to_10(
+        config,
+        norm_res.bundle,
+        norm_res.normalization_mode,
+        std_res,
+        prep_res.encoding_spec,
+        split_res.session_splits,
     )
     (
         bundle_2nd_eval,
@@ -603,7 +604,7 @@ def _run_pipeline_stages(
         norm_res.normalization_mode,
         source_tool,
         stage4.df_denoise_atomic_summary,
-        df_gp_metrics,
+        gp_result.df_metrics,
         stage9b,
     )
     if not show_plots:
@@ -629,7 +630,7 @@ def _run_pipeline_stages(
         training_results_2nd=stage9b.results_2nd,
         df_atomic_percentage_samples=df_ap_samples,
         df_atomic_percentage_samples_2nd=df_ap_samples_2nd,
-        gp_bundle=gp_bundle,
+        gp_result=gp_result,
         noise_analysis=(
             stage4.noise_res.ary_signal,
             stage4.noise_res.ary_noise,

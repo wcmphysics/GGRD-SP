@@ -269,8 +269,8 @@ def _render_gp_flux_timelines(
     rendered: list[str],
 ) -> None:
     """Render GP die flux timeline and kernel contributions."""
-    gp_bundle = pipeline_data.get("gp_bundle")
-    if not gp_bundle:
+    gp_result = pipeline_data.get("gp_result")
+    if gp_result is None:
         return
     gp_flux_cfg = cfg.get("gp_flux_config") or {}
     gp_plots = gp_flux_cfg.get("plot") or {}
@@ -283,7 +283,7 @@ def _render_gp_flux_timelines(
         "gp_die_flux_timeline", explicit_plots, gp_plots, plot_toggles
     ):
         plot_gp_die_flux_timeline(
-            gp_bundle,
+            gp_result,
             {
                 **gp_flux_cfg,
                 "save_path": f"{output_dir}/gp_die_flux_timeline.png",
@@ -298,7 +298,7 @@ def _render_gp_flux_timelines(
         plot_toggles,
     ):
         plot_gp_flux_kernel_contributions(
-            gp_bundle,
+            gp_result,
             {
                 "save_path": (
                     f"{output_dir}/gp_die_flux_kernel_contributions.png"
@@ -875,18 +875,22 @@ def _render_prediction_comparison_splits(
 
 def _render_optional_training_history(
     plot_toggles: dict[str, bool],
-    training_results: dict[str, Any],
+    training_results: Any,
     output_dir: str,
     suffix: str,
     rendered: list[str],
 ) -> None:
     """Render training loss history plot if enabled and available."""
-    if plot_toggles.get("training_history") and "histories" in training_results:
-        plot_training_history(
-            training_results["histories"],
-            plot_config={"save_path": f"{output_dir}/training_history{suffix}.png"},
-        )
-        rendered.append(f"training_history{suffix}")
+    if plot_toggles.get("training_history") and training_results is not None:
+        histories = training_results.histories
+        if histories:
+            plot_training_history(
+                histories,
+                plot_config={
+                    "save_path": f"{output_dir}/training_history{suffix}.png"
+                },
+            )
+            rendered.append(f"training_history{suffix}")
 
 
 def _render_optional_regional_distribution(
@@ -927,7 +931,7 @@ def _render_model_evaluation_plots(
     ctx = cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg)
     data_orig = eval_artifacts.get("data_original")
     data_pred = eval_artifacts.get("data_predicted")
-    training_results = eval_artifacts.get("training_results") or {}
+    training_results = eval_artifacts.get("training_results")
     output_dir = ctx["output_dir"]
 
     _render_optional_training_history(
@@ -1093,7 +1097,7 @@ def _visualization_inputs_to_dict(
         "df_atomic_percentage_samples_2nd": (
             inputs.df_atomic_percentage_samples_2nd
         ),
-        "gp_bundle": inputs.gp_bundle,
+        "gp_result": inputs.gp_result,
         "noise_analysis": inputs.noise_analysis,
         "denoise_intensity_pair": inputs.denoise_intensity_pair,
         "df_denoise_atomic_samples": inputs.df_denoise_atomic_samples,
