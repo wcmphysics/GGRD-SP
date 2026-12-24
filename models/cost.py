@@ -54,7 +54,7 @@ class SpectralLoss(nn.Module):
         config: dict[str, Any] | None = None,
     ) -> None:
         super().__init__()
-        from utility.config_schema import CostConfig
+        from schemas.training import CostConfig
 
         defaults = CostConfig()
         cfg = config or {}

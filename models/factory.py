@@ -12,7 +12,7 @@ from models.inception import InceptionTime1D
 from models.resnet import ResNet1D
 from models.tcn import TCN1D
 from models.unet import UNet1D
-from utility.config_io import MODEL_SPECS, validate_model_capabilities
+from schemas.model_specs import MODEL_SPECS, validate_model_capabilities
 
 MODEL_REGISTRY: dict[str, type[nn.Module]] = {
     "resnet": ResNet1D,

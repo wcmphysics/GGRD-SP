@@ -12,8 +12,8 @@ from models.factory import (
     NO_SLIDING_WINDOW_MODEL_TYPES,
     validate_registered_model_capabilities,
 )
-from utility.config_io import CNN_1HOMO_MODEL_TYPES, ONE_HOMO_MODEL_TYPES
-from utility.config_schema import BayesianSearchSpaceConfig
+from schemas.model_specs import CNN_1HOMO_MODEL_TYPES, ONE_HOMO_MODEL_TYPES
+from schemas.training import BayesianSearchSpaceConfig
 
 _SHARED_SEARCH_KEYS = (
     "learning_rate",

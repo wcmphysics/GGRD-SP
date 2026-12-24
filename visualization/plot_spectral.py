@@ -152,7 +152,7 @@ def plot_tool_comparison(
         If df_meta is empty, fewer than 2 tools given, or no spectra match.
     """
     check_meta(df_meta, {"region", "die", "tool", "spectrum_index"})
-    from utility.config_schema import GlobalConfig
+    from schemas.common import GlobalConfig
 
     global_defaults = GlobalConfig()
     cfg = compare_config or {}

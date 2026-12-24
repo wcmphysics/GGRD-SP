@@ -216,7 +216,7 @@ Plots should go here and controlled by the dispatcher with one boolean toggle pe
   - `material`, `model_type`, `use_sliding_window`, `apply_denoise`, `unified_model`
   - `source_tool`, `target_tool`, `example_region`
 - **Validation:**
-  - Pydantic (`utility/config_schema.py`) validates the config when it's loaded.
+  - Pydantic (`schemas/`) validates the config when it's loaded.
   - Missing required keys raise an exception that names the missing keys.
   - Defaults live in the YAML or the schema, not in fallback blocks in the code.
 - **No aliases:** never write alias maps or support legacy keys. Unknown keys are tolerated by the schema (`extra="allow"`), and no code may read them as substitutes for canonical keys.

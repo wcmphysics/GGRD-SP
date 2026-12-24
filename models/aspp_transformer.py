@@ -649,7 +649,7 @@ def _parse_aspp_transformer_config(
     n_points: int, cfg: dict[str, Any]
 ) -> dict[str, Any]:
     """Validate and resolve hyperparameters for ASPPWithTransformer1D."""
-    from utility.config_schema import TrainConfig
+    from schemas.training import TrainConfig
 
     defaults = TrainConfig()
 

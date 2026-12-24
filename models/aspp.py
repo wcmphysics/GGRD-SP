@@ -268,7 +268,7 @@ class ASPP1D(BaseSpectralModel1D):
         max_allowed_k = validate_common_model_config(cfg, self.n_points)
 
 
-        from utility.config_schema import TrainConfig
+        from schemas.training import TrainConfig
 
         defaults = TrainConfig()
         backbone_channels = validate_positive_int(

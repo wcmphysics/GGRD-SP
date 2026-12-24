@@ -25,7 +25,7 @@ from models.bo_search_space import (
     pick_unseen_valid_combo,
     validate_model_mode_compatibility,
 )
-from utility.config_schema import BayesianOptConfig
+from schemas.training import BayesianOptConfig
 
 
 def _build_recorder(

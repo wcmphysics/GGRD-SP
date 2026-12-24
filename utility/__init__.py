@@ -30,7 +30,6 @@ from utility.run_output import (
     save_resolved_config_snapshot,
     save_run_metric_tables,
 )
-from utility.config_schema import PipelineConfig
 from utility.energy_shift import (
     compute_paired_energy_shifts,
     estimate_peak_energy,
@@ -103,7 +102,6 @@ __all__ = [
     "SplitResult",
     "StandardizationResult",
     "VisualizationInputs",
-    "PipelineConfig",
     "load_yaml",
     "load_config",
     "resolve_pipeline_config",

@@ -46,7 +46,7 @@ from visualization.plot_timeline import (
     plot_pairing_timeline,
 )
 from utility.bundle import SpectralDataBundle
-from utility.config_schema import GlobalConfig
+from schemas.common import GlobalConfig
 from utility.contracts import VisualizationInputs
 from visualization.plot_training import plot_training_history
 

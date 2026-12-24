@@ -966,7 +966,7 @@ def _validate_training_hyperparameters(
         if int_key in cfg:
             validate_positive_int(cfg[int_key], int_key)
 
-    from utility.config_schema import CostConfig, FiLMConfig, TrainConfig
+    from schemas.training import CostConfig, FiLMConfig, TrainConfig
 
     train_defaults = TrainConfig()
     learning_rate = float(cfg.get("learning_rate", train_defaults.learning_rate))
@@ -1505,7 +1505,7 @@ def _init_training_config(
     )
     _validate_training_model_mode(cfg, model_type, use_sw)
 
-    from utility.config_schema import TrainConfig
+    from schemas.training import TrainConfig
 
     epochs = validate_positive_int(
         cfg.get("epochs", TrainConfig().epochs), "epochs"
@@ -1521,7 +1521,7 @@ def _build_training_model(
     cfg: dict[str, Any], seq_len: int, device: torch.device
 ) -> nn.Module:
     """Instantiate or retrieve target model and move to computation device."""
-    from utility.config_schema import GlobalConfig
+    from schemas.common import GlobalConfig
 
     model_type = str(cfg.get("model_type", GlobalConfig().model_type)).lower()
     model = cfg.get("model") or instantiate_model(
@@ -1541,7 +1541,8 @@ def _prepare_training_execution(
     seq_len: int,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build execution configuration and metadata dictionaries."""
-    from utility.config_schema import GlobalConfig, TrainConfig
+    from schemas.common import GlobalConfig
+    from schemas.training import TrainConfig
 
     train_defaults = TrainConfig()
     exec_cfg = {

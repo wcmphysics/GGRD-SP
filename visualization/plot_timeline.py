@@ -302,7 +302,7 @@ def plot_pairing_timeline(
         If no measurement sessions exist for source or target tool.
     """
     check_meta(df_meta, {"tool", "measurement_id", "time"})
-    from utility.config_schema import GlobalConfig
+    from schemas.common import GlobalConfig
 
     # Resolve tools and parse datetime columns before grouping by material.
     global_defaults = GlobalConfig()

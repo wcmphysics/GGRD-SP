@@ -1,0 +1,684 @@
+"""Data generation, pairing, preprocessing, and splitting schemas (1-5)."""
+
+import math
+from typing import Any, Literal, Self
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
+
+_VALID_SPLIT_NAMES: tuple[str, ...] = ("train", "val", "test")
+
+
+def _reject_bool_int(val: Any, info: Any) -> Any:
+    """Reject booleans before Pydantic int coercion."""
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(
+            f"{info.field_name} must be an integer, got {val!r}."
+        )
+    return val
+
+
+def _reject_bool_number(val: Any, info: Any) -> Any:
+    """Reject booleans and non-finite numbers before float coercion."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(
+            f"{info.field_name} must be a finite number, got {val!r}."
+        )
+    if not math.isfinite(float(val)):
+        raise ValueError(
+            f"{info.field_name} must be finite, got {val!r}."
+        )
+    return val
+
+
+def _reject_non_bool(val: Any, info: Any) -> bool:
+    """Require strict boolean values without coercion."""
+    if not isinstance(val, bool):
+        raise ValueError(
+            f"{info.field_name} must be a boolean, got {val!r}."
+        )
+    return val
+
+
+class ToolOffsetConfig(BaseModel):
+    """Synthetic spectral drift and scale offsets per measurement tool."""
+
+    shift_ev: float = 0.0
+    scale: float = Field(10000.0, gt=0.0)
+    model_config = ConfigDict(extra="allow")
+
+
+class ShirleyGenerationConfig(BaseModel):
+    """Configuration for synthetic Shirley background generation."""
+
+    enabled: bool = True
+    step_ratio: float = Field(0.10, ge=0.0, le=1.0)
+    model_config = ConfigDict(extra="allow")
+
+    _strict_enabled = field_validator("enabled", mode="before")(_reject_non_bool)
+    _strict_step_ratio = field_validator("step_ratio", mode="before")(
+        _reject_bool_number
+    )
+
+
+def _validate_wafer_range(
+    bounds: tuple[float, float] | list[float],
+    name: str,
+    *,
+    strictly_positive: bool = False,
+) -> None:
+    """Validate a [min, max] wafer property range (allowing min == max)."""
+    if len(bounds) != 2:
+        raise ValueError(
+            f"{name} must have 2 bounds [min, max], got {bounds!r}."
+        )
+    lo, hi = float(bounds[0]), float(bounds[1])
+    if not (math.isfinite(lo) and math.isfinite(hi)) or hi < lo:
+        raise ValueError(
+            f"{name} must satisfy finite min <= max, got ({lo}, {hi})."
+        )
+    if strictly_positive and lo <= 0.0:
+        raise ValueError(f"{name} must satisfy min > 0, got ({lo}, {hi}).")
+
+
+def _reject_bool_wafer_bounds(val: Any) -> Any:
+    """Reject boolean elements before Pydantic float coercion."""
+    if isinstance(val, (tuple, list)) and any(isinstance(x, bool) for x in val):
+        raise ValueError(
+            f"Wafer property bounds must be numeric, got {val!r}."
+        )
+    return val
+
+
+class WaferPropertiesConfig(BaseModel):
+    """Wafer-level thickness (nm) and deposition temperature (C) ranges."""
+
+    thickness_range: tuple[float, float] | list[float] = (3.0, 3.0)
+    temperature_range: tuple[float, float] | list[float] = (350.0, 350.0)
+    model_config = ConfigDict(extra="allow")
+
+    reject_bool_bounds = field_validator(
+        "thickness_range", "temperature_range", mode="before"
+    )(_reject_bool_wafer_bounds)
+
+    @model_validator(mode="after")
+    def validate_ranges(self) -> Self:
+        """Validate thickness_range > 0 and temperature_range min <= max."""
+        _validate_wafer_range(
+            self.thickness_range, "thickness_range", strictly_positive=True
+        )
+        _validate_wafer_range(self.temperature_range, "temperature_range")
+        return self
+
+
+class WaferPropertiesOverrideConfig(BaseModel):
+    """Optional per-material override for wafer property ranges."""
+
+    thickness_range: tuple[float, float] | list[float] | None = None
+    temperature_range: tuple[float, float] | list[float] | None = None
+    model_config = ConfigDict(extra="allow")
+
+    reject_bool_bounds = field_validator(
+        "thickness_range", "temperature_range", mode="before"
+    )(_reject_bool_wafer_bounds)
+
+    @model_validator(mode="after")
+    def validate_ranges(self) -> Self:
+        """Validate any provided wafer property range overrides."""
+        if self.thickness_range is not None:
+            _validate_wafer_range(
+                self.thickness_range, "thickness_range", strictly_positive=True
+            )
+        if self.temperature_range is not None:
+            _validate_wafer_range(self.temperature_range, "temperature_range")
+        return self
+
+
+def _validate_region_profile_shirley(
+    region_name: str, profile: dict[str, Any]
+) -> None:
+    """Validate optional Shirley flags inside a material region profile."""
+    if "shirley_enabled" in profile and not isinstance(
+        profile["shirley_enabled"], bool
+    ):
+        raise ValueError(
+            f"Region '{region_name}' shirley_enabled must be a boolean, "
+            f"got {profile['shirley_enabled']!r}."
+        )
+    if "shirley_step_ratio" in profile:
+        ratio = profile["shirley_step_ratio"]
+        if (
+            isinstance(ratio, bool)
+            or not isinstance(ratio, (int, float))
+            or not math.isfinite(float(ratio))
+            or float(ratio) < 0.0
+            or float(ratio) > 1.0
+        ):
+            raise ValueError(
+                f"Region '{region_name}' shirley_step_ratio must be a finite "
+                f"float in [0.0, 1.0], got {ratio!r}."
+            )
+
+
+class MaterialGenerationSpec(BaseModel):
+    """Active spectral regions and optional physics overrides for a material."""
+
+    regions: list[str] = Field(..., min_length=1)
+    relative_strengths: dict[str, float] = Field(default_factory=dict)
+    region_profiles: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    wafer_properties: WaferPropertiesOverrideConfig | None = None
+    model_config = ConfigDict(extra="allow")
+
+    @field_validator("region_profiles")
+    @classmethod
+    def validate_region_profiles_shirley(
+        cls, val: dict[str, dict[str, Any]]
+    ) -> dict[str, dict[str, Any]]:
+        """Validate optional Shirley overrides inside region profiles."""
+        for reg_name, profile in val.items():
+            _validate_region_profile_shirley(reg_name, profile)
+        return val
+
+
+def _validate_identifier_token(
+    name: str, kind: str, *, forbid_underscore: bool = False
+) -> None:
+    """Ensure identifier tokens do not collide with ID delimiters."""
+    if not name or not name.strip():
+        raise ValueError(
+            f"{kind} identifier must be a non-empty string, got {name!r}."
+        )
+    if "-" in name:
+        raise ValueError(
+            f"{kind} identifier {name!r} must not contain '-'; "
+            "'-' is reserved as the measurement_id field delimiter."
+        )
+    if forbid_underscore and "_" in name:
+        raise ValueError(
+            f"{kind} identifier {name!r} must not contain '_'; "
+            "'_' is reserved for predicted tool pairs '{source}_{target}'."
+        )
+
+
+def _validate_recipe_bounds(
+    recipes: dict[str, dict[str, tuple[float, float] | list[float]]]
+) -> None:
+    """Validate recipe names, region lists, and [e_min, e_max] bounds."""
+    for recipe_name, region_map in recipes.items():
+        _validate_identifier_token(recipe_name, "Recipe")
+        if not region_map:
+            raise ValueError(
+                f"Recipe '{recipe_name}' must probe at least one spectral region."
+            )
+        for region_name, bounds in region_map.items():
+            if len(bounds) != 2:
+                raise ValueError(
+                    f"Recipe '{recipe_name}' region '{region_name}' energy range "
+                    f"must have 2 values [e_min, e_max], got {bounds!r}."
+                )
+            e_min, e_max = float(bounds[0]), float(bounds[1])
+            if (
+                not (math.isfinite(e_min) and math.isfinite(e_max))
+                or e_min >= e_max
+            ):
+                raise ValueError(
+                    f"Recipe '{recipe_name}' region '{region_name}' energy range "
+                    f"must satisfy finite e_min < e_max, got ({e_min}, {e_max})."
+                )
+
+
+def _validate_tool_counts(
+    mat_name: str, recipe_name: str, tool_counts: dict[str, int]
+) -> int:
+    """Validate tool names and non-negative integer counts for one group."""
+    if not tool_counts:
+        raise ValueError(
+            f"material_recipes['{mat_name}']['{recipe_name}'] must specify "
+            "at least one tool count."
+        )
+    subtotal = 0
+    for tool_name, count in tool_counts.items():
+        _validate_identifier_token(tool_name, "Tool", forbid_underscore=True)
+        if count < 0:
+            raise ValueError(
+                f"Measurement count for ({mat_name!r}, {recipe_name!r}, "
+                f"{tool_name!r}) must be a non-negative integer, got {count!r}."
+            )
+        subtotal += count
+    return subtotal
+
+
+def _validate_material_recipe_schedule(
+    materials: dict[str, MaterialGenerationSpec],
+    recipes: dict[str, dict[str, tuple[float, float] | list[float]]],
+    material_recipes: dict[str, dict[str, dict[str, int]]],
+) -> None:
+    """Validate material -> recipe -> {tool: count} schedule and tools."""
+    total_measurements = 0
+    for mat_name, recipe_map in material_recipes.items():
+        if mat_name not in materials:
+            raise ValueError(
+                f"material_recipes references unknown material '{mat_name}'. "
+                f"Defined materials: {sorted(materials.keys())}."
+            )
+        if not recipe_map:
+            raise ValueError(
+                f"material_recipes['{mat_name}'] must assign at least one recipe."
+            )
+        for recipe_name, tool_counts in recipe_map.items():
+            if recipe_name not in recipes:
+                raise ValueError(
+                    f"material_recipes['{mat_name}'] references unknown recipe "
+                    f"'{recipe_name}'. Defined recipes: {sorted(recipes.keys())}."
+                )
+            total_measurements += _validate_tool_counts(
+                mat_name, recipe_name, tool_counts
+            )
+    if total_measurements <= 0:
+        raise ValueError(
+            "material_recipes must specify at least one (material, recipe, tool) "
+            "group with measurement count > 0."
+        )
+
+
+def _validate_interval_hours_range(
+    interval_range: tuple[float, float] | list[float]
+) -> None:
+    """Validate interval_hours_range has 2 finite bounds with 0 <= min < max."""
+    if len(interval_range) != 2:
+        raise ValueError(
+            f"interval_hours_range must have 2 bounds, got {interval_range!r}."
+        )
+    lo, hi = float(interval_range[0]), float(interval_range[1])
+    if not (math.isfinite(lo) and math.isfinite(hi)) or lo < 0.0 or hi <= lo:
+        raise ValueError(
+            "interval_hours_range must satisfy finite 0 <= min < max, "
+            f"got ({lo}, {hi})."
+        )
+
+
+class DataGenerationConfig(BaseModel):
+    """Synthetic multi-material and recipe-driven generation parameters."""
+
+    materials: dict[str, MaterialGenerationSpec] = Field(..., min_length=1)
+    recipes: dict[str, dict[str, tuple[float, float] | list[float]]] = Field(
+        ..., min_length=1
+    )
+    material_recipes: dict[str, dict[str, dict[str, int]]] = Field(
+        ..., min_length=1
+    )
+    n_die: int = Field(9, ge=1)
+    n_points: int = Field(100, gt=1)
+    measurements_per_t7_code: int = Field(10, gt=0)
+    interval_hours_range: tuple[float, float] | list[float] = (4.0, 24.0)
+    die_variation_std: float = Field(0.03, ge=0.0)
+    noise_relative_std: float = Field(0.015, ge=0.0)
+    background_relative_strength: float = Field(0.5, gt=0.0)
+    seed: int | None = None
+    tool_offsets: dict[str, ToolOffsetConfig] = Field(default_factory=dict)
+    shirley_background: ShirleyGenerationConfig = Field(
+        default_factory=ShirleyGenerationConfig
+    )
+    wafer_properties: WaferPropertiesConfig = Field(
+        default_factory=WaferPropertiesConfig
+    )
+    model_config = ConfigDict(extra="allow")
+
+    _strict_ints = field_validator(
+        "n_die", "n_points", "measurements_per_t7_code", mode="before"
+    )(_reject_bool_int)
+    _strict_bg = field_validator(
+        "background_relative_strength", mode="before"
+    )(_reject_bool_number)
+
+    @field_validator("material_recipes", mode="before")
+    @classmethod
+    def validate_strict_tool_counts(cls, val: Any) -> Any:
+        """Reject boolean or non-integer counts before Pydantic coercion."""
+        if not isinstance(val, dict):
+            return val
+        for mat_name, recipe_map in val.items():
+            if not isinstance(recipe_map, dict):
+                continue
+            for recipe_name, tool_counts in recipe_map.items():
+                if not isinstance(tool_counts, dict):
+                    continue
+                for tool_name, count in tool_counts.items():
+                    if isinstance(count, bool) or not isinstance(count, int):
+                        raise ValueError(
+                            f"Measurement count for ({mat_name!r}, "
+                            f"{recipe_name!r}, {tool_name!r}) must be an "
+                            f"integer, got {count!r}."
+                        )
+        return val
+
+    @model_validator(mode="after")
+    def validate_generation_structure(self) -> Self:
+        """Validate identifiers, bounds, intervals, and schedule."""
+        for mat_name in self.materials:
+            _validate_identifier_token(mat_name, "Material")
+        for tool_name in self.tool_offsets:
+            _validate_identifier_token(tool_name, "Tool", forbid_underscore=True)
+        _validate_recipe_bounds(self.recipes)
+        _validate_interval_hours_range(self.interval_hours_range)
+        _validate_material_recipe_schedule(
+            self.materials, self.recipes, self.material_recipes
+        )
+        return self
+
+
+class PairingConfig(BaseModel):
+    """Source-to-target temporal bipartite matching parameters."""
+
+    time_threshold_hours: float = Field(12.0, gt=0.0)
+    material_time_threshold_hours: dict[str, float] = Field(default_factory=dict)
+    method: Literal["optimal", "greedy"] = "optimal"
+    source_tool: str | None = None
+    target_tool: str | None = None
+    material: str | None = None
+    match_t7_code: bool = True
+    match_recipe: bool = True
+    model_config = ConfigDict(extra="allow")
+
+    _strict_pairing_bool = field_validator(
+        "match_t7_code", "match_recipe", mode="before"
+    )(_reject_non_bool)
+
+    @model_validator(mode="after")
+    def validate_distinct_tools(self) -> Self:
+        """Reject identical source_tool and target_tool values."""
+        if (
+            self.source_tool
+            and self.target_tool
+            and self.source_tool == self.target_tool
+        ):
+            raise ValueError(
+                "source_tool and target_tool cannot be identical "
+                f"('{self.source_tool}')."
+            )
+        return self
+
+    @field_validator("material_time_threshold_hours")
+    @classmethod
+    def validate_material_time_thresholds(
+        cls, val: dict[str, float]
+    ) -> dict[str, float]:
+        """Ensure per-material pairing thresholds are positive floats."""
+        for mat, thresh in val.items():
+            if not str(mat).strip():
+                raise ValueError(
+                    "material_time_threshold_hours keys must be non-empty strings."
+                )
+            if thresh <= 0.0:
+                raise ValueError(
+                    f"material_time_threshold_hours[{mat!r}] must be > 0.0, "
+                    f"got {thresh}."
+                )
+        return val
+
+
+class NormalizationConfig(BaseModel):
+    """Physical spectral flux and intensity normalization options."""
+
+    normalization_mode: Literal[
+        "by_total_flux_single_die",
+        "by_regional_max_intensity",
+        "by_regional_max_intensity_of_source",
+        "by_mean_intensity_single_die",
+        "no_normalization",
+    ] = "by_total_flux_single_die"
+    eps: float = Field(1e-6, gt=0.0)
+    model_config = ConfigDict(extra="allow")
+
+
+class StandardizationConfig(BaseModel):
+    """Source-tool train-only spectral intensity RMS standardization options."""
+
+    enabled: bool = False
+    eps: float = Field(1e-6, gt=0.0)
+    source_tool: str | None = None
+    model_config = ConfigDict(extra="allow")
+
+
+class MaterialSplitRatios(BaseModel):
+    """Per-material train/val/test split ratios summing to 1.0."""
+
+    train: float = Field(0.0, ge=0.0, le=1.0)
+    val: float = Field(0.0, ge=0.0, le=1.0)
+    test: float = Field(0.0, ge=0.0, le=1.0)
+    model_config = ConfigDict(extra="forbid")
+
+    _strict_ratios = field_validator("train", "val", "test", mode="before")(
+        _reject_bool_number
+    )
+
+    @model_validator(mode="after")
+    def validate_sum_to_one(self) -> Self:
+        """Ensure per-material split ratios are finite and sum to 1.0."""
+        total = self.train + self.val + self.test
+        if abs(total - 1.0) > 1e-4:
+            raise ValueError(
+                f"Material split ratios must sum to 1.0, got {total:.4f} "
+                f"(train={self.train}, val={self.val}, test={self.test})."
+            )
+        return self
+
+
+def _normalize_direct_split_ids(
+    raw_items: list[str], split_name: str
+) -> set[str]:
+    """Strip IDs for one direct split and reject empty identifiers."""
+    cleaned: set[str] = set()
+    for raw_item in raw_items:
+        item = str(raw_item).strip()
+        if not item:
+            raise ValueError(
+                f"direct_assignment['{split_name}'] contains an empty "
+                "measurement ID."
+            )
+        cleaned.add(item)
+    return cleaned
+
+
+def _validate_direct_assignment_mapping(
+    assignment: dict[str, list[str]] | None,
+) -> None:
+    """Validate direct_assignment keys and reject cross-split overlaps."""
+    if not assignment:
+        raise ValueError(
+            "method='direct' requires 'direct_assignment' mapping."
+        )
+    unknown = sorted(set(assignment.keys()) - set(_VALID_SPLIT_NAMES))
+    if unknown:
+        raise ValueError(
+            f"Unknown split keys in direct_assignment: {unknown}. "
+            f"Expected subset of {_VALID_SPLIT_NAMES}."
+        )
+    set_train = _normalize_direct_split_ids(assignment.get("train", []), "train")
+    set_val = _normalize_direct_split_ids(assignment.get("val", []), "val")
+    set_test = _normalize_direct_split_ids(assignment.get("test", []), "test")
+    overlap_tv = set_train & set_val
+    overlap_tt = set_train & set_test
+    overlap_vt = set_val & set_test
+    if overlap_tv or overlap_tt or overlap_vt:
+        raise ValueError(
+            "Direct assignment contains overlapping measurement sessions: "
+            f"train&val={overlap_tv}, train&test={overlap_tt}, "
+            f"val&test={overlap_vt}"
+        )
+
+
+class SplittingConfig(BaseModel):
+    """Session-level train-val-test partitioning parameters."""
+
+    method: Literal["random", "direct", "code_name", "material"] = "random"
+    train_ratio: float = Field(0.5, ge=0.0, le=1.0)
+    val_ratio: float = Field(0.2, ge=0.0, le=1.0)
+    test_ratio: float = Field(0.3, ge=0.0, le=1.0)
+    seed: int | None = None
+    source_tool: str | None = None
+    target_tool: str | None = None
+    allow_unassigned: bool = False
+    split_column: str = "split"
+    direct_assignment: dict[str, list[str]] | None = None
+    code_name_level: Literal["material_recipe", "material", "recipe"] = (
+        "material_recipe"
+    )
+    code_name_assignment: dict[
+        Literal["train", "val", "test"], list[str]
+    ] | None = None
+    material_splits: dict[str, MaterialSplitRatios] | None = None
+    model_config = ConfigDict(extra="allow")
+
+    _strict_ratios = field_validator(
+        "train_ratio", "val_ratio", "test_ratio", mode="before"
+    )(_reject_bool_number)
+
+    def _collect_group_splits(
+        self,
+        assignment: dict[Literal["train", "val", "test"], list[str]],
+        field_name: str,
+        item_label: str,
+    ) -> dict[str, list[str]]:
+        """Map each configured group name to its assigned splits."""
+        group_to_splits: dict[str, list[str]] = {}
+        for split_name in _VALID_SPLIT_NAMES:
+            seen: set[str] = set()
+            for raw_item in assignment.get(split_name, []):
+                item = raw_item.strip()
+                if not item:
+                    raise ValueError(
+                        f"{field_name}['{split_name}'] contains an empty "
+                        f"{item_label}."
+                    )
+                if item in seen:
+                    raise ValueError(
+                        f"Duplicate {item_label} '{item}' in "
+                        f"{field_name}['{split_name}']."
+                    )
+                seen.add(item)
+                group_to_splits.setdefault(item, []).append(split_name)
+        return group_to_splits
+
+    def _validate_multi_split_ratios(
+        self,
+        group_to_splits: dict[str, list[str]],
+        item_label: str,
+    ) -> None:
+        """Ensure splits shared by a multi-split group have positive ratios."""
+        ratio_map = {
+            "train": self.train_ratio,
+            "val": self.val_ratio,
+            "test": self.test_ratio,
+        }
+        for group_name, splits in group_to_splits.items():
+            if len(splits) > 1 and any(ratio_map[s] <= 0.0 for s in splits):
+                raise ValueError(
+                    f"{item_label.capitalize()} '{group_name}' is assigned to "
+                    f"multiple splits {splits}, so each must have a positive "
+                    f"ratio; got {ratio_map}."
+                )
+
+    def _validate_group_assignment_config(
+        self,
+        assignment: dict[Literal["train", "val", "test"], list[str]] | None,
+        method_name: str,
+        field_name: str,
+        item_label: str,
+    ) -> None:
+        """Validate group assignment mapping and multi-split ratios."""
+        if not assignment:
+            raise ValueError(
+                f"method='{method_name}' requires '{field_name}' mapping."
+            )
+        group_to_splits = self._collect_group_splits(
+            assignment, field_name, item_label
+        )
+        if not group_to_splits:
+            raise ValueError(
+                f"method='{method_name}' requires at least one {item_label} "
+                f"in '{field_name}'."
+            )
+        if not assignment.get("train"):
+            raise ValueError(
+                f"method='{method_name}' requires at least one {item_label} "
+                "in 'train'."
+            )
+        if not (assignment.get("val") or assignment.get("test")):
+            raise ValueError(
+                f"method='{method_name}' requires at least one {item_label} "
+                "in 'val' or 'test'."
+            )
+        self._validate_multi_split_ratios(group_to_splits, item_label)
+
+    def _validate_material_splits(self) -> None:
+        """Validate per-material split ratios and train/eval coverage."""
+        if not self.material_splits:
+            raise ValueError(
+                "method='material' requires non-empty 'material_splits' mapping."
+            )
+        seen: set[str] = set()
+        has_train = False
+        has_eval = False
+        for raw_mat, ratios in self.material_splits.items():
+            mat = raw_mat.strip()
+            if not mat:
+                raise ValueError(
+                    "material_splits contains an empty material name."
+                )
+            if mat in seen:
+                raise ValueError(
+                    f"Duplicate material name '{mat}' in material_splits."
+                )
+            seen.add(mat)
+            if ratios.train > 0.0:
+                has_train = True
+            if ratios.val > 0.0 or ratios.test > 0.0:
+                has_eval = True
+
+        if not has_train:
+            raise ValueError(
+                "method='material' requires at least one material with "
+                "train > 0.0 in 'material_splits'."
+            )
+        if not has_eval:
+            raise ValueError(
+                "method='material' requires at least one material with "
+                "val > 0.0 or test > 0.0 in 'material_splits'."
+            )
+
+    @model_validator(mode="after")
+    def validate_ratios_sum_to_one(self) -> Self:
+        """Verify partition ratios sum to 1.0 or assignment mapping is set."""
+        if self.method == "random":
+            total = self.train_ratio + self.val_ratio + self.test_ratio
+            if abs(total - 1.0) > 1e-4:
+                raise ValueError(
+                    f"Partition ratios must sum to 1.0, got {total:.4f} "
+                    f"(train={self.train_ratio}, val={self.val_ratio}, "
+                    f"test={self.test_ratio})."
+                )
+            if self.train_ratio == 0.0 or self.val_ratio + self.test_ratio == 0.0:
+                raise ValueError(
+                    f"Unsupported random split ratios: train={self.train_ratio}, "
+                    f"val={self.val_ratio}, test={self.test_ratio}. Expected a "
+                    "positive train_ratio and at least one positive evaluation "
+                    "ratio."
+                )
+        elif self.method == "direct":
+            _validate_direct_assignment_mapping(self.direct_assignment)
+        elif self.method == "code_name":
+            self._validate_group_assignment_config(
+                self.code_name_assignment,
+                "code_name",
+                "code_name_assignment",
+                "code name",
+            )
+        elif self.method == "material":
+            self._validate_material_splits()
+        return self

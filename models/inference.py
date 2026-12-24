@@ -49,7 +49,7 @@ _EXTRA_PREDICTION_METRIC_COLS: tuple[str, ...] = (
 
 def _default_tools() -> tuple[str, str]:
     """Return canonical default (source_tool, target_tool) from GlobalConfig."""
-    from utility.config_schema import GlobalConfig
+    from schemas.common import GlobalConfig
 
     defaults = GlobalConfig()
     return defaults.source_tool, defaults.target_tool

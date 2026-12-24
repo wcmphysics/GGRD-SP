@@ -190,7 +190,8 @@ class DieFluxExactGPModel(gpytorch.models.ExactGP):
 
 def get_default_gp_flux_config() -> dict[str, Any]:
     """Return default configuration options for GP die flux prediction."""
-    from utility.config_schema import GPFluxConfig, resolve_subconfig
+    from schemas.common import resolve_subconfig
+    from schemas.gp_flux import GPFluxConfig
 
     return resolve_subconfig(GPFluxConfig)
 
@@ -249,7 +250,8 @@ def build_gp_flux_dataset(
     recipe: str | None = None,
 ) -> dict[str, Any]:
     """Extract and prepare train/val/test die-flux GP tensors for a group."""
-    from utility.config_schema import GPFluxConfig, resolve_subconfig
+    from schemas.common import resolve_subconfig
+    from schemas.gp_flux import GPFluxConfig
 
     # Filter tool/material/recipe records and deduplicate to die-level rows.
     cfg = resolve_subconfig(GPFluxConfig, config)
@@ -322,7 +324,7 @@ def _resolve_gp_train_params(
     cfg: dict[str, Any],
 ) -> tuple[int, float, float, int]:
     """Extract and validate GP optimization hyperparameters."""
-    from utility.config_schema import GPFluxTraining
+    from schemas.gp_flux import GPFluxTraining
 
     defaults = GPFluxTraining()
     train_cfg = cfg.get("training", {})
@@ -821,7 +823,8 @@ def run_gp_flux_pipeline(
         Dictionary of trained model bundles and the performance metrics
         DataFrame.
     """
-    from utility.config_schema import GPFluxConfig, resolve_subconfig
+    from schemas.common import resolve_subconfig
+    from schemas.gp_flux import GPFluxConfig
 
     cfg = resolve_subconfig(GPFluxConfig, config)
     tools_to_run = _resolve_gp_tools(df_meta, cfg)

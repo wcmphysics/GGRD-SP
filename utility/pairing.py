@@ -12,7 +12,8 @@ import pandas as pd
 from scipy.optimize import linear_sum_assignment
 
 from utility.bundle import SpectralDataBundle
-from utility.config_schema import PairingConfig, resolve_subconfig
+from schemas.common import resolve_subconfig
+from schemas.data import PairingConfig
 
 
 def get_default_pairing_config() -> dict[str, Any]:
