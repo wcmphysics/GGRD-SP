@@ -9,22 +9,12 @@ from typing import Any
 import warnings
 
 from models.factory import (
-    NO_SLIDING_WINDOW_MODEL_TYPES,
+    get_model_registration,
     validate_registered_model_capabilities,
 )
-from schemas.model_specs import CNN_1HOMO_MODEL_TYPES, ONE_HOMO_MODEL_TYPES
+from schemas.model_specs import SLIDING_WINDOW_BO_SEARCH_KEYS
 from schemas.training import BayesianSearchSpaceConfig
 
-_SHARED_SEARCH_KEYS = (
-    "learning_rate",
-    "l2_weight",
-    "batch_size",
-    "dropout",
-    "use_film",
-    "film_shortcut",
-    "film_internal_layers",
-)
-_SLIDING_WINDOW_SEARCH_KEYS = ("window_size", "stride")
 _HIERARCHY_KEYS = (
     "shortcut",
     "use_film",
@@ -40,136 +30,13 @@ _PAIR_LABELS = {
 }
 _LABEL_TO_PAIR = {v: k for k, v in _PAIR_LABELS.items()}
 
-_MODEL_ACTIVE_SEARCH_KEYS: dict[str, frozenset[str]] = {
-    "resnet": frozenset(
-        {
-            *_SHARED_SEARCH_KEYS,
-            "kernel_size",
-            "resnet_channel",
-            "num_layers",
-            "shortcut",
-        }
-    ),
-    "resnet_1homo": frozenset(
-        {
-            *_SHARED_SEARCH_KEYS,
-            "kernel_size",
-            "resnet_channel",
-            "num_layers",
-            "shortcut",
-        }
-    ),
-    "unet": frozenset(
-        {*_SHARED_SEARCH_KEYS, "kernel_size", "unet_channel", "depth", "shortcut"}
-    ),
-    "unet_1homo": frozenset(
-        {*_SHARED_SEARCH_KEYS, "kernel_size", "unet_channel", "depth", "shortcut"}
-    ),
-    "aspp": frozenset(
-        {
-            *_SHARED_SEARCH_KEYS,
-            "kernel_size",
-            "aspp_backbone_channel",
-            "aspp_channel",
-            "multi_grid",
-            "aspp_rates",
-            "shortcut",
-        }
-    ),
-    "aspp_1homo": frozenset(
-        {
-            *_SHARED_SEARCH_KEYS,
-            "kernel_size",
-            "aspp_backbone_channel",
-            "aspp_channel",
-            "multi_grid",
-            "aspp_rates",
-            "shortcut",
-        }
-    ),
-    "aspp_with_transformer": frozenset(
-        {
-            *_SHARED_SEARCH_KEYS,
-            "kernel_size",
-            "aspp_backbone_channel",
-            "aspp_channel",
-            "multi_grid",
-            "aspp_rates",
-            "fov_transformer_layers",
-            "energy_transformer_layers",
-            "transformer_heads",
-            "transformer_feedforward_multiplier",
-            "transformer_dropout",
-            "use_channel_attention",
-            "channel_attention_reduction",
-            "shortcut",
-        }
-    ),
-    "fpn": frozenset(
-        {
-            *_SHARED_SEARCH_KEYS,
-            "kernel_size",
-            "fpn_base_channel",
-            "fpn_pyramid_channel",
-            "depth",
-            "shortcut",
-        }
-    ),
-    "inception_time": frozenset(
-        {
-            *_SHARED_SEARCH_KEYS,
-            "inception_channel",
-            "bottleneck_channels",
-            "kernel_sizes",
-            "num_blocks",
-            "modules_per_block",
-            "use_bottleneck",
-            "shortcut",
-        }
-    ),
-    "tcn": frozenset(
-        {
-            *_SHARED_SEARCH_KEYS,
-            "kernel_size",
-            "tcn_channel",
-            "dilations",
-            "shortcut",
-        }
-    ),
-    "1homo": frozenset(
-        {
-            "learning_rate",
-            "l2_weight",
-            "batch_size",
-            "use_film",
-            "energy_curve_mode",
-            "shift_polynomial_degree",
-            "gain_polynomial_degree",
-            "energy_mlp_hidden_dim",
-            "max_shift_ev",
-            "resolution_kernel_points",
-            "resolution_span_ev",
-            "use_inelastic_tail",
-            "micro_refinement_type",
-            "micro_refinement_channels",
-            "micro_refinement_layers",
-            "micro_refinement_depth",
-            "micro_refinement_kernel_size",
-        }
-    ),
-}
-
 
 def resolve_active_search_keys(model_type: str, use_sw: bool) -> frozenset[str]:
     """Return valid search_space keys for the active model and SW mode."""
-    if model_type not in _MODEL_ACTIVE_SEARCH_KEYS:
-        raise ValueError(
-            f"Unsupported model_type={model_type!r} for Bayesian optimization. "
-            f"Expected one of {sorted(_MODEL_ACTIVE_SEARCH_KEYS.keys())}."
-        )
-    keys = set(_MODEL_ACTIVE_SEARCH_KEYS[model_type])
-    if use_sw and model_type not in NO_SLIDING_WINDOW_MODEL_TYPES:
-        keys.update(_SLIDING_WINDOW_SEARCH_KEYS)
+    registration = get_model_registration(model_type)
+    keys = set(registration.spec.bo_search_keys)
+    if use_sw and registration.spec.supports_sliding_window:
+        keys.update(SLIDING_WINDOW_BO_SEARCH_KEYS)
     return frozenset(keys)
 
 
@@ -215,66 +82,30 @@ def partition_search_space(
     return fixed_overrides, searched_candidates
 
 
-_MICRO_REFINEMENT_DEFAULTS: dict[str, Any] = {
-    "micro_refinement_channels": 16,
-    "micro_refinement_layers": 2,
-    "micro_refinement_depth": 2,
-    "micro_refinement_kernel_size": 5,
-}
-_MICRO_REFINEMENT_INACTIVE_KEYS: dict[str, tuple[str, ...]] = {
-    "none": tuple(_MICRO_REFINEMENT_DEFAULTS.keys()),
-    "cnn": ("micro_refinement_depth",),
-    "unet": ("micro_refinement_layers",),
-}
-
-
 def build_canonical_defaults(
     base_cfg: dict[str, Any],
     fixed_overrides: dict[str, Any],
     searched_candidates: dict[str, list[Any]],
+    *,
+    model_type: str | None = None,
 ) -> dict[str, Any]:
-    """Compute canonical placeholder values for inactive micro parameters."""
-    defaults: dict[str, Any] = {
-        "micro_refinement_type": str(
-            fixed_overrides.get(
-                "micro_refinement_type",
-                base_cfg.get("micro_refinement_type", "none"),
-            )
-        ).lower()
-    }
-    for key, fallback in _MICRO_REFINEMENT_DEFAULTS.items():
-        if key in searched_candidates:
-            defaults[key] = min(searched_candidates[key])
-        elif key in fixed_overrides:
-            defaults[key] = fixed_overrides[key]
-        else:
-            defaults[key] = base_cfg.get(key, fallback)
-    return defaults
-
-
-def _canonicalize_micro_refinement_params(
-    out: dict[str, Any],
-    locked: frozenset[str] | set[str],
-    canon_defaults: dict[str, Any] | None,
-) -> None:
-    """Collapse inactive micro_refinement_* parameters to canonical defaults."""
-    defaults = canon_defaults or _MICRO_REFINEMENT_DEFAULTS
-    raw_type = out.get(
-        "micro_refinement_type",
-        defaults.get("micro_refinement_type", "none"),
-    )
-    eff_type = str(raw_type).lower()
-    for key in _MICRO_REFINEMENT_INACTIVE_KEYS.get(eff_type, ()):
-        if key not in locked and key in out:
-            out[key] = defaults.get(key, _MICRO_REFINEMENT_DEFAULTS[key])
+    """Compute canonical placeholder values via registered model hook."""
+    if model_type is None:
+        return {}
+    builder = get_model_registration(model_type).canonical_defaults_builder
+    if builder is None:
+        return {}
+    return builder(base_cfg, fixed_overrides, searched_candidates)
 
 
 def canonicalize_hierarchy_params(
     params: dict[str, Any],
     fixed_keys: frozenset[str] | set[str] | None = None,
     canon_defaults: dict[str, Any] | None = None,
+    *,
+    model_type: str | None = None,
 ) -> dict[str, Any]:
-    """Collapse inactive conditional FiLM and micro parameters to defaults."""
+    """Collapse inactive conditional FiLM and registered model parameters."""
     out = dict(params)
     locked = fixed_keys or frozenset()
     shortcut_on = bool(out.get("shortcut", True))
@@ -285,7 +116,10 @@ def canonicalize_hierarchy_params(
         out.get("film_shortcut", False)
     ):
         out["film_internal_layers"] = True
-    _canonicalize_micro_refinement_params(out, locked, canon_defaults)
+    if model_type is not None:
+        canon_fn = get_model_registration(model_type).param_canonicalizer
+        if canon_fn is not None:
+            canon_fn(out, locked, canon_defaults)
     return out
 
 
@@ -294,10 +128,15 @@ def canonical_param_key(
     tracked_keys: Sequence[str],
     fixed_keys: frozenset[str] | set[str] | None = None,
     canon_defaults: dict[str, Any] | None = None,
+    *,
+    model_type: str | None = None,
 ) -> str:
     """Return deterministic JSON key for deduplicating parameter sets."""
     canon = canonicalize_hierarchy_params(
-        params, fixed_keys=fixed_keys, canon_defaults=canon_defaults
+        params,
+        fixed_keys=fixed_keys,
+        canon_defaults=canon_defaults,
+        model_type=model_type,
     )
     subset = {k: canon.get(k) for k in sorted(tracked_keys)}
     return json.dumps(subset, sort_keys=True)
@@ -321,80 +160,35 @@ def _check_sw_bounds(
     return seq_len, None
 
 
-def _check_micro_refinement_constraints(
-    trial_cfg: dict[str, Any], seq_len: int
-) -> str | None:
-    """Check micro_refinement_kernel_size and depth against sequence length."""
-    micro_type = str(trial_cfg.get("micro_refinement_type", "none")).lower()
-    if micro_type == "none":
-        return None
-    mk = int(trial_cfg.get("micro_refinement_kernel_size", 5))
-    if mk > seq_len:
-        return (
-            f"micro_refinement_kernel_size ({mk}) exceeds "
-            f"sequence length ({seq_len})."
-        )
-    if micro_type == "unet":
-        depth = int(trial_cfg.get("micro_refinement_depth", 2))
-        if (2**depth) > seq_len:
-            return (
-                f"2**micro_refinement_depth ({2**depth}) exceeds "
-                f"sequence length ({seq_len})."
-            )
-    return None
-
-
 def _check_seq_len_constraints(
     trial_cfg: dict[str, Any], full_len: int, use_sw: bool
-) -> str | None:
+) -> tuple[int, str | None]:
     """Check window, stride, kernel, and depth consistency."""
     if use_sw:
         seq_len, sw_err = _check_sw_bounds(trial_cfg, full_len)
         if sw_err is not None:
-            return sw_err
+            return seq_len, sw_err
     else:
         seq_len = full_len
 
     if "kernel_size" in trial_cfg and int(trial_cfg["kernel_size"]) > seq_len:
-        return (
+        return seq_len, (
             f"kernel_size ({trial_cfg['kernel_size']}) exceeds "
             f"sequence length ({seq_len})."
         )
     if "kernel_sizes" in trial_cfg:
         max_k = max(int(k) for k in trial_cfg["kernel_sizes"])
         if max_k > seq_len:
-            return (
+            return seq_len, (
                 f"max(kernel_sizes) ({max_k}) exceeds "
                 f"sequence length ({seq_len})."
             )
     if "depth" in trial_cfg and (2 ** int(trial_cfg["depth"])) > seq_len:
-        return (
+        return seq_len, (
             f"2**depth ({2 ** int(trial_cfg['depth'])}) exceeds "
             f"sequence length ({seq_len})."
         )
-    return _check_micro_refinement_constraints(trial_cfg, seq_len)
-
-
-def _check_transformer_constraints(
-    trial_cfg: dict[str, Any], model_type: str
-) -> str | None:
-    """Check ASPPWithTransformer head divisibility and RoPE constraints."""
-    if model_type != "aspp_with_transformer":
-        return None
-    aspp_ch = int(trial_cfg.get("aspp_channel", 32))
-    heads = int(trial_cfg.get("transformer_heads", 4))
-    if heads < 1 or aspp_ch % heads != 0:
-        return (
-            f"aspp_channel ({aspp_ch}) is not divisible by "
-            f"transformer_heads ({heads})."
-        )
-    pos_mode = str(trial_cfg.get("energy_pos_encoding_mode", "rope_and_macro"))
-    if pos_mode == "rope_and_macro" and ((aspp_ch // heads) % 2 != 0):
-        return (
-            f"RoPE requires even (aspp_channel // transformer_heads), got "
-            f"{aspp_ch} // {heads} = {aspp_ch // heads}."
-        )
-    return None
+    return seq_len, None
 
 
 def _check_lr_constraints(trial_cfg: dict[str, Any]) -> str | None:
@@ -414,6 +208,28 @@ def _check_lr_constraints(trial_cfg: dict[str, Any]) -> str | None:
     return None
 
 
+def _check_1homo_constraints(
+    trial_cfg: dict[str, Any], model_type: str
+) -> str | None:
+    """Validate 1-homogeneity batch-norm and stoichiometry FiLM guards."""
+    spec = get_model_registration(model_type).spec
+    if not spec.is_1homo:
+        return None
+    if spec.uses_conv_batch_norm_flag and bool(
+        trial_cfg.get("use_batch_norm", False)
+    ):
+        return f"{model_type} forbids use_batch_norm=True."
+    if bool(trial_cfg.get("use_film", False)) and (
+        bool(trial_cfg.get("encode_relative_intensity", False))
+        or bool(trial_cfg.get("encode_flux", False))
+    ):
+        return (
+            f"{model_type} with use_film=True forbids "
+            "encode_relative_intensity and encode_flux."
+        )
+    return None
+
+
 def _check_shortcut_and_1homo_constraints(
     trial_cfg: dict[str, Any], model_type: str
 ) -> str | None:
@@ -423,21 +239,7 @@ def _check_shortcut_and_1homo_constraints(
             return "film_shortcut=True requires shortcut=True."
         if not bool(trial_cfg.get("use_film", False)):
             return "film_shortcut=True requires use_film=True."
-    if model_type in CNN_1HOMO_MODEL_TYPES and bool(
-        trial_cfg.get("use_batch_norm", False)
-    ):
-        return f"{model_type} forbids use_batch_norm=True."
-    if model_type in ONE_HOMO_MODEL_TYPES and bool(
-        trial_cfg.get("use_film", False)
-    ):
-        if bool(trial_cfg.get("encode_relative_intensity", False)) or bool(
-            trial_cfg.get("encode_flux", False)
-        ):
-            return (
-                f"{model_type} with use_film=True forbids "
-                "encode_relative_intensity and encode_flux."
-            )
-    return None
+    return _check_1homo_constraints(trial_cfg, model_type)
 
 
 def check_trial_compatibility(
@@ -447,12 +249,18 @@ def check_trial_compatibility(
     use_sw: bool,
 ) -> str | None:
     """Return incompatibility reason if trial_cfg is invalid, else None."""
-    return (
-        _check_shortcut_and_1homo_constraints(trial_cfg, model_type)
-        or _check_seq_len_constraints(trial_cfg, full_len, use_sw)
-        or _check_transformer_constraints(trial_cfg, model_type)
-        or _check_lr_constraints(trial_cfg)
-    )
+    base_err = _check_shortcut_and_1homo_constraints(trial_cfg, model_type)
+    if base_err is not None:
+        return base_err
+    seq_len, seq_err = _check_seq_len_constraints(trial_cfg, full_len, use_sw)
+    if seq_err is not None:
+        return seq_err
+    validator = get_model_registration(model_type).trial_validator
+    if validator is not None:
+        hook_err = validator(trial_cfg, seq_len)
+        if hook_err is not None:
+            return hook_err
+    return _check_lr_constraints(trial_cfg)
 
 
 def _encode_float_choice(
@@ -687,6 +495,8 @@ def _make_hierarchy_codecs(
     encoders: dict[str, Callable[[Any], Any]],
     fixed_keys: frozenset[str],
     canon_defaults: dict[str, Any] | None = None,
+    *,
+    model_type: str | None = None,
 ) -> tuple[Callable[[dict[str, Any]], dict[str, Any]], Callable[[dict[str, Any]], dict[str, Any]]]:
     """Create Ax->model decoder and model->Ax encoder for Tree 1."""
 
@@ -702,12 +512,18 @@ def _make_hierarchy_codecs(
             else:
                 out[k] = v
         return canonicalize_hierarchy_params(
-            out, fixed_keys=fixed_keys, canon_defaults=canon_defaults
+            out,
+            fixed_keys=fixed_keys,
+            canon_defaults=canon_defaults,
+            model_type=model_type,
         )
 
     def encode_to_ax(params: dict[str, Any]) -> dict[str, Any]:
         canon = canonicalize_hierarchy_params(
-            params, fixed_keys=fixed_keys, canon_defaults=canon_defaults
+            params,
+            fixed_keys=fixed_keys,
+            canon_defaults=canon_defaults,
+            model_type=model_type,
         )
         encoded: dict[str, Any] = {
             k: enc_fn(canon[k]) for k, enc_fn in encoders.items()
@@ -765,6 +581,8 @@ def build_ax_search_space(
     base_cfg: dict[str, Any],
     fixed_overrides: dict[str, Any],
     searched_candidates: dict[str, list[Any]],
+    *,
+    model_type: str | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     Callable[[dict[str, Any]], dict[str, Any]],
@@ -788,7 +606,7 @@ def build_ax_search_space(
     )
     h_meta = _attach_hierarchy_nodes(parameters, h_info)
     canon_defaults = build_canonical_defaults(
-        base_cfg, fixed_overrides, searched_candidates
+        base_cfg, fixed_overrides, searched_candidates, model_type=model_type
     )
     decode_fn, encode_fn = _make_hierarchy_codecs(
         h_meta,
@@ -796,6 +614,7 @@ def build_ax_search_space(
         encoders,
         frozenset(fixed_overrides.keys()),
         canon_defaults=canon_defaults,
+        model_type=model_type,
     )
     return parameters, decode_fn, encode_fn
 
@@ -811,13 +630,14 @@ def enumerate_valid_combinations(
     """Enumerate distinct canonical valid combinations and return counts."""
     fixed_keys = frozenset(fixed_overrides.keys())
     canon_defaults = build_canonical_defaults(
-        base_cfg, fixed_overrides, searched_candidates
+        base_cfg, fixed_overrides, searched_candidates, model_type=model_type
     )
     if not searched_candidates:
         merged = canonicalize_hierarchy_params(
             {**base_cfg, **fixed_overrides},
             fixed_keys=fixed_keys,
             canon_defaults=canon_defaults,
+            model_type=model_type,
         )
         err = check_trial_compatibility(merged, model_type, full_len, use_sw)
         if err is not None:
@@ -834,13 +654,17 @@ def enumerate_valid_combinations(
     for combo in itertools.product(*lists):
         raw_params = {**fixed_overrides, **dict(zip(keys, combo))}
         canon_params = canonicalize_hierarchy_params(
-            raw_params, fixed_keys=fixed_keys, canon_defaults=canon_defaults
+            raw_params,
+            fixed_keys=fixed_keys,
+            canon_defaults=canon_defaults,
+            model_type=model_type,
         )
         key = canonical_param_key(
             canon_params,
             tracked_keys,
             fixed_keys=fixed_keys,
             canon_defaults=canon_defaults,
+            model_type=model_type,
         )
         if key in seen_canon:
             continue
@@ -859,13 +683,19 @@ def pick_unseen_valid_combo(
     rng: random.Random,
     fixed_keys: frozenset[str] | set[str] | None = None,
     canon_defaults: dict[str, Any] | None = None,
+    *,
+    model_type: str | None = None,
 ) -> dict[str, Any] | None:
     """Select a random unseen valid parameter dict, or None if exhausted."""
     unseen = [
         p
         for p in valid_pool
         if canonical_param_key(
-            p, tracked_keys, fixed_keys=fixed_keys, canon_defaults=canon_defaults
+            p,
+            tracked_keys,
+            fixed_keys=fixed_keys,
+            canon_defaults=canon_defaults,
+            model_type=model_type,
         )
         not in seen_keys
     ]

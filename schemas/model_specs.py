@@ -7,55 +7,166 @@ Kept free of internal package imports so `schemas/` sits strictly below
 from dataclasses import dataclass
 from typing import Any
 
+SHARED_BO_SEARCH_KEYS: frozenset[str] = frozenset(
+    {
+        "learning_rate",
+        "l2_weight",
+        "batch_size",
+        "dropout",
+        "use_film",
+        "film_shortcut",
+        "film_internal_layers",
+    }
+)
+SLIDING_WINDOW_BO_SEARCH_KEYS: frozenset[str] = frozenset(
+    {"window_size", "stride"}
+)
+
+_RESNET_BO_KEYS = frozenset(
+    {
+        *SHARED_BO_SEARCH_KEYS,
+        "kernel_size",
+        "resnet_channel",
+        "num_layers",
+        "shortcut",
+    }
+)
+_UNET_BO_KEYS = frozenset(
+    {*SHARED_BO_SEARCH_KEYS, "kernel_size", "unet_channel", "depth", "shortcut"}
+)
+_ASPP_BO_KEYS = frozenset(
+    {
+        *SHARED_BO_SEARCH_KEYS,
+        "kernel_size",
+        "aspp_backbone_channel",
+        "aspp_channel",
+        "multi_grid",
+        "aspp_rates",
+        "shortcut",
+    }
+)
+_ASPP_TRANSFORMER_BO_KEYS = frozenset(
+    {
+        *_ASPP_BO_KEYS,
+        "fov_transformer_layers",
+        "energy_transformer_layers",
+        "transformer_heads",
+        "transformer_feedforward_multiplier",
+        "transformer_dropout",
+        "use_channel_attention",
+        "channel_attention_reduction",
+    }
+)
+_FPN_BO_KEYS = frozenset(
+    {
+        *SHARED_BO_SEARCH_KEYS,
+        "kernel_size",
+        "fpn_base_channel",
+        "fpn_pyramid_channel",
+        "depth",
+        "shortcut",
+    }
+)
+_INCEPTION_BO_KEYS = frozenset(
+    {
+        *SHARED_BO_SEARCH_KEYS,
+        "inception_channel",
+        "bottleneck_channels",
+        "kernel_sizes",
+        "num_blocks",
+        "modules_per_block",
+        "use_bottleneck",
+        "shortcut",
+    }
+)
+_TCN_BO_KEYS = frozenset(
+    {
+        *SHARED_BO_SEARCH_KEYS,
+        "kernel_size",
+        "tcn_channel",
+        "dilations",
+        "shortcut",
+    }
+)
+_HOMO1D_BO_KEYS = frozenset(
+    {
+        "learning_rate",
+        "l2_weight",
+        "batch_size",
+        "use_film",
+        "energy_curve_mode",
+        "shift_polynomial_degree",
+        "gain_polynomial_degree",
+        "energy_mlp_hidden_dim",
+        "max_shift_ev",
+        "resolution_kernel_points",
+        "resolution_span_ev",
+        "use_inelastic_tail",
+        "micro_refinement_type",
+        "micro_refinement_channels",
+        "micro_refinement_layers",
+        "micro_refinement_depth",
+        "micro_refinement_kernel_size",
+    }
+)
+
 
 @dataclass(frozen=True)
 class ModelSpec:
-    """Static metadata and capability flags for a registered architecture."""
+    """Static metadata, capabilities, and BO keys for a model architecture."""
 
     config_file: str
     supports_sliding_window: bool = True
     supports_energy_input_channels: bool = True
     is_1homo: bool = False
     uses_conv_batch_norm_flag: bool = True
+    bo_search_keys: frozenset[str] = frozenset()
 
 
 MODEL_SPECS: dict[str, ModelSpec] = {
-    "resnet": ModelSpec("resnet.yaml"),
+    "resnet": ModelSpec("resnet.yaml", bo_search_keys=_RESNET_BO_KEYS),
     "resnet_1homo": ModelSpec(
         "resnet_1homo.yaml",
         supports_energy_input_channels=False,
         is_1homo=True,
+        bo_search_keys=_RESNET_BO_KEYS,
     ),
-    "unet": ModelSpec("unet.yaml"),
+    "unet": ModelSpec("unet.yaml", bo_search_keys=_UNET_BO_KEYS),
     "unet_1homo": ModelSpec(
         "unet_1homo.yaml",
         supports_energy_input_channels=False,
         is_1homo=True,
+        bo_search_keys=_UNET_BO_KEYS,
     ),
-    "aspp": ModelSpec("aspp.yaml"),
+    "aspp": ModelSpec("aspp.yaml", bo_search_keys=_ASPP_BO_KEYS),
     "aspp_1homo": ModelSpec(
         "aspp_1homo.yaml",
         supports_energy_input_channels=False,
         is_1homo=True,
+        bo_search_keys=_ASPP_BO_KEYS,
     ),
     "inception_time": ModelSpec(
         "inception_time.yaml",
         supports_sliding_window=False,
         supports_energy_input_channels=False,
+        bo_search_keys=_INCEPTION_BO_KEYS,
     ),
     "tcn": ModelSpec(
         "tcn.yaml",
         supports_sliding_window=False,
         supports_energy_input_channels=False,
+        bo_search_keys=_TCN_BO_KEYS,
     ),
     "fpn": ModelSpec(
         "fpn.yaml",
         supports_sliding_window=False,
         supports_energy_input_channels=False,
+        bo_search_keys=_FPN_BO_KEYS,
     ),
     "aspp_with_transformer": ModelSpec(
         "aspp_with_transformer.yaml",
         supports_sliding_window=False,
+        bo_search_keys=_ASPP_TRANSFORMER_BO_KEYS,
     ),
     "1homo": ModelSpec(
         "1homo.yaml",
@@ -63,6 +174,7 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         supports_energy_input_channels=False,
         is_1homo=True,
         uses_conv_batch_norm_flag=False,
+        bo_search_keys=_HOMO1D_BO_KEYS,
     ),
 }
 

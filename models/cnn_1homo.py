@@ -16,10 +16,7 @@ from models.aspp import ASPP1D
 from models.layers import resolve_optional_bool
 from models.resnet import ResNet1D
 from models.unet import UNet1D
-
-CNN_1HOMO_MODEL_TYPES: frozenset[str] = frozenset(
-    {"resnet_1homo", "unet_1homo", "aspp_1homo"}
-)
+from schemas.model_specs import CNN_1HOMO_MODEL_TYPES
 
 
 def _validate_cnn_1homo_config(
