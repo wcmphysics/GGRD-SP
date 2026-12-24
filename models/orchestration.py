@@ -2,14 +2,24 @@
 
 from typing import Any
 
-import torch
 import torch.nn as nn
 
 from models.bayesian_opt import optimize_model_hyperparameters
-from models.dataset import SpectrumPairDataset, SpectrumPatchDataset
-from models.factory import validate_registered_model_capabilities
-from models.trainer import instantiate_model, train_model_region
-from utility.contracts import DatasetEncodingSpec
+from models.dataset import (
+    SpectrumPatchDataset,
+    combine_regional_bundles,
+)
+from models.factory import (
+    instantiate_model,
+    validate_registered_model_capabilities,
+)
+from models.trainer import train_model_region
+from utility.contracts import (
+    DatasetBundle,
+    DatasetEncodingSpec,
+    TrainedModelEntry,
+    TrainingResult,
+)
 
 _CONTAINER_KEYS = {
     "train_config",
@@ -27,12 +37,12 @@ def _extract_cfg_value(
     keys: tuple[str, ...],
     default: float,
 ) -> float:
-    """Extract first matching float value from primary or fallback dictionary."""
-    for k in keys:
-        val = primary.get(k)
+    """Extract first matching float value from primary or fallback dict."""
+    for key in keys:
+        val = primary.get(key)
         if val is not None:
             return float(val)
-        val = fallback.get(k)
+        val = fallback.get(key)
         if val is not None:
             return float(val)
     return default
@@ -43,7 +53,7 @@ def _resolve_sliding_window_config(
     region_override: dict[str, Any],
     region: str,
 ) -> dict[str, Any]:
-    """Resolve sliding window configuration for a single region or unified layout."""
+    """Resolve sliding-window config for a single region or unified layout."""
     dataset_cfg = (
         global_config.get("dataset")
         if isinstance(global_config.get("dataset"), dict)
@@ -55,9 +65,12 @@ def _resolve_sliding_window_config(
     else:
         w_keys = ("window_size_ev",)
         s_keys = ("sliding_stride_ev",)
-    default_window_size_ev = _extract_cfg_value(global_config, dataset_cfg, w_keys, 6.0)
-    default_sliding_stride_ev = _extract_cfg_value(global_config, dataset_cfg, s_keys, 2.0)
-
+    default_window_size_ev = _extract_cfg_value(
+        global_config, dataset_cfg, w_keys, 6.0
+    )
+    default_sliding_stride_ev = _extract_cfg_value(
+        global_config, dataset_cfg, s_keys, 2.0
+    )
     window_size_points = region_override.get(
         "window_size",
         global_config.get("window_size") or dataset_cfg.get("window_size"),
@@ -121,44 +134,12 @@ def _resolve_region_bo_config(
     return resolved_bo_config
 
 
-def _resolve_train_and_bo_configs(
-    global_config: dict[str, Any],
-    region_override: dict[str, Any],
-    bayesian_opt_config: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Resolve training and Bayesian optimization configs for a region."""
-    return (
-        _resolve_region_train_config(global_config, region_override),
-        _resolve_region_bo_config(
-            global_config, region_override, bayesian_opt_config
-        ),
-    )
-
-
 def _resolve_region_config(
     global_config: dict[str, Any],
     region: str,
     bayesian_opt_config: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    """Resolve per-region sliding window, training, and Bayesian optimization
-    configurations.
-
-    Parameters
-    ----------
-    global_config : dict[str, Any]
-        Top-level configuration dictionary containing global defaults and
-        optional 'region_configs' overrides.
-    region : str
-        Name of the XPS spectral region (e.g., 'Al2p', 'Ti2p').
-    bayesian_opt_config : dict[str, Any] | None, optional
-        Dedicated Bayesian optimization configuration dictionary.
-
-    Returns
-    -------
-    tuple[dict[str, Any], dict[str, Any], dict[str, Any]]
-        3-tuple of (sliding_window_config, resolved_train_config,
-        resolved_bo_config).
-    """
+    """Resolve per-region sliding window, training, and BO configs."""
     dataset_cfg = (
         global_config.get("dataset")
         if isinstance(global_config.get("dataset"), dict)
@@ -174,147 +155,14 @@ def _resolve_region_config(
             f"got {type(raw_ov).__name__}."
         )
     region_override = dict(raw_ov or {})
-
-    sliding_window_config = _resolve_sliding_window_config(
+    sw_cfg = _resolve_sliding_window_config(
         global_config, region_override, region
     )
-    resolved_train_config, resolved_bo_config = _resolve_train_and_bo_configs(
+    train_cfg = _resolve_region_train_config(global_config, region_override)
+    bo_cfg = _resolve_region_bo_config(
         global_config, region_override, bayesian_opt_config
     )
-    return sliding_window_config, resolved_train_config, resolved_bo_config
-
-
-_SHARED_WINDOW_HINT = (
-    "A unified model needs one input length: remove per-region window "
-    "overrides in 'dataset.region_configs', or set 'dataset.window_size' and "
-    "'dataset.stride' in points so every region resolves to the same values."
-)
-
-
-def _require_shared_region_value(
-    values_by_region: dict[str, int], description: str, hint: str
-) -> int:
-    """Return the value shared by all regions or raise a ValueError."""
-    if not values_by_region:
-        raise ValueError(
-            f"Cannot determine shared {description} from an empty set of regions."
-        )
-    if len(set(values_by_region.values())) > 1:
-        raise ValueError(
-            f"unified_model=True requires every region to share the same "
-            f"{description}, got {values_by_region}. {hint}"
-        )
-    return next(iter(values_by_region.values()))
-
-
-def _merge_regional_train_patches(
-    regional_datasets: dict[str, dict[str, Any]],
-    train_full: SpectrumPairDataset,
-    seq_len: int,
-) -> tuple[SpectrumPairDataset | SpectrumPatchDataset, int, int]:
-    """Merge per-region training patches that share one window and stride.
-
-    Regions without training samples are ignored. Returns the merged train
-    dataset with its window size and stride in points.
-    """
-    trained = {
-        region: bundle
-        for region, bundle in regional_datasets.items()
-        if len(bundle.get("dataset_train_full", bundle["dataset_train"])) > 0
-    }
-    patched = [
-        region
-        for region, bundle in trained.items()
-        if isinstance(bundle["dataset_train"], SpectrumPatchDataset)
-    ]
-    if not patched:
-        return train_full, seq_len, seq_len
-
-    unpatched = sorted(set(trained) - set(patched))
-    if unpatched:
-        raise ValueError(
-            "unified_model=True requires sliding window to be either on or off "
-            f"for all regions, but it is on for {patched} and off for "
-            f"{unpatched}. Align 'use_sliding_window' in 'dataset.region_configs'."
-        )
-    w_pts = _require_shared_region_value(
-        {r: int(trained[r]["window_size_points"]) for r in patched},
-        "sliding window size in points",
-        _SHARED_WINDOW_HINT,
-    )
-    s_pts = _require_shared_region_value(
-        {r: int(trained[r]["sliding_stride_points"]) for r in patched},
-        "sliding stride in points",
-        _SHARED_WINDOW_HINT,
-    )
-    merged = SpectrumPatchDataset.concatenate(
-        [trained[r]["dataset_train"] for r in patched]
-    )
-    return merged, w_pts, s_pts
-
-
-def _merge_pair_datasets(
-    ds_list: list[SpectrumPairDataset],
-) -> SpectrumPairDataset:
-    """Concatenate a non-empty list of SpectrumPairDataset splits."""
-    merged_x = torch.cat([d.x for d in ds_list], dim=0)
-    merged_y = torch.cat([d.y for d in ds_list], dim=0)
-    has_all_energy = all(d.energy is not None for d in ds_list)
-    merged_energy = (
-        torch.cat([d.energy for d in ds_list], dim=0)
-        if has_all_energy
-        else None
-    )
-    merged_meta: list[dict[str, Any]] = []
-    for d in ds_list:
-        merged_meta.extend(d.metadata)
-    return SpectrumPairDataset(
-        merged_x, merged_y, energy=merged_energy, metadata=merged_meta
-    )
-
-
-def _combine_regional_bundles(
-    regional_datasets: dict[str, dict[str, Any]],
-) -> dict[str, Any]:
-    """Merge multiple regional dataset bundles into a single unified bundle."""
-    if not regional_datasets:
-        raise ValueError("regional_datasets dictionary cannot be empty.")
-    if "all" in regional_datasets:
-        return regional_datasets["all"]
-
-    train_full_items = [
-        b.get("dataset_train_full", b["dataset_train"])
-        for b in regional_datasets.values()
-    ]
-    val_items = [b["dataset_val"] for b in regional_datasets.values()]
-    test_items = [
-        b.get("dataset_test")
-        for b in regional_datasets.values()
-        if b.get("dataset_test") is not None
-    ]
-    seq_len = _require_shared_region_value(
-        {r: int(d.x.shape[-1]) for r, d in zip(regional_datasets, train_full_items)},
-        "spectrum length (N_points)",
-        "Resample all regions onto a common number of points.",
-    )
-
-    train_full = _merge_pair_datasets(train_full_items)
-    val_full = _merge_pair_datasets(val_items)
-    test_full = _merge_pair_datasets(test_items) if test_items else None
-
-    train_ds, w_pts, s_pts = _merge_regional_train_patches(
-        regional_datasets, train_full, seq_len
-    )
-
-    return {
-        "dataset_train": train_ds,
-        "dataset_val": val_full,
-        "dataset_test": test_full,
-        "dataset_train_full": train_full,
-        "window_size_points": w_pts,
-        "sliding_stride_points": s_pts,
-        "full_spectrum_length": seq_len,
-    }
+    return sw_cfg, train_cfg, bo_cfg
 
 
 def _run_regional_bo(
@@ -333,10 +181,9 @@ def _run_regional_bo(
     criterion: nn.Module,
     region: str = "all",
 ) -> tuple[dict[str, Any], Any, int, int, int]:
-    """Execute Bayesian optimization for a region and update config and dataset."""
-    train_fixed_cfg = dict(region_train_config)
+    """Execute BO for a region and update config and patch dataset."""
     bo_run_cfg = {
-        **train_fixed_cfg,
+        **region_train_config,
         **film_cfg,
         **region_bo_config,
         "model_type": region_model_type,
@@ -361,9 +208,7 @@ def _run_regional_bo(
             window_size_points = int(
                 best_parameters.get("window_size", window_size_points)
             )
-            selected_stride = int(
-                best_parameters.get("stride", stride_points)
-            )
+            selected_stride = int(best_parameters.get("stride", stride_points))
             stride_points = max(1, min(window_size_points, selected_stride))
             input_sequence_length = window_size_points
             dataset_train = SpectrumPatchDataset(
@@ -378,7 +223,13 @@ def _run_regional_bo(
                     "n_points": input_sequence_length,
                 }
             )
-    return bo_result, dataset_train, window_size_points, stride_points, input_sequence_length
+    return (
+        bo_result,
+        dataset_train,
+        window_size_points,
+        stride_points,
+        input_sequence_length,
+    )
 
 
 def _merge_film_into_train_config(
@@ -387,15 +238,15 @@ def _merge_film_into_train_config(
     region_use_film: bool,
 ) -> None:
     """Merge FiLM config keys into training config, honoring energy_scale_ev."""
-    for k, v in film_cfg.items():
-        region_train_config.setdefault(k, v)
+    for key, val in film_cfg.items():
+        region_train_config.setdefault(key, val)
     if region_use_film and "energy_scale_ev" in film_cfg:
         region_train_config["energy_scale_ev"] = film_cfg["energy_scale_ev"]
 
 
 def _train_single_region_pipeline(
     region: str,
-    bundle: dict[str, Any],
+    bundle: DatasetBundle,
     pipeline_config: dict[str, Any],
     bo_cfg_input: dict[str, Any] | None,
     default_model_type: str,
@@ -403,23 +254,14 @@ def _train_single_region_pipeline(
     verbose: bool,
     film_cfg: dict[str, Any],
     criterion: nn.Module,
-) -> tuple[Any, float, dict[str, list[float]], dict[str, Any] | None]:
+) -> tuple[TrainedModelEntry, float, dict[str, list[float]], dict[str, Any] | None]:
     """Train single region model optionally running Bayesian optimization."""
-    # Extract dataset splits and resolve per-region configurations.
-    dataset_train = bundle["dataset_train"]
-    dataset_val = bundle["dataset_val"]
-    dataset_train_full = bundle.get("dataset_train_full", dataset_train)
-    window_size_points = int(
-        bundle.get(
-            "window_size_points", bundle.get("full_spectrum_length", 100)
-        )
-    )
-    stride_points = int(
-        bundle.get("sliding_stride_points", window_size_points)
-    )
-    full_spectrum_length = int(
-        bundle.get("full_spectrum_length", window_size_points)
-    )
+    dataset_train = bundle.dataset_train
+    dataset_val = bundle.dataset_val
+    dataset_train_full = bundle.dataset_train_full
+    window_size_points = bundle.window_size_points
+    stride_points = bundle.sliding_stride_points
+    full_spectrum_length = bundle.full_spectrum_length
 
     _, region_train_config, region_bo_config = _resolve_region_config(
         pipeline_config, region, bayesian_opt_config=bo_cfg_input
@@ -433,7 +275,7 @@ def _train_single_region_pipeline(
             film_cfg.get("use_film", pipeline_config.get("use_film", False)),
         )
     )
-    region_use_bayesian_opt = bool(
+    region_use_bo = bool(
         region_bo_config.get(
             "use_bayesian_opt",
             region_train_config.get(
@@ -442,7 +284,6 @@ def _train_single_region_pipeline(
         )
     )
 
-    # Validate model capabilities and merge FiLM conditioning parameters.
     is_sw = isinstance(dataset_train, SpectrumPatchDataset)
     validate_registered_model_capabilities(
         region_model_type,
@@ -455,9 +296,7 @@ def _train_single_region_pipeline(
             )
         ),
     )
-    input_sequence_length = (
-        window_size_points if is_sw else full_spectrum_length
-    )
+    input_seq_len = window_size_points if is_sw else full_spectrum_length
 
     _merge_film_into_train_config(
         region_train_config, film_cfg, region_use_film
@@ -466,22 +305,21 @@ def _train_single_region_pipeline(
         {
             "model_type": region_model_type,
             "use_sliding_window": is_sw,
-            "n_points": input_sequence_length,
+            "n_points": input_seq_len,
             "use_film": region_use_film,
         }
     )
     region_train_config.setdefault("window_size", window_size_points)
     region_train_config.setdefault("stride", stride_points)
 
-    # Run optional Bayesian optimization and rebuild patch dataset if needed.
     bo_result: dict[str, Any] | None = None
-    if region_use_bayesian_opt:
+    if region_use_bo:
         (
             bo_result,
             dataset_train,
             window_size_points,
             stride_points,
-            input_sequence_length,
+            input_seq_len,
         ) = _run_regional_bo(
             dataset_train=dataset_train,
             dataset_train_full=dataset_train_full,
@@ -493,67 +331,69 @@ def _train_single_region_pipeline(
             is_sw=is_sw,
             window_size_points=window_size_points,
             stride_points=stride_points,
-            input_sequence_length=input_sequence_length,
+            input_sequence_length=input_seq_len,
             region_use_film=region_use_film,
             criterion=criterion,
             region=region,
         )
 
-    # Instantiate final model, execute regional training, and format output.
     model = instantiate_model(
-        region_model_type,
-        seq_len=input_sequence_length,
-        config=region_train_config,
+        region_model_type, seq_len=input_seq_len, config=region_train_config
     )
     region_train_config.update({"model": model, "criterion": criterion})
     if verbose:
         region_train_config["verbose"] = True
 
-    training_result = train_model_region(
+    train_res = train_model_region(
         dataset_train, dataset_val, config=region_train_config
     )
-    trained_model = training_result["model"]
-    model_entry = (
-        (trained_model, window_size_points, stride_points)
+    entry = (
+        TrainedModelEntry(
+            model=train_res.model,
+            window_size=window_size_points,
+            stride=stride_points,
+        )
         if is_sw
-        else trained_model
+        else TrainedModelEntry(model=train_res.model)
     )
-    val_loss = float(training_result["best_val_loss"])
-    history = training_result["history"]
-    return model_entry, val_loss, history, bo_result
+    return entry, float(train_res.best_val_loss), train_res.history, bo_result
 
 
 def _setup_unified_training(
-    pipeline_config: dict[str, Any],
     film_cfg: dict[str, Any],
-    regional_datasets: dict[str, dict[str, Any]],
-) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    regional_datasets: dict[str, DatasetBundle],
+) -> tuple[dict[str, Any], dict[str, DatasetBundle]]:
     """Configure FiLM regions and combine bundles for unified training."""
     cfg_copy = dict(film_cfg)
     cfg_copy.setdefault("encode_region", True)
-    if "all" in regional_datasets:
-        actual_num = len(regional_datasets["all"].get("regions", []))
-    else:
-        actual_num = len(regional_datasets)
-    target_num_regions = int(cfg_copy.get("num_regions") or actual_num)
-    cfg_copy["num_regions"] = target_num_regions
-    pipeline_config["film_config"] = cfg_copy
-    return cfg_copy, {"all": _combine_regional_bundles(regional_datasets)}
+    actual_num = (
+        len(regional_datasets["all"].regions)
+        if "all" in regional_datasets
+        else len(regional_datasets)
+    )
+    resolved_num = int(cfg_copy.get("num_regions") or actual_num)
+    if resolved_num < 1:
+        raise ValueError(
+            "Unified training requires at least 1 region to configure "
+            f"num_regions (got {resolved_num})."
+        )
+    cfg_copy["num_regions"] = resolved_num
+    return cfg_copy, {"all": combine_regional_bundles(regional_datasets)}
 
 
 def _fan_out_unified_results(
-    regional_datasets: dict[str, dict[str, Any]],
-    trained_models: dict[str, Any],
+    regional_datasets: dict[str, DatasetBundle],
+    trained_models: dict[str, TrainedModelEntry],
     val_evaluation_results: dict[str, float],
     training_histories: dict[str, dict[str, list[float]]],
     bayesian_opt_results: dict[str, dict[str, Any]],
 ) -> None:
     """Propagate unified model results to all individual regional entries."""
-    single_entry = trained_models.get("all")
-    single_loss = val_evaluation_results.get("all", 0.0)
-    single_hist = training_histories.get("all", {})
-    single_bo = bayesian_opt_results.get("all", {})
-    for region in regional_datasets.keys():
+    single_entry = trained_models["all"]
+    single_loss = val_evaluation_results["all"]
+    single_hist = training_histories["all"]
+    single_bo = bayesian_opt_results.get("all")
+    for region in regional_datasets:
         if region != "all":
             trained_models[region] = single_entry
             val_evaluation_results[region] = single_loss
@@ -562,58 +402,25 @@ def _fan_out_unified_results(
                 bayesian_opt_results[region] = single_bo
 
 
+def _resolve_orchestration_film_cfg(
+    pipeline_config: dict[str, Any],
+    encoding_spec: DatasetEncodingSpec | None,
+) -> dict[str, Any]:
+    """Return FiLM config enriched with DatasetEncodingSpec when provided."""
+    raw_film = pipeline_config.get("film_config")
+    if encoding_spec is not None:
+        return encoding_spec.merge_into(raw_film)
+    return dict(raw_film or {})
+
+
 def perform_model_training_and_bayesian_optimization(
-    regional_datasets: dict[str, dict[str, Any]],
+    regional_datasets: dict[str, DatasetBundle],
     criterion: nn.Module,
     config: dict[str, Any] | None = None,
     bayesian_opt_config: dict[str, Any] | None = None,
     encoding_spec: DatasetEncodingSpec | None = None,
-) -> dict[str, Any]:
-    """Train regional spectral neural networks and optimize hyperparameters
-    via Bayesian search.
-
-    Parameters
-    ----------
-    regional_datasets : dict[str, dict[str, Any]]
-        Dictionary mapping region names to their dataset bundles:
-        - 'dataset_train': training dataset (SpectrumPatchDataset if sliding
-          window on).
-        - 'dataset_val': validation full-spectrum dataset.
-        - 'dataset_train_full': unpatched full-spectrum training dataset.
-        - 'window_size_points': window size in data points.
-        - 'sliding_stride_points': sliding stride in data points.
-        - 'full_spectrum_length': full spectrum sequence length.
-    criterion : nn.Module
-        Spectral loss criterion for model training.
-    config : dict[str, Any] | None, optional
-        Training configuration dictionary (singular hyperparameter keys):
-        - 'model_type': architecture name ('resnet', 'unet', 'aspp',
-          'inception_time', 'tcn', 'fpn', 'aspp_with_transformer').
-        - 'use_film': whether to enable FiLM tool metadata conditioning
-          (default False).
-        - 'train_config': training parameters (epochs, learning_rate,
-          batch_size, etc.).
-        - 'region_configs': optional per-region overrides.
-        - 'verbose': verbosity toggle (default False).
-    bayesian_opt_config : dict[str, Any] | None, optional
-        Dedicated Bayesian optimization configuration dictionary:
-        - 'use_bayesian_opt': whether to execute Ax Bayesian optimization
-          (default False).
-        - 'num_trials', 'epochs_per_trial', 'output_directory',
-          'search_space' (dict mapping parameter names to candidate lists).
-
-    Returns
-    -------
-    dict[str, Any]
-        Dictionary containing:
-        - 'models': dict mapping each region to its trained model (or tuple of
-          (model, window_size, stride)).
-        - 'val_evaluation': dict mapping each region to its best validation
-          loss.
-        - 'histories': dict mapping each region to its epoch training history.
-        - 'bayesian_opt_results': dict mapping each region to Ax optimization
-          results.
-    """
+) -> TrainingResult:
+    """Train regional or unified spectral models with optional Ax BO."""
     pipeline_config = (
         encoding_spec.merge_into(config)
         if encoding_spec is not None
@@ -625,56 +432,45 @@ def perform_model_training_and_bayesian_optimization(
     default_model_type = str(
         pipeline_config.get("model_type", "resnet")
     ).lower()
-    default_use_bayesian_opt = bool(
+    default_use_bo = bool(
         (bo_cfg_input or {}).get(
             "use_bayesian_opt",
             pipeline_config.get("use_bayesian_opt", False),
         )
     )
     verbose = bool(pipeline_config.get("verbose", False))
-    film_cfg = (
-        encoding_spec.merge_into(pipeline_config.get("film_config"))
-        if encoding_spec is not None
-        else dict(pipeline_config.get("film_config") or {})
-    )
-    if encoding_spec is not None:
-        pipeline_config["film_config"] = film_cfg
-
-    trained_models: dict[str, Any] = {}
-    val_evaluation_results: dict[str, float] = {}
-    training_histories: dict[str, dict[str, list[float]]] = {}
-    bayesian_opt_results: dict[str, dict[str, Any]] = {}
+    film_cfg = _resolve_orchestration_film_cfg(pipeline_config, encoding_spec)
 
     is_unified = bool(pipeline_config.get("unified_model", False))
     if is_unified:
         film_cfg, target_datasets = _setup_unified_training(
-            pipeline_config, film_cfg, regional_datasets
+            film_cfg, regional_datasets
         )
     else:
         target_datasets = regional_datasets
 
+    trained_models: dict[str, TrainedModelEntry] = {}
+    val_evaluation_results: dict[str, float] = {}
+    training_histories: dict[str, dict[str, list[float]]] = {}
+    bayesian_opt_results: dict[str, dict[str, Any]] = {}
+
     for region, bundle in target_datasets.items():
-        (
-            model_entry,
-            val_loss,
-            history,
-            bo_result,
-        ) = _train_single_region_pipeline(
+        entry, val_loss, history, bo_res = _train_single_region_pipeline(
             region=region,
             bundle=bundle,
             pipeline_config=pipeline_config,
             bo_cfg_input=bo_cfg_input,
             default_model_type=default_model_type,
-            default_use_bayesian_opt=default_use_bayesian_opt,
+            default_use_bayesian_opt=default_use_bo,
             verbose=verbose,
             film_cfg=film_cfg,
             criterion=criterion,
         )
-        trained_models[region] = model_entry
+        trained_models[region] = entry
         val_evaluation_results[region] = val_loss
         training_histories[region] = history
-        if bo_result is not None:
-            bayesian_opt_results[region] = bo_result
+        if bo_res is not None:
+            bayesian_opt_results[region] = bo_res
 
     if is_unified:
         _fan_out_unified_results(
@@ -685,9 +481,11 @@ def perform_model_training_and_bayesian_optimization(
             bayesian_opt_results,
         )
 
-    return {
-        "models": trained_models,
-        "val_evaluation": val_evaluation_results,
-        "histories": training_histories,
-        "bayesian_opt_results": bayesian_opt_results,
-    }
+    return TrainingResult(
+        models=trained_models,
+        val_evaluation=val_evaluation_results,
+        histories=training_histories,
+        bayesian_opt_results=bayesian_opt_results,
+        unified=is_unified,
+        model_type=default_model_type,
+    )

@@ -20,18 +20,29 @@ from models.cost import (
     SpectralLoss,
     format_loss_log10,
 )
+from models.cnn_1homo import ASPP1Homo1D, ResNet1Homo1D, UNet1Homo1D
 from models.dataset import (
     SpectrumPairDataset,
     SpectrumPatchDataset,
+    build_pair_datasets_for_split_column,
+    combine_regional_bundles,
     create_dataloaders,
     create_regional_datasets,
     create_unified_dataset,
 )
 from models.aspp import ASPP1D, ASPPModule1D
+from models.epoch_runner import (
+    build_optimizer_and_scheduler,
+    evaluate,
+    run_training_loop,
+    train_one_epoch,
+)
 from models.factory import (
-    MODEL_CLASS_MAP,
+    MODEL_REGISTRATIONS,
     MODEL_REGISTRY,
+    ModelRegistration,
     NO_SLIDING_WINDOW_MODEL_TYPES,
+    get_model_registration,
     instantiate_model,
     register_model,
 )
@@ -53,42 +64,51 @@ from models.inception import (
 )
 from models.layers import SafeBatchNorm1d, SafeReflectionPad1d
 from models.gp_flux import (
-    DieFluxExactGPModel,
-    SigmoidStepKernel,
-    build_composite_kernel,
     build_gp_flux_dataset,
-    evaluate_gp_die_flux_models,
     get_default_gp_flux_config,
-    predict_gp_die_flux,
     run_gp_flux_pipeline,
     train_gp_die_flux_model,
 )
+from models.gp_flux_analysis import (
+    compute_gp_die_flux_timeline_data,
+    compute_gp_kernel_contributions,
+    evaluate_gp_die_flux_models,
+    precompute_gp_plot_data,
+    predict_gp_die_flux,
+)
+from models.gp_flux_kernel import (
+    DieFluxExactGPModel,
+    SigmoidStepKernel,
+    build_composite_kernel,
+)
 from models.inference import (
-    assemble_prediction_metadata,
-    format_predicted_measurement_id,
-    predict_sliding_window_spectra,
-    predict_sliding_window_spectrum,
-    predict_sliding_window_tensor,
+    predict_batched_full_spectrum,
     predict_spectra,
 )
 from models.orchestration import (
     perform_model_training_and_bayesian_optimization,
 )
+from models.prediction_metadata import (
+    assemble_prediction_metadata,
+    format_predicted_measurement_id,
+)
 from models.residual_stage import (
     ResidualCorrectionWrapper,
+    build_second_stage_comparison_tables,
     build_second_stage_datasets,
     evaluate_second_stage_comparison,
     predict_second_stage_spectra,
     train_second_stage_models,
 )
 from models.resnet import ResNet1D
-from models.tcn import TCN1D, TCNResidualBlock1D
-from models.trainer import (
-    evaluate,
-    evaluate_sliding_window,
-    train_model_region,
-    train_one_epoch,
+from models.sliding_window_inference import (
+    predict_sliding_window_spectra,
+    predict_sliding_window_spectrum,
+    predict_sliding_window_tensor,
 )
+from models.sw_eval import evaluate_sliding_window
+from models.tcn import TCN1D, TCNResidualBlock1D
+from models.trainer import train_model_region
 from models.unet import UNet1D
 
 __all__ = [
@@ -120,11 +140,16 @@ __all__ = [
     "EnergyCurveEvaluator1D",
     "PhysicalResolutionKernel1D",
     "TransmissionAndInelasticBlock1D",
+    "ASPP1Homo1D",
+    "ResNet1Homo1D",
+    "UNet1Homo1D",
     "SafeReflectionPad1d",
     "SafeBatchNorm1d",
     "FiLMGenerator",
-    "MODEL_CLASS_MAP",
+    "ModelRegistration",
+    "MODEL_REGISTRATIONS",
     "MODEL_REGISTRY",
+    "get_model_registration",
     "register_model",
     "instantiate_model",
     "NO_SLIDING_WINDOW_MODEL_TYPES",
@@ -135,10 +160,14 @@ __all__ = [
     "prepare_film_condition_tensor",
     "SpectrumPairDataset",
     "SpectrumPatchDataset",
+    "build_pair_datasets_for_split_column",
+    "combine_regional_bundles",
     "create_dataloaders",
     "create_regional_datasets",
     "create_unified_dataset",
     # Training & Evaluation
+    "build_optimizer_and_scheduler",
+    "run_training_loop",
     "train_one_epoch",
     "evaluate",
     "evaluate_sliding_window",
@@ -150,6 +179,7 @@ __all__ = [
     # Inference
     "format_predicted_measurement_id",
     "assemble_prediction_metadata",
+    "predict_batched_full_spectrum",
     "predict_spectra",
     "predict_sliding_window_spectrum",
     "predict_sliding_window_spectra",
@@ -162,12 +192,16 @@ __all__ = [
     "train_gp_die_flux_model",
     "predict_gp_die_flux",
     "evaluate_gp_die_flux_models",
+    "compute_gp_die_flux_timeline_data",
+    "compute_gp_kernel_contributions",
+    "precompute_gp_plot_data",
     "get_default_gp_flux_config",
     "run_gp_flux_pipeline",
     # Orchestration pipelines
     "perform_model_training_and_bayesian_optimization",
     # Stage 9B residual modeling
     "ResidualCorrectionWrapper",
+    "build_second_stage_comparison_tables",
     "build_second_stage_datasets",
     "train_second_stage_models",
     "predict_second_stage_spectra",

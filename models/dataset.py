@@ -8,6 +8,8 @@ import pandas as pd
 import torch
 from torch.utils.data import DataLoader, Dataset
 
+from utility.bundle import SpectralDataBundle
+from utility.contracts import DatasetBundle
 from utility.patching import calculate_window_points, extract_sliding_windows
 
 
@@ -365,7 +367,7 @@ def _build_split_dataset_bundle(
     ary_energy: np.ndarray,
     use_sw: bool,
     sw_cfg: dict[str, Any],
-) -> dict[str, Any]:
+) -> DatasetBundle:
     """Slice train/val/test rows and construct paired or patch datasets."""
 
     def _slice_rows(arr: np.ndarray, indices: np.ndarray) -> np.ndarray:
@@ -413,15 +415,15 @@ def _build_split_dataset_bundle(
         window_size_points = sliding_stride_points = full_spectrum_length
         dataset_train = dataset_train_full
 
-    return {
-        "dataset_train": dataset_train,
-        "dataset_val": dataset_val_full,
-        "dataset_test": dataset_test_full,
-        "dataset_train_full": dataset_train_full,
-        "window_size_points": window_size_points,
-        "sliding_stride_points": sliding_stride_points,
-        "full_spectrum_length": full_spectrum_length,
-    }
+    return DatasetBundle(
+        dataset_train=dataset_train,
+        dataset_val=dataset_val_full,
+        dataset_test=dataset_test_full,
+        dataset_train_full=dataset_train_full,
+        window_size_points=window_size_points,
+        sliding_stride_points=sliding_stride_points,
+        full_spectrum_length=full_spectrum_length,
+    )
 
 
 def _build_paired_tool_mask(
@@ -506,7 +508,7 @@ def create_regional_datasets(
     ary_intensity: np.ndarray,
     ary_energy: np.ndarray,
     config: dict[str, Any] | None = None,
-) -> dict[str, dict[str, Any]]:
+) -> dict[str, DatasetBundle]:
     """Create regional datasets partitioned by train, val, and test splits."""
     cfg = config or {}
     source_tool = cfg.get("source_tool")
@@ -538,7 +540,7 @@ def create_regional_datasets(
 
     # Build train/val/test dataset bundles independently per region.
     base_mask = _build_paired_tool_mask(df_meta, source_tool, target_tool)
-    regional_datasets: dict[str, dict[str, Any]] = {}
+    regional_datasets: dict[str, DatasetBundle] = {}
     for region in regions:
         df_region = df_meta[base_mask & (df_meta["region"] == region)]
         if df_region.empty:
@@ -568,7 +570,7 @@ def _create_unified_dataset_impl(
     cfg: dict[str, Any],
     *,
     warn_stacklevel: int = 4,
-) -> dict[str, Any]:
+) -> DatasetBundle:
     """Internal unified dataset builder supporting caller stacklevel."""
     source_tool = cfg.get("source_tool")
     target_tool = cfg.get("target_tool")
@@ -610,14 +612,20 @@ def _create_unified_dataset_impl(
             df_paired,
             ary_energy,
             regions,
-            bundle["window_size_points"],
+            bundle.window_size_points,
             stacklevel=warn_stacklevel,
         )
-    return {
-        **bundle,
-        "regions": regions,
-        "region_index_mapping": region_index_mapping,
-    }
+    return DatasetBundle(
+        dataset_train=bundle.dataset_train,
+        dataset_val=bundle.dataset_val,
+        dataset_test=bundle.dataset_test,
+        dataset_train_full=bundle.dataset_train_full,
+        window_size_points=bundle.window_size_points,
+        sliding_stride_points=bundle.sliding_stride_points,
+        full_spectrum_length=bundle.full_spectrum_length,
+        regions=tuple(regions),
+        region_index_mapping=dict(region_index_mapping),
+    )
 
 
 def create_unified_dataset(
@@ -625,16 +633,255 @@ def create_unified_dataset(
     ary_intensity: np.ndarray,
     ary_energy: np.ndarray,
     config: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+) -> DatasetBundle:
     """Create a unified multi-region dataset partitioned by train/val/test."""
     return _create_unified_dataset_impl(
         df_meta, ary_intensity, ary_energy, config or {}, warn_stacklevel=4
     )
 
 
+def _require_shared_region_value(
+    bundles: list[DatasetBundle], field_name: str
+) -> int:
+    """Validate that all regional bundles share one scalar geometry value."""
+    values = [int(getattr(b, field_name)) for b in bundles]
+    if len(set(values)) > 1:
+        raise ValueError(
+            f"Regional bundles must share {field_name} for unified merging, "
+            f"got {values}."
+        )
+    return values[0]
+
+
+def _validate_pair_merge_compat(
+    present: list[SpectrumPairDataset],
+) -> bool:
+    """Validate sequence length and energy presence; return all_have_energy."""
+    lengths = {int(ds.x.shape[-1]) for ds in present}
+    if len(lengths) > 1:
+        raise ValueError(
+            "SpectrumPairDatasets must share sequence length to merge, "
+            f"got {sorted(lengths)}."
+        )
+    has_energy = [ds.energy is not None for ds in present]
+    if any(has_energy) and not all(has_energy):
+        raise ValueError(
+            "Cannot merge SpectrumPairDatasets where only some carry energy "
+            f"grids (has_energy={has_energy})."
+        )
+    return all(has_energy)
+
+
+def _concat_present_pair_datasets(
+    present: list[SpectrumPairDataset], all_have_energy: bool
+) -> SpectrumPairDataset:
+    """Concatenate validated non-empty SpectrumPairDatasets."""
+    merged_x = torch.cat([ds.x for ds in present], dim=0)
+    merged_y = torch.cat([ds.y for ds in present], dim=0)
+    merged_e = (
+        torch.cat([ds.energy for ds in present], dim=0)
+        if all_have_energy
+        else None
+    )
+    merged_meta: list[dict[str, Any]] = []
+    for ds in present:
+        merged_meta.extend(ds.metadata)
+    return SpectrumPairDataset(
+        merged_x, merged_y, energy=merged_e, metadata=merged_meta
+    )
+
+
+def _merge_pair_datasets(
+    datasets: list[SpectrumPairDataset | None],
+) -> SpectrumPairDataset | None:
+    """Concatenate compatible SpectrumPairDatasets across regions."""
+    present = [ds for ds in datasets if ds is not None and len(ds) > 0]
+    if not present:
+        return None
+    if len(present) == 1:
+        return present[0]
+    all_have_energy = _validate_pair_merge_compat(present)
+    return _concat_present_pair_datasets(present, all_have_energy)
+
+
+def _merge_regional_train_patches(
+    bundles: list[DatasetBundle],
+) -> tuple[Any, int, int]:
+    """Merge regional train datasets using patch concatenation when SW is on."""
+    train_sets = [b.dataset_train for b in bundles]
+    is_patch = [isinstance(ds, SpectrumPatchDataset) for ds in train_sets]
+    if any(is_patch) and not all(is_patch):
+        raise ValueError(
+            "Cannot merge mixed sliding-window and full-spectrum train "
+            f"datasets (is_patch={is_patch})."
+        )
+    if all(is_patch):
+        merged_train = SpectrumPatchDataset.concatenate(train_sets)
+        return merged_train, merged_train.window_size, merged_train.stride
+    merged_train = _merge_pair_datasets(train_sets)
+    if merged_train is None:
+        raise ValueError("Cannot merge regional bundles with empty train sets.")
+    w_pts = _require_shared_region_value(bundles, "window_size_points")
+    s_pts = _require_shared_region_value(bundles, "sliding_stride_points")
+    return merged_train, w_pts, s_pts
+
+
+def combine_regional_bundles(
+    regional_datasets: dict[str, DatasetBundle],
+) -> DatasetBundle:
+    """Combine regional DatasetBundles into a single unified DatasetBundle."""
+    if not regional_datasets:
+        raise ValueError("Cannot combine an empty regional_datasets dict.")
+    if "all" in regional_datasets:
+        return regional_datasets["all"]
+
+    regions = tuple(sorted(regional_datasets.keys()))
+    bundles = [regional_datasets[r] for r in regions]
+    if len(bundles) == 1:
+        b = bundles[0]
+        return DatasetBundle(
+            dataset_train=b.dataset_train,
+            dataset_val=b.dataset_val,
+            dataset_test=b.dataset_test,
+            dataset_train_full=b.dataset_train_full,
+            window_size_points=b.window_size_points,
+            sliding_stride_points=b.sliding_stride_points,
+            full_spectrum_length=b.full_spectrum_length,
+            regions=regions,
+            region_index_mapping=b.region_index_mapping,
+        )
+
+    merged_train, w_pts, s_pts = _merge_regional_train_patches(bundles)
+    merged_train_full = _merge_pair_datasets(
+        [b.dataset_train_full for b in bundles]
+    )
+    merged_val = _merge_pair_datasets([b.dataset_val for b in bundles])
+    merged_test = _merge_pair_datasets([b.dataset_test for b in bundles])
+    full_len = _require_shared_region_value(bundles, "full_spectrum_length")
+    return DatasetBundle(
+        dataset_train=merged_train,
+        dataset_val=merged_val,
+        dataset_test=merged_test,
+        dataset_train_full=(
+            merged_train_full if merged_train_full is not None else merged_train
+        ),
+        window_size_points=w_pts,
+        sliding_stride_points=s_pts,
+        full_spectrum_length=full_len,
+        regions=regions,
+    )
+
+
+def _build_target_row_lookup(df_target: pd.DataFrame) -> dict[int, int]:
+    """Map target spectrum_index values to row positions in ary_intensity."""
+    if "spectrum_index" not in df_target.columns:
+        return {idx: idx for idx in range(len(df_target))}
+    return {
+        int(spec_idx): row_pos
+        for row_pos, spec_idx in enumerate(df_target["spectrum_index"])
+    }
+
+
+def _make_bundle_pair_dataset(
+    df_subset: pd.DataFrame,
+    bundle_x: SpectralDataBundle,
+    bundle_y: SpectralDataBundle,
+    target_lookup: dict[int, int],
+) -> SpectrumPairDataset | None:
+    """Construct a full-spectrum SpectrumPairDataset from paired bundles."""
+    if df_subset.empty:
+        return None
+    x_rows = df_subset["spectrum_index"].astype(int).to_numpy()
+    tgt_spec_ids = df_subset["target_spectrum_index"].astype(int).to_numpy()
+    y_rows = np.array([target_lookup[sid] for sid in tgt_spec_ids], dtype=int)
+    return SpectrumPairDataset(
+        bundle_x.ary_intensity[x_rows],
+        bundle_y.ary_intensity[y_rows],
+        energy=bundle_x.ary_energy[x_rows],
+        metadata=df_subset.to_dict(orient="records"),
+    )
+
+
+def build_pair_datasets_for_split_column(
+    bundle_x: SpectralDataBundle,
+    bundle_y: SpectralDataBundle,
+    split_col: str,
+    *,
+    unified_model: bool = True,
+) -> dict[str, DatasetBundle]:
+    """Build DatasetBundles pairing bundle_x to bundle_y by split_col."""
+    df_x = bundle_x.df_meta
+    if split_col not in df_x.columns:
+        raise KeyError(
+            f"bundle_x.df_meta is missing split column {split_col!r}."
+        )
+    valid_mask = (
+        df_x[split_col].isin(["train", "val", "test"])
+        & df_x["target_spectrum_index"].notna()
+    )
+    df_active = df_x[valid_mask].copy()
+    if df_active.empty:
+        raise ValueError(
+            f"No paired rows found with {split_col!r} in "
+            "['train', 'val', 'test']."
+        )
+
+    target_lookup = _build_target_row_lookup(bundle_y.df_meta)
+    groups = (
+        [("all", df_active)]
+        if unified_model
+        else sorted(df_active.groupby("region"), key=lambda item: str(item[0]))
+    )
+    bundles: dict[str, DatasetBundle] = {}
+    for key, df_group in groups:
+        key_str = str(key)
+        ds_train = _make_bundle_pair_dataset(
+            df_group[df_group[split_col] == "train"],
+            bundle_x,
+            bundle_y,
+            target_lookup,
+        )
+        if ds_train is None or len(ds_train) == 0:
+            raise ValueError(
+                f"Dataset group {key_str!r} has 0 training samples "
+                f"({split_col} == 'train')."
+            )
+        ds_val = _make_bundle_pair_dataset(
+            df_group[df_group[split_col] == "val"],
+            bundle_x,
+            bundle_y,
+            target_lookup,
+        )
+        ds_test = _make_bundle_pair_dataset(
+            df_group[df_group[split_col] == "test"],
+            bundle_x,
+            bundle_y,
+            target_lookup,
+        )
+        seq_len = int(ds_train.x.shape[-1])
+        regions = (
+            tuple(sorted(df_group["region"].dropna().astype(str).unique()))
+            if "region" in df_group.columns
+            else ()
+        )
+        bundles[key_str] = DatasetBundle(
+            dataset_train=ds_train,
+            dataset_val=ds_val,
+            dataset_test=ds_test,
+            dataset_train_full=ds_train,
+            window_size_points=seq_len,
+            sliding_stride_points=seq_len,
+            full_spectrum_length=seq_len,
+            regions=regions,
+        )
+    return bundles
+
+
 __all__ = [
     "SpectrumPairDataset",
     "SpectrumPatchDataset",
+    "build_pair_datasets_for_split_column",
+    "combine_regional_bundles",
     "default_spectrum_collate",
     "create_dataloaders",
     "create_regional_datasets",
