@@ -6,14 +6,15 @@ percentage calculation fulfilling Stage 12 of AGENTS.md.
 
 from pathlib import Path
 from typing import Any
-import yaml
 import warnings
 
 import numpy as np
 import pandas as pd
 
+from schemas.common import GlobalConfig, resolve_subconfig
+from schemas.reporting import QuantificationConfig
 from utility.bundle import SpectralDataBundle
-from utility.config_schema import QuantificationConfig, resolve_subconfig
+from utility.config_io import DEFAULT_BASE_CONFIG_DIR, load_yaml
 from utility.reporting import format_split_comparison_table
 from utility.shirley import (
     calculate_shirley_background,
@@ -23,12 +24,7 @@ from utility.shirley import (
 
 def _load_rsf_from_yaml(path: Path) -> dict[str, float]:
     """Load and validate an RSF mapping from a YAML configuration file."""
-    if not path.is_file():
-        raise FileNotFoundError(f"Configuration file not found: '{path}'")
-    with open(path, "r", encoding="utf-8") as f:
-        raw = yaml.safe_load(f)
-    if not isinstance(raw, dict):
-        raise ValueError(f"YAML content in '{path}' must be a dictionary.")
+    raw = load_yaml(path)
     tbl = _extract_rsf_from_dict(raw)
     if tbl is not None:
         return tbl
@@ -58,7 +54,7 @@ def load_rsf_table(
     config_or_path : dict[str, Any] | str | Path | None, optional
         Configuration dictionary containing 'quantification.rsf_table' or
         'rsf_table', file path to YAML, or None (defaults to
-        'config/config.yaml').
+        'config/base/config.yaml').
 
     Returns
     -------
@@ -75,7 +71,7 @@ def load_rsf_table(
         If 'rsf_table' content is invalid.
     """
     if config_or_path is None:
-        config_or_path = Path("config/base/config.yaml")
+        config_or_path = DEFAULT_BASE_CONFIG_DIR / "config.yaml"
     if isinstance(config_or_path, (str, Path)):
         return _load_rsf_from_yaml(Path(config_or_path))
     if isinstance(config_or_path, dict):
@@ -795,8 +791,6 @@ def _resolve_allowed_comparison_tools(cfg: dict[str, Any]) -> set[str]:
             f"Invalid apply_to={apply_to!r}; choose one of "
             "('both', 'source', 'target')."
         )
-    from utility.config_schema import GlobalConfig
-
     global_defaults = GlobalConfig()
     source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
     target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
@@ -930,8 +924,6 @@ def compare_denoised_atomic_percentages(
     errors and regional Mean Absolute Error (MAE).
     """
     cfg = dict(config or {})
-    from utility.config_schema import GlobalConfig
-
     global_defaults = GlobalConfig()
     allowed_tools = _resolve_allowed_comparison_tools(cfg)
     df_meta = data_non_denoised.df_meta

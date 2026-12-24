@@ -1,11 +1,6 @@
-"""Low-level YAML loading, layering, and shared config constants.
-
-Kept free of schema/loader imports so both `utility.config_schema` and
-`utility.config_loader` can depend on it without circular imports.
-"""
+"""Low-level YAML loading, layering, and shared config constants."""
 
 import copy
-from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
@@ -13,126 +8,7 @@ from typing import Any
 
 import yaml
 
-
-@dataclass(frozen=True)
-class ModelSpec:
-    """Static metadata and capability flags for a registered architecture."""
-
-    config_file: str
-    supports_sliding_window: bool = True
-    supports_energy_input_channels: bool = True
-    is_1homo: bool = False
-    uses_conv_batch_norm_flag: bool = True
-
-
-MODEL_SPECS: dict[str, ModelSpec] = {
-    "resnet": ModelSpec("resnet.yaml"),
-    "resnet_1homo": ModelSpec(
-        "resnet_1homo.yaml",
-        supports_energy_input_channels=False,
-        is_1homo=True,
-    ),
-    "unet": ModelSpec("unet.yaml"),
-    "unet_1homo": ModelSpec(
-        "unet_1homo.yaml",
-        supports_energy_input_channels=False,
-        is_1homo=True,
-    ),
-    "aspp": ModelSpec("aspp.yaml"),
-    "aspp_1homo": ModelSpec(
-        "aspp_1homo.yaml",
-        supports_energy_input_channels=False,
-        is_1homo=True,
-    ),
-    "inception_time": ModelSpec(
-        "inception_time.yaml",
-        supports_sliding_window=False,
-        supports_energy_input_channels=False,
-    ),
-    "tcn": ModelSpec(
-        "tcn.yaml",
-        supports_sliding_window=False,
-        supports_energy_input_channels=False,
-    ),
-    "fpn": ModelSpec(
-        "fpn.yaml",
-        supports_sliding_window=False,
-        supports_energy_input_channels=False,
-    ),
-    "aspp_with_transformer": ModelSpec(
-        "aspp_with_transformer.yaml",
-        supports_sliding_window=False,
-    ),
-    "1homo": ModelSpec(
-        "1homo.yaml",
-        supports_sliding_window=False,
-        supports_energy_input_channels=False,
-        is_1homo=True,
-        uses_conv_batch_norm_flag=False,
-    ),
-}
-
-MODEL_CONFIG_MAP: dict[str, str] = {
-    name: spec.config_file for name, spec in MODEL_SPECS.items()
-}
-NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
-    name for name, spec in MODEL_SPECS.items() if not spec.supports_sliding_window
-)
-NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
-    name
-    for name, spec in MODEL_SPECS.items()
-    if not spec.supports_energy_input_channels
-)
-ONE_HOMO_MODEL_TYPES: frozenset[str] = frozenset(
-    name for name, spec in MODEL_SPECS.items() if spec.is_1homo
-)
-CNN_1HOMO_MODEL_TYPES: frozenset[str] = frozenset(
-    name
-    for name, spec in MODEL_SPECS.items()
-    if spec.is_1homo and spec.uses_conv_batch_norm_flag
-)
-
-
-def any_region_flag_enabled(region_configs: Any, key: str) -> bool:
-    """Return True if any per-region override dict sets key to True."""
-    if not isinstance(region_configs, dict):
-        return False
-    return any(
-        isinstance(rc, dict) and rc.get(key) is True
-        for rc in region_configs.values()
-    )
-
-
-def validate_model_capabilities(
-    model_type: str,
-    *,
-    use_sliding_window: bool = False,
-    use_energy_input_channels: bool = False,
-) -> None:
-    """Validate model_type membership and architecture capability flags."""
-    norm_type = model_type.lower()
-    if norm_type not in MODEL_SPECS:
-        valid = ", ".join(repr(k) for k in MODEL_SPECS)
-        raise ValueError(
-            f"Unknown global.model_type {model_type!r}. "
-            f"Expected one of: {valid}."
-        )
-    if use_sliding_window and norm_type in NO_SLIDING_WINDOW_MODEL_TYPES:
-        raise ValueError(
-            f"Sliding window mode (use_sliding_window=True) is not supported "
-            f"for model_type={model_type!r}. Multi-field-of-view "
-            "architectures process full regional spectra directly. "
-            "Please set 'global.use_sliding_window: false'."
-        )
-    if (
-        use_energy_input_channels
-        and norm_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES
-    ):
-        raise ValueError(
-            f"Early coordinate input (use_energy_input_channels=True) is not "
-            f"supported for model_type={model_type!r}. "
-            "Expected use_energy_input_channels=False."
-        )
+from schemas.model_specs import MODEL_CONFIG_MAP
 
 
 def parse_element_symbol(region_name: str) -> str:
@@ -141,10 +17,11 @@ def parse_element_symbol(region_name: str) -> str:
     match = re.match(r"^([A-Z][a-z]?)", cleaned)
     return match.group(1) if match else cleaned
 
+
 DEFAULT_CONFIG_DIR: Path = Path("config")
 DEFAULT_BASE_CONFIG_DIR: Path = Path("config/base")
 
-_REPLACE_DICT_PATHS: frozenset[tuple[str, ...]] = frozenset(
+REPLACE_DICT_PATHS: frozenset[tuple[str, ...]] = frozenset(
     {
         ("pairing", "material_time_threshold_hours"),
         ("splitting", "material_splits"),
@@ -181,7 +58,7 @@ def load_yaml(file_path: str | Path) -> dict[str, Any]:
     return content
 
 
-def _merge_subdict_defaults(
+def merge_subdict_defaults(
     container: dict[str, Any],
     key: str,
     source_subdict: dict[str, Any] | None,
@@ -195,7 +72,7 @@ def _merge_subdict_defaults(
             dest.setdefault(k, v)
 
 
-def _deep_merge_override(
+def deep_merge_override(
     base: dict[str, Any],
     override: dict[str, Any],
     path: tuple[str, ...] = (),
@@ -207,12 +84,55 @@ def _deep_merge_override(
         if (
             isinstance(val, dict)
             and isinstance(merged.get(key), dict)
-            and next_path not in _REPLACE_DICT_PATHS
+            and next_path not in REPLACE_DICT_PATHS
         ):
-            merged[key] = _deep_merge_override(merged[key], val, next_path)
+            merged[key] = deep_merge_override(merged[key], val, next_path)
         else:
             merged[key] = copy.deepcopy(val)
     return merged
+
+
+def load_model_yaml(
+    file_path: str | Path,
+    *,
+    _seen: tuple[Path, ...] = (),
+) -> dict[str, Any]:
+    """Load a dedicated model YAML, recursively resolving any 'extends' parent."""
+    path = Path(file_path).resolve()
+    if path in _seen:
+        cycle_nodes = (*_seen[_seen.index(path) :], path)
+        cycle = " -> ".join(str(p) for p in cycle_nodes)
+        raise ValueError(f"Circular 'extends' inheritance detected: {cycle}.")
+
+    model_cfg = load_yaml(path)
+    if "extends" not in model_cfg:
+        return model_cfg
+
+    parent_ref = model_cfg.pop("extends")
+    if not isinstance(parent_ref, str) or not parent_ref.strip():
+        raise ValueError(
+            f"Model YAML '{path}' has invalid 'extends' value {parent_ref!r}; "
+            "expected a non-empty relative YAML filename."
+        )
+    ref_path = Path(parent_ref.strip())
+    if ref_path.is_absolute():
+        raise ValueError(
+            f"Model YAML '{path}' 'extends' must be relative to "
+            f"'{path.parent}', got absolute path {parent_ref!r}."
+        )
+    parent_path = (path.parent / ref_path).resolve()
+    if not parent_path.is_relative_to(path.parent):
+        raise ValueError(
+            f"Model YAML '{path}' 'extends' escapes '{path.parent}': "
+            f"{parent_ref!r}."
+        )
+    if not parent_path.is_file():
+        raise FileNotFoundError(
+            f"Parent model YAML '{parent_path}' referenced by 'extends: "
+            f"{parent_ref}' in '{path}' was not found."
+        )
+    parent_cfg = load_model_yaml(parent_path, _seen=(*_seen, path))
+    return deep_merge_override(parent_cfg, model_cfg)
 
 
 def _resolve_candidate_file(
@@ -247,7 +167,7 @@ def merge_stage_configs(
         stage_raw = load_yaml(stage_path)
         if isinstance(stage_raw, dict):
             content = stage_raw.get(section_key, stage_raw)
-            _merge_subdict_defaults(raw_config, section_key, content)
+            merge_subdict_defaults(raw_config, section_key, content)
 
 
 def _apply_model_subdict(
@@ -263,12 +183,12 @@ def _apply_model_subdict(
     if override:
         existing = container.get(key)
         container[key] = (
-            _deep_merge_override(existing, sub)
+            deep_merge_override(existing, sub)
             if isinstance(existing, dict)
             else copy.deepcopy(sub)
         )
         return
-    _merge_subdict_defaults(container, key, sub)
+    merge_subdict_defaults(container, key, sub)
 
 
 def _merge_model_sections(
@@ -290,7 +210,7 @@ def _merge_model_sections(
     if not override and isinstance(model_bo, dict):
         bo_dest = raw_config.get("bayesian_opt")
         if isinstance(bo_dest, dict):
-            _merge_subdict_defaults(
+            merge_subdict_defaults(
                 bo_dest, "search_space", model_bo.get("search_space")
             )
 
@@ -319,12 +239,23 @@ def merge_dedicated_model_config(
     if model_path is None:
         return
 
-    _merge_model_sections(raw_config, load_yaml(model_path), override=override)
+    _merge_model_sections(
+        raw_config, load_model_yaml(model_path), override=override
+    )
     if not override:
         base_yaml_path = _resolve_candidate_file("config.yaml", config_dir)
         if base_yaml_path is not None:
             base_cfg = load_yaml(base_yaml_path)
-            _merge_subdict_defaults(raw_config, "film", base_cfg.get("film"))
+            merge_subdict_defaults(raw_config, "film", base_cfg.get("film"))
+
+
+def backfill_stage_and_model_defaults(
+    raw_config: dict[str, Any],
+    config_dir: str | Path | None = None,
+) -> None:
+    """Backfill stage and dedicated model YAML defaults without overwriting."""
+    merge_stage_configs(raw_config, config_dir)
+    merge_dedicated_model_config(raw_config, config_dir)
 
 
 def _filter_catalog_section(
@@ -360,7 +291,7 @@ def _collect_active_catalog_keys(
     return active_mats, active_recipes
 
 
-def _scope_active_data_generation_catalog(
+def scope_active_data_generation_catalog(
     raw_config: dict[str, Any],
     overlay_raw: dict[str, Any],
 ) -> None:
@@ -386,7 +317,7 @@ def _scope_active_data_generation_catalog(
         data_gen["recipes"] = filtered_recipes
 
 
-def _load_layered_raw_config(
+def load_layered_raw_config(
     file_path: str | Path,
     base_dir: str | Path | None = None,
 ) -> tuple[dict[str, Any], Path]:
@@ -414,12 +345,23 @@ def _load_layered_raw_config(
             merge_dedicated_model_config(
                 merged, resolved_base_dir, override=True
             )
-            merged = _deep_merge_override(merged, raw_target)
-            _scope_active_data_generation_catalog(merged, raw_target)
+            merged = deep_merge_override(merged, raw_target)
+            scope_active_data_generation_catalog(merged, raw_target)
             return merged, resolved_base_dir
 
     effective_dir = target_path.parent
+    is_base_config = (
+        target_path.resolve()
+        == (DEFAULT_BASE_CONFIG_DIR / "config.yaml").resolve()
+        or (
+            resolved_base_dir is not None
+            and (resolved_base_dir / "config.yaml").resolve()
+            == target_path.resolve()
+        )
+    )
     merge_stage_configs(raw_target, effective_dir)
-    merge_dedicated_model_config(raw_target, effective_dir)
-    _scope_active_data_generation_catalog(raw_target, {})
+    merge_dedicated_model_config(
+        raw_target, effective_dir, override=is_base_config
+    )
+    scope_active_data_generation_catalog(raw_target, {})
     return raw_target, effective_dir

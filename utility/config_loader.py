@@ -8,25 +8,23 @@ import copy
 from pathlib import Path
 from typing import Any
 
+from schemas.common import GlobalConfig
+from schemas.denoise import DenoiseConfig
+from schemas.model_specs import (
+    MODEL_CONFIG_MAP,
+    NO_SLIDING_WINDOW_MODEL_TYPES,
+    validate_effective_pipeline_capabilities,
+)
+from schemas.pipeline import PipelineConfig
 from utility.config_io import (
     DEFAULT_BASE_CONFIG_DIR,
     DEFAULT_CONFIG_DIR,
-    MODEL_CONFIG_MAP,
-    NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
-    NO_SLIDING_WINDOW_MODEL_TYPES,
-    _REPLACE_DICT_PATHS,
-    _deep_merge_override,
-    _filter_catalog_section,
-    _load_layered_raw_config,
-    _merge_subdict_defaults,
-    _resolve_candidate_file,
-    _scope_active_data_generation_catalog,
-    any_region_flag_enabled,
+    backfill_stage_and_model_defaults,
+    load_layered_raw_config,
     load_yaml,
     merge_dedicated_model_config,
-    merge_stage_configs,
+    merge_subdict_defaults,
     parse_element_symbol,
-    validate_model_capabilities,
 )
 
 
@@ -191,8 +189,6 @@ def _inject_preprocessing_and_denoise_settings(
 
     denoise_cfg = resolved.setdefault("denoise", {})
     if isinstance(denoise_cfg, dict):
-        from utility.config_schema import DenoiseConfig
-
         _set_if_none(denoise_cfg, "regions", list(DenoiseConfig().regions))
 
     noise_plot = resolved.setdefault("noise_plot", {})
@@ -239,7 +235,7 @@ def _inject_model_and_training_settings(
         _set_if_none(
             training, "use_energy_input_channels", use_energy_input_channels
         )
-        training.setdefault("film_config", film)
+        training.setdefault("film_config", copy.deepcopy(film))
         train_cfg = training.setdefault("train_config", {})
         if isinstance(train_cfg, dict):
             _set_if_none(
@@ -252,7 +248,7 @@ def _inject_model_and_training_settings(
 
     prediction = resolved.setdefault("prediction", {})
     if isinstance(prediction, dict):
-        prediction.setdefault("film_config", film)
+        prediction.setdefault("film_config", copy.deepcopy(film))
 
 
 def _inject_quantification_defaults(
@@ -267,12 +263,14 @@ def _inject_quantification_defaults(
     denoise_cfg = resolved.get("denoise", {})
     if rsf_tbl and isinstance(denoise_cfg, dict):
         if denoise_cfg.get("rsf_table") is None:
-            denoise_cfg["rsf_table"] = rsf_tbl
+            denoise_cfg["rsf_table"] = copy.deepcopy(rsf_tbl)
         if denoise_cfg.get("quantification") is None:
             denoise_cfg["quantification"] = copy.deepcopy(quant)
     metrics_rep = resolved.get("metrics_report", {})
     if isinstance(metrics_rep, dict):
-        _merge_subdict_defaults(metrics_rep, "quantification_config", quant)
+        merge_subdict_defaults(
+            metrics_rep, "quantification_config", copy.deepcopy(quant)
+        )
 
 
 def _inject_evaluation_settings(
@@ -306,7 +304,7 @@ def _inject_evaluation_settings(
     noise_plot = resolved.setdefault("noise_plot", {})
     vis = resolved.setdefault("visualization", {})
     if isinstance(vis, dict) and vis.get("noise_plot_config") is None:
-        vis["noise_plot_config"] = noise_plot
+        vis["noise_plot_config"] = copy.deepcopy(noise_plot)
     _inject_quantification_defaults(resolved, material)
 
 
@@ -433,42 +431,6 @@ def _resolve_material_and_regions(
     return material, regions
 
 
-def _validate_resolved_capabilities(
-    resolved: dict[str, Any],
-    model_type: str,
-    use_sliding_window: bool,
-    use_energy_input_channels: bool,
-) -> None:
-    """Validate global, dataset, training, and regional capability flags."""
-    raw_training = resolved.get("training")
-    training_sec = raw_training if isinstance(raw_training, dict) else {}
-    raw_train_sub = training_sec.get("train_config")
-    train_subcfg = raw_train_sub if isinstance(raw_train_sub, dict) else {}
-    train_reg_cfgs = training_sec.get("region_configs")
-
-    raw_dataset = resolved.get("dataset")
-    dataset_sec = raw_dataset if isinstance(raw_dataset, dict) else {}
-    dataset_reg_cfgs = dataset_sec.get("region_configs")
-
-    effective_sw = bool(
-        use_sliding_window
-        or dataset_sec.get("use_sliding_window")
-        or any_region_flag_enabled(dataset_reg_cfgs, "use_sliding_window")
-        or any_region_flag_enabled(train_reg_cfgs, "use_sliding_window")
-    )
-    effective_energy_ch = bool(
-        use_energy_input_channels
-        or training_sec.get("use_energy_input_channels")
-        or train_subcfg.get("use_energy_input_channels")
-        or any_region_flag_enabled(train_reg_cfgs, "use_energy_input_channels")
-    )
-    validate_model_capabilities(
-        model_type,
-        use_sliding_window=effective_sw,
-        use_energy_input_channels=effective_energy_ch,
-    )
-
-
 def resolve_pipeline_config(
     config: dict[str, Any],
     config_dir: str | Path | None = None,
@@ -478,16 +440,10 @@ def resolve_pipeline_config(
     """Resolve and inject cross-section configuration defaults."""
     # Backfill stage and dedicated model YAML defaults when called standalone.
     resolved = copy.deepcopy(config)
-    already_merged = stage_configs_merged or bool(
-        resolved.pop("_stage_configs_merged", False)
-    )
-    if not already_merged:
-        merge_stage_configs(resolved, config_dir)
-        merge_dedicated_model_config(resolved, config_dir)
+    if not stage_configs_merged:
+        backfill_stage_and_model_defaults(resolved, config_dir)
 
     # Extract canonical global settings and active recipe regions.
-    from utility.config_schema import GlobalConfig
-
     global_defaults = GlobalConfig()
     raw_global = resolved.get("global")
     global_cfg = raw_global if isinstance(raw_global, dict) else {}
@@ -508,8 +464,14 @@ def resolve_pipeline_config(
     )
 
     # Validate global, dataset, training, and regional capability overrides.
-    _validate_resolved_capabilities(
-        resolved, model_type, use_sliding_window, use_energy_input_channels
+    raw_dataset = resolved.get("dataset")
+    raw_training = resolved.get("training")
+    validate_effective_pipeline_capabilities(
+        model_type,
+        global_use_sliding_window=use_sliding_window,
+        global_use_energy_input_channels=use_energy_input_channels,
+        dataset_sec=raw_dataset if isinstance(raw_dataset, dict) else None,
+        training_sec=raw_training if isinstance(raw_training, dict) else None,
     )
 
     # Propagate resolved global context into all downstream stage sections.
@@ -535,6 +497,8 @@ def resolve_pipeline_config(
         resolved,
         context["example_region"],
     )
+    # Populate material elements and vocabulary before deep-copying film config.
+    _resolve_materials_and_vocab(resolved)
     _inject_model_and_training_settings(
         resolved,
         model_type,
@@ -544,7 +508,6 @@ def resolve_pipeline_config(
     )
     _inject_evaluation_settings(resolved, material)
     _inject_second_stage_settings(resolved, context)
-    _resolve_materials_and_vocab(resolved)
 
     return resolved
 
@@ -631,10 +594,8 @@ def load_config(
     dict[str, Any]
         Fully resolved top-level pipeline configuration dictionary.
     """
-    raw, effective_dir = _load_layered_raw_config(file_path, base_dir=base_dir)
+    raw, effective_dir = load_layered_raw_config(file_path, base_dir=base_dir)
     if validate:
-        from utility.config_schema import PipelineConfig
-
         validated = PipelineConfig.model_validate(
             raw, context={"stage_configs_merged": True}
         )

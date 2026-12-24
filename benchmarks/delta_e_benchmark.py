@@ -18,14 +18,16 @@ import yaml
 
 import models
 import utility
+from schemas.pipeline import PipelineConfig
 from utility.bundle import SpectralDataBundle
 from utility.config_io import (
+    deep_merge_override,
     load_yaml,
     merge_dedicated_model_config,
     merge_stage_configs,
+    scope_active_data_generation_catalog,
 )
 from utility.config_loader import resolve_pipeline_config
-from utility.config_schema import PipelineConfig
 from utility.run_output import (
     TeeTerminalLogger,
     create_run_output_directory,
@@ -204,81 +206,6 @@ def _validate_positive_int(value: Any, name: str, min_val: int) -> int:
     return value
 
 
-_REPLACE_DICT_PATHS: frozenset[tuple[str, ...]] = frozenset(
-    {
-        ("pairing", "material_time_threshold_hours"),
-        ("splitting", "material_splits"),
-        ("splitting", "direct_assignment"),
-        ("splitting", "code_name_assignment"),
-        ("data_generation", "material_recipes"),
-    }
-)
-
-
-def _deep_merge_dicts(
-    base: dict[str, Any],
-    override: dict[str, Any],
-    _path: tuple[str, ...] = (),
-) -> dict[str, Any]:
-    """Recursively merge override onto base, replacing map sections."""
-    merged = copy.deepcopy(base)
-    for key, val in override.items():
-        next_path = (*_path, str(key))
-        should_merge = (
-            isinstance(val, dict)
-            and isinstance(merged.get(key), dict)
-            and next_path not in _REPLACE_DICT_PATHS
-        )
-        merged[key] = (
-            _deep_merge_dicts(merged[key], val, next_path)
-            if should_merge
-            else copy.deepcopy(val)
-        )
-    return merged
-
-
-def _collect_active_keys(
-    mat_recipes: dict[str, Any], overlay: dict[str, Any]
-) -> tuple[set[str], set[str]]:
-    """Collect active material and recipe names from schedule and overlay."""
-    active_mats = set(mat_recipes.keys())
-    active_rcps = {
-        rcp
-        for rcp_map in mat_recipes.values()
-        if isinstance(rcp_map, dict)
-        for rcp in rcp_map.keys()
-    }
-    ov_dg = overlay.get("data_generation")
-    if isinstance(ov_dg, dict):
-        active_mats.update((ov_dg.get("materials") or {}).keys())
-        active_rcps.update((ov_dg.get("recipes") or {}).keys())
-    return active_mats, active_rcps
-
-
-def _filter_dict_keys(
-    data_gen: dict[str, Any], section: str, allowed: set[str]
-) -> None:
-    """Restrict a catalog sub-dict in data_gen to allowed keys."""
-    mapping = data_gen.get(section)
-    if isinstance(mapping, dict):
-        data_gen[section] = {k: v for k, v in mapping.items() if k in allowed}
-
-
-def _scope_active_catalog(
-    merged: dict[str, Any], overlay: dict[str, Any]
-) -> None:
-    """Filter data_generation materials and recipes to active schedule keys."""
-    data_gen = merged.get("data_generation")
-    mat_recipes = (
-        data_gen.get("material_recipes") if isinstance(data_gen, dict) else None
-    )
-    if not isinstance(mat_recipes, dict) or not mat_recipes:
-        return
-    active_mats, active_rcps = _collect_active_keys(mat_recipes, overlay)
-    _filter_dict_keys(data_gen, "materials", active_mats)
-    _filter_dict_keys(data_gen, "recipes", active_rcps)
-
-
 def _sanitize_for_yaml(obj: Any) -> Any:
     """Convert Path objects recursively to POSIX strings for YAML dumping."""
     if isinstance(obj, Path):
@@ -405,8 +332,8 @@ def build_benchmark_model_config(
     merge_dedicated_model_config(merged, base_dir, override=True)
 
     overlay = _load_overlay_without_model_type(experiment_path)
-    merged = _deep_merge_dicts(merged, overlay)
-    _scope_active_catalog(merged, overlay)
+    merged = deep_merge_override(merged, overlay)
+    scope_active_data_generation_catalog(merged, overlay)
 
     # Re-enforce benchmark-invariant global flags after overlay merge.
     global_post = merged.setdefault("global", {})
