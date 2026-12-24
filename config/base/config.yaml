@@ -1,4 +1,12 @@
-bayesian_opt: {}
+bayesian_opt:
+  use_bayesian_opt: false
+  num_trials: 10
+  max_attempts: null
+  epochs_per_trial: 15
+  early_stopping_patience: 10
+  seed: null
+  verbose: true
+  output_directory: "output"
 cost:
   l2_weight: 1.0e-06
   normalized_by_target_max: true
@@ -170,7 +178,25 @@ splitting:
 standardization:
   enabled: true
   eps: 1.0e-06
-training: {}
+training:
+  train_config:
+    epochs: 100
+    batch_size: 16
+    learning_rate: 0.0001
+    min_learning_rate: 1.0e-06
+    shortcut: true
+    film_shortcut: false
+    use_film: false
+    dropout: 0.0
+    use_batch_norm: true
+    padding_mode: "reflect"
+    energy_scale_ev: 1000.0
+    use_learning_rate_scheduler: true
+    learning_rate_reduce_factor: 0.9
+    learning_rate_scheduler_patience: 10
+    early_stopping_patience: 20
+    verbose: true
+  region_configs: {}
 visualization:
   atomic_percentage:
     splits:

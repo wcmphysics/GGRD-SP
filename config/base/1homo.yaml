@@ -1,13 +1,8 @@
 # Dedicated physical operator and training setup for Homo1D (model_type: '1homo')
 train_config:
   epochs: 80
-  batch_size: 16
   learning_rate: 0.005
-  early_stopping_patience: 20
-  use_learning_rate_scheduler: true
-  learning_rate_reduce_factor: 0.9
-  learning_rate_scheduler_patience: 10
-  min_learning_rate: 0.00001
+  use_batch_norm: false
   energy_curve_mode: "mlp"
   shift_polynomial_degree: 1
   gain_polynomial_degree: 3
@@ -23,22 +18,11 @@ train_config:
   micro_refinement_depth: 2
   micro_refinement_kernel_size: 5
   activation: "relu"
-  padding_mode: "reflect"
-  energy_scale_ev: 1000.0
-  use_film: false
-  verbose: true
-
-region_configs: {}
 
 bayesian_opt:
-  use_bayesian_opt: false
   num_trials: 100
-  max_attempts: null
   epochs_per_trial: 20
   early_stopping_patience: 20
-  seed: null
-  verbose: true
-  output_directory: "output"
   search_space:
     learning_rate: [0.005]
     l2_weight: [0.0]

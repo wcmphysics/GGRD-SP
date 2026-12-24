@@ -46,11 +46,6 @@ denoise:
       num_iterations: 50
       learning_rate: 0.2
   region_configs:
-    Cl2p:
-      method: "savgol"
-      savgol:
-        window_length: 11
-        polynomial_order: 3
     Ti2p:
       method: "savgol"
       savgol:

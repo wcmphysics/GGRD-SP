@@ -1,38 +1,18 @@
 # Dedicated network structure and training setup for 1D Feature Pyramid Network (FPN1D)
 train_config:
   epochs: 50
-  batch_size: 16
   learning_rate: 0.001
-  early_stopping_patience: 20
-  use_learning_rate_scheduler: true
-  learning_rate_reduce_factor: 0.9
-  learning_rate_scheduler_patience: 10
-  min_learning_rate: 0.00001
   fpn_base_channel: 16
   fpn_pyramid_channel: 32
   depth: 3
   kernel_size: 3
-  use_batch_norm: true
   dropout: 0.1
   activation: "relu"
-  shortcut: true
-  film_shortcut: false
-  use_film: false
-  padding_mode: "reflect"
-  energy_scale_ev: 1000.0
-  verbose: true
-
-region_configs: {}
 
 bayesian_opt:
-  use_bayesian_opt: false
-  num_trials: 10
-  max_attempts: null
-  epochs_per_trial: 15
   early_stopping_patience: 5
   seed: 42
   verbose: false
-  output_directory: "output"
   search_space:
     learning_rate: [0.0001, 0.001, 0.01]
     l2_weight: [0.0, 0.000001, 0.0001]
@@ -45,5 +25,3 @@ bayesian_opt:
     shortcut: [true]
     film_shortcut: [false]
     use_film: [false]
-
-film: {}
