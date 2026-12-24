@@ -201,8 +201,8 @@ def _build_kernel(
 
 
 def _run_single_spectrum_gp_fit(
-    energy: np.ndarray,
     intensity: np.ndarray,
+    energy: np.ndarray,
     config: dict[str, Any] | None = None,
     meta: dict[str, Any] | pd.Series | None = None,
     record_history: bool = False,
@@ -211,7 +211,7 @@ def _run_single_spectrum_gp_fit(
     cfg = _resolve_gp_config(config)
     label = f"spectrum meta={dict(meta)}" if meta is not None else "spectrum"
     energy_arr, intensity_arr, spacing, energy_range, intensity_scale = (
-        _validate_spectrum(energy, intensity, label)
+        _validate_spectrum(intensity, energy, label)
     )
 
     energy_center = float(energy_arr.mean())
@@ -279,8 +279,8 @@ def _run_single_spectrum_gp_fit(
 
 
 def fit_regional_spectrum_by_gp(
-    energy: np.ndarray,
     intensity: np.ndarray,
+    energy: np.ndarray,
     config: dict[str, Any] | None = None,
     meta: dict[str, Any] | pd.Series | None = None,
 ) -> SpectrumExactGPModel:
@@ -288,8 +288,8 @@ def fit_regional_spectrum_by_gp(
 
     Parameters
     ----------
-    energy, intensity : np.ndarray
-        1D binding energy (eV) and intensity arrays of the spectrum.
+    intensity, energy : np.ndarray
+        1D intensity and binding energy (eV) arrays of the spectrum.
     config : dict[str, Any] | None
         GP noise analysis config (see ``get_default_gp_denoise_config``).
     meta : dict | pd.Series | None
@@ -300,12 +300,12 @@ def fit_regional_spectrum_by_gp(
     SpectrumExactGPModel
         The fitted GP model (in eval mode).
     """
-    return _run_single_spectrum_gp_fit(energy, intensity, config, meta)[0]
+    return _run_single_spectrum_gp_fit(intensity, energy, config, meta)[0]
 
 
 def trace_gp_hyperparameter_convergence(
-    energy: np.ndarray,
     intensity: np.ndarray,
+    energy: np.ndarray,
     config: dict[str, Any] | None = None,
     meta: dict[str, Any] | pd.Series | None = None,
 ) -> dict[str, list[float]]:
@@ -313,8 +313,8 @@ def trace_gp_hyperparameter_convergence(
 
     Parameters
     ----------
-    energy, intensity : np.ndarray
-        1D binding energy (eV) and intensity arrays of the spectrum.
+    intensity, energy : np.ndarray
+        1D intensity and binding energy (eV) arrays of the spectrum.
     config : dict[str, Any] | None, optional
         Noise analysis configuration dictionary.
     meta : dict | pd.Series | None, optional
@@ -327,7 +327,7 @@ def trace_gp_hyperparameter_convergence(
         'loss', 'noise_sigma', 'lengthscale', and 'outputscale'.
     """
     return _run_single_spectrum_gp_fit(
-        energy, intensity, config, meta, record_history=True
+        intensity, energy, config, meta, record_history=True
     )[1]
 
 
@@ -414,8 +414,8 @@ def _summarize_gp_fit(
 
 
 def denoise_spectrum_gp(
-    energy: np.ndarray,
     intensity: np.ndarray,
+    energy: np.ndarray,
     config: dict[str, Any] | None = None,
     meta: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, tuple[float, float, float]]:
@@ -423,10 +423,10 @@ def denoise_spectrum_gp(
 
     Parameters
     ----------
-    energy : np.ndarray
-        1D array of binding energies in eV.
     intensity : np.ndarray
         1D array of measured spectral intensities.
+    energy : np.ndarray
+        1D array of binding energies in eV.
     config : dict[str, Any] | None, optional
         GP configuration (see get_default_gp_denoise_config).
     meta : dict[str, Any] | None, optional
@@ -439,7 +439,7 @@ def denoise_spectrum_gp(
         (noise_sigma, snr, lengthscale_ev)).
     """
     cfg = _resolve_gp_config(config)
-    gp_model = fit_regional_spectrum_by_gp(energy, intensity, cfg, meta=meta)
+    gp_model = fit_regional_spectrum_by_gp(intensity, energy, cfg, meta=meta)
     mean_curve, confidence_curve = create_mean_and_confidence_curves(
         gp_model, energy, cfg
     )
@@ -450,8 +450,8 @@ def denoise_spectrum_gp(
 
 
 def _build_batched_gp_model(
-    energies: np.ndarray,
     intensities: np.ndarray,
+    energies: np.ndarray,
     labels: list[str],
     cfg: dict[str, Any],
 ) -> tuple[
@@ -465,8 +465,8 @@ def _build_batched_gp_model(
     """Validate batch spectra and construct a batched exact GP model."""
     batch_size = len(labels)
     prepared = [
-        _validate_spectrum(e, i, lbl)
-        for e, i, lbl in zip(energies, intensities, labels)
+        _validate_spectrum(i, e, lbl)
+        for i, e, lbl in zip(intensities, energies, labels)
     ]
     energies_arr = np.stack([p[0] for p in prepared])
     intensities_arr = np.stack([p[1] for p in prepared])
@@ -595,15 +595,15 @@ def _predict_and_summarize_batched_gp(
 
 
 def _fit_and_summarize_batch_gp(
-    energies: np.ndarray,
     intensities: np.ndarray,
+    energies: np.ndarray,
     metas: list[dict[str, Any]],
     cfg: dict[str, Any],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Fit B spectra simultaneously with one batched exact GP."""
     labels = [f"spectrum meta={meta}" for meta in metas]
     model, likelihood, train_x, train_y, weights, scales = (
-        _build_batched_gp_model(energies, intensities, labels, cfg)
+        _build_batched_gp_model(intensities, energies, labels, cfg)
     )
     _train_batched_gp_model(model, train_x, train_y, labels, cfg)
     return _predict_and_summarize_batched_gp(
@@ -612,20 +612,20 @@ def _fit_and_summarize_batch_gp(
 
 
 def _analyse_sequential_gp(
-    energies: np.ndarray,
     intensities: np.ndarray,
+    energies: np.ndarray,
     metas: list[dict[str, Any]],
     cfg: dict[str, Any],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Analyse spectra one by one with single-spectrum GP building blocks."""
     return run_batch_denoise(
-        denoise_spectrum_gp, energies, intensities, metas, cfg
+        denoise_spectrum_gp, intensities, energies, metas, cfg
     )
 
 
 def denoise_batch_gp(
-    energies: np.ndarray,
     intensities: np.ndarray,
+    energies: np.ndarray,
     metas: list[dict[str, Any]],
     config: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -633,10 +633,10 @@ def denoise_batch_gp(
 
     Parameters
     ----------
-    energies : np.ndarray
-        2D array of binding energies of shape (B, N_points).
     intensities : np.ndarray
         2D array of measured intensities of shape (B, N_points).
+    energies : np.ndarray
+        2D array of binding energies of shape (B, N_points).
     metas : list[dict[str, Any]]
         List of metadata dictionaries for each spectrum in the batch.
     config : dict[str, Any] | None, optional
@@ -650,9 +650,9 @@ def denoise_batch_gp(
     """
     cfg = _resolve_gp_config(config)
     if cfg["batch_size"] == 1:
-        return _analyse_sequential_gp(energies, intensities, metas, cfg)
+        return _analyse_sequential_gp(intensities, energies, metas, cfg)
     try:
-        result = _fit_and_summarize_batch_gp(energies, intensities, metas, cfg)
+        result = _fit_and_summarize_batch_gp(intensities, energies, metas, cfg)
     except RuntimeError as exc:
         warnings.warn(
             f"Batched GP fit failed for chunk of {len(metas)} spectra ({exc}); "
@@ -660,11 +660,11 @@ def denoise_batch_gp(
             UserWarning,
             stacklevel=2,
         )
-        return _analyse_sequential_gp(energies, intensities, metas, cfg)
+        return _analyse_sequential_gp(intensities, energies, metas, cfg)
     rtol = cfg["batch_verify_rtol"]
     if rtol is not None:
         reference = _analyse_sequential_gp(
-            energies[:1], intensities[:1], metas[:1], cfg
+            intensities[:1], energies[:1], metas[:1], cfg
         )[2]
         batched_sigma, reference_sigma = result[2][0, 0], reference[0, 0]
         if abs(batched_sigma - reference_sigma) > rtol * abs(reference_sigma):

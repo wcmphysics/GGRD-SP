@@ -51,7 +51,7 @@ def plot_fourier_comparison(data: tuple, config: dict) -> None:
         label = f"{kind}: cutoff={cutoff:g}, order={order}"
         line, = axes[0].plot(physical_frequencies, response, label=label)
         axes[0].axvline(marker, color=line.get_color(), linestyle=":", alpha=0.6)
-        filtered, _, _ = denoise_spectrum_fourier(energies, raw, settings)
+        filtered, _, _ = denoise_spectrum_fourier(raw, energies, settings)
         axes[1].plot(energies, filtered, color=line.get_color(), label=label)
     axes[0].set(title="Gain (Butterworth ignores edge effects)",
                 xlabel="Frequency / Nyquist", ylabel="Filter gain", ylim=(0, 1.05))

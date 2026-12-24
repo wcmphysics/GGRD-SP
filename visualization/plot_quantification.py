@@ -9,11 +9,11 @@ import seaborn as sns
 
 from utility.shirley import calculate_shirley_background
 from visualization.common import (
-    _check_meta,
+    check_meta,
     _finalize_plot,
-    _finish_fig,
+    finish_fig,
     _prepare_canvas,
-    _setup_subplot_grid,
+    setup_subplot_grid,
 )
 
 __all__ = [
@@ -58,7 +58,7 @@ def _render_shirley_panel(
     # Compute Shirley background and plot raw/background/area curves.
     meas_id, die, is_single = meta_info
     b_arr, net_area = calculate_shirley_background(
-        e_arr, i_arr, {**cfg, "region": reg}
+        i_arr, e_arr, {**cfg, "region": reg}
     )
     ax.plot(
         e_arr,
@@ -149,7 +149,7 @@ def plot_shirley_background(
         fig, ax = _prepare_canvas(cfg.get("ax"), (7, 4.5))
         axes, axes_flat = ax, [ax]
     else:
-        fig, axes, axes_flat = _setup_subplot_grid(
+        fig, axes, axes_flat = setup_subplot_grid(
             len(regions), max_cols=3, col_w=5.0, row_h=3.8
         )
     # Render single-region or multi-region Shirley background panels.
@@ -170,7 +170,7 @@ def plot_shirley_background(
             f"Shirley Background Subtraction | {meas_id} (Die {die})",
             fontsize=13,
         )
-    _finish_fig(fig, cfg)
+    finish_fig(fig, cfg)
     return fig, axes
 
 
@@ -304,7 +304,7 @@ def plot_atomic_percentage_distributions(
     ValueError
         If df_at_samples is empty or filtered dataset has zero records.
     """
-    _check_meta(
+    check_meta(
         df_at_samples,
         {
             "split",
@@ -378,7 +378,7 @@ def plot_atomic_percentage_distributions(
             "is_diff": True,
         },
     )
-    _finish_fig(fig, cfg)
+    finish_fig(fig, cfg)
     return fig, (ax_abs, ax_diff)
 
 
@@ -601,7 +601,7 @@ def _prepare_atomic_diff_dataframe(
     df_at_data: pd.DataFrame, cfg: dict[str, Any]
 ) -> pd.DataFrame:
     """Validate metadata and prepare absolute atomic percentage difference."""
-    _check_meta(df_at_data, {"split", "element"}, "df_at_data")
+    check_meta(df_at_data, {"split", "element"}, "df_at_data")
     df = df_at_data.copy()
     if "abs_diff_atomic_percentage" not in df.columns:
         if "diff_atomic_percentage" not in df.columns:
@@ -701,5 +701,5 @@ def plot_atomic_percentage_mae(
         ax_ecdf, df, elements_list, elem_pal, cfg
     )
 
-    _finish_fig(fig, cfg)
+    finish_fig(fig, cfg)
     return fig, (ax_strip, ax_ecdf)

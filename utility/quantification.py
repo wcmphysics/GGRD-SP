@@ -12,10 +12,10 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
 from utility.config_schema import QuantificationConfig, resolve_subconfig
 from utility.reporting import format_split_comparison_table
 from utility.shirley import (
-    _calculate_endpoint_intensity,
     calculate_shirley_background,
     determine_shirley_endpoints,
 )
@@ -220,17 +220,9 @@ def _filter_quantification_rows(
     return filtered_df
 
 
-def _warn_if_distorted_normalization(
-    cfg: dict[str, Any], df_meta: pd.DataFrame
-) -> None:
+def _warn_if_distorted_normalization(cfg: dict[str, Any]) -> None:
     """Warn if regional normalization distorts cross-element atomic ratios."""
     norm_mode = cfg.get("normalization_mode")
-    if norm_mode is None:
-        norm_mode = df_meta.attrs.get("normalization_mode")
-    if norm_mode is None and "normalization_mode" in df_meta.columns:
-        norm_series = df_meta["normalization_mode"].dropna()
-        if not norm_series.empty:
-            norm_mode = str(norm_series.iloc[0])
     warn_norm = bool(cfg.get("warn_normalization", True))
     if warn_norm and norm_mode in (
         "by_regional_max_intensity_of_source",
@@ -260,8 +252,8 @@ def _compute_scaled_peak_areas(
         region = str(row.region)
         spec_idx = int(row.spectrum_index)
         _, net_area = calculate_shirley_background(
-            ary_energy[spec_idx],
             ary_intensity[spec_idx],
+            ary_energy[spec_idx],
             dict(cfg, region=region),
         )
         if region not in rsf_table:
@@ -364,50 +356,20 @@ def _summarize_per_die_atomic_percentages(
 
 
 def calculate_atomic_percentages(
-    ary_energy: np.ndarray,
-    ary_intensity: np.ndarray,
-    df_meta: pd.DataFrame,
+    data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Calculate atomic percentages in wide format (per-die and summary).
 
-    Fulfills Stage 12 of AGENTS.md:
-    - Calculates net peak area via Shirley background subtraction per region.
-    - Supports systematic Shirley endpoint determination ('minima', 'edge', or
-      'direct') across all regions.
-    - Normalizes net areas by Relative Sensitivity Factors (RSF).
-    - Returns per-die atomic percentages and summary statistics across dies.
-
-    Parameters
-    ----------
-    ary_energy : np.ndarray
-        2D array of binding energies, shape (N_total, N_points).
-    ary_intensity : np.ndarray
-        2D array of intensities, shape (N_total, N_points).
-    df_meta : pd.DataFrame
-        Metadata DataFrame describing spectra rows.
-    config : dict[str, Any] | None, optional
-        Dictionary bundling options:
-        - 'measurement_id' (str | None): Filter to specific measurement session.
-        - 'material' (str | None): Target material (default 'NMG').
-        - 'rsf_dict' (dict[str, float]): Element RSF mapping.
-        - 'default_endpoint_strategy' (str): 'minima', 'edge', or 'direct'.
-        - 'default_endpoint_average_ev' (float | None): Default averaging width.
-        - 'region_endpoint_config' (dict | None): Per-region overrides.
-        - 'max_iter' (int): Shirley max iterations (default 50).
-        - 'tol' (float): Shirley tolerance (default 1e-5).
-
-    Returns
-    -------
-    tuple[pd.DataFrame, pd.DataFrame]
-        - df_per_die: Wide DataFrame with per-die atomic percentages.
-        - df_summary: DataFrame with mean and std across dies per measurement.
-
-    Raises
-    ------
-    ValueError
-        If no matching data is found, required columns are missing, or RSF <= 0.
+    Fulfills Stage 12 of AGENTS.md: computes Shirley net peak areas per region,
+    scales by RSF from ``quantification.rsf_table``, and normalizes to 100%
+    per measurement and die.
     """
+    ary_intensity, ary_energy, df_meta = (
+        data.ary_intensity,
+        data.ary_energy,
+        data.df_meta,
+    )
     cfg = get_default_quantification_config()
     if config is not None:
         cfg = resolve_subconfig(QuantificationConfig, {**cfg, **config})
@@ -417,7 +379,7 @@ def calculate_atomic_percentages(
         raise KeyError("Configuration missing required 'rsf_table' dictionary.")
 
     filtered_df = _filter_quantification_rows(df_meta, cfg)
-    _warn_if_distorted_normalization(cfg, df_meta)
+    _warn_if_distorted_normalization(cfg)
 
     has_recipe = (
         "recipe" in filtered_df.columns and filtered_df["recipe"].notna().any()
@@ -449,6 +411,8 @@ def _resolve_split_quantification_config(
         quant_cfg["rsf_table"] = cfg["rsf_table"]
     elif "rsf_table" not in quant_cfg:
         quant_cfg["rsf_table"] = dict(DEFAULT_SCOFIELD_RSF)
+    if "normalization_mode" in cfg:
+        quant_cfg["normalization_mode"] = cfg["normalization_mode"]
     return splits_filter, quant_cfg
 
 
@@ -695,12 +659,10 @@ def calculate_atomic_percentage_split_statistics(
 
     # Compute per-die atomic percentages on original and predicted spectra.
     df_per_die_orig, _ = calculate_atomic_percentages(
-        ary_energy_orig, ary_intensity_orig, df_meta_orig, config=quant_cfg
+        data_original, config=quant_cfg
     )
     df_per_die_pred, _ = calculate_atomic_percentages(
-        ary_energy_pred,
-        ary_intensity_pred,
-        df_meta_pred,
+        data_predicted,
         config=dict(quant_cfg, warn_normalization=False),
     )
 
@@ -821,3 +783,190 @@ def format_side_by_side_atomic_percentages(
         metric_specs=metric_specs,
         config=cfg,
     )
+
+
+def _resolve_allowed_comparison_tools(cfg: dict[str, Any]) -> set[str]:
+    """Resolve allowed tool names from apply_to and source/target keys."""
+    if cfg.get("allowed_tools") is not None:
+        return {str(t) for t in cfg["allowed_tools"]}
+    apply_to = str(cfg.get("apply_to", "both")).lower()
+    if apply_to not in ("both", "source", "target"):
+        raise ValueError(
+            f"Invalid apply_to={apply_to!r}; choose one of "
+            "('both', 'source', 'target')."
+        )
+    from utility.config_schema import GlobalConfig
+
+    global_defaults = GlobalConfig()
+    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
+    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
+    if apply_to == "source":
+        return {source_tool}
+    if apply_to == "target":
+        return {target_tool}
+    return {source_tool, target_tool}
+
+
+def _extract_row_denoise_records(
+    row: pd.Series,
+    session_info: pd.DataFrame,
+    element_cols: list[str],
+    has_recipe: bool,
+    has_split: bool,
+) -> list[dict[str, Any]]:
+    """Extract raw vs denoised element records for one merged die row."""
+    meas_id = str(row["measurement_id"])
+    tool_val = str(session_info.loc[meas_id, "tool"])
+    raw_split = session_info.loc[meas_id, "split"] if has_split else None
+    split_val = str(raw_split) if pd.notna(raw_split) else "unpaired"
+    suffix_len = len("_atomic_percentage")
+    # Iterate over element columns and append valid raw/denoised comparisons.
+    records: list[dict[str, Any]] = []
+    for col in element_cols:
+        raw_v = row[f"{col}_non_denoised"]
+        den_v = row[f"{col}_denoised"]
+        if pd.isna(raw_v) or pd.isna(den_v):
+            continue
+        region_name = col[:-suffix_len]
+        val_raw, val_den = float(raw_v), float(den_v)
+        diff_val = val_den - val_raw
+        rec: dict[str, Any] = {
+            "measurement_id": meas_id,
+            "material": str(row["material"]),
+            "tool": tool_val,
+            "split": split_val,
+            "die": int(row["die"]),
+            "region": region_name,
+            "element": region_name,
+            "non_denoised_atomic_percentage": val_raw,
+            "denoised_atomic_percentage": val_den,
+            "diff_atomic_percentage": diff_val,
+            "abs_diff_atomic_percentage": abs(diff_val),
+        }
+        if has_recipe:
+            rec["recipe"] = str(row["recipe"])
+        records.append(rec)
+    return records
+
+
+def _collect_denoise_atomic_samples(
+    df_raw_die: pd.DataFrame,
+    df_den_die: pd.DataFrame,
+    df_filtered: pd.DataFrame,
+) -> pd.DataFrame:
+    """Build per-(measurement_id, die, region) raw vs denoised comparison."""
+    info_cols = ["measurement_id", "tool"]
+    if "split" in df_filtered.columns:
+        info_cols.append("split")
+    session_info = (
+        df_filtered[info_cols]
+        .drop_duplicates(subset=["measurement_id"])
+        .set_index("measurement_id")
+    )
+    has_recipe = "recipe" in df_raw_die.columns
+    merge_keys = (
+        ["measurement_id", "material", "recipe", "die"]
+        if has_recipe
+        else ["measurement_id", "material", "die"]
+    )
+    element_cols = [
+        col for col in df_raw_die.columns if col.endswith("_atomic_percentage")
+    ]
+    merged = df_raw_die.merge(
+        df_den_die, on=merge_keys, suffixes=("_non_denoised", "_denoised")
+    )
+    has_split = "split" in session_info.columns
+
+    sample_records: list[dict[str, Any]] = []
+    for _, row in merged.iterrows():
+        sample_records.extend(
+            _extract_row_denoise_records(
+                row, session_info, element_cols, has_recipe, has_split
+            )
+        )
+    return pd.DataFrame(sample_records)
+
+
+def _summarize_denoise_atomic_samples(df_samples: pd.DataFrame) -> pd.DataFrame:
+    """Aggregate sample-level denoise atomic-% differences per region."""
+    summary_records: list[dict[str, Any]] = []
+    for region_name, grp in df_samples.groupby("region", sort=False):
+        raw_mean, raw_std = _mean_std(
+            grp["non_denoised_atomic_percentage"], decimals=4
+        )
+        den_mean, den_std = _mean_std(
+            grp["denoised_atomic_percentage"], decimals=4
+        )
+        diff_mean, diff_std = _mean_std(
+            grp["diff_atomic_percentage"], decimals=4
+        )
+        mae, mae_std = _mean_std(grp["abs_diff_atomic_percentage"], decimals=4)
+        summary_records.append(
+            {
+                "region": str(region_name),
+                "n_samples": len(grp),
+                "non_denoised_mean": raw_mean,
+                "non_denoised_std": raw_std,
+                "denoised_mean": den_mean,
+                "denoised_std": den_std,
+                "diff_mean": diff_mean,
+                "diff_std": diff_std,
+                "mae": mae,
+                "mae_std": mae_std,
+            }
+        )
+    return pd.DataFrame(summary_records)
+
+
+def compare_denoised_atomic_percentages(
+    data_non_denoised: SpectralDataBundle,
+    data_denoised: SpectralDataBundle,
+    config: dict[str, Any] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Compare atomic percentages between non-denoised and denoised spectra.
+
+    Calculates Shirley background-subtracted atomic percentages on both raw
+    non-denoised and denoised bundles and evaluates sample-level absolute
+    errors and regional Mean Absolute Error (MAE).
+    """
+    cfg = dict(config or {})
+    from utility.config_schema import GlobalConfig
+
+    global_defaults = GlobalConfig()
+    allowed_tools = _resolve_allowed_comparison_tools(cfg)
+    df_meta = data_non_denoised.df_meta
+    df_filtered = df_meta[
+        df_meta["tool"].astype(str).isin(allowed_tools)
+    ].copy()
+    if df_filtered.empty:
+        raise ValueError(
+            f"No spectra found in df_meta for tools {sorted(allowed_tools)}."
+        )
+
+    quant_cfg: dict[str, Any] = {
+        "material": cfg.get("material", global_defaults.material),
+        "rsf_table": cfg.get("rsf_table") or dict(DEFAULT_SCOFIELD_RSF),
+    }
+    if isinstance(cfg.get("quantification"), dict):
+        quant_cfg.update(cfg["quantification"])
+
+    bundle_raw_filt = SpectralDataBundle(
+        data_non_denoised.ary_intensity, data_non_denoised.ary_energy, df_filtered
+    )
+    bundle_den_filt = SpectralDataBundle(
+        data_denoised.ary_intensity, data_denoised.ary_energy, df_filtered
+    )
+
+    # Quantify raw and denoised bundles and summarize regional differences.
+    df_raw_die, _ = calculate_atomic_percentages(
+        bundle_raw_filt, config=quant_cfg
+    )
+    df_den_die, _ = calculate_atomic_percentages(
+        bundle_den_filt, config=dict(quant_cfg, warn_normalization=False)
+    )
+    df_samples = _collect_denoise_atomic_samples(
+        df_raw_die, df_den_die, df_filtered
+    )
+    if df_samples.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    return df_samples, _summarize_denoise_atomic_samples(df_samples)

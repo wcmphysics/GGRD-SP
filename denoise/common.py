@@ -13,18 +13,18 @@ _VALID_APPLY_TO: tuple[str, ...] = ("both", "source", "target")
 
 
 def _validate_spectrum(
-    energy: np.ndarray,
     intensity: np.ndarray,
+    energy: np.ndarray,
     label: str = "spectrum",
 ) -> tuple[np.ndarray, np.ndarray, float, float, float]:
     """Validate one 1D regional spectrum and return array and scale statistics.
 
     Parameters
     ----------
-    energy : np.ndarray
-        1D array of binding energies in eV.
     intensity : np.ndarray
         1D array of spectral intensities.
+    energy : np.ndarray
+        1D array of binding energies in eV.
     label : str, optional
         Diagnostic label used in error messages (default 'spectrum').
 
@@ -277,8 +277,8 @@ def run_batch_denoise(
         [np.ndarray, np.ndarray, dict[str, Any] | None, dict[str, Any] | None],
         tuple[np.ndarray, np.ndarray, tuple[float, float, float]],
     ],
-    energies: np.ndarray,
     intensities: np.ndarray,
+    energies: np.ndarray,
     metas: list[dict[str, Any]],
     config: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -287,12 +287,12 @@ def run_batch_denoise(
     Parameters
     ----------
     single_fn : Callable
-        Function with signature (energy, intensity, config, meta) ->
+        Function with signature (intensity, energy, config, meta) ->
         (signal, confidence, (m1, m2, m3)).
-    energies : np.ndarray
-        2D array of binding energies of shape (B, N_points).
     intensities : np.ndarray
         2D array of measured intensities of shape (B, N_points).
+    energies : np.ndarray
+        2D array of binding energies of shape (B, N_points).
     metas : list[dict[str, Any]]
         List of metadata dictionaries for each spectrum.
     config : dict[str, Any] | None, optional
@@ -304,7 +304,7 @@ def run_batch_denoise(
         3-tuple of (signal_curves (B, N), confidence_curves (B, N),
         summary_metrics (B, 3)).
     """
-    num_spectra, num_points = energies.shape
+    num_spectra, num_points = intensities.shape
     signal_curves = np.empty((num_spectra, num_points), dtype=np.float64)
     confidence_curves = np.empty((num_spectra, num_points), dtype=np.float64)
     summary_metrics = np.empty((num_spectra, 3), dtype=np.float64)
@@ -314,6 +314,6 @@ def run_batch_denoise(
             signal_curves[idx],
             confidence_curves[idx],
             summary_metrics[idx],
-        ) = single_fn(energies[idx], intensities[idx], config, meta=meta)
+        ) = single_fn(intensities[idx], energies[idx], config, meta=meta)
 
     return signal_curves, confidence_curves, summary_metrics

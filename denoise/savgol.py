@@ -83,8 +83,8 @@ def _compute_odd_window_points(
 
 
 def denoise_spectrum_savgol(
-    energy: np.ndarray,
     intensity: np.ndarray,
+    energy: np.ndarray,
     config: dict[str, Any] | None = None,
     meta: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, tuple[float, float, float]]:
@@ -92,10 +92,10 @@ def denoise_spectrum_savgol(
 
     Parameters
     ----------
-    energy : np.ndarray
-        1D array of binding energies in eV.
     intensity : np.ndarray
         1D array of measured spectral intensities.
+    energy : np.ndarray
+        1D array of binding energies in eV.
     config : dict[str, Any] | None, optional
         Savitzky-Golay filter configuration (see get_default_savgol_config).
     meta : dict[str, Any] | None, optional
@@ -110,7 +110,7 @@ def denoise_spectrum_savgol(
     cfg = _resolve_savgol_config(config)
     label = f"spectrum meta={dict(meta)}" if meta is not None else "spectrum"
     energy_arr, intensity_arr, point_spacing, _, _ = _validate_spectrum(
-        energy, intensity, label
+        intensity, energy, label
     )
     window_points = _compute_odd_window_points(
         energy_arr.size, point_spacing, cfg
@@ -136,8 +136,8 @@ def denoise_spectrum_savgol(
 
 
 def denoise_batch_savgol(
-    energies: np.ndarray,
     intensities: np.ndarray,
+    energies: np.ndarray,
     metas: list[dict[str, Any]],
     config: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -145,10 +145,10 @@ def denoise_batch_savgol(
 
     Parameters
     ----------
-    energies : np.ndarray
-        2D array of binding energies of shape (B, N_points).
     intensities : np.ndarray
         2D array of measured intensities of shape (B, N_points).
+    energies : np.ndarray
+        2D array of binding energies of shape (B, N_points).
     metas : list[dict[str, Any]]
         List of metadata dictionaries for each spectrum in the batch.
     config : dict[str, Any] | None, optional
@@ -162,5 +162,5 @@ def denoise_batch_savgol(
     """
     cfg = _resolve_savgol_config(config)
     return run_batch_denoise(
-        denoise_spectrum_savgol, energies, intensities, metas, cfg
+        denoise_spectrum_savgol, intensities, energies, metas, cfg
     )

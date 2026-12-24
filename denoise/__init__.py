@@ -16,7 +16,6 @@ from denoise.gp import (
     trace_gp_hyperparameter_convergence,
 )
 from denoise.orchestration import (
-    compare_denoised_atomic_percentages,
     denoise_regional_spectra,
     get_default_denoise_config,
     get_default_noise_analysis_config,
@@ -62,5 +61,4 @@ __all__ = [
     "perform_spectral_noise_analysis",
     "get_default_denoise_config",
     "denoise_regional_spectra",
-    "compare_denoised_atomic_percentages",
 ]

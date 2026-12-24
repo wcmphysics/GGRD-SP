@@ -108,8 +108,8 @@ def _apply_butterworth_filtfilt(
 
 
 def denoise_spectrum_fourier(
-    energy: np.ndarray,
     intensity: np.ndarray,
+    energy: np.ndarray,
     config: dict[str, Any] | None = None,
     meta: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, tuple[float, float, float]]:
@@ -117,10 +117,10 @@ def denoise_spectrum_fourier(
 
     Parameters
     ----------
-    energy : np.ndarray
-        1D array of binding energies in eV.
     intensity : np.ndarray
         1D array of measured spectral intensities.
+    energy : np.ndarray
+        1D array of binding energies in eV.
     config : dict[str, Any] | None, optional
         Fourier low-pass configuration (see get_default_fourier_config).
     meta : dict[str, Any] | None, optional
@@ -135,7 +135,7 @@ def denoise_spectrum_fourier(
     cfg = _resolve_fourier_config(config)
     label = f"spectrum meta={dict(meta)}" if meta is not None else "spectrum"
     _, intensity_arr, point_spacing, _, _ = _validate_spectrum(
-        energy, intensity, label
+        intensity, energy, label
     )
 
     effective_cfg = cfg
@@ -178,8 +178,8 @@ def denoise_spectrum_fourier(
 
 
 def denoise_batch_fourier(
-    energies: np.ndarray,
     intensities: np.ndarray,
+    energies: np.ndarray,
     metas: list[dict[str, Any]],
     config: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -187,10 +187,10 @@ def denoise_batch_fourier(
 
     Parameters
     ----------
-    energies : np.ndarray
-        2D array of binding energies of shape (B, N_points).
     intensities : np.ndarray
         2D array of measured intensities of shape (B, N_points).
+    energies : np.ndarray
+        2D array of binding energies of shape (B, N_points).
     metas : list[dict[str, Any]]
         List of metadata dictionaries for each spectrum in the batch.
     config : dict[str, Any] | None, optional
@@ -204,5 +204,5 @@ def denoise_batch_fourier(
     """
     cfg = _resolve_fourier_config(config)
     return run_batch_denoise(
-        denoise_spectrum_fourier, energies, intensities, metas, cfg
+        denoise_spectrum_fourier, intensities, energies, metas, cfg
     )

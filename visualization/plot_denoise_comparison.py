@@ -9,9 +9,9 @@ import pywt
 
 from denoise.savgol import denoise_spectrum_savgol
 from denoise.wavelet import (
-    _compute_level_threshold,
-    _estimate_mad_noise_sigma,
+    compute_level_threshold,
     denoise_spectrum_wavelet,
+    estimate_mad_noise_sigma,
 )
 from visualization.plot_fourier_comparison import plot_fourier_comparison
 
@@ -43,7 +43,7 @@ def _plot_savgol(energy: np.ndarray, raw: np.ndarray, config: dict, path: Path) 
     axes[0].plot(energy[center-half:center+half+1], raw[center-half:center+half+1],
                  "o-", color="black", alpha=0.5, label="Raw")
     for settings in config:
-        filtered, _, _ = denoise_spectrum_savgol(energy, raw, settings)
+        filtered, _, _ = denoise_spectrum_savgol(raw, energy, settings)
         window = min(settings["window_length"], len(raw) if len(raw) % 2 else len(raw) - 1)
         radius = window // 2
         section = slice(center - radius, center + radius + 1)
@@ -75,8 +75,8 @@ def _stationary_details(raw: np.ndarray, settings: dict) -> tuple:
     left = padding // 2
     padded = np.pad(raw, (left, padding - left), mode="symmetric")
     details = pywt.swt(padded, settings["wavelet_name"], level=level)[-1][1]
-    sigma = _estimate_mad_noise_sigma(details)
-    threshold = _compute_level_threshold(details, sigma, len(raw), settings["threshold_rule"],
+    sigma = estimate_mad_noise_sigma(details)
+    threshold = compute_level_threshold(details, sigma, len(raw), settings["threshold_rule"],
                                          settings["threshold_scale"])
     reduced = pywt.threshold(details, threshold, mode=settings["threshold_mode"])
     return details[left:left + len(raw)], reduced[left:left + len(raw)], threshold
@@ -90,7 +90,7 @@ def _plot_wavelet(energy: np.ndarray, raw: np.ndarray, config: list, path: Path)
     spectrum_axis.plot(energy, raw, color="black", alpha=0.5, label="Raw")
     for index, settings in enumerate(config):
         detail, reduced, threshold = _stationary_details(raw, settings)
-        filtered, _, _ = denoise_spectrum_wavelet(energy, raw, settings)
+        filtered, _, _ = denoise_spectrum_wavelet(raw, energy, settings)
         label = (f"{settings['wavelet_name']}, level={settings['decomposition_level']}, "
                  f"{settings['threshold_rule']}, scale={settings['threshold_scale']:g}, "
                  f"{settings['threshold_mode']}")

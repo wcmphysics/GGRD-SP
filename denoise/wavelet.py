@@ -46,7 +46,7 @@ def _resolve_wavelet_config(config: dict[str, Any] | None) -> dict[str, Any]:
     return cfg
 
 
-def _estimate_mad_noise_sigma(finest_detail_coeffs: np.ndarray) -> float:
+def estimate_mad_noise_sigma(finest_detail_coeffs: np.ndarray) -> float:
     """Estimate noise std from finest wavelet detail coefficients via MAD."""
     median_val = float(np.median(finest_detail_coeffs))
     median_abs_deviation = float(
@@ -55,7 +55,7 @@ def _estimate_mad_noise_sigma(finest_detail_coeffs: np.ndarray) -> float:
     return median_abs_deviation / 0.6745
 
 
-def _compute_level_threshold(
+def compute_level_threshold(
     detail_coeffs: np.ndarray,
     estimated_noise_sigma: float,
     num_points: int,
@@ -106,11 +106,11 @@ def _denoise_stationary_wavelet(
         padded_intensity, wavelet_object, level=effective_level
     )
     finest_detail_coeffs = swt_coeffs[-1][1]
-    estimated_noise_sigma = _estimate_mad_noise_sigma(finest_detail_coeffs)
+    estimated_noise_sigma = estimate_mad_noise_sigma(finest_detail_coeffs)
 
     thresholded_coeffs: list[tuple[np.ndarray, np.ndarray]] = []
     for approx_coeffs, detail_coeffs in swt_coeffs:
-        threshold_value = _compute_level_threshold(
+        threshold_value = compute_level_threshold(
             detail_coeffs,
             estimated_noise_sigma,
             num_points,
@@ -149,11 +149,11 @@ def _denoise_discrete_wavelet(
         level=effective_level,
     )
     finest_detail_coeffs = coeffs[-1]
-    estimated_noise_sigma = _estimate_mad_noise_sigma(finest_detail_coeffs)
+    estimated_noise_sigma = estimate_mad_noise_sigma(finest_detail_coeffs)
 
     thresholded_coeffs = [coeffs[0]]
     for detail_coeffs in coeffs[1:]:
-        threshold_value = _compute_level_threshold(
+        threshold_value = compute_level_threshold(
             detail_coeffs,
             estimated_noise_sigma,
             num_points,
@@ -175,8 +175,8 @@ def _denoise_discrete_wavelet(
 
 
 def denoise_spectrum_wavelet(
-    energy: np.ndarray,
     intensity: np.ndarray,
+    energy: np.ndarray,
     config: dict[str, Any] | None = None,
     meta: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, tuple[float, float, float]]:
@@ -184,10 +184,10 @@ def denoise_spectrum_wavelet(
 
     Parameters
     ----------
-    energy : np.ndarray
-        1D array of binding energies in eV.
     intensity : np.ndarray
         1D array of measured spectral intensities.
+    energy : np.ndarray
+        1D array of binding energies in eV.
     config : dict[str, Any] | None, optional
         Wavelet shrinkage configuration (see get_default_wavelet_config).
     meta : dict[str, Any] | None, optional
@@ -202,7 +202,7 @@ def denoise_spectrum_wavelet(
     cfg = _resolve_wavelet_config(config)
     label = f"spectrum meta={dict(meta)}" if meta is not None else "spectrum"
     energy_arr, intensity_arr, point_spacing, _, _ = _validate_spectrum(
-        energy, intensity, label
+        intensity, energy, label
     )
     wavelet_object = pywt.Wavelet(str(cfg["wavelet_name"]))
 
@@ -227,8 +227,8 @@ def denoise_spectrum_wavelet(
 
 
 def denoise_batch_wavelet(
-    energies: np.ndarray,
     intensities: np.ndarray,
+    energies: np.ndarray,
     metas: list[dict[str, Any]],
     config: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -236,10 +236,10 @@ def denoise_batch_wavelet(
 
     Parameters
     ----------
-    energies : np.ndarray
-        2D array of binding energies of shape (B, N_points).
     intensities : np.ndarray
         2D array of measured intensities of shape (B, N_points).
+    energies : np.ndarray
+        2D array of binding energies of shape (B, N_points).
     metas : list[dict[str, Any]]
         List of metadata dictionaries for each spectrum in the batch.
     config : dict[str, Any] | None, optional
@@ -253,5 +253,5 @@ def denoise_batch_wavelet(
     """
     cfg = _resolve_wavelet_config(config)
     return run_batch_denoise(
-        denoise_spectrum_wavelet, energies, intensities, metas, cfg
+        denoise_spectrum_wavelet, intensities, energies, metas, cfg
     )

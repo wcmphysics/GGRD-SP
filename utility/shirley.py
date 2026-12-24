@@ -19,8 +19,8 @@ __all__ = [
 
 
 def _calculate_endpoint_intensity(
-    energy: np.ndarray,
     intensity: np.ndarray,
+    energy: np.ndarray,
     idx: int,
     average_width_ev: float | None = 1.0,
 ) -> float:
@@ -32,10 +32,10 @@ def _calculate_endpoint_intensity(
 
     Parameters
     ----------
-    energy : np.ndarray
-        Binding energy array (ascending order).
     intensity : np.ndarray
         Measured intensity array.
+    energy : np.ndarray
+        Binding energy array (ascending order).
     idx : int
         Index of the endpoint (0 <= idx < len(intensity)).
     average_width_ev : float | None, optional
@@ -75,8 +75,8 @@ def _calculate_endpoint_intensity(
 
 
 def _find_minima_endpoints(
-    energy: np.ndarray,
     intensity: np.ndarray,
+    energy: np.ndarray,
     smooth_search: bool = False,
     region: str = "",
 ) -> tuple[int, int]:
@@ -91,10 +91,10 @@ def _find_minima_endpoints(
 
     Parameters
     ----------
-    energy : np.ndarray
-        Binding energy array (ascending order).
     intensity : np.ndarray
         Intensity array.
+    energy : np.ndarray
+        Binding energy array (ascending order).
     smooth_search : bool, optional
         Whether to apply a 3-point moving average filter before minima search.
     region : str, optional
@@ -239,8 +239,8 @@ def _resolve_region_endpoint_options(
 
 
 def determine_shirley_endpoints(
-    energy: np.ndarray,
     intensity: np.ndarray,
+    energy: np.ndarray,
     config: dict[str, Any] | None = None,
 ) -> tuple[int, int, float, float]:
     """Determine endpoint indices and baseline intensities for Shirley baseline.
@@ -255,10 +255,10 @@ def determine_shirley_endpoints(
 
     Parameters
     ----------
-    energy : np.ndarray
-        Binding energy array (ascending order).
     intensity : np.ndarray
         Measured intensity array.
+    energy : np.ndarray
+        Binding energy array (ascending order).
     config : dict[str, Any] | None, optional
         Configuration dictionary:
         - 'region' (str): Name of spectral region (e.g. 'Ti2p', 'Al2p').
@@ -294,7 +294,7 @@ def determine_shirley_endpoints(
     norm_strategy = str(strategy).lower().strip()
     if norm_strategy == "minima":
         idx_1, idx_2 = _find_minima_endpoints(
-            energy, intensity, smooth_search=smooth_search, region=region
+            intensity, energy, smooth_search=smooth_search, region=region
         )
     elif norm_strategy == "edge":
         idx_1, idx_2 = 0, n_pts - 1
@@ -309,10 +309,10 @@ def determine_shirley_endpoints(
         )
 
     i_1 = _calculate_endpoint_intensity(
-        energy, intensity, idx_1, average_width_ev=avg_ev
+        intensity, energy, idx_1, average_width_ev=avg_ev
     )
     i_2 = _calculate_endpoint_intensity(
-        energy, intensity, idx_2, average_width_ev=avg_ev
+        intensity, energy, idx_2, average_width_ev=avg_ev
     )
     return idx_1, idx_2, i_1, i_2
 
@@ -365,18 +365,18 @@ def _solve_shirley_subwindow(
 
 
 def calculate_shirley_background(
-    energy: np.ndarray,
     intensity: np.ndarray,
+    energy: np.ndarray,
     config: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, float]:
     """Calculate the Shirley background and net integrated area for a spectrum.
 
     Parameters
     ----------
-    energy : np.ndarray
-        1D array of binding energies.
     intensity : np.ndarray
         1D array of measured intensities.
+    energy : np.ndarray
+        1D array of binding energies.
     config : dict[str, Any] | None, optional
         Dictionary bundling options:
         - 'region' (str): Name of the spectral region (e.g. 'Ti2p', 'Al2p').
@@ -421,7 +421,7 @@ def calculate_shirley_background(
     i_work = intensity[::-1] if is_descending else intensity
 
     idx_1, idx_2, i_1, i_2 = determine_shirley_endpoints(
-        e_work, i_work, config=cfg
+        i_work, e_work, config=cfg
     )
     e_sub = e_work[idx_1 : idx_2 + 1]
     i_sub = i_work[idx_1 : idx_2 + 1]

@@ -11,10 +11,10 @@ from matplotlib.figure import Figure
 from denoise import trace_gp_hyperparameter_convergence
 from visualization.common import (
     _finalize_plot,
-    _finish_fig,
+    finish_fig,
     _prepare_canvas,
-    _save_figure,
-    _setup_subplot_grid,
+    save_figure,
+    setup_subplot_grid,
 )
 
 AVAILABLE_NOISE_PLOTS: tuple[str, ...] = (
@@ -290,8 +290,8 @@ def _trace_session_gp_histories(
         row = matching_df[matching_df["region"] == reg].iloc[0]
         idx = int(row["spectrum_index"])
         history_data[reg] = trace_gp_hyperparameter_convergence(
-            energy=ary_energy[idx],
             intensity=ary_intensity[idx],
+            energy=ary_energy[idx],
             config=trace_cfg,
             meta=row.to_dict(),
         )
@@ -383,7 +383,7 @@ def plot_gp_hyperparameter_convergence(
         "save_path": cfg.get("save_path", "gp_hyperparameter_convergence.png"),
         "dpi": cfg.get("dpi", 300),
     }
-    _save_figure(fig, save_cfg, default_dpi=300)
+    save_figure(fig, save_cfg, default_dpi=300)
     if bool(cfg.get("show", False)):
         plt.show()
     return fig
@@ -459,7 +459,7 @@ def plot_denoise_spectrum_comparison(
     cfg = plot_config or {}
     session_rows, meas_id, die = _select_denoise_comparison_rows(df_meta, cfg)
     regions = list(session_rows["region"].unique())
-    fig, axes, axes_flat = _setup_subplot_grid(
+    fig, axes, axes_flat = setup_subplot_grid(
         len(regions), max_cols=3, col_w=5.0, row_h=3.8
     )
 
@@ -503,7 +503,7 @@ def plot_denoise_spectrum_comparison(
         fontsize=13,
         fontweight="bold",
     )
-    _finish_fig(fig, cfg)
+    finish_fig(fig, cfg)
     return fig, axes
 
 
@@ -627,5 +627,5 @@ def plot_denoise_atomic_percentage_mae(
         invert_x=False,
         grid_alpha=0.5,
     )
-    _finish_fig(fig, cfg)
+    finish_fig(fig, cfg)
     return fig, ax

@@ -38,11 +38,8 @@ from denoise.wavelet import (
     denoise_batch_wavelet,
     get_default_wavelet_config,
 )
-from utility.quantification import (
-    DEFAULT_SCOFIELD_RSF,
-    _mean_std,
-    calculate_atomic_percentages,
-)
+from utility.bundle import SpectralDataBundle
+from utility.contracts import DenoiseResult, NoiseAnalysisResult
 
 _BATCH_DENOISE_REGISTRY = {
     "savgol": denoise_batch_savgol,
@@ -149,8 +146,8 @@ def _init_worker() -> None:
 
 
 def _analyse_chunk_by_method(
-    energies: np.ndarray,
     intensities: np.ndarray,
+    energies: np.ndarray,
     metas: list[dict[str, Any]],
     cfg: dict[str, Any],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -158,12 +155,12 @@ def _analyse_chunk_by_method(
     method = cfg["method"]
     runner = _BATCH_DENOISE_REGISTRY[method]
     if method == "gp":
-        return runner(energies, intensities, metas, cfg)
+        return runner(intensities, energies, metas, cfg)
     sub_cfg = dict(cfg.get(method, {}))
     sub_cfg.pop("_resolved", None)
     sub_cfg.setdefault("snr_definition", cfg["snr_definition"])
     sub_cfg.setdefault("confidence_z", cfg["confidence_z"])
-    return runner(energies, intensities, metas, sub_cfg)
+    return runner(intensities, energies, metas, sub_cfg)
 
 
 def _build_noise_chunks(
@@ -200,7 +197,7 @@ def _execute_noise_analysis_chunks(
 
     def chunk_args(start: int, stop: int) -> tuple[Any, ...]:
         rows = spectrum_indices[start:stop]
-        return ary_energy[rows], ary_intensity[rows], metas[start:stop], cfg
+        return ary_intensity[rows], ary_energy[rows], metas[start:stop], cfg
 
     # Execute chunks across worker processes when num_workers > 1.
     desc = f"{cfg['method'].upper()} noise analysis"
@@ -231,31 +228,28 @@ def _execute_noise_analysis_chunks(
 
 
 def perform_spectral_noise_analysis(
-    ary_intensity: np.ndarray,
-    ary_energy: np.ndarray,
-    df_meta: pd.DataFrame,
+    data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
-) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
+) -> NoiseAnalysisResult:
     """Estimate noise and SNR of regional spectra using configured technique.
 
     Parameters
     ----------
-    ary_intensity, ary_energy : np.ndarray
-        Canonical 2D arrays, one regional spectrum per row.
-    df_meta : pd.DataFrame
-        Canonical meta data (needs ``spectrum_index``, ``die``, ``region`` and
-        normally ``split``). It is not modified.
+    data : SpectralDataBundle
+        Canonical spectral data bundle (ary_intensity, ary_energy, df_meta).
     config : dict[str, Any] | None
         See ``get_default_noise_analysis_config``.
 
     Returns
     -------
-    tuple[np.ndarray, np.ndarray, pd.DataFrame]
-        ``ary_spec_analysis_signal``, ``ary_spec_analysis_noise``, both of
-        shape (n_analysed, N_points), and a copy of ``df_meta`` with columns
-        ``noise_analysis_index``, ``gp_noise_sigma``, ``gp_snr`` and
-        ``gp_lengthscale``.
+    NoiseAnalysisResult
+        Typed result with enriched ``bundle``, ``ary_signal``, and ``ary_noise``.
     """
+    ary_intensity, ary_energy, df_meta = (
+        data.ary_intensity,
+        data.ary_energy,
+        data.df_meta,
+    )
     cfg = _resolve_noise_analysis_config(config)
     if ary_intensity.shape != ary_energy.shape or ary_intensity.ndim != 2:
         raise ValueError(
@@ -286,7 +280,12 @@ def perform_spectral_noise_analysis(
     df_out.loc[selected.index, "noise_analysis_index"] = np.arange(len(selected))
     for column, values in zip(_NEW_META_COLUMNS[1:], summary.T):
         df_out.loc[selected.index, column] = values
-    return ary_signal, ary_noise, df_out
+    bundle_out = SpectralDataBundle(
+        ary_intensity, ary_energy, df_out
+    ).validate()
+    return NoiseAnalysisResult(
+        bundle=bundle_out, ary_signal=ary_signal, ary_noise=ary_noise
+    )
 
 
 def get_default_denoise_config() -> dict[str, Any]:
@@ -327,7 +326,7 @@ def get_default_denoise_config() -> dict[str, Any]:
         "source_tool": global_defaults.source_tool,
         "target_tool": global_defaults.target_tool,
         "material": global_defaults.material,
-        "rsf_table": dict(DEFAULT_SCOFIELD_RSF),
+        "rsf_table": None,
         "snr_definition": denoise_defaults.savgol.snr_definition,
         "confidence_z": denoise_defaults.savgol.confidence_z,
         "savgol": get_default_savgol_config(),
@@ -473,8 +472,8 @@ def _resolve_region_denoise_spec(
 def _denoise_single_region_group(
     region_name: str,
     df_region: pd.DataFrame,
-    ary_energy: np.ndarray,
     ary_intensity_raw: np.ndarray,
+    ary_energy: np.ndarray,
     ary_intensity_out: np.ndarray,
     cfg: dict[str, Any],
 ) -> None:
@@ -489,8 +488,8 @@ def _denoise_single_region_group(
         sl = slice(start, start + step)
         chunk_idx = reg_indices[sl]
         denoised_chunk, _, _ = runner(
-            ary_energy[chunk_idx],
             ary_intensity_raw[chunk_idx],
+            ary_energy[chunk_idx],
             reg_metas[sl],
             method_cfg,
         )
@@ -500,39 +499,19 @@ def _denoise_single_region_group(
 
 
 def denoise_regional_spectra(
-    ary_intensity: np.ndarray,
-    ary_energy: np.ndarray,
-    df_meta: pd.DataFrame,
+    data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Denoise configured regional spectra and return active and raw copies.
+) -> DenoiseResult:
+    """Denoise configured regional spectra and return active and raw bundles.
 
-    Deep-copies ``ary_intensity`` before updating so the original non-denoised
+    Copies ``data.ary_intensity`` before updating so original non-denoised
     spectra remain intact for downstream comparison and visualization.
-
-    Parameters
-    ----------
-    ary_intensity : np.ndarray
-        2D array of measured regional intensities of shape (N_total, N_points).
-    ary_energy : np.ndarray
-        2D array of binding energies in eV of shape (N_total, N_points).
-    df_meta : pd.DataFrame
-        Metadata DataFrame containing 'spectrum_index', 'tool', 'die', and
-        'region'.
-    config : dict[str, Any] | None, optional
-        Denoising configuration dictionary (see get_default_denoise_config).
-
-    Returns
-    -------
-    tuple[np.ndarray, np.ndarray, np.ndarray]
-        Tuple of:
-        - ary_intensity_active: Updated denoised array if apply_denoise is True,
-          otherwise a copy of the non-denoised array.
-        - ary_intensity_non_denoised: Deep copy of original non-denoised array.
-        - ary_intensity_denoised: Array with configured regions denoised and
-          all other spectra unchanged.
     """
-    # Resolve and validate denoising configuration and input array shapes.
+    ary_intensity, ary_energy, df_meta = (
+        data.ary_intensity,
+        data.ary_energy,
+        data.df_meta,
+    )
     cfg = _resolve_denoise_config(config)
     if ary_intensity.shape != ary_energy.shape or ary_intensity.ndim != 2:
         raise ValueError(
@@ -540,14 +519,19 @@ def denoise_regional_spectra(
             f"{ary_energy.shape} must be 2D arrays of the same shape."
         )
 
-    ary_intensity_non_denoised = copy.deepcopy(ary_intensity)
-    ary_intensity_denoised = copy.deepcopy(ary_intensity)
+    ary_non_denoised = copy.deepcopy(ary_intensity)
+    ary_denoised = copy.deepcopy(ary_intensity)
     selected = _select_denoise_rows(df_meta, cfg)
     if selected.empty:
-        return (
-            copy.deepcopy(ary_intensity_non_denoised),
-            ary_intensity_non_denoised,
-            ary_intensity_denoised,
+        b_raw = SpectralDataBundle(ary_non_denoised, ary_energy, df_meta).validate()
+        b_den = SpectralDataBundle(ary_denoised, ary_energy, df_meta).validate()
+        b_act = SpectralDataBundle(
+            copy.deepcopy(ary_non_denoised), ary_energy, df_meta
+        ).validate()
+        return DenoiseResult(
+            bundle_active=b_act,
+            bundle_non_denoised=b_raw,
+            bundle_denoised=b_den,
         )
 
     spectrum_indices = selected["spectrum_index"].to_numpy()
@@ -561,203 +545,29 @@ def denoise_regional_spectra(
             f"({ary_intensity.shape[0]} rows)."
         )
 
-    # Denoise each selected region group and return active/raw/denoised copies.
+    # Denoise each selected region group and build active/raw/denoised bundles.
     for region_name, df_region in selected.groupby("region", sort=False):
         _denoise_single_region_group(
             str(region_name),
             df_region,
+            ary_non_denoised,
             ary_energy,
-            ary_intensity_non_denoised,
-            ary_intensity_denoised,
+            ary_denoised,
             cfg,
         )
 
-    ary_intensity_active = copy.deepcopy(
-        ary_intensity_denoised if cfg["apply_denoise"] else ary_intensity_non_denoised
+    ary_active = copy.deepcopy(
+        ary_denoised if cfg["apply_denoise"] else ary_non_denoised
     )
-    return (
-        ary_intensity_active,
-        ary_intensity_non_denoised,
-        ary_intensity_denoised,
+    return DenoiseResult(
+        bundle_active=SpectralDataBundle(
+            ary_active, ary_energy, df_meta
+        ).validate(),
+        bundle_non_denoised=SpectralDataBundle(
+            ary_non_denoised, ary_energy, df_meta
+        ).validate(),
+        bundle_denoised=SpectralDataBundle(
+            ary_denoised, ary_energy, df_meta
+        ).validate(),
     )
 
-
-def _extract_row_denoise_records(
-    row: pd.Series,
-    session_info: pd.DataFrame,
-    element_cols: list[str],
-    has_recipe: bool,
-    has_split: bool,
-) -> list[dict[str, Any]]:
-    """Extract raw vs denoised element records for one merged die row."""
-    meas_id = str(row["measurement_id"])
-    tool_val = str(session_info.loc[meas_id, "tool"])
-    raw_split = session_info.loc[meas_id, "split"] if has_split else None
-    split_val = str(raw_split) if pd.notna(raw_split) else "unpaired"
-    suffix_len = len("_atomic_percentage")
-    # Iterate over element columns and append valid raw/denoised comparisons.
-    records: list[dict[str, Any]] = []
-    for col in element_cols:
-        raw_v = row[f"{col}_non_denoised"]
-        den_v = row[f"{col}_denoised"]
-        if pd.isna(raw_v) or pd.isna(den_v):
-            continue
-        region_name = col[:-suffix_len]
-        val_raw, val_den = float(raw_v), float(den_v)
-        diff_val = val_den - val_raw
-        rec: dict[str, Any] = {
-            "measurement_id": meas_id,
-            "material": str(row["material"]),
-            "tool": tool_val,
-            "split": split_val,
-            "die": int(row["die"]),
-            "region": region_name,
-            "element": region_name,
-            "non_denoised_atomic_percentage": val_raw,
-            "denoised_atomic_percentage": val_den,
-            "diff_atomic_percentage": diff_val,
-            "abs_diff_atomic_percentage": abs(diff_val),
-        }
-        if has_recipe:
-            rec["recipe"] = str(row["recipe"])
-        records.append(rec)
-    return records
-
-
-def _collect_denoise_atomic_samples(
-    df_raw_die: pd.DataFrame,
-    df_den_die: pd.DataFrame,
-    df_filtered: pd.DataFrame,
-) -> pd.DataFrame:
-    """Build per-(measurement_id, die, region) raw vs denoised comparison."""
-    info_cols = ["measurement_id", "tool"]
-    if "split" in df_filtered.columns:
-        info_cols.append("split")
-    session_info = (
-        df_filtered[info_cols]
-        .drop_duplicates(subset=["measurement_id"])
-        .set_index("measurement_id")
-    )
-    has_recipe = "recipe" in df_raw_die.columns
-    merge_keys = (
-        ["measurement_id", "material", "recipe", "die"]
-        if has_recipe
-        else ["measurement_id", "material", "die"]
-    )
-    element_cols = [
-        col for col in df_raw_die.columns if col.endswith("_atomic_percentage")
-    ]
-    merged = df_raw_die.merge(
-        df_den_die, on=merge_keys, suffixes=("_non_denoised", "_denoised")
-    )
-    has_split = "split" in session_info.columns
-
-    sample_records: list[dict[str, Any]] = []
-    for _, row in merged.iterrows():
-        sample_records.extend(
-            _extract_row_denoise_records(
-                row, session_info, element_cols, has_recipe, has_split
-            )
-        )
-    return pd.DataFrame(sample_records)
-
-
-def _summarize_denoise_atomic_samples(df_samples: pd.DataFrame) -> pd.DataFrame:
-    """Aggregate sample-level denoise atomic-% differences per region."""
-    summary_records: list[dict[str, Any]] = []
-    for region_name, grp in df_samples.groupby("region", sort=False):
-        raw_mean, raw_std = _mean_std(grp["non_denoised_atomic_percentage"], decimals=4)
-        den_mean, den_std = _mean_std(grp["denoised_atomic_percentage"], decimals=4)
-        diff_mean, diff_std = _mean_std(grp["diff_atomic_percentage"], decimals=4)
-        mae, mae_std = _mean_std(grp["abs_diff_atomic_percentage"], decimals=4)
-        summary_records.append(
-            {
-                "region": str(region_name),
-                "n_samples": len(grp),
-                "non_denoised_mean": raw_mean,
-                "non_denoised_std": raw_std,
-                "denoised_mean": den_mean,
-                "denoised_std": den_std,
-                "diff_mean": diff_mean,
-                "diff_std": diff_std,
-                "mae": mae,
-                "mae_std": mae_std,
-            }
-        )
-    return pd.DataFrame(summary_records)
-
-
-def compare_denoised_atomic_percentages(
-    ary_energy: np.ndarray,
-    intensity_pair: tuple[np.ndarray, np.ndarray],
-    df_meta: pd.DataFrame,
-    config: dict[str, Any] | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Compare atomic percentages between non-denoised and denoised spectra.
-
-    Calculates Shirley background-subtracted atomic percentages on both raw
-    non-denoised and denoised intensity arrays and evaluates sample-level
-    absolute errors and regional Mean Absolute Error (MAE).
-
-    Parameters
-    ----------
-    ary_energy : np.ndarray
-        2D array of binding energies in eV of shape (N_total, N_points).
-    intensity_pair : tuple[np.ndarray, np.ndarray]
-        Tuple of (ary_intensity_non_denoised, ary_intensity_denoised).
-    df_meta : pd.DataFrame
-        Metadata DataFrame describing all spectra.
-    config : dict[str, Any] | None, optional
-        Denoising / quantification configuration dictionary.
-
-    Returns
-    -------
-    tuple[pd.DataFrame, pd.DataFrame]
-        - df_samples: Per-(measurement_id, die, region) comparison records with
-          'non_denoised_atomic_percentage', 'denoised_atomic_percentage',
-          'diff_atomic_percentage', and 'abs_diff_atomic_percentage'.
-        - df_summary: Per-region summary table with mean and std of MAE.
-    """
-    # Validate input pair and filter metadata rows for configured tool scope.
-    if not (isinstance(intensity_pair, tuple) and len(intensity_pair) == 2):
-        raise ValueError(
-            "intensity_pair must be a 2-tuple of "
-            "(ary_intensity_non_denoised, ary_intensity_denoised)."
-        )
-    ary_non_denoised, ary_denoised = intensity_pair
-    cfg = dict(config or {})
-    from utility.config_schema import GlobalConfig
-
-    global_defaults = GlobalConfig()
-    allowed_tools = resolve_allowed_denoise_tools(cfg)
-    df_filtered = df_meta[
-        df_meta["tool"].astype(str).isin(allowed_tools)
-    ].copy()
-    if df_filtered.empty:
-        raise ValueError(
-            f"No spectra found in df_meta for tools {sorted(allowed_tools)}."
-        )
-
-    quant_cfg: dict[str, Any] = {
-        "material": cfg.get("material", global_defaults.material),
-        "rsf_table": cfg.get("rsf_table") or dict(DEFAULT_SCOFIELD_RSF),
-    }
-    if isinstance(cfg.get("quantification"), dict):
-        quant_cfg.update(cfg["quantification"])
-
-    # Quantify raw and denoised arrays and summarize regional differences.
-    df_raw_die, _ = calculate_atomic_percentages(
-        ary_energy, ary_non_denoised, df_filtered, config=quant_cfg
-    )
-    df_den_die, _ = calculate_atomic_percentages(
-        ary_energy,
-        ary_denoised,
-        df_filtered,
-        config=dict(quant_cfg, warn_normalization=False),
-    )
-    df_samples = _collect_denoise_atomic_samples(
-        df_raw_die, df_den_die, df_filtered
-    )
-    if df_samples.empty:
-        return pd.DataFrame(), pd.DataFrame()
-    return df_samples, _summarize_denoise_atomic_samples(df_samples)

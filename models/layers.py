@@ -357,6 +357,18 @@ def resolve_model_device(
     return device
 
 
+def model_encodes_energy(model: nn.Module) -> bool:
+    """Return True if either internal or shortcut FiLM encodes energy."""
+    return any(
+        bool(getattr(gen, "encode_energy", False))
+        for gen in (
+            getattr(model, "film_gen", None),
+            getattr(model, "shortcut_film_gen", None),
+        )
+        if gen is not None
+    )
+
+
 def forward_spectral_model(
     model: nn.Module,
     x: torch.Tensor,
