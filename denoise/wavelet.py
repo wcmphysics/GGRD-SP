@@ -1,6 +1,5 @@
 """Wavelet shrinkage denoising (Stationary and Discrete Wavelet Transforms)."""
 
-import copy
 import math
 from typing import Any
 
@@ -8,16 +7,12 @@ import numpy as np
 import pywt
 
 from denoise.common import (
-    _SNR_DEFINITIONS,
     _validate_spectrum,
     run_batch_denoise,
     summarize_denoised_spectrum,
 )
-from utility.config_schema import DenoiseWaveletConfig, resolve_subconfig
-
-_VALID_TRANSFORM_TYPES: tuple[str, ...] = ("stationary", "discrete")
-_VALID_THRESHOLD_MODES: tuple[str, ...] = ("soft", "hard")
-_VALID_THRESHOLD_RULES: tuple[str, ...] = ("universal", "bayes")
+from schemas.common import resolve_subconfig
+from schemas.denoise import DenoiseWaveletConfig
 
 
 def get_default_wavelet_config() -> dict[str, Any]:
@@ -33,8 +28,6 @@ def get_default_wavelet_config() -> dict[str, Any]:
 
 def _resolve_wavelet_config(config: dict[str, Any] | None) -> dict[str, Any]:
     """Validate and merge user wavelet configuration with defaults."""
-    if config is not None and config.get("_resolved"):
-        return config
     cfg = resolve_subconfig(DenoiseWaveletConfig, config)
     try:
         pywt.Wavelet(str(cfg["wavelet_name"]))
@@ -42,7 +35,6 @@ def _resolve_wavelet_config(config: dict[str, Any] | None) -> dict[str, Any]:
         raise ValueError(
             f"Invalid wavelet_name={cfg['wavelet_name']!r}: {exc}"
         ) from exc
-    cfg["_resolved"] = True
     return cfg
 
 

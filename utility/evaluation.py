@@ -426,19 +426,21 @@ def _resolve_metric_column(
     label: str,
     is_normalized: bool,
 ) -> tuple[str, str]:
-    """Resolve effective metric column name and display label."""
-    actual_col = col_name
+    """Resolve metric column name and display label, failing if missing."""
+    if col_name not in columns:
+        hint = (
+            " Ensure 'normalized_by_target_max' matches between "
+            "calculate_prediction_metrics and format_side_by_side_metrics."
+            if col_name in ("MSE", "MSE_normalized_by_target")
+            else ""
+        )
+        raise ValueError(
+            f"Requested metric column {col_name!r} is missing from "
+            f"df_per_sample (available columns: {sorted(columns.tolist())})."
+            f"{hint}"
+        )
     actual_label = "MSE" if (not is_normalized and label == "norm_mse") else label
-    if actual_col not in columns and col_name in (
-        "MSE",
-        "MSE_normalized_by_target",
-    ):
-        for alt in ("MSE_normalized_by_target", "MSE"):
-            if alt in columns:
-                actual_col = alt
-                actual_label = "MSE" if alt == "MSE" else "norm_mse"
-                break
-    return actual_col, actual_label
+    return col_name, actual_label
 
 
 def format_side_by_side_metrics(
@@ -456,13 +458,15 @@ def format_side_by_side_metrics(
     ----------
     df_per_sample : pd.DataFrame
         DataFrame of per-sample evaluation metrics containing 'region',
-        'split', 'normalized_mse', 'rmse', 'peak_error_percentage', and
+        'split', 'MSE_normalized_by_target' (or 'MSE'), 'rmse',
+        'peak_error_percentage', and
         'chebyshev_error_peak_normalized_percentage'.
     config : dict[str, Any] | None, optional
         Configuration dictionary:
         - 'splits' (list[str]): Splits to display (default ['train', 'test']).
-        - 'metrics' (list[str]): Metrics to display (default ['norm_mse',
-          'peak_error_percentage', 'chebyshev_error_peak_normalized_percentage']).
+        - 'metrics' (list[str]): Metrics to display (default
+          ['mse_normalized_by_target', 'peak_error_percentage',
+          'chebyshev_error_peak_normalized_percentage']).
         - 'format_str' (bool): Format as 'mean ± std' string (default True).
 
     Returns
@@ -470,10 +474,19 @@ def format_side_by_side_metrics(
     pd.DataFrame
         DataFrame with regions as rows and metric columns grouped by split.
     """
-    if df_per_sample.empty or "split" not in df_per_sample.columns:
+    if (
+        df_per_sample.empty
+        or "split" not in df_per_sample.columns
+        or "region" not in df_per_sample.columns
+    ):
         return pd.DataFrame()
 
     cfg = config or {}
+    preferred_splits = cfg.get("splits", ["train", "test"])
+    present_splits = set(df_per_sample["split"].dropna().unique())
+    if not any(s in present_splits for s in preferred_splits):
+        return pd.DataFrame()
+
     is_normalized = cfg.get("normalized_by_target_max")
     if is_normalized is None:
         is_normalized = "MSE_normalized_by_target" in df_per_sample.columns

@@ -1,26 +1,17 @@
 """Savitzky-Golay polynomial filtering for regional XPS spectra."""
 
-import copy
 from typing import Any
 
 import numpy as np
 from scipy.signal import savgol_filter
 
 from denoise.common import (
-    _SNR_DEFINITIONS,
     _validate_spectrum,
     run_batch_denoise,
     summarize_denoised_spectrum,
 )
-from utility.config_schema import DenoiseSavgolConfig, resolve_subconfig
-
-_VALID_BOUNDARY_MODES: tuple[str, ...] = (
-    "interp",
-    "mirror",
-    "nearest",
-    "constant",
-    "wrap",
-)
+from schemas.common import resolve_subconfig
+from schemas.denoise import DenoiseSavgolConfig
 
 
 def get_default_savgol_config() -> dict[str, Any]:
@@ -36,20 +27,7 @@ def get_default_savgol_config() -> dict[str, Any]:
 
 def _resolve_savgol_config(config: dict[str, Any] | None) -> dict[str, Any]:
     """Validate and merge user Savitzky-Golay configuration with defaults."""
-    if config is not None and config.get("_resolved"):
-        return config
-    cfg = resolve_subconfig(DenoiseSavgolConfig, config)
-    if cfg["window_length"] % 2 == 0:
-        raise ValueError(
-            f"window_length must be an odd integer >= 3, got {cfg['window_length']!r}."
-        )
-    if cfg["boundary_mode"] not in _VALID_BOUNDARY_MODES:
-        raise ValueError(
-            f"Invalid boundary_mode {cfg['boundary_mode']!r}. "
-            f"Expected one of {_VALID_BOUNDARY_MODES}."
-        )
-    cfg["_resolved"] = True
-    return cfg
+    return resolve_subconfig(DenoiseSavgolConfig, config)
 
 
 def _compute_odd_window_points(

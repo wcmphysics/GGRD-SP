@@ -232,7 +232,7 @@ def resolve_allowed_denoise_tools(cfg: dict[str, Any]) -> set[str]:
         raise ValueError(
             f"Invalid apply_to={apply_to!r}; choose one of {_VALID_APPLY_TO}."
         )
-    from utility.config_schema import GlobalConfig
+    from schemas.common import GlobalConfig
 
     global_defaults = GlobalConfig()
     source_tool = str(cfg.get("source_tool", global_defaults.source_tool))

@@ -11,15 +11,8 @@ from denoise.common import (
     run_batch_denoise,
     summarize_denoised_spectrum,
 )
-from utility.config_schema import DenoiseFourierConfig, resolve_subconfig
-
-_VALID_FILTER_TYPES: tuple[str, ...] = ("dct", "butterworth")
-_VALID_ROLLOFF_TYPES: tuple[str, ...] = (
-    "butterworth",
-    "gaussian",
-    "brickwall",
-)
-_VALID_PADDING_MODES: tuple[str, ...] = ("even", "odd", "constant")
+from schemas.common import resolve_subconfig
+from schemas.denoise import DenoiseFourierConfig
 
 
 def get_default_fourier_config() -> dict[str, Any]:
@@ -35,21 +28,7 @@ def get_default_fourier_config() -> dict[str, Any]:
 
 def _resolve_fourier_config(config: dict[str, Any] | None) -> dict[str, Any]:
     """Validate and merge user Fourier/low-pass configuration with defaults."""
-    if config is not None and config.get("_resolved"):
-        return config
-    cfg = resolve_subconfig(DenoiseFourierConfig, config)
-    if cfg["rolloff_type"] not in _VALID_ROLLOFF_TYPES:
-        raise ValueError(
-            f"Invalid rolloff_type={cfg['rolloff_type']!r}; "
-            f"choose one of {_VALID_ROLLOFF_TYPES}."
-        )
-    if cfg["padding_mode"] not in _VALID_PADDING_MODES:
-        raise ValueError(
-            f"Invalid padding_mode={cfg['padding_mode']!r}; "
-            f"choose one of {_VALID_PADDING_MODES}."
-        )
-    cfg["_resolved"] = True
-    return cfg
+    return resolve_subconfig(DenoiseFourierConfig, config)
 
 
 def _apply_dct_lowpass(

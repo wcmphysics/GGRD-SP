@@ -11,12 +11,8 @@ import torch
 from tqdm.auto import tqdm
 
 from denoise.common import (
-    _SNR_DEFINITIONS,
-    _VALID_APPLY_TO,
-    _VALID_METHODS,
     _select_denoise_rows,
     _select_spectra,
-    resolve_allowed_denoise_tools,
 )
 from denoise.fourier import (
     _resolve_fourier_config,
@@ -38,6 +34,8 @@ from denoise.wavelet import (
     denoise_batch_wavelet,
     get_default_wavelet_config,
 )
+from schemas.common import GlobalConfig, resolve_subconfig
+from schemas.denoise import DenoiseConfig, NoiseAnalysisConfig
 from utility.bundle import SpectralDataBundle
 from utility.contracts import DenoiseResult, NoiseAnalysisResult
 
@@ -86,45 +84,23 @@ def get_default_noise_analysis_config() -> dict[str, Any]:
     }
 
 
-def _validate_known_config_keys(
-    user_cfg: dict[str, Any], valid_keys: dict[str, Any], label: str
+def _normalize_lowercase_keys(
+    cfg: dict[str, Any], keys: tuple[str, ...]
 ) -> None:
-    """Raise ValueError if user_cfg contains keys outside valid_keys."""
-    for key in user_cfg:
-        if key not in valid_keys:
-            raise ValueError(
-                f"Unknown {label} config key '{key}'. "
-                f"Valid keys: {sorted(valid_keys)}"
-            )
-
-
-def _validate_non_empty_filters(user_cfg: dict[str, Any]) -> None:
-    """Ensure splits/dies/regions filters are None or non-empty lists."""
-    for key in ("splits", "dies", "regions"):
-        val = user_cfg.get(key)
-        if val is not None and (isinstance(val, str) or len(val) == 0):
-            raise ValueError(
-                f"'{key}' must be None or a non-empty list, got {val!r}."
-            )
+    """Lowercase string values for case-insensitive enum config keys."""
+    for key in keys:
+        if key in cfg and isinstance(cfg[key], str):
+            cfg[key] = cfg[key].lower()
 
 
 def _resolve_noise_analysis_config(
     config: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """Validate and merge user noise analysis config over defaults."""
-    if config is not None and config.get("_resolved"):
-        return config
     cfg = get_default_noise_analysis_config()
     user_cfg = copy.deepcopy(config or {})
-    _validate_known_config_keys(user_cfg, cfg, "noise analysis")
-    _validate_non_empty_filters(user_cfg)
+    _normalize_lowercase_keys(user_cfg, ("method",))
 
-    method = str(user_cfg.get("method", cfg["method"])).lower()
-    if method not in _VALID_METHODS:
-        raise ValueError(
-            f"Invalid noise analysis method={method!r}; "
-            f"choose one of {_VALID_METHODS}."
-        )
     for sub_method in ("savgol", "wavelet", "fourier"):
         if sub_method in user_cfg:
             sub_dict = user_cfg.pop(sub_method)
@@ -134,10 +110,9 @@ def _resolve_noise_analysis_config(
                 )
             cfg[sub_method] = _METHOD_RESOLVERS[sub_method](sub_dict)
 
-    cfg.update(_resolve_gp_config(user_cfg))
-    cfg["method"] = method
-    cfg["_resolved"] = True
-    return cfg
+    merged = {**cfg, **user_cfg}
+    validated = resolve_subconfig(NoiseAnalysisConfig, merged)
+    return _resolve_gp_config(validated)
 
 
 def _init_worker() -> None:
@@ -157,7 +132,6 @@ def _analyse_chunk_by_method(
     if method == "gp":
         return runner(intensities, energies, metas, cfg)
     sub_cfg = dict(cfg.get(method, {}))
-    sub_cfg.pop("_resolved", None)
     sub_cfg.setdefault("snr_definition", cfg["snr_definition"])
     sub_cfg.setdefault("confidence_z", cfg["confidence_z"])
     return runner(intensities, energies, metas, sub_cfg)
@@ -302,9 +276,9 @@ def get_default_denoise_config() -> dict[str, Any]:
         - 'regions': Regions to denoise (default ['Cl2p', 'Ti2p']).
         - 'apply_to': Tool scope ('both', 'source', or 'target';
           default 'both').
-        - 'source_tool': Source tool name (default 'J4').
+        - 'source_tool': Source tool name (default 'K4').
         - 'target_tool': Target tool name (default 'J5').
-        - 'material': Material name for quantification (default 'NMG').
+        - 'material': Material name for quantification (default 'all').
         - 'rsf_table': Relative sensitivity factors dictionary.
         - 'snr_definition': 'range' or 'std' (default 'range').
         - 'confidence_z': Confidence band multiplier (default 1.96).
@@ -314,8 +288,6 @@ def get_default_denoise_config() -> dict[str, Any]:
         - 'gp': Default Gaussian Process parameters.
         - 'region_configs': Optional per-region override dictionary.
     """
-    from utility.config_schema import DenoiseConfig, GlobalConfig
-
     global_defaults = GlobalConfig()
     denoise_defaults = DenoiseConfig()
     return {
@@ -332,39 +304,11 @@ def get_default_denoise_config() -> dict[str, Any]:
         "savgol": get_default_savgol_config(),
         "wavelet": get_default_wavelet_config(),
         "fourier": get_default_fourier_config(),
-        "denoise_comparison": {},
+        "denoise_comparison": None,
         "gp": get_default_gp_denoise_config(),
         "region_configs": {},
         "quantification": None,
     }
-
-
-def _validate_denoise_top_level_flags(
-    user_cfg: dict[str, Any], cfg: dict[str, Any]
-) -> tuple[str, str]:
-    """Validate apply_denoise, method, apply_to, and snr_definition keys."""
-    if not isinstance(user_cfg.get("apply_denoise", False), bool):
-        raise ValueError(
-            "apply_denoise must be a boolean, "
-            f"got {user_cfg.get('apply_denoise')!r}."
-        )
-    method = str(user_cfg.get("method", cfg["method"])).lower()
-    if method not in _VALID_METHODS:
-        raise ValueError(
-            f"Invalid denoise method={method!r}; choose one of {_VALID_METHODS}."
-        )
-    apply_to = str(user_cfg.get("apply_to", cfg["apply_to"])).lower()
-    if apply_to not in _VALID_APPLY_TO:
-        raise ValueError(
-            f"Invalid apply_to={apply_to!r}; choose one of {_VALID_APPLY_TO}."
-        )
-    snr_def = str(user_cfg.get("snr_definition", cfg["snr_definition"]))
-    if snr_def not in _SNR_DEFINITIONS:
-        raise ValueError(
-            f"Invalid snr_definition={snr_def!r}; "
-            f"choose one of {_SNR_DEFINITIONS}."
-        )
-    return method, apply_to
 
 
 def _resolve_denoise_subconfigs(
@@ -387,27 +331,12 @@ def _resolve_denoise_subconfigs(
 
 def _resolve_denoise_config(config: dict[str, Any] | None) -> dict[str, Any]:
     """Validate and merge user denoising configuration over defaults."""
-    if config is not None and config.get("_resolved"):
-        return config
     cfg = get_default_denoise_config()
     user_cfg = copy.deepcopy(config or {})
-    _validate_known_config_keys(user_cfg, cfg, "denoise")
-    method, apply_to = _validate_denoise_top_level_flags(user_cfg, cfg)
+    _normalize_lowercase_keys(user_cfg, ("method", "apply_to"))
     _resolve_denoise_subconfigs(user_cfg, cfg)
-
-    region_configs = user_cfg.pop("region_configs", None)
-    if region_configs is not None:
-        if not isinstance(region_configs, dict):
-            raise ValueError(
-                f"'region_configs' must be a dict, got {region_configs!r}."
-            )
-        cfg["region_configs"] = region_configs
-
-    cfg.update(user_cfg)
-    cfg["method"] = method
-    cfg["apply_to"] = apply_to
-    cfg["_resolved"] = True
-    return cfg
+    merged = {**cfg, **user_cfg}
+    return resolve_subconfig(DenoiseConfig, merged)
 
 
 def _merge_region_method_override(
@@ -441,25 +370,8 @@ def _resolve_region_denoise_spec(
 ) -> tuple[str, dict[str, Any]]:
     """Resolve the active method and method config for a specific region."""
     reg_override = (cfg.get("region_configs") or {}).get(region) or {}
-    if not isinstance(reg_override, dict):
-        raise ValueError(
-            f"region_configs[{region!r}] must be a dict, got {reg_override!r}."
-        )
-    allowed_reg_keys = {"method", "savgol", "wavelet", "fourier", "gp"}
-    extra_reg_keys = set(reg_override) - allowed_reg_keys
-    if extra_reg_keys:
-        raise ValueError(
-            f"Unknown keys {sorted(extra_reg_keys)} in "
-            f"region_configs[{region!r}]. Allowed: {sorted(allowed_reg_keys)}."
-        )
     method = str(reg_override.get("method", cfg["method"])).lower()
-    if method not in _VALID_METHODS:
-        raise ValueError(
-            f"Invalid method={method!r} for region {region!r}; "
-            f"choose one of {_VALID_METHODS}."
-        )
     base_method_cfg = copy.deepcopy(cfg[method])
-    base_method_cfg.pop("_resolved", None)
     if method in reg_override:
         _merge_region_method_override(
             base_method_cfg, reg_override[method], method, region

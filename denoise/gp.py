@@ -10,20 +10,17 @@ import torch
 from linear_operator.operators import DiagLinearOperator
 
 from denoise.common import (
-    _SNR_DEFINITIONS,
     _validate_spectrum,
     run_batch_denoise,
 )
-from utility.config_schema import DenoiseGPConfig, resolve_subconfig
+from schemas.common import resolve_subconfig
+from schemas.denoise import DenoiseGPConfig
 
-_KERNEL_TYPES: tuple[str, ...] = ("rbf", "matern12", "matern32", "matern52")
 _MATERN_NU: dict[str, float] = {
     "matern52": 2.5,
     "matern32": 1.5,
     "matern12": 0.5,
 }
-_NOISE_MODELS: tuple[str, ...] = ("homoscedastic", "poisson_scaled")
-_CONFIDENCE_TYPES: tuple[str, ...] = ("observation", "latent")
 
 
 if hasattr(torch.sparse, "check_sparse_tensor_invariants"):
@@ -101,29 +98,8 @@ def get_default_gp_denoise_config() -> dict[str, Any]:
 
 
 def _resolve_gp_config(config: dict[str, Any] | None) -> dict[str, Any]:
-    """Merge user GP configuration over defaults and validate all keys."""
-    if config is not None and config.get("_resolved"):
-        return config
-    cfg = resolve_subconfig(DenoiseGPConfig, config)
-    choices = {
-        ("kernel", "type"): _KERNEL_TYPES,
-        "noise_model": _NOISE_MODELS,
-        "confidence_type": _CONFIDENCE_TYPES,
-        "snr_definition": _SNR_DEFINITIONS,
-    }
-    for key, valid in choices.items():
-        val = cfg[key[0]][key[1]] if isinstance(key, tuple) else cfg[key]
-        if val not in valid:
-            raise ValueError(
-                f"Invalid {key}={val!r}; choose one of {valid}."
-            )
-    rtol = cfg.get("batch_verify_rtol")
-    if rtol is not None and (not isinstance(rtol, (int, float)) or rtol <= 0):
-        raise ValueError(
-            f"batch_verify_rtol must be None or > 0, got {rtol!r}."
-        )
-    cfg["_resolved"] = True
-    return cfg
+    """Merge user GP configuration over defaults and validate via schema."""
+    return resolve_subconfig(DenoiseGPConfig, config)
 
 
 def _create_gp_likelihood(

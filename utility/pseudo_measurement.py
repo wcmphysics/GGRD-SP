@@ -10,6 +10,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from schemas.common import resolve_subconfig
+from schemas.data import DataGenerationConfig
 from utility.bundle import SpectralDataBundle
 from utility.material_profiles import (
     compute_intrinsic_profile_max,
@@ -263,26 +265,6 @@ def get_default_measurement_config() -> dict[str, Any]:
     }
 
 
-def _validate_identifier(
-    name: Any, kind: str, *, forbid_underscore: bool = False
-) -> None:
-    """Validate identifier string against measurement_id delimiter rules."""
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError(
-            f"{kind} identifier must be a non-empty string, got {name!r}."
-        )
-    if "-" in name:
-        raise ValueError(
-            f"{kind} identifier {name!r} must not contain '-'; "
-            "'-' is reserved as the measurement_id field delimiter."
-        )
-    if forbid_underscore and "_" in name:
-        raise ValueError(
-            f"{kind} identifier {name!r} must not contain '_'; "
-            "'_' is reserved for predicted tool pairs '{source}_{target}'."
-        )
-
-
 def _as_dict(val: Any) -> dict[str, Any]:
     """Convert a dict or Pydantic model to a plain dictionary."""
     if hasattr(val, "model_dump"):
@@ -290,284 +272,6 @@ def _as_dict(val: Any) -> dict[str, Any]:
     if isinstance(val, dict):
         return val
     return {}
-
-
-def _validate_materials_config(materials: Any) -> None:
-    """Validate materials dictionary and per-material region lists."""
-    if not isinstance(materials, dict) or not materials:
-        raise ValueError(
-            "'materials' must be a non-empty dictionary mapping material names "
-            "to material specifications."
-        )
-    for mat_name, raw_spec in materials.items():
-        _validate_identifier(mat_name, "Material")
-        spec = _as_dict(raw_spec)
-        regions = spec.get("regions")
-        if not isinstance(regions, (list, tuple)) or not regions:
-            raise ValueError(
-                f"Material '{mat_name}' must specify a non-empty 'regions' "
-                f"list, got {regions!r}."
-            )
-        _validate_regional_shirley(spec.get("region_profiles"))
-        _validate_wafer_properties_dict(
-            spec.get("wafer_properties"), f"materials['{mat_name}'].wafer_properties"
-        )
-
-
-def _validate_single_recipe_regions(
-    recipe_name: str, region_map: Any
-) -> None:
-    """Validate region mapping and [e_min, e_max] bounds for one recipe."""
-    if not isinstance(region_map, dict) or not region_map:
-        raise ValueError(
-            f"Recipe '{recipe_name}' must probe at least one spectral region."
-        )
-    for region_name, bounds in region_map.items():
-        if not isinstance(bounds, (tuple, list)) or len(bounds) != 2:
-            raise ValueError(
-                f"Recipe '{recipe_name}' region '{region_name}' energy range "
-                f"must be a 2-element [e_min, e_max], got {bounds!r}."
-            )
-        e_min, e_max = float(bounds[0]), float(bounds[1])
-        if not (np.isfinite(e_min) and np.isfinite(e_max)) or e_min >= e_max:
-            raise ValueError(
-                f"Recipe '{recipe_name}' region '{region_name}' energy range "
-                f"must satisfy finite e_min < e_max, got ({e_min}, {e_max})."
-            )
-
-
-def _validate_recipes_config(recipes: Any) -> None:
-    """Validate recipes dictionary and per-region [e_min, e_max] bounds."""
-    if not isinstance(recipes, dict) or not recipes:
-        raise ValueError(
-            "'recipes' must be a non-empty dictionary mapping recipe names "
-            "to regional energy ranges."
-        )
-    for recipe_name, region_map in recipes.items():
-        _validate_identifier(recipe_name, "Recipe")
-        _validate_single_recipe_regions(recipe_name, region_map)
-
-
-def _validate_group_tool_counts(
-    mat_name: str, rcp_name: str, tool_counts: Any
-) -> int:
-    """Validate {tool: count} dictionary for one (material, recipe) group."""
-    if not isinstance(tool_counts, dict) or not tool_counts:
-        raise ValueError(
-            f"material_recipes['{mat_name}']['{rcp_name}'] must be a "
-            "non-empty dict of {tool: count}."
-        )
-    subtotal = 0
-    for tool_name, count in tool_counts.items():
-        _validate_identifier(tool_name, "Tool", forbid_underscore=True)
-        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
-            raise ValueError(
-                f"Measurement count for ({mat_name!r}, {rcp_name!r}, "
-                f"{tool_name!r}) must be a non-negative integer, got {count!r}."
-            )
-        subtotal += count
-    return subtotal
-
-
-def _validate_material_recipes_config(
-    material_recipes: Any,
-    materials: dict[str, Any],
-    recipes: dict[str, Any],
-) -> None:
-    """Validate material -> recipe -> {tool: count} schedule."""
-    if not isinstance(material_recipes, dict) or not material_recipes:
-        raise ValueError(
-            "'material_recipes' must be a non-empty dictionary mapping "
-            "material -> recipe -> {tool: count}."
-        )
-    total_count = 0
-    for mat_name, rcp_map in material_recipes.items():
-        if mat_name not in materials:
-            raise ValueError(
-                f"material_recipes references unknown material '{mat_name}'. "
-                f"Defined materials: {sorted(materials.keys())}."
-            )
-        if not isinstance(rcp_map, dict) or not rcp_map:
-            raise ValueError(
-                f"material_recipes['{mat_name}'] must map at least one recipe "
-                "to tool measurement counts."
-            )
-        for rcp_name, tool_counts in rcp_map.items():
-            if rcp_name not in recipes:
-                raise ValueError(
-                    f"material_recipes['{mat_name}'] references unknown recipe "
-                    f"'{rcp_name}'. Defined recipes: {sorted(recipes.keys())}."
-                )
-            total_count += _validate_group_tool_counts(
-                mat_name, rcp_name, tool_counts
-            )
-    if total_count <= 0:
-        raise ValueError(
-            "material_recipes must specify at least one (material, recipe, "
-            "tool) group with measurement count > 0."
-        )
-
-
-def _validate_positive_int(val: Any, name: str, min_val: int = 1) -> None:
-    """Validate that val is an integer >= min_val (rejecting booleans)."""
-    if isinstance(val, bool) or not isinstance(val, int) or val < min_val:
-        raise ValueError(f"{name} must be an integer >= {min_val}, got {val}")
-
-
-def _validate_numeric_config(config: dict[str, Any]) -> None:
-    """Validate scalar counts, background strength, and time interval range."""
-    _validate_positive_int(config.get("n_points"), "n_points", min_val=2)
-    _validate_positive_int(config.get("n_die"), "n_die", min_val=1)
-    _validate_positive_int(
-        config.get("measurements_per_t7_code", 10), "measurements_per_t7_code"
-    )
-
-    bg_strength = config.get("background_relative_strength", 0.5)
-    if (
-        isinstance(bg_strength, bool)
-        or not isinstance(bg_strength, (int, float))
-        or not np.isfinite(bg_strength)
-        or float(bg_strength) <= 0.0
-    ):
-        raise ValueError(
-            "background_relative_strength must be a positive finite number, "
-            f"got {bg_strength!r}."
-        )
-
-    interval_range = config.get("interval_hours_range", (4.0, 24.0))
-    if not (isinstance(interval_range, (tuple, list)) and len(interval_range) == 2):
-        raise ValueError(
-            f"interval_hours_range must be a tuple/list of 2 floats, "
-            f"got {interval_range}"
-        )
-    if interval_range[0] < 0 or interval_range[1] <= interval_range[0]:
-        raise ValueError(
-            "interval_hours_range must satisfy min >= 0 and max > min, "
-            f"got {interval_range}"
-        )
-
-
-def _validate_config(config: dict[str, Any]) -> None:
-    """Validate configuration dictionary parameters."""
-    _validate_numeric_config(config)
-    _validate_materials_config(config.get("materials"))
-    _validate_recipes_config(config.get("recipes"))
-    _validate_material_recipes_config(
-        config.get("material_recipes"),
-        config["materials"],
-        config["recipes"],
-    )
-    for tool_name in (config.get("tool_offsets") or {}):
-        _validate_identifier(tool_name, "Tool", forbid_underscore=True)
-    _validate_shirley_config(config)
-    _validate_wafer_properties_dict(
-        config.get("wafer_properties"), "wafer_properties"
-    )
-
-
-def _validate_step_ratio(value: Any, name: str) -> None:
-    """Validate that a step ratio is a finite float in [0.0, 1.0]."""
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not np.isfinite(value)
-        or value < 0.0
-        or value > 1.0
-    ):
-        raise ValueError(f"{name} must be a float in [0.0, 1.0], got {value}")
-
-
-def _validate_regional_shirley(region_profiles: Any) -> None:
-    """Validate Shirley settings in region profiles."""
-    if not isinstance(region_profiles, dict):
-        return
-    for reg_name, profile in region_profiles.items():
-        if not isinstance(profile, dict):
-            continue
-        if "shirley_enabled" in profile and not isinstance(
-            profile["shirley_enabled"], bool
-        ):
-            raise ValueError(
-                f"Region '{reg_name}' shirley_enabled must be a boolean, "
-                f"got {profile['shirley_enabled']}"
-            )
-        if "shirley_step_ratio" in profile:
-            _validate_step_ratio(
-                profile["shirley_step_ratio"],
-                f"Region '{reg_name}' shirley_step_ratio",
-            )
-
-
-def _validate_shirley_config(config: dict[str, Any]) -> None:
-    """Validate Shirley background configuration and regional overrides."""
-    if "shirley_background" in config and config["shirley_background"] is not None:
-        shirley_cfg = config["shirley_background"]
-        if hasattr(shirley_cfg, "model_dump"):
-            shirley_cfg = shirley_cfg.model_dump()
-        if not isinstance(shirley_cfg, dict):
-            raise ValueError(
-                f"'shirley_background' must be a dictionary, got {type(shirley_cfg).__name__}"
-            )
-        if "enabled" in shirley_cfg and not isinstance(
-            shirley_cfg["enabled"], bool
-        ):
-            raise ValueError(
-                f"'shirley_background.enabled' must be a boolean, got {shirley_cfg['enabled']}"
-            )
-        if "step_ratio" in shirley_cfg:
-            _validate_step_ratio(
-                shirley_cfg["step_ratio"], "'shirley_background.step_ratio'"
-            )
-
-
-def _parse_numeric_pair(bounds: Any, name: str) -> tuple[float, float]:
-    """Parse a 2-element non-boolean numeric range into (lo, hi) floats."""
-    if not isinstance(bounds, (tuple, list)) or len(bounds) != 2:
-        raise ValueError(
-            f"{name} must be a 2-element [min, max] range, got {bounds!r}."
-        )
-    if isinstance(bounds[0], bool) or isinstance(bounds[1], bool):
-        raise ValueError(f"{name} bounds must be numeric, got {bounds!r}.")
-    try:
-        return float(bounds[0]), float(bounds[1])
-    except (TypeError, ValueError) as err:
-        raise ValueError(
-            f"{name} bounds must be numeric, got {bounds!r}."
-        ) from err
-
-
-def _validate_wafer_property_range(
-    bounds: Any, name: str, *, strictly_positive: bool = False
-) -> None:
-    """Validate a [min, max] wafer property range (allowing min == max)."""
-    lo, hi = _parse_numeric_pair(bounds, name)
-    if not (np.isfinite(lo) and np.isfinite(hi)) or hi < lo:
-        raise ValueError(
-            f"{name} must satisfy finite min <= max, got ({lo}, {hi})."
-        )
-    if strictly_positive and lo <= 0.0:
-        raise ValueError(f"{name} must satisfy min > 0, got ({lo}, {hi}).")
-
-
-def _validate_wafer_properties_dict(wafer_cfg: Any, context: str) -> None:
-    """Validate optional wafer_properties dictionary."""
-    if wafer_cfg is None:
-        return
-    cfg = _as_dict(wafer_cfg) if hasattr(wafer_cfg, "model_dump") else wafer_cfg
-    if not isinstance(cfg, dict):
-        raise ValueError(
-            f"'{context}' must be a dictionary, got {type(wafer_cfg).__name__}."
-        )
-    if cfg.get("thickness_range") is not None:
-        _validate_wafer_property_range(
-            cfg["thickness_range"],
-            f"{context}.thickness_range",
-            strictly_positive=True,
-        )
-    if cfg.get("temperature_range") is not None:
-        _validate_wafer_property_range(
-            cfg["temperature_range"], f"{context}.temperature_range"
-        )
 
 
 def generate_tool_timeline(
@@ -1044,11 +748,11 @@ def generate_pseudo_measurements(
     SpectralDataBundle
         Validated bundle of (ary_intensity, ary_energy, df_meta).
     """
-    # Merge user overrides onto defaults and validate configuration structure.
+    # Merge user overrides onto defaults and validate via DataGenerationConfig.
     merged_config = get_default_measurement_config()
     if config is not None:
         merged_config.update(config)
-    _validate_config(merged_config)
+    merged_config = resolve_subconfig(DataGenerationConfig, merged_config)
 
     materials = merged_config["materials"]
     recipes = merged_config["recipes"]

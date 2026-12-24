@@ -4,6 +4,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from schemas.common import resolve_subconfig
+from schemas.data import SplittingConfig
 from utility.bundle import SpectralDataBundle
 from utility.contracts import SplitResult
 
@@ -46,82 +48,15 @@ def _extract_code_name(
     return code
 
 
-def _validate_split_group_list(
-    raw_items: Any,
-    split_name: str,
-    field_name: str,
-    item_label: str,
-) -> list[str]:
-    """Validate and normalize one split's list of group names."""
-    if raw_items is None:
-        raw_items = []
-    if not isinstance(raw_items, (list, tuple, set)):
-        raise ValueError(
-            f"{field_name}['{split_name}'] must be a list of strings, "
-            f"got {type(raw_items).__name__}."
-        )
-    cleaned: list[str] = []
-    seen: set[str] = set()
-    for raw_item in raw_items:
-        item = str(raw_item).strip()
-        if not item:
-            raise ValueError(
-                f"{field_name}['{split_name}'] contains an empty {item_label}."
-            )
-        if item in seen:
-            raise ValueError(
-                f"Duplicate {item_label} '{item}' in {field_name}['{split_name}']."
-            )
-        seen.add(item)
-        cleaned.append(item)
-    return cleaned
-
-
 def _invert_group_assignment(
-    group_cfg: Any,
-    method_name: str,
-    field_name: str,
-    item_label: str,
+    group_cfg: dict[str, list[str]],
 ) -> dict[str, list[str]]:
-    """Validate group assignment dict and map each group to eligible splits."""
-    # Validate top-level dict structure and split key names.
-    if not isinstance(group_cfg, dict):
-        raise ValueError(
-            f"method='{method_name}' requires '{field_name}' dict with "
-            "'train', 'val', and/or 'test' keys."
-        )
-    unknown_keys = set(group_cfg.keys()) - set(_VALID_SPLIT_NAMES)
-    if unknown_keys:
-        raise ValueError(
-            f"Unknown split keys in {field_name}: {sorted(unknown_keys)}. "
-            f"Expected subset of {_VALID_SPLIT_NAMES}."
-        )
-
-    # Invert split -> group lists into group -> eligible splits.
+    """Map each configured group name to its eligible split list."""
     group_to_splits: dict[str, list[str]] = {}
-    has_eval = False
     for split_name in _VALID_SPLIT_NAMES:
-        items = _validate_split_group_list(
-            group_cfg.get(split_name, []), split_name, field_name, item_label
-        )
-        if split_name in ("val", "test") and items:
-            has_eval = True
-        for item in items:
+        for raw_item in group_cfg.get(split_name, []):
+            item = raw_item.strip()
             group_to_splits.setdefault(item, []).append(split_name)
-
-    # Ensure both training and at least one evaluation split are populated.
-    if not group_to_splits:
-        raise ValueError(
-            f"method='{method_name}' requires at least one {item_label} in '{field_name}'."
-        )
-    if not group_cfg.get("train"):
-        raise ValueError(
-            f"method='{method_name}' requires at least one {item_label} in 'train'."
-        )
-    if not has_eval:
-        raise ValueError(
-            f"method='{method_name}' requires at least one {item_label} in 'val' or 'test'."
-        )
     return group_to_splits
 
 
@@ -173,22 +108,16 @@ def _partition_session_group(
 def _execute_grouped_split(
     grouped: dict[str, list[str]],
     cfg: dict[str, Any],
-    method_name: str,
     field_name: str,
     item_label: str,
 ) -> tuple[set[str], set[str], set[str]]:
     """Validate group assignment coverage and partition grouped sessions."""
-    # Validate assignment structure and non-negative split ratios.
-    group_to_splits = _invert_group_assignment(
-        cfg.get(field_name), method_name, field_name, item_label
-    )
+    group_to_splits = _invert_group_assignment(cfg[field_name])
     ratio_map = {
-        "train": float(cfg.get("train_ratio", 0.5)),
-        "val": float(cfg.get("val_ratio", 0.2)),
-        "test": float(cfg.get("test_ratio", 0.3)),
+        "train": cfg["train_ratio"],
+        "val": cfg["val_ratio"],
+        "test": cfg["test_ratio"],
     }
-    if any(r < 0.0 for r in ratio_map.values()):
-        raise ValueError(f"Split ratios must be non-negative: {ratio_map}")
 
     # Enforce strict bidirectional coverage between config and paired data.
     configured_groups = set(group_to_splits.keys())
@@ -236,7 +165,7 @@ def _execute_code_name_split(
         code = _extract_code_name(session_id, level=code_level)
         grouped.setdefault(code, []).append(session_id)
     return _execute_grouped_split(
-        grouped, cfg, "code_name", "code_name_assignment", "code name"
+        grouped, cfg, "code_name_assignment", "code name"
     )
 
 
@@ -296,85 +225,6 @@ def _group_sessions_by_material(
     return grouped
 
 
-def _parse_material_ratio_entry(mat_name: str, entry: Any) -> dict[str, float]:
-    """Validate and normalize one material's train/val/test ratio dict."""
-    if not isinstance(entry, dict):
-        raise ValueError(
-            f"material_splits['{mat_name}'] must be a dict of split ratios, "
-            f"got {type(entry).__name__}."
-        )
-    unknown = sorted(set(entry.keys()) - set(_VALID_SPLIT_NAMES))
-    if unknown:
-        raise ValueError(
-            f"Unknown split key(s) {unknown} in material_splits['{mat_name}']; "
-            f"expected subset of {_VALID_SPLIT_NAMES}."
-        )
-    ratios: dict[str, float] = {}
-    for split_name in _VALID_SPLIT_NAMES:
-        val = entry.get(split_name, 0.0)
-        if (
-            isinstance(val, bool)
-            or not isinstance(val, (int, float))
-            or not np.isfinite(val)
-            or float(val) < 0.0
-            or float(val) > 1.0
-        ):
-            raise ValueError(
-                f"material_splits['{mat_name}']['{split_name}'] must be a "
-                f"finite float in [0.0, 1.0], got {val!r}."
-            )
-        ratios[split_name] = float(val)
-    total = sum(ratios.values())
-    if abs(total - 1.0) > 1e-4:
-        raise ValueError(
-            f"material_splits['{mat_name}'] ratios must sum to 1.0, got "
-            f"{total:.4f} ({ratios})."
-        )
-    return ratios
-
-
-def _ensure_train_and_eval_present(validated: dict[str, dict[str, float]]) -> None:
-    """Require at least one train material and one val/test material."""
-    has_train = False
-    has_eval = False
-    for r in validated.values():
-        if r["train"] > 0.0:
-            has_train = True
-        if r["val"] > 0.0 or r["test"] > 0.0:
-            has_eval = True
-    if not has_train:
-        raise ValueError(
-            "method='material' requires at least one material with train > 0.0 "
-            "in 'material_splits'."
-        )
-    if not has_eval:
-        raise ValueError(
-            "method='material' requires at least one material with "
-            "val > 0.0 or test > 0.0 in 'material_splits'."
-        )
-
-
-def _validate_material_splits(raw_splits: Any) -> dict[str, dict[str, float]]:
-    """Validate material_splits and return normalized per-material ratios."""
-    if not isinstance(raw_splits, dict) or not raw_splits:
-        raise ValueError(
-            "method='material' requires a non-empty 'material_splits' dict."
-        )
-    validated: dict[str, dict[str, float]] = {}
-    for raw_mat, entry in raw_splits.items():
-        mat = str(raw_mat).strip()
-        if not mat:
-            raise ValueError("material_splits contains an empty material name.")
-        if mat in validated:
-            raise ValueError(
-                f"Duplicate material name '{mat}' in material_splits."
-            )
-        validated[mat] = _parse_material_ratio_entry(mat, entry)
-
-    _ensure_train_and_eval_present(validated)
-    return validated
-
-
 def _execute_material_split(
     df_meta: pd.DataFrame,
     source_sessions: np.ndarray,
@@ -382,7 +232,9 @@ def _execute_material_split(
 ) -> tuple[set[str], set[str], set[str]]:
     """Partition paired source sessions by df_meta 'material' column."""
     grouped = _group_sessions_by_material(df_meta, source_sessions, cfg)
-    material_ratios = _validate_material_splits(cfg.get("material_splits"))
+    material_ratios: dict[str, dict[str, float]] = {
+        mat.strip(): ratios for mat, ratios in cfg["material_splits"].items()
+    }
 
     # Enforce strict bidirectional coverage between config and paired data.
     configured_mats = set(material_ratios.keys())
@@ -429,32 +281,16 @@ def _to_session_str_set(raw_items: Any) -> set[str]:
 
 def _execute_direct_split(
     source_sessions: np.ndarray,
-    direct_cfg: Any,
+    direct_cfg: dict[str, list[str]],
     *,
     allow_unassigned: bool = False,
 ) -> tuple[set[str], set[str], set[str]]:
-    """Validate and return session split sets for direct assignment."""
-    if not isinstance(direct_cfg, dict):
-        raise ValueError(
-            "method='direct' requires 'direct_assignment' dict with "
-            "'train', 'val', and 'test' keys."
-        )
+    """Validate runtime session coverage and return direct split sets."""
     set_train = _to_session_str_set(direct_cfg.get("train", []))
     set_val = _to_session_str_set(direct_cfg.get("val", []))
     set_test = _to_session_str_set(direct_cfg.get("test", []))
 
-    # Verification 1: Each measurement appears in only one group.
-    overlap_tv = set_train & set_val
-    overlap_tt = set_train & set_test
-    overlap_vt = set_val & set_test
-    if overlap_tv or overlap_tt or overlap_vt:
-        raise ValueError(
-            "Direct assignment contains overlapping measurement sessions: "
-            f"train&val={overlap_tv}, train&test={overlap_tt}, "
-            f"val&test={overlap_vt}"
-        )
-
-    # Verification 2: Assigned sessions must be paired (and complete).
+    # Assigned sessions must be paired (and complete unless opted out).
     all_assigned = set_train | set_val | set_test
     all_paired = set(source_sessions)
     extra = all_assigned - all_paired
@@ -514,14 +350,7 @@ def _execute_random_split(
     seed: int | None = None,
 ) -> tuple[set[str], set[str], set[str]]:
     """Partition session IDs randomly according to train/val/test ratios."""
-    if any(r < 0.0 for r in ratios):
-        raise ValueError(f"Split ratios must be non-negative: {ratios}")
-    total_ratio = sum(ratios)
-    if total_ratio <= 0.0:
-        raise ValueError(
-            "Sum of train_ratio, val_ratio, and test_ratio must be positive."
-        )
-    train_ratio, val_ratio, test_ratio = [r / total_ratio for r in ratios]
+    train_ratio, val_ratio, test_ratio = ratios
     rng = np.random.default_rng(seed)
     shuffled = [str(s) for s in rng.permutation(source_sessions)]
     if test_ratio > 0.0 and val_ratio > 0.0:
@@ -632,9 +461,9 @@ def split_measurement_sessions(
         Typed container with updated ``bundle``, ``measurement_mapping``,
         and ``session_splits``.
     """
-    cfg = config or {}
+    cfg = resolve_subconfig(SplittingConfig, config)
     df_meta = data.df_meta.copy()
-    split_column = str(cfg.get("split_column", "split"))
+    split_column = cfg["split_column"]
     mapping, source_sessions = _build_session_mapping(df_meta, cfg)
     session_splits = _resolve_session_split_sets(
         source_sessions, cfg, df_meta=df_meta
