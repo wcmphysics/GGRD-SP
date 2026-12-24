@@ -1,0 +1,783 @@
+"""Shared epoch execution, tensor caching, optimizer, and training loop."""
+
+from collections.abc import Callable, Iterator
+import contextlib
+import math
+from typing import Any
+import warnings
+
+import torch
+import torch.nn as nn
+from torch.optim.lr_scheduler import CosineAnnealingLR, ReduceLROnPlateau
+from torch.utils.data import DataLoader
+
+from models.cost import SpectralLoss, format_loss_log10
+from models.dataset import SpectrumPairDataset, SpectrumPatchDataset
+from models.film import build_model_film_condition
+from models.layers import forward_spectral_model, resolve_model_device
+
+
+def bounds_from_batch_energy(batch: dict[str, Any]) -> Any:
+    """Derive [e_start, e_end] energy bounds from batch if not precomputed."""
+    bounds = batch.get("energy_bounds")
+    if bounds is not None or batch.get("energy") is None:
+        return bounds
+    e_tensor = torch.as_tensor(batch["energy"], dtype=torch.float32)
+    if e_tensor.dim() == 1 and e_tensor.numel() >= 2:
+        return torch.stack([e_tensor[0], e_tensor[-1]]).unsqueeze(0)
+    if e_tensor.dim() >= 2:
+        e_flat = e_tensor.view(e_tensor.shape[0], -1)
+        return torch.stack([e_flat[:, 0], e_flat[:, -1]], dim=-1)
+    return None
+
+
+def build_batch_film_condition(
+    model: nn.Module,
+    batch: dict[str, Any],
+    device: torch.device,
+    n: int | None = None,
+) -> dict[str, torch.Tensor] | None:
+    """Prepare unified conditioning dictionary for model FiLM generators."""
+    if not getattr(model, "use_film", False):
+        return None
+    num_samples = n if n is not None else len(batch["x"])
+    return build_model_film_condition(
+        model,
+        batch.get("meta"),
+        device=device,
+        energy_bounds=bounds_from_batch_energy(batch),
+        region_energy_bounds=batch.get("region_energy_bounds"),
+        num_samples=num_samples,
+    )
+
+
+def _region_name(record: Any, index: int) -> str:
+    """Require an identifiable regional name for weighted sample metadata."""
+    region = record.get("region") if isinstance(record, dict) else None
+    if not isinstance(region, str) or not region.strip():
+        raise ValueError(
+            f"Regional loss weighting received metadata[{index}]={record!r}; "
+            "expected a record containing a nonempty string 'region'."
+        )
+    return region
+
+
+def calculate_batch_loss(
+    criterion: SpectralLoss,
+    y_pred: torch.Tensor,
+    y_true: torch.Tensor,
+    context: dict[str, Any],
+) -> torch.Tensor:
+    """Pass regional context to the loss while retaining sample averaging."""
+    model = context.get("model")
+    max_val = context.get("max_val")
+    if not criterion.region_weights:
+        return criterion(y_pred, y_true, model=model, loss_context=max_val)
+
+    metadata = context.get("meta")
+    if isinstance(metadata, dict):
+        metadata = [metadata]
+    if not isinstance(metadata, list) or len(metadata) != len(y_pred):
+        raise ValueError(
+            f"Regional loss weighting received metadata {metadata!r}; "
+            f"expected one region record per sample ({len(y_pred)} records)."
+        )
+
+    # Group only the loss calculation; model batches remain unchanged.
+    indices_by_region: dict[str, list[int]] = {}
+    for index, record in enumerate(metadata):
+        region = _region_name(record, index)
+        indices_by_region.setdefault(region, []).append(index)
+    total_loss = y_pred.sum() * 0.0
+    for region, indices in indices_by_region.items():
+        loss_context = {
+            "region": region,
+            "max_val": (
+                max_val[indices] if isinstance(max_val, torch.Tensor) else None
+            ),
+        }
+        regional_loss = criterion(
+            y_pred[indices],
+            y_true[indices],
+            model=model,
+            loss_context=loss_context,
+        )
+        total_loss = total_loss + regional_loss * (len(indices) / len(y_pred))
+    return total_loss
+
+
+@contextlib.contextmanager
+def scoped_cpu_threads(max_threads: int = 4) -> Iterator[None]:
+    """Temporarily cap PyTorch CPU threads without raising current count."""
+    prev_threads = torch.get_num_threads()
+    capped = max_threads >= 1 and prev_threads > max_threads
+    if capped:
+        torch.set_num_threads(max_threads)
+    try:
+        yield
+    finally:
+        if capped:
+            torch.set_num_threads(prev_threads)
+
+
+def clone_state_dict(model: nn.Module) -> dict[str, torch.Tensor]:
+    """Snapshot model state tensors without deepcopy Python overhead."""
+    return {k: v.detach().clone() for k, v in model.state_dict().items()}
+
+
+def _prepare_pair_cache(
+    dataset: SpectrumPairDataset,
+    model: nn.Module,
+    criterion: SpectralLoss,
+    device: torch.device,
+) -> dict[str, Any]:
+    """Build contiguous tensor and precomputed FiLM cache for pair dataset."""
+    n_samples = len(dataset)
+    cond = (
+        build_model_film_condition(
+            model,
+            dataset.metadata,
+            device=device,
+            energy_bounds=dataset.energy_bounds,
+            num_samples=n_samples,
+        )
+        if getattr(model, "use_film", False)
+        else None
+    )
+    return {
+        "kind": "pair",
+        "n": n_samples,
+        "x": dataset.x.to(device),
+        "y": dataset.y.to(device),
+        "energy": (
+            dataset.energy.to(device) if dataset.energy is not None else None
+        ),
+        "cond": cond,
+        "meta": dataset.metadata if criterion.region_weights else None,
+    }
+
+
+def _prepare_patch_cache(
+    dataset: SpectrumPatchDataset,
+    model: nn.Module,
+    criterion: SpectralLoss,
+    device: torch.device,
+) -> dict[str, Any]:
+    """Build patch-index and precomputed FiLM cache for single-backed set."""
+    n_samples = len(dataset)
+    full_ds = dataset.full_datasets[0]
+    cond = (
+        build_model_film_condition(
+            model,
+            dataset.meta_list,
+            device=device,
+            energy_bounds=dataset.energy_bounds,
+            region_energy_bounds=dataset.region_energy_bounds,
+            num_samples=n_samples,
+        )
+        if getattr(model, "use_film", False)
+        else None
+    )
+    return {
+        "kind": "patch",
+        "n": n_samples,
+        "full_x": full_ds.x.to(device),
+        "full_y": full_ds.y.to(device),
+        "full_energy": (
+            full_ds.energy.to(device) if full_ds.energy is not None else None
+        ),
+        "patch_indices": dataset.patch_indices,
+        "max_vals": dataset.max_vals.to(device),
+        "cond": cond,
+        "meta": dataset.meta_list if criterion.region_weights else None,
+    }
+
+
+def prepare_tensor_epoch_cache(
+    dataset: Any,
+    model: nn.Module,
+    criterion: SpectralLoss,
+    device: torch.device,
+) -> dict[str, Any] | None:
+    """Cache in-memory pair/patch tensors and FiLM cond, or return None."""
+    if dataset is None or len(dataset) == 0:
+        return None
+    if isinstance(dataset, SpectrumPairDataset):
+        return _prepare_pair_cache(dataset, model, criterion, device)
+    if (
+        isinstance(dataset, SpectrumPatchDataset)
+        and len(dataset.full_datasets) == 1
+        and isinstance(dataset.full_datasets[0], SpectrumPairDataset)
+    ):
+        return _prepare_patch_cache(dataset, model, criterion, device)
+    return None
+
+
+def _slice_cond_and_meta(
+    cond: dict[str, torch.Tensor] | None,
+    meta: list[Any] | None,
+    idx_tensor: torch.Tensor | None,
+    start: int,
+    end: int,
+) -> tuple[dict[str, torch.Tensor] | None, list[Any] | None]:
+    """Slice precomputed FiLM condition tensors and optional metadata list."""
+    sel: slice | torch.Tensor = (
+        slice(start, end) if idx_tensor is None else idx_tensor
+    )
+    b_cond = (
+        {
+            k: (v[sel] if isinstance(v, torch.Tensor) else v)
+            for k, v in cond.items()
+        }
+        if cond is not None
+        else None
+    )
+    if meta is None:
+        return b_cond, None
+    b_meta = (
+        meta[start:end]
+        if idx_tensor is None
+        else [meta[i] for i in idx_tensor.tolist()]
+    )
+    return b_cond, b_meta
+
+
+def _slice_patch_batch(
+    cache: dict[str, Any],
+    idx_tensor: torch.Tensor | None,
+    start: int,
+    end: int,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor]:
+    """Gather patch tensors and max scales from a single-backed cache."""
+    idxs = (
+        list(range(start, end)) if idx_tensor is None else idx_tensor.tolist()
+    )
+    coords = [cache["patch_indices"][i] for i in idxs]
+    full_x, full_y, full_e = (
+        cache["full_x"],
+        cache["full_y"],
+        cache["full_energy"],
+    )
+    bx = torch.stack([full_x[s_i, :, s:e] for s_i, s, e in coords], dim=0)
+    by = torch.stack([full_y[s_i, :, s:e] for s_i, s, e in coords], dim=0)
+    be = (
+        torch.stack([full_e[s_i, :, s:e] for s_i, s, e in coords], dim=0)
+        if full_e is not None
+        else None
+    )
+    sel: slice | torch.Tensor = (
+        slice(start, end) if idx_tensor is None else idx_tensor
+    )
+    return bx, by, be, cache["max_vals"][sel]
+
+
+def _slice_cached_batch(
+    cache: dict[str, Any],
+    idx_tensor: torch.Tensor | None,
+    start: int,
+    end: int,
+) -> tuple[
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor | None,
+    torch.Tensor | None,
+    dict[str, torch.Tensor] | None,
+    list[Any] | None,
+]:
+    """Slice one mini-batch directly from a precomputed pair or patch cache."""
+    b_cond, b_meta = _slice_cond_and_meta(
+        cache["cond"], cache["meta"], idx_tensor, start, end
+    )
+    if cache["kind"] == "pair":
+        sel: slice | torch.Tensor = (
+            slice(start, end) if idx_tensor is None else idx_tensor
+        )
+        e_all = cache["energy"]
+        be = e_all[sel] if e_all is not None else None
+        return cache["x"][sel], cache["y"][sel], be, None, b_cond, b_meta
+
+    bx, by, be, bmax = _slice_patch_batch(cache, idx_tensor, start, end)
+    return bx, by, be, bmax, b_cond, b_meta
+
+
+def _step_cached_batch(
+    model: nn.Module,
+    batch: tuple[
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor | None,
+        torch.Tensor | None,
+        dict[str, torch.Tensor] | None,
+        list[Any] | None,
+    ],
+    criterion: SpectralLoss,
+    optimizer: torch.optim.Optimizer | None,
+    pass_model: bool,
+) -> tuple[float, int]:
+    """Execute one forward/loss (and optional backward) cached batch step."""
+    bx, by, be, bmax, bcond, bmeta = batch
+    if optimizer is not None:
+        optimizer.zero_grad(set_to_none=True)
+    yp = forward_spectral_model(model, bx, cond=bcond, energy=be)
+    loss = calculate_batch_loss(
+        criterion,
+        yp,
+        by,
+        {
+            "model": model if pass_model else None,
+            "max_val": bmax,
+            "meta": bmeta,
+        },
+    )
+    if optimizer is not None:
+        loss.backward()
+        optimizer.step()
+    return loss.item(), len(bx)
+
+
+def run_cached_epoch(
+    model: nn.Module,
+    cache: dict[str, Any],
+    criterion: SpectralLoss,
+    exec_ctx: dict[str, Any],
+) -> float:
+    """Run one train or eval epoch directly over precomputed tensor cache."""
+    optimizer: torch.optim.Optimizer | None = exec_ctx.get("optimizer")
+    is_train = optimizer is not None
+    pass_model = is_train or bool(exec_ctx.get("pass_model_on_eval", False))
+    base_bs = int(exec_ctx["batch_size"])
+    batch_size = base_bs if is_train else max(base_bs, 256)
+    n_samples = int(cache["n"])
+    if n_samples == 0:
+        label = "Training" if is_train else "Validation"
+        raise ValueError(f"{label} cached dataset is empty.")
+
+    model.train(is_train)
+    perm = torch.randperm(n_samples) if is_train else None
+    total_loss, seen = 0.0, 0
+    with torch.set_grad_enabled(is_train):
+        for start in range(0, n_samples, batch_size):
+            end = min(start + batch_size, n_samples)
+            idx = perm[start:end] if perm is not None else None
+            batch = _slice_cached_batch(cache, idx, start, end)
+            loss_val, count = _step_cached_batch(
+                model, batch, criterion, optimizer, pass_model
+            )
+            total_loss += loss_val * count
+            seen += count
+    return total_loss / seen
+
+
+def run_dataloader_epoch(
+    model: nn.Module,
+    loader: DataLoader,
+    criterion: SpectralLoss,
+    exec_ctx: dict[str, Any],
+) -> float:
+    """Run one train or eval epoch iterating over a PyTorch DataLoader."""
+    device: torch.device = exec_ctx["device"]
+    optimizer: torch.optim.Optimizer | None = exec_ctx.get("optimizer")
+    is_train = optimizer is not None
+    model.train(is_train)
+    total_loss, num_samples = 0.0, 0
+    with torch.set_grad_enabled(is_train):
+        for batch in loader:
+            x = batch["x"].to(device)
+            y = batch["y"].to(device)
+            mv = batch.get("max_val")
+            max_v = mv.to(device) if isinstance(mv, torch.Tensor) else None
+            raw_e = batch.get("energy")
+            energy_dev = (
+                raw_e.to(device) if isinstance(raw_e, torch.Tensor) else None
+            )
+            cond = build_batch_film_condition(model, batch, device)
+            if is_train:
+                optimizer.zero_grad(set_to_none=True)
+            yp = forward_spectral_model(model, x, cond=cond, energy=energy_dev)
+            loss = calculate_batch_loss(
+                criterion,
+                yp,
+                y,
+                {
+                    "model": model if is_train else None,
+                    "max_val": max_v,
+                    "meta": batch.get("meta"),
+                },
+            )
+            if is_train:
+                loss.backward()
+                optimizer.step()
+            total_loss += loss.item() * len(x)
+            num_samples += len(x)
+    if num_samples == 0:
+        label = "Training" if is_train else "Validation"
+        raise ValueError(f"{label} dataloader is empty.")
+    return total_loss / num_samples
+
+
+def train_one_epoch(
+    model: nn.Module,
+    loader: DataLoader,
+    optimizer: torch.optim.Optimizer | None = None,
+    criterion: SpectralLoss | None = None,
+    config: dict[str, Any] | None = None,
+) -> float:
+    """Train the model for a single epoch."""
+    cfg = config or {}
+    opt = optimizer or cfg.get("optimizer")
+    crit = criterion or cfg.get("criterion")
+    if opt is None or crit is None:
+        raise ValueError("train_one_epoch requires 'optimizer' and 'criterion'.")
+    return run_dataloader_epoch(
+        model,
+        loader,
+        crit,
+        {"device": resolve_model_device(model, cfg), "optimizer": opt},
+    )
+
+
+def evaluate(
+    model: nn.Module,
+    loader: DataLoader,
+    criterion: SpectralLoss,
+    config: dict[str, Any] | None = None,
+) -> float:
+    """Evaluate model reconstruction loss on validation loader without L2."""
+    return run_dataloader_epoch(
+        model, loader, criterion, {"device": resolve_model_device(model, config)}
+    )
+
+
+def _create_lr_scheduler(
+    optimizer: torch.optim.Optimizer,
+    cfg: dict[str, Any],
+    learning_rate: float,
+    min_learning_rate: float,
+) -> ReduceLROnPlateau | CosineAnnealingLR | None:
+    """Instantiate plateau or cosine LR scheduler, failing on unknown type."""
+    if not bool(cfg.get("use_learning_rate_scheduler", True)):
+        return None
+    sched_type = str(cfg.get("scheduler_type", "plateau")).lower()
+    if sched_type == "plateau":
+        factor = float(cfg.get("learning_rate_reduce_factor", 0.9))
+        patience = int(cfg.get("learning_rate_scheduler_patience", 10))
+        return ReduceLROnPlateau(
+            optimizer,
+            mode="min",
+            factor=factor,
+            patience=patience,
+            min_lr=min_learning_rate,
+        )
+    if sched_type == "cosine":
+        epochs = int(cfg.get("epochs", 100))
+        return CosineAnnealingLR(
+            optimizer, T_max=max(1, epochs), eta_min=min_learning_rate
+        )
+    raise ValueError(
+        f"Unknown scheduler_type {sched_type!r}. "
+        "Expected 'plateau' or 'cosine'."
+    )
+
+
+def build_optimizer_and_scheduler(
+    model: nn.Module,
+    config: dict[str, Any],
+) -> tuple[torch.optim.Optimizer, ReduceLROnPlateau | CosineAnnealingLR | None]:
+    """Configure Adam optimizer (with optional FiLM LR group) and scheduler."""
+    learning_rate = float(config["learning_rate"])
+    min_learning_rate = float(config["min_learning_rate"])
+    weight_decay = float(config.get("weight_decay", 0.0))
+    film_cfg = (
+        config.get("film_config")
+        if isinstance(config.get("film_config"), dict)
+        else {}
+    )
+    rel_lr = float(
+        config.get(
+            "relative_learning_rate",
+            film_cfg.get("relative_learning_rate", 0.1),
+        )
+    )
+    scaled_attr = str(config.get("scaled_film_lr_attr", "shortcut_film_gen"))
+
+    scaled_module = getattr(model, scaled_attr, None)
+    if scaled_module is not None:
+        scaled_lr = learning_rate * rel_lr
+        if scaled_lr < min_learning_rate:
+            raise ValueError(
+                f"Initial learning rate of {scaled_attr} ({scaled_lr:.2e}) "
+                f"is lower than min_learning_rate ({min_learning_rate:.2e}). "
+                "Increase 'learning_rate' or 'relative_learning_rate', or "
+                "decrease 'min_learning_rate'."
+            )
+        scaled_params = list(scaled_module.parameters())
+        scaled_ids = {id(p) for p in scaled_params}
+        base_params = [p for p in model.parameters() if id(p) not in scaled_ids]
+        param_groups = [
+            {"params": base_params, "lr": learning_rate},
+            {"params": scaled_params, "lr": scaled_lr},
+        ]
+        optimizer = torch.optim.Adam(
+            param_groups, lr=learning_rate, weight_decay=weight_decay
+        )
+    else:
+        optimizer = torch.optim.Adam(
+            model.parameters(), lr=learning_rate, weight_decay=weight_decay
+        )
+
+    scheduler = _create_lr_scheduler(
+        optimizer, config, learning_rate, min_learning_rate
+    )
+    return optimizer, scheduler
+
+
+def _step_scheduler(
+    scheduler: ReduceLROnPlateau | CosineAnnealingLR | None,
+    optimizer: torch.optim.Optimizer,
+    mon_loss: float,
+    epoch: int,
+    has_val: bool,
+    verbose: bool,
+) -> bool:
+    """Step LR scheduler and return True when plateau reduced LR."""
+    if scheduler is None:
+        return False
+    prev_lr = optimizer.param_groups[0]["lr"]
+    if isinstance(scheduler, ReduceLROnPlateau):
+        scheduler.step(mon_loss)
+        cur_lr = optimizer.param_groups[0]["lr"]
+        if cur_lr >= prev_lr:
+            return False
+        if verbose:
+            lbl = "Val Loss" if has_val else "Train Loss"
+            print(
+                f"Epoch {epoch:3d}: ReduceLROnPlateau reduced LR from "
+                f"{prev_lr:.2e} to {cur_lr:.2e} ({lbl})."
+            )
+        return True
+    scheduler.step()
+    return False
+
+
+def _log_epoch_progress(
+    epoch: int,
+    epochs: int,
+    tr_loss: float,
+    val_loss: float,
+    has_val: bool,
+    verbose: bool,
+) -> None:
+    """Print periodic epoch training and validation losses when verbose."""
+    if not verbose or not (epoch % 10 == 0 or epoch in (1, epochs)):
+        return
+    tr_str = format_loss_log10(tr_loss)
+    v_str = (
+        format_loss_log10(val_loss)
+        if has_val
+        else f"{tr_str} (No validation set; monitoring Train Loss)"
+    )
+    print(
+        f"Epoch {epoch:3d}/{epochs:3d} - Train Loss: {tr_str}, Val Loss: {v_str}"
+    )
+
+
+def _eval_validation_loss(
+    model: nn.Module,
+    val_loader: DataLoader | None,
+    val_cache: dict[str, Any] | None,
+    criterion: SpectralLoss,
+    ctx: dict[str, Any],
+) -> float:
+    """Evaluate validation loss via custom hook, tensor cache, or loader."""
+    val_eval_fn: Callable[[nn.Module], float] | None = ctx.get("val_eval_fn")
+    if val_eval_fn is not None:
+        return float(val_eval_fn(model))
+    if not ctx["has_val"]:
+        return float("nan")
+    if val_cache is not None:
+        return run_cached_epoch(model, val_cache, criterion, ctx["val_ctx"])
+    return evaluate(model, val_loader, criterion, config={"device": ctx["device"]})
+
+
+def _init_training_caches(
+    model: nn.Module,
+    criterion: SpectralLoss,
+    device: torch.device,
+    config: dict[str, Any],
+    has_val: bool,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Build contiguous tensor caches for train and optional val splits."""
+    train_cache = prepare_tensor_epoch_cache(
+        config.get("train_dataset"), model, criterion, device
+    )
+    should_cache_val = has_val and config.get("val_eval_fn") is None
+    val_cache = (
+        prepare_tensor_epoch_cache(
+            config.get("val_dataset"), model, criterion, device
+        )
+        if should_cache_val
+        else None
+    )
+    return train_cache, val_cache
+
+
+def _run_train_epoch_step(
+    model: nn.Module,
+    train_loader: DataLoader,
+    train_cache: dict[str, Any] | None,
+    optimizer: torch.optim.Optimizer,
+    criterion: SpectralLoss,
+    train_ctx: dict[str, Any],
+) -> float:
+    """Run one training epoch using precomputed cache or DataLoader."""
+    if train_cache is not None:
+        return run_cached_epoch(model, train_cache, criterion, train_ctx)
+    return train_one_epoch(
+        model,
+        train_loader,
+        optimizer,
+        criterion,
+        config={"device": train_ctx["device"]},
+    )
+
+
+def _log_early_stopping(
+    epoch: int,
+    best_epoch: int,
+    best_loss: float,
+    has_val: bool,
+    verbose: bool,
+) -> None:
+    """Print early-stopping summary when verbose logging is active."""
+    if not verbose:
+        return
+    t_str = "best val_loss" if has_val else "best train_loss"
+    print(
+        f"Early stopping at epoch {epoch} (best epoch: "
+        f"{best_epoch}, {t_str}: {format_loss_log10(best_loss)})"
+    )
+
+
+def _build_loop_contexts(
+    device: torch.device,
+    optimizer: torch.optim.Optimizer,
+    batch_size: int,
+    has_val: bool,
+    config: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Assemble train and validation execution context dictionaries."""
+    train_ctx = {
+        "device": device,
+        "optimizer": optimizer,
+        "batch_size": batch_size,
+    }
+    eval_ctx = {
+        "device": device,
+        "has_val": has_val,
+        "val_eval_fn": config.get("val_eval_fn"),
+        "val_ctx": {
+            "device": device,
+            "batch_size": batch_size,
+            "pass_model_on_eval": bool(config.get("include_l2_in_val", False)),
+        },
+    }
+    return train_ctx, eval_ctx
+
+
+def _check_finite_mon_loss(mon_loss: float, epoch: int) -> bool:
+    """Return True if loss is finite; otherwise warn and signal early stop."""
+    if math.isfinite(mon_loss):
+        return True
+    warnings.warn(
+        f"Training diverged at epoch {epoch} with NaN/Inf loss "
+        f"({mon_loss}). Stopping early."
+    )
+    return False
+
+
+def _record_epoch_metrics(
+    history: dict[str, list[float]],
+    tr_loss: float,
+    val_loss: float,
+    optimizer: torch.optim.Optimizer,
+    has_val: bool,
+) -> float:
+    """Append epoch metrics to history and return the monitored loss."""
+    history["train_loss"].append(tr_loss)
+    history["val_loss"].append(val_loss)
+    history["learning_rate"].append(optimizer.param_groups[0]["lr"])
+    return val_loss if has_val else tr_loss
+
+
+def run_training_loop(
+    model: nn.Module,
+    train_loader: DataLoader,
+    val_loader: DataLoader | None,
+    optimizer: torch.optim.Optimizer,
+    scheduler: ReduceLROnPlateau | CosineAnnealingLR | None,
+    config: dict[str, Any],
+) -> tuple[float, int, dict[str, list[float]]]:
+    """Run shared epoch loop with early stopping and best-weight restore."""
+    criterion: SpectralLoss = config["criterion"]
+    epochs = int(config["epochs"])
+    has_val = bool(config["has_val"])
+    patience = int(config["patience"])
+    device: torch.device = config["device"]
+    verbose = bool(config.get("verbose", False))
+    batch_size = int(config.get("batch_size", 16))
+    reset_on_lr_drop = bool(config.get("reset_patience_on_lr_drop", True))
+
+    history: dict[str, list[float]] = {
+        "train_loss": [],
+        "val_loss": [],
+        "learning_rate": [],
+    }
+    best_loss, best_epoch, pat_count = float("inf"), 0, 0
+    best_state: dict[str, torch.Tensor] | None = None
+
+    # Precompute contiguous tensor and FiLM caches once before training.
+    train_cache, val_cache = _init_training_caches(
+        model, criterion, device, config, has_val
+    )
+    train_ctx, eval_ctx = _build_loop_contexts(
+        device, optimizer, batch_size, has_val, config
+    )
+
+    # Iterate epochs with divergence guard, LR scheduling, and early stopping.
+    with scoped_cpu_threads(4):
+        for epoch in range(1, epochs + 1):
+            tr_loss = _run_train_epoch_step(
+                model, train_loader, train_cache, optimizer, criterion, train_ctx
+            )
+            val_loss = _eval_validation_loss(
+                model, val_loader, val_cache, criterion, eval_ctx
+            )
+            mon_loss = _record_epoch_metrics(
+                history, tr_loss, val_loss, optimizer, has_val
+            )
+
+            if not _check_finite_mon_loss(mon_loss, epoch):
+                break
+            if mon_loss < best_loss:
+                best_loss, best_epoch = mon_loss, epoch
+                best_state = clone_state_dict(model)
+                pat_count = 0
+            else:
+                pat_count += 1
+
+            lr_dropped = _step_scheduler(
+                scheduler, optimizer, mon_loss, epoch, has_val, verbose
+            )
+            if lr_dropped and reset_on_lr_drop:
+                pat_count = 0
+            _log_epoch_progress(
+                epoch, epochs, tr_loss, val_loss, has_val, verbose
+            )
+            if patience > 0 and pat_count >= patience:
+                _log_early_stopping(epoch, best_epoch, best_loss, has_val, verbose)
+                break
+
+    # Restore best checkpoint weights before returning.
+    if best_state is not None:
+        model.load_state_dict(best_state)
+    return best_loss, best_epoch, history
