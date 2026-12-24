@@ -15,6 +15,7 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import SplineTransformer, StandardScaler
 
+from utility.bundle import SpectralDataBundle
 from utility.shirley import calculate_shirley_background
 
 __all__ = [
@@ -408,10 +409,10 @@ def _compute_paired_row_metrics(
     # Compute Shirley-subtracted net areas for both paired spectra.
     s_cfg = {**shirley_cfg, "region": region}
     _, src_area = calculate_shirley_background(
-        ary_energy[src_idx], ary_intensity[src_idx], config=s_cfg
+        ary_intensity[src_idx], ary_energy[src_idx], config=s_cfg
     )
     _, tgt_area = calculate_shirley_background(
-        ary_energy[tgt_idx], ary_intensity[tgt_idx], config=s_cfg
+        ary_intensity[tgt_idx], ary_energy[tgt_idx], config=s_cfg
     )
 
     # Combine trace metadata, spectral metrics, and die spot offsets.
@@ -433,21 +434,15 @@ def _compute_paired_row_metrics(
 
 
 def compute_paired_intensity_ratios(
-    ary_intensity: np.ndarray,
-    ary_energy: np.ndarray,
-    df_meta: pd.DataFrame,
+    data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
 ) -> pd.DataFrame:
     """Compute anchor-normalized double ratios and diagnostics for paired data.
 
     Parameters
     ----------
-    ary_intensity : np.ndarray
-        2D intensity array of shape (N_total, N_points).
-    ary_energy : np.ndarray
-        2D binding energy array of shape (N_total, N_points).
-    df_meta : pd.DataFrame
-        Metadata DataFrame containing paired columns including
+    data : SpectralDataBundle
+        Canonical spectral bundle containing paired metadata including
         ``spectrum_index``, ``target_spectrum_index``, ``region``, ``time``,
         and ``die``.
     config : dict[str, Any] | None, optional
@@ -461,6 +456,11 @@ def compute_paired_intensity_ratios(
     pd.DataFrame
         Tidy paired intensity-ratio diagnostic table (empty if no pairs exist).
     """
+    ary_intensity, ary_energy, df_meta = (
+        data.ary_intensity,
+        data.ary_energy,
+        data.df_meta,
+    )
     _validate_ratio_inputs(ary_intensity, ary_energy, df_meta)
     cfg = config or {}
     eps = float(cfg.get("eps", 1e-12))

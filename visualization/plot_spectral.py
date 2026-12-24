@@ -7,9 +7,9 @@ import pandas as pd
 
 from utility.patching import calculate_window_points, extract_sliding_windows
 from visualization.common import (
-    _check_meta,
+    check_meta,
     _finalize_plot,
-    _finish_fig,
+    finish_fig,
     _prepare_canvas,
 )
 
@@ -151,7 +151,7 @@ def plot_tool_comparison(
     ValueError
         If df_meta is empty, fewer than 2 tools given, or no spectra match.
     """
-    _check_meta(df_meta, {"region", "die", "tool", "spectrum_index"})
+    check_meta(df_meta, {"region", "die", "tool", "spectrum_index"})
     from utility.config_schema import GlobalConfig
 
     global_defaults = GlobalConfig()
@@ -406,7 +406,7 @@ def plot_sliding_window_slices(
             "has_anch": has_anch,
         },
     )
-    _finish_fig(
+    finish_fig(
         fig,
         cfg,
         cfg.get(

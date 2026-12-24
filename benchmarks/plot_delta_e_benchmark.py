@@ -14,7 +14,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from visualization.common import _save_figure
+from visualization.common import save_figure
 
 _FAMILY_COLORS: dict[str, str] = {
     "resnet": "#1f77b4",
@@ -163,7 +163,7 @@ def plot_metric_vs_delta_e_ratio(
 
     if df_plot.empty:
         fig.suptitle(f"No '{split}' rows available for delta-E benchmark")
-        _save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
+        save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
         return fig
 
     # Draw each model trajectory across ratio values on all four metric panels.
@@ -200,7 +200,7 @@ def plot_metric_vs_delta_e_ratio(
         fontsize=13,
     )
     fig.tight_layout()
-    _save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
+    save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
     return fig
 
 
@@ -307,7 +307,7 @@ def plot_per_region_error_vs_delta_e(
     if df_plot.empty:
         fig, _ = plt.subplots(1, 1, figsize=(8, 4))
         fig.suptitle(f"No '{split}' rows available for per-region plot")
-        _save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
+        save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
         return fig
 
     _require_columns(
@@ -322,7 +322,7 @@ def plot_per_region_error_vs_delta_e(
     if not ratios:
         fig, _ = plt.subplots(1, 1, figsize=(8, 4))
         fig.suptitle(f"No finite delta_e_ratio values for '{split}' plot")
-        _save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
+        save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
         return fig
     chosen_ratios = [ratios[0]] if len(ratios) == 1 else [ratios[0], ratios[-1]]
     region_order = [
@@ -375,7 +375,7 @@ def plot_per_region_error_vs_delta_e(
         fontsize=12.5,
     )
     fig.tight_layout()
-    _save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
+    save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
     return fig
 
 
@@ -424,7 +424,7 @@ def plot_film_ablation_heatmap(
     if df_plot.empty:
         fig, _ = plt.subplots(1, 1, figsize=(8, 4))
         fig.suptitle(f"No '{split}' rows available for heatmap")
-        _save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
+        save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
         return fig
 
     # Build pivot tables and render side-by-side annotated heatmaps.
@@ -454,7 +454,7 @@ def plot_film_ablation_heatmap(
         fontsize=12.5,
     )
     fig.tight_layout()
-    _save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
+    save_figure(fig, cfg, default_dpi=150, bbox_inches="tight")
     return fig
 
 
@@ -493,7 +493,7 @@ def generate_delta_e_benchmark_plots(
         out_path = out_dir / filename
         fig = plot_fn(df_data, {**cfg, "save_path": None})
         try:
-            _save_figure(
+            save_figure(
                 fig,
                 {**cfg, "save_path": out_path},
                 default_dpi=150,

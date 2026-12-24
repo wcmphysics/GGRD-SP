@@ -499,40 +499,35 @@ def _prepare_ratio_data(
     ref_cfg = build_benchmark_model_config(ref_spec, recipe_bounds, benchmark_config)
 
     # Generate, pair, and split synthetic spectra identically across models.
-    bundle = SpectralDataBundle(
-        *utility.generate_pseudo_measurements(ref_cfg["data_generation"])
-    ).validate()
-    df_meta = utility.pair_source_target_spectra(bundle.df_meta, ref_cfg["pairing"])
-    df_meta, _, session_splits = utility.split_measurement_sessions(
-        df_meta, ref_cfg["splitting"]
+    bundle_raw = utility.generate_pseudo_measurements(ref_cfg["data_generation"])
+    bundle_paired = utility.pair_source_target_spectra(
+        bundle_raw, ref_cfg["pairing"]
+    )
+    split_res = utility.split_measurement_sessions(
+        bundle_paired, ref_cfg["splitting"]
     )
 
     # Preprocess, normalize, and standardize intensity for training.
-    prep_res = utility.preprocess(
-        bundle.ary_intensity, bundle.ary_energy, df_meta, config=ref_cfg
+    prep_res = utility.preprocess(split_res.bundle, config=ref_cfg)
+    norm_res = utility.normalize_spectral_data(
+        prep_res.bundle, ref_cfg["normalization"]
     )
-    dataset_metadata = prep_res.dataset_metadata
-    ary_norm, ary_energy, df_meta_norm = utility.normalize_spectral_data(
-        bundle.ary_intensity,
-        bundle.ary_energy,
-        prep_res[0],
-        ref_cfg["normalization"],
+    std_res = utility.standardize_spectral_intensity(
+        norm_res.bundle, ref_cfg["standardization"]
     )
-    ary_model, ary_energy, df_meta_model = utility.standardize_spectral_intensity(
-        ary_norm, ary_energy, df_meta_norm.copy(), ref_cfg["standardization"]
-    )
-    bundle_norm = SpectralDataBundle(ary_norm, ary_energy, df_meta_norm).validate()
-    bundle_model = SpectralDataBundle(ary_model, ary_energy, df_meta_model).validate()
     shift_ev = _compute_tool_shift_ev(ref_cfg["data_generation"], ref_cfg["global"])
     return {
         "ratio": float(ratio),
         "recipe_bounds": recipe_bounds,
         "region_delta_e": region_delta_e,
         "shift_ev": shift_ev,
-        "bundle": bundle_norm,
-        "bundle_model": bundle_model,
-        "session_splits": session_splits,
-        "dataset_metadata": dataset_metadata,
+        "bundle": norm_res.bundle,
+        "bundle_model": std_res.bundle,
+        "normalization_mode": norm_res.normalization_mode,
+        "std_enabled": std_res.enabled,
+        "std_rms": std_res.rms,
+        "session_splits": split_res.session_splits,
+        "encoding_spec": prep_res.encoding_spec,
     }
 
 
@@ -667,7 +662,7 @@ def _run_single_model_benchmark(
     model_cfg = build_benchmark_model_config(
         model_spec, ratio_data["recipe_bounds"], benchmark_config
     )
-    utility.inject_dataset_metadata(model_cfg, ratio_data["dataset_metadata"])
+    encoding_spec = ratio_data["encoding_spec"]
     train_seed = int(benchmark_config["train_seed"])
     np.random.seed(train_seed)
     torch.manual_seed(train_seed)
@@ -688,6 +683,7 @@ def _run_single_model_benchmark(
         criterion,
         config=model_cfg["training"],
         bayesian_opt_config=model_cfg["bayesian_opt"],
+        encoding_spec=encoding_spec,
     )
     elapsed_seconds = time.perf_counter() - start_time
 
@@ -696,27 +692,24 @@ def _run_single_model_benchmark(
         **model_cfg["prediction"],
         "session_splits": ratio_data["session_splits"],
     }
-    pred_intensities, pred_energies, df_meta_pred = models.predict_spectra(
+    bundle_pred_raw = models.predict_spectra(
         models=training_results["models"],
         data=bundle_model,
         config=pred_cfg,
+        encoding_spec=encoding_spec,
     )
-    if model_cfg["standardization"]["enabled"]:
-        pred_intensities, df_meta_pred = (
-            utility.inverse_standardize_spectral_intensity(
-                pred_intensities,
-                df_meta_pred,
-                reference_df_meta=bundle_model.df_meta,
-            )
+    if ratio_data["std_enabled"]:
+        bundle_pred = utility.inverse_standardize_spectral_intensity(
+            bundle_pred_raw, rms=ratio_data["std_rms"]
         )
-    bundle_pred = SpectralDataBundle(
-        pred_intensities, pred_energies, df_meta_pred
-    ).validate()
+    else:
+        bundle_pred = bundle_pred_raw
 
     # Evaluate spectral metrics and atomic percentage MAE across all splits.
     metrics_cfg = {
         **model_cfg["metrics_report"],
         "splits": ["train", "val", "test"],
+        "normalization_mode": ratio_data["normalization_mode"],
     }
     df_pred_metrics, _ = utility.calculate_prediction_metrics(
         bundle_norm, bundle_pred, config=metrics_cfg
@@ -922,7 +915,7 @@ def _save_benchmark_artifacts(
 
     if not cfg.get("generate_plots", True):
         return []
-    from visualization.plot_delta_e_benchmark import (
+    from benchmarks.plot_delta_e_benchmark import (
         generate_delta_e_benchmark_plots,
     )
 
@@ -1106,7 +1099,7 @@ def _filter_model_specs(
 def _build_arg_parser() -> argparse.ArgumentParser:
     """Create CLI argument parser for the delta-E benchmark runner."""
     parser = argparse.ArgumentParser(
-        prog="python -m utility.delta_e_benchmark",
+        prog="python -m benchmarks.delta_e_benchmark",
         description="Run cross-region delta-E heterogeneity benchmark.",
     )
     parser.add_argument(

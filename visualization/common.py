@@ -10,13 +10,13 @@ import pandas as pd
 
 __all__ = [
     "_prepare_canvas",
-    "_setup_subplot_grid",
-    "_save_figure",
+    "setup_subplot_grid",
+    "save_figure",
     "_format_gp_group_label",
     "_resolve_gp_plot_die",
     "_finalize_plot",
-    "_finish_fig",
-    "_check_meta",
+    "finish_fig",
+    "check_meta",
     "_derive_tool_die_shades",
 ]
 
@@ -37,7 +37,7 @@ def _prepare_canvas(
     return plt.subplots(nrows, ncols, figsize=figsize, **kwargs)
 
 
-def _setup_subplot_grid(
+def setup_subplot_grid(
     n_items: int,
     max_cols: int = 3,
     col_w: float = 5.0,
@@ -55,7 +55,7 @@ def _setup_subplot_grid(
     return fig, axes, axes.flatten()
 
 
-def _save_figure(
+def save_figure(
     fig: plt.Figure,
     cfg: dict[str, Any],
     *,
@@ -164,12 +164,12 @@ def _finalize_plot(
     )
     if fig is not None:
         fig.tight_layout()
-        _save_figure(fig, cfg, default_dpi=150)
+        save_figure(fig, cfg, default_dpi=150)
     if cfg.get("show", show):
         plt.show()
 
 
-def _finish_fig(
+def finish_fig(
     fig: plt.Figure,
     cfg: dict[str, Any],
     title: str | None = None,
@@ -182,12 +182,12 @@ def _finish_fig(
         fig.tight_layout(rect=tight_layout_rect)
     else:
         fig.tight_layout()
-    _save_figure(fig, cfg, default_dpi=150)
+    save_figure(fig, cfg, default_dpi=150)
     if cfg.get("show"):
         plt.show()
 
 
-def _check_meta(
+def check_meta(
     df: pd.DataFrame,
     req_cols: set[str],
     name: str = "df_meta",

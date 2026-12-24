@@ -7,8 +7,8 @@ import matplotlib.pyplot as plt
 from visualization.common import (
     _format_gp_group_label,
     _resolve_gp_plot_die,
-    _save_figure,
-    _setup_subplot_grid,
+    save_figure,
+    setup_subplot_grid,
 )
 
 
@@ -69,7 +69,7 @@ def plot_gp_flux_kernel_contributions(
     die = _resolve_gp_plot_die(base_cfg, override_cfg)
     datasets = gp_bundle["datasets"]
     contributions = _resolve_gp_kernel_contributions(gp_bundle, die)
-    fig, _, axes_flat = _setup_subplot_grid(
+    fig, _, axes_flat = setup_subplot_grid(
         len(datasets), max_cols=2, col_w=7.0, row_h=5.0
     )
     axes = tuple(axes_flat[: len(datasets)])
@@ -80,5 +80,5 @@ def plot_gp_flux_kernel_contributions(
         )
     fig.suptitle("GP posterior mean kernel contributions")
     fig.tight_layout()
-    _save_figure(fig, config, default_dpi=150)
+    save_figure(fig, config, default_dpi=150)
     return fig, axes

@@ -20,21 +20,22 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from utility.intensity_ratio import (
+from diagnostics.intensity_ratio import (
     compute_paired_intensity_ratios,
     compute_spot_distance_spread_summary,
 )
-from visualization.common import _check_meta, _finish_fig
-from visualization.plot_intensity_ratio import (
-    _draw_binned_median,
-    _draw_spectral_overlay_column,
-    _mean_anchor_normalized_curve,
-    _render_spatial_placeholder,
-    _resolve_excursion_mask,
-    _resolve_metric_cols,
-    _resolve_non_anchor_regions,
-    _resolve_regions,
+from utility.bundle import SpectralDataBundle
+from diagnostics.plot_helpers import (
+    draw_binned_median,
+    draw_spectral_overlay_column,
+    mean_anchor_normalized_curve,
+    render_spatial_placeholder,
+    resolve_excursion_mask,
+    resolve_metric_cols,
+    resolve_non_anchor_regions,
+    resolve_regions,
 )
+from visualization.common import check_meta, finish_fig
 
 __all__ = [
     "plot_overlap_distance_by_order",
@@ -93,7 +94,7 @@ def _draw_order_zoom_panel(
     dt_h = sub["signed_time_diff_hours"].to_numpy(dtype=np.float64)
     in_zoom = np.isfinite(dist) & np.isfinite(ratio) & (dist <= zoom_max)
     if not np.any(in_zoom):
-        _render_spatial_placeholder(
+        render_spatial_placeholder(
             ax, f"{region} — A: R_r vs. d (Zoomed)", "No samples in zoom range"
         )
         return
@@ -203,10 +204,10 @@ def plot_overlap_distance_by_order(
     """Plot R_r vs. spot distance split by measurement order per region."""
     # Resolve non-anchor regions, threshold settings, and column availability.
     cfg = plot_config or {}
-    cols = _resolve_metric_cols(str(cfg.get("metric", "peak")))
-    _check_meta(df_ratios, {"region", cols["double_ratio"]}, name="df_ratios")
-    _, anchor_reg = _resolve_regions(df_ratios, cfg)
-    plot_regions = _resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
+    cols = resolve_metric_cols(str(cfg.get("metric", "peak")))
+    check_meta(df_ratios, {"region", cols["double_ratio"]}, name="df_ratios")
+    _, anchor_reg = resolve_regions(df_ratios, cfg)
+    plot_regions = resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
     threshold = float(cfg.get("distance_threshold_mm", 0.3))
     zoom_max = float(cfg.get("distance_zoom_max_mm", 0.8))
     has_cols = (
@@ -222,12 +223,12 @@ def plot_overlap_distance_by_order(
     )
     for row_idx, region in enumerate(plot_regions):
         if not has_cols:
-            _render_spatial_placeholder(
+            render_spatial_placeholder(
                 axes[row_idx, 0],
                 f"{region} — A: R_r vs. d by Order",
                 "Spot distance / lag unavailable",
             )
-            _render_spatial_placeholder(
+            render_spatial_placeholder(
                 axes[row_idx, 1],
                 f"{region} — B: Order Boxplot",
                 "Spot distance / lag unavailable",
@@ -241,7 +242,7 @@ def plot_overlap_distance_by_order(
             axes[row_idx, 1], sub, region, cols, threshold
         )
 
-    _finish_fig(
+    finish_fig(
         fig,
         cfg,
         title=cfg.get(
@@ -262,10 +263,10 @@ def _draw_binned_spread_row(
     """Render std(log R_r) + IQR panel and sample-count histogram for region."""
     ax_spread, ax_cnt = row_axes[0], row_axes[1]
     if df_sum.empty:
-        _render_spatial_placeholder(
+        render_spatial_placeholder(
             ax_spread, f"{region} — A: Binned Spread", "No finite distances"
         )
-        _render_spatial_placeholder(
+        render_spatial_placeholder(
             ax_cnt, f"{region} — B: Sample Counts", "No finite distances"
         )
         return
@@ -368,10 +369,10 @@ def plot_overlap_binned_spread(
 ) -> plt.Figure:
     """Plot binned std(log R_r), IQR, and sample counts vs. spot distance."""
     cfg = plot_config or {}
-    cols = _resolve_metric_cols(str(cfg.get("metric", "peak")))
-    _check_meta(df_ratios, {"region", cols["double_ratio"]}, name="df_ratios")
-    _, anchor_reg = _resolve_regions(df_ratios, cfg)
-    plot_regions = _resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
+    cols = resolve_metric_cols(str(cfg.get("metric", "peak")))
+    check_meta(df_ratios, {"region", cols["double_ratio"]}, name="df_ratios")
+    _, anchor_reg = resolve_regions(df_ratios, cfg)
+    plot_regions = resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
     threshold = float(cfg.get("distance_threshold_mm", 0.3))
     n_rows = len(plot_regions)
 
@@ -383,7 +384,7 @@ def plot_overlap_binned_spread(
         df_sum = compute_spot_distance_spread_summary(df_ratios, config=sum_cfg)
         _draw_binned_spread_row(axes[row_idx], df_sum, region, threshold)
 
-    _finish_fig(
+    finish_fig(
         fig,
         cfg,
         title=cfg.get(
@@ -407,7 +408,7 @@ def _draw_normal_distance_scatter(
     """Render Panel B: normal-period R_r vs. d colored by t7_code or reuse."""
     # Choose coloring mode: reuse count colorbar, t7_code groups, or plain.
     if norm_sub.empty:
-        _render_spatial_placeholder(
+        render_spatial_placeholder(
             ax, f"{region} — B: Normal R_r vs. d", "No normal-period samples"
         )
         return
@@ -465,10 +466,10 @@ def plot_overlap_distance_vs_time(
 ) -> plt.Figure:
     """Plot spot distance vs. time and excursion-excluded R_r vs. distance."""
     cfg = plot_config or {}
-    cols = _resolve_metric_cols(str(cfg.get("metric", "peak")))
-    _check_meta(df_ratios, {"region", "time", cols["double_ratio"]}, "df_ratios")
-    _, anchor_reg = _resolve_regions(df_ratios, cfg)
-    plot_regions = _resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
+    cols = resolve_metric_cols(str(cfg.get("metric", "peak")))
+    check_meta(df_ratios, {"region", "time", cols["double_ratio"]}, "df_ratios")
+    _, anchor_reg = resolve_regions(df_ratios, cfg)
+    plot_regions = resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
     threshold = float(cfg.get("distance_threshold_mm", 0.3))
     color_by = str(cfg.get("color_by", "t7_code")).lower()
     has_dist = (
@@ -483,17 +484,17 @@ def plot_overlap_distance_vs_time(
     for row_idx, region in enumerate(plot_regions):
         ax_t, ax_n = axes[row_idx, 0], axes[row_idx, 1]
         if not has_dist:
-            _render_spatial_placeholder(
+            render_spatial_placeholder(
                 ax_t, f"{region} — A: d vs. Time", "Spot distances unavailable"
             )
-            _render_spatial_placeholder(
+            render_spatial_placeholder(
                 ax_n, f"{region} — B: Normal R_r vs. d", "Spot distances unavailable"
             )
             continue
 
         # Panel A: Inter-tool distance vs calendar time colored by double ratio.
         sub = df_ratios[df_ratios["region"] == region].sort_values("time").copy()
-        exc_mask = _resolve_excursion_mask(sub)
+        exc_mask = resolve_excursion_mask(sub)
         r_vals = sub[cols["double_ratio"]].to_numpy(dtype=np.float64)
         sc = ax_t.scatter(
             sub.loc[~exc_mask, "time"],
@@ -533,7 +534,7 @@ def plot_overlap_distance_vs_time(
             fig, ax_n, sub.loc[~exc_mask], cols["double_ratio"], region, threshold, color_by
         )
 
-    _finish_fig(
+    finish_fig(
         fig,
         cfg,
         title=cfg.get(
@@ -570,7 +571,7 @@ def _draw_delta_xy_panel(
 ) -> None:
     """Render one zoomed (delta_x, delta_y) offset map with radius circle."""
     if dx.size == 0:
-        _render_spatial_placeholder(ax, title, "No samples in zoom box")
+        render_spatial_placeholder(ax, title, "No samples in zoom box")
         return
     sc = ax.scatter(
         dx, dy, c=log_r, cmap="coolwarm", norm=norm, s=30, alpha=0.88
@@ -597,10 +598,10 @@ def plot_overlap_delta_xy_map(
 ) -> plt.Figure:
     """Plot zoomed (delta_x, delta_y) offset maps split by measurement order."""
     cfg = plot_config or {}
-    cols = _resolve_metric_cols(str(cfg.get("metric", "peak")))
-    _check_meta(df_ratios, {"region", cols["log_ratio"]}, name="df_ratios")
-    _, anchor_reg = _resolve_regions(df_ratios, cfg)
-    plot_regions = _resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
+    cols = resolve_metric_cols(str(cfg.get("metric", "peak")))
+    check_meta(df_ratios, {"region", cols["log_ratio"]}, name="df_ratios")
+    _, anchor_reg = resolve_regions(df_ratios, cfg)
+    plot_regions = resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
     zoom_mm = float(cfg.get("delta_xy_zoom_mm", 0.5))
     threshold = float(cfg.get("distance_threshold_mm", 0.3))
     has_dxy = (
@@ -616,12 +617,12 @@ def plot_overlap_delta_xy_map(
     )
     for row_idx, region in enumerate(plot_regions):
         if not has_dxy:
-            _render_spatial_placeholder(
+            render_spatial_placeholder(
                 axes[row_idx, 0],
                 f"{region} — Source first",
                 "delta_die_x/y unavailable",
             )
-            _render_spatial_placeholder(
+            render_spatial_placeholder(
                 axes[row_idx, 1],
                 f"{region} — Target first",
                 "delta_die_x/y unavailable",
@@ -634,7 +635,7 @@ def plot_overlap_delta_xy_map(
         dy = sub["delta_die_y"].to_numpy(dtype=np.float64)
         log_r = sub[cols["log_ratio"]].to_numpy(dtype=np.float64)
         dt_h = sub["signed_time_diff_hours"].to_numpy(dtype=np.float64)
-        exc_mask = _resolve_excursion_mask(sub)
+        exc_mask = resolve_excursion_mask(sub)
         norm_med_vals = log_r[~exc_mask & np.isfinite(log_r)]
         vcenter = (
             float(np.median(norm_med_vals)) if norm_med_vals.size > 0 else 0.0
@@ -672,7 +673,7 @@ def plot_overlap_delta_xy_map(
             title=f"{region} — Target first (Δt < 0)",
         )
 
-    _finish_fig(
+    finish_fig(
         fig,
         cfg,
         title=cfg.get(
@@ -693,7 +694,7 @@ def _draw_multiregion_spread_bars(
 ) -> None:
     """Render grouped std(log R_r) bars for d < thr vs d >= thr by region."""
     if "inter_tool_spot_distance" not in df_ratios.columns:
-        _render_spatial_placeholder(
+        render_spatial_placeholder(
             ax, "A: Multi-Region Spread", "Spot distances unavailable"
         )
         return
@@ -760,10 +761,10 @@ def plot_overlap_multiregion_and_shape(
 ) -> plt.Figure:
     """Plot multi-region spread bars and target-region shape inside d < thr."""
     cfg = plot_config or {}
-    cols = _resolve_metric_cols(str(cfg.get("metric", "peak")))
-    _check_meta(df_ratios, {"region", cols["double_ratio"], cols["log_ratio"]}, "df_ratios")
-    target_reg, anchor_reg = _resolve_regions(df_ratios, cfg)
-    plot_regions = _resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
+    cols = resolve_metric_cols(str(cfg.get("metric", "peak")))
+    check_meta(df_ratios, {"region", cols["double_ratio"], cols["log_ratio"]}, "df_ratios")
+    target_reg, anchor_reg = resolve_regions(df_ratios, cfg)
+    plot_regions = resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
     threshold = float(cfg.get("distance_threshold_mm", 0.3))
 
     # Build 2x2 GridSpec: left spans both rows; right stacks shape overlays.
@@ -800,13 +801,13 @@ def plot_overlap_multiregion_and_shape(
         q_hi = float(np.quantile(finite, 0.75))
         grp_lo = sub_in[sub_in[cols["double_ratio"]] <= q_lo]
         grp_hi = sub_in[sub_in[cols["double_ratio"]] >= q_hi]
-        e_lo, y_lo = _mean_anchor_normalized_curve(
+        e_lo, y_lo = mean_anchor_normalized_curve(
             grp_lo, ary_intensity, ary_energy, "target_spectrum_index", anchor_col
         )
-        e_hi, y_hi = _mean_anchor_normalized_curve(
+        e_hi, y_hi = mean_anchor_normalized_curve(
             grp_hi, ary_intensity, ary_energy, "target_spectrum_index", anchor_col
         )
-        _draw_spectral_overlay_column(
+        draw_spectral_overlay_column(
             ax_top,
             ax_bot,
             (e_lo, y_lo, e_hi, y_hi),
@@ -818,18 +819,18 @@ def plot_overlap_multiregion_and_shape(
             ),
         )
     else:
-        _render_spatial_placeholder(
+        render_spatial_placeholder(
             ax_top,
             f"B: {target_reg} Inside d < {threshold:g} mm",
             f"Need ≥2 samples with d < {threshold:g} mm",
         )
-        _render_spatial_placeholder(
+        render_spatial_placeholder(
             ax_bot,
             f"B: {target_reg} Peak-Normalized Shape",
             f"Need ≥2 samples with d < {threshold:g} mm",
         )
 
-    _finish_fig(
+    finish_fig(
         fig,
         cfg,
         title=cfg.get(
@@ -855,10 +856,10 @@ def _draw_prior_shot_panel(
     """Render anchor-normalized intensity vs. prior-shot min distance."""
     valid = np.isfinite(x_vals) & np.isfinite(y_vals)
     if not np.any(valid):
-        _render_spatial_placeholder(ax, title, "d_prev_min unavailable")
+        render_spatial_placeholder(ax, title, "d_prev_min unavailable")
         return
     ax.scatter(x_vals[valid], y_vals[valid], color=color, s=24, alpha=0.7)
-    _draw_binned_median(ax, x_vals[valid], y_vals[valid], n_bins=6)
+    draw_binned_median(ax, x_vals[valid], y_vals[valid], n_bins=6)
     ax.axvline(threshold, color="red", linestyle="--", linewidth=1.0)
     ax.set_title(title, fontsize=10, fontweight="bold")
     ax.set_xlabel(xlabel)
@@ -877,7 +878,7 @@ def _draw_center_delta_panel(
     # Validate die-center radial distance columns and finite values.
     req = {"source_die_center_distance", "target_die_center_distance"}
     if not req.issubset(sub.columns):
-        _render_spatial_placeholder(
+        render_spatial_placeholder(
             ax, f"{region} — C: R_r vs. Center Δr", "Center distances unavailable"
         )
         return
@@ -888,7 +889,7 @@ def _draw_center_delta_panel(
     r_vals = sub[ratio_col].to_numpy(dtype=np.float64)
     valid = np.isfinite(dr) & np.isfinite(r_vals)
     if not np.any(valid):
-        _render_spatial_placeholder(
+        render_spatial_placeholder(
             ax, f"{region} — C: R_r vs. Center Δr", "No finite center offsets"
         )
         return
@@ -941,14 +942,14 @@ def plot_overlap_prior_shot_distance(
     """Plot anchor-normalized ratios vs. nearest-prior-shot distance."""
     # Resolve non-anchor regions and build one 3-panel row per region.
     cfg = plot_config or {}
-    cols = _resolve_metric_cols(str(cfg.get("metric", "peak")))
-    _check_meta(
+    cols = resolve_metric_cols(str(cfg.get("metric", "peak")))
+    check_meta(
         df_ratios,
         {"region", cols["src_norm"], cols["tgt_norm"], cols["double_ratio"]},
         name="df_ratios",
     )
-    _, anchor_reg = _resolve_regions(df_ratios, cfg)
-    plot_regions = _resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
+    _, anchor_reg = resolve_regions(df_ratios, cfg)
+    plot_regions = resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
     threshold = float(cfg.get("distance_threshold_mm", 0.3))
     n_rows = len(plot_regions)
 
@@ -991,7 +992,7 @@ def plot_overlap_prior_shot_distance(
             fig, axes[row_idx, 2], sub, cols["double_ratio"], region
         )
 
-    _finish_fig(
+    finish_fig(
         fig,
         cfg,
         title=cfg.get(
@@ -1021,7 +1022,8 @@ def plot_spot_overlap_diagnostics(
         precomputed
         if isinstance(precomputed, pd.DataFrame)
         else compute_paired_intensity_ratios(
-            ary_intensity, ary_energy, df_meta, config=ratio_cfg
+            SpectralDataBundle(ary_intensity, ary_energy, df_meta),
+            config=ratio_cfg,
         )
     )
     if df_ratios.empty:

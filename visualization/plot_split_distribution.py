@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from visualization.common import _save_figure
+from visualization.common import save_figure
 
 SPLIT_ORDER: tuple[str, ...] = ("train", "val", "test")
 SPLIT_COLORS: dict[str, str] = {
@@ -183,7 +183,7 @@ def _finish_split_figure(
     dpi = int(cfg.get("dpi", 300))
     if dpi <= 0:
         raise ValueError(f"dpi must be a positive integer, got {dpi}")
-    _save_figure(fig, {**cfg, "dpi": dpi}, default_dpi=300)
+    save_figure(fig, {**cfg, "dpi": dpi}, default_dpi=300)
     if cfg.get("show"):
         plt.show()
 

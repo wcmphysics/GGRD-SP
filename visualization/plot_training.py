@@ -6,8 +6,8 @@ import numpy as np
 
 from visualization.common import (
     _finalize_plot,
-    _finish_fig,
-    _setup_subplot_grid,
+    finish_fig,
+    setup_subplot_grid,
 )
 
 __all__ = [
@@ -40,7 +40,7 @@ def plot_training_history(
     if not regs:
         raise ValueError("Histories dictionary is empty, no training curves to plot.")
     log_scale = bool(cfg.get("log_scale", True))
-    fig, axes, axes_flat = _setup_subplot_grid(
+    fig, axes, axes_flat = setup_subplot_grid(
         len(regs), max_cols=3, col_w=5.0, row_h=3.8
     )
     for idx, reg in enumerate(regs):
@@ -74,7 +74,7 @@ def plot_training_history(
             invert_x=False,
             grid_alpha=0.6,
         )
-    _finish_fig(
+    finish_fig(
         fig,
         cfg,
         cfg.get("title", "Baseline Neural Network Training History"),

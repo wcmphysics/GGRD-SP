@@ -12,14 +12,14 @@ from utility.flux_and_intensity import (
     integrate_spectral_flux,
 )
 from visualization.common import (
-    _check_meta,
+    check_meta,
     _derive_tool_die_shades,
     _finalize_plot,
-    _finish_fig,
+    finish_fig,
     _format_gp_group_label,
     _prepare_canvas,
     _resolve_gp_plot_die,
-    _save_figure,
+    save_figure,
 )
 
 __all__ = [
@@ -301,7 +301,7 @@ def plot_pairing_timeline(
     ValueError
         If no measurement sessions exist for source or target tool.
     """
-    _check_meta(df_meta, {"tool", "measurement_id", "time"})
+    check_meta(df_meta, {"tool", "measurement_id", "time"})
     from utility.config_schema import GlobalConfig
 
     # Resolve tools and parse datetime columns before grouping by material.
@@ -334,7 +334,7 @@ def plot_pairing_timeline(
     )
     fig.suptitle(fig_title, fontsize=11, fontweight="bold")
     fig.tight_layout(rect=[0.0, 0.0, 1.0, 0.96])
-    _save_figure(fig, cfg, default_dpi=300, bbox_inches="tight")
+    save_figure(fig, cfg, default_dpi=300, bbox_inches="tight")
     if cfg.get("show"):
         plt.show()
 
@@ -513,7 +513,7 @@ def plot_max_intensity_vs_time(
     """
     cfg = plot_config or {}
     hue = str(cfg.get("hue", "tool"))
-    _check_meta(df_meta, {"time", "spectrum_index", hue})
+    check_meta(df_meta, {"time", "spectrum_index", hue})
     return _render_intensity_time_series(
         df_meta,
         lambda df: np.max(
@@ -574,14 +574,14 @@ def plot_normalized_max_intensity_vs_time(
     cfg = plot_config or {}
     hue = str(cfg.get("hue", "tool"))
     norm_mode = str(cfg.get("normalization_mode", "die_total_flux")).lower()
-    _check_meta(df_meta, {"time", "spectrum_index", hue})
+    check_meta(df_meta, {"time", "spectrum_index", hue})
     if norm_mode not in ("die_total_flux", "spectrum_area"):
         raise ValueError(
             f"Unsupported normalization_mode '{norm_mode}'. "
             "Must be 'die_total_flux' or 'spectrum_area'."
         )
     if norm_mode == "die_total_flux":
-        _check_meta(df_meta, {"measurement_id", "die"})
+        check_meta(df_meta, {"measurement_id", "die"})
         f_map = compute_die_total_flux(df_meta, ary_intensity, ary_energy)
 
         def y_calc(df: pd.DataFrame) -> list[float]:
@@ -831,7 +831,7 @@ def _finalize_flux_intensity_panels(
     )
     ax_int.set_xlabel("Measurement Time")
     plt.setp(ax_int.get_xticklabels(), rotation=25, ha="right")
-    _finish_fig(
+    finish_fig(
         fig,
         cfg,
         cfg.get(
@@ -904,7 +904,7 @@ def plot_flux_and_averaged_intensity_vs_time(
         raise ValueError(
             "ary_intensity and ary_energy must both be 2D arrays with identical matching shapes."
         )
-    _check_meta(
+    check_meta(
         df_meta, {"spectrum_index", "measurement_id", "die", "tool", "time"}
     )
 
@@ -1137,7 +1137,7 @@ def plot_gp_die_flux_timeline(
         "title",
         f"Gaussian Process Die {plot_die} Total Flux Prediction Timeline",
     )
-    _finish_fig(fig, cfg, fig_title)
+    finish_fig(fig, cfg, fig_title)
     if n_rows == 1 and n_cols == 2:
         return fig, (axes_grid[0, 0], axes_grid[0, 1])
     return fig, axes_grid

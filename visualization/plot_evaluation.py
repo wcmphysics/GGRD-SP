@@ -11,8 +11,8 @@ import pandas as pd
 from utility.evaluation import match_prediction_source_target_indices
 from visualization.common import (
     _finalize_plot,
-    _finish_fig,
-    _setup_subplot_grid,
+    finish_fig,
+    setup_subplot_grid,
 )
 
 __all__ = [
@@ -385,7 +385,7 @@ def _finish_comparison_figure(
         fig_height = float(fig.get_size_inches()[1])
         top = max(0.5, 1.0 - 0.75 / max(fig_height, 1.0))
         tight_rect = (0.0, 0.0, 1.0, top)
-    _finish_fig(fig, cfg, tight_layout_rect=tight_rect)
+    finish_fig(fig, cfg, tight_layout_rect=tight_rect)
 
 
 def _row_norm_scale(row: Any) -> float:
