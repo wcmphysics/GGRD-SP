@@ -9,6 +9,7 @@ from models.bayesian_opt import optimize_model_hyperparameters
 from models.dataset import SpectrumPairDataset, SpectrumPatchDataset
 from models.factory import validate_registered_model_capabilities
 from models.trainer import instantiate_model, train_model_region
+from utility.contracts import DatasetEncodingSpec
 
 _CONTAINER_KEYS = {
     "train_config",
@@ -566,6 +567,7 @@ def perform_model_training_and_bayesian_optimization(
     criterion: nn.Module,
     config: dict[str, Any] | None = None,
     bayesian_opt_config: dict[str, Any] | None = None,
+    encoding_spec: DatasetEncodingSpec | None = None,
 ) -> dict[str, Any]:
     """Train regional spectral neural networks and optimize hyperparameters
     via Bayesian search.
@@ -612,7 +614,11 @@ def perform_model_training_and_bayesian_optimization(
         - 'bayesian_opt_results': dict mapping each region to Ax optimization
           results.
     """
-    pipeline_config = dict(config or {})
+    pipeline_config = (
+        encoding_spec.merge_into(config)
+        if encoding_spec is not None
+        else dict(config or {})
+    )
     bo_cfg_input = (
         dict(bayesian_opt_config) if bayesian_opt_config is not None else None
     )
@@ -626,7 +632,13 @@ def perform_model_training_and_bayesian_optimization(
         )
     )
     verbose = bool(pipeline_config.get("verbose", False))
-    film_cfg = dict(pipeline_config.get("film_config") or {})
+    film_cfg = (
+        encoding_spec.merge_into(pipeline_config.get("film_config"))
+        if encoding_spec is not None
+        else dict(pipeline_config.get("film_config") or {})
+    )
+    if encoding_spec is not None:
+        pipeline_config["film_config"] = film_cfg
 
     trained_models: dict[str, Any] = {}
     val_evaluation_results: dict[str, float] = {}

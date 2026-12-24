@@ -11,12 +11,23 @@ import torch
 import torch.nn as nn
 
 from models.film import build_model_film_condition
-from models.layers import forward_spectral_model, resolve_model_device
+from models.layers import (
+    forward_spectral_model,
+    model_encodes_energy,
+    resolve_model_device,
+)
+from utility.bundle import SpectralDataBundle
+from utility.contracts import DatasetEncodingSpec
 from utility.patching import extract_sliding_windows, reconstruct_from_patches
 
 _EXTRA_PREDICTION_METRIC_COLS: tuple[str, ...] = (
     "recipe",
     "t7_code",
+    "die_index",
+    "source_tool_index",
+    "target_tool_index",
+    "region_index",
+    "element_bitmask",
     "die_x",
     "die_y",
     "thickness",
@@ -66,18 +77,6 @@ def resolve_window_and_stride(
     return w_size, s_step
 
 
-def _model_encodes_energy(model: nn.Module) -> bool:
-    """Return True if either internal or shortcut FiLM encodes energy."""
-    return any(
-        bool(getattr(gen, "encode_energy", False))
-        for gen in (
-            getattr(model, "film_gen", None),
-            getattr(model, "shortcut_film_gen", None),
-        )
-        if gen is not None
-    )
-
-
 def _slice_energy_windows(
     energy: np.ndarray | torch.Tensor | None,
     spectrum_len: int,
@@ -113,7 +112,7 @@ def _attach_patch_energy_bounds(
     device: torch.device,
 ) -> None:
     """Populate scaled patch and regional energy bounds on repeated cond."""
-    if b_cond is None or not _model_encodes_energy(model):
+    if b_cond is None or not model_encodes_energy(model):
         return
     if energy_np is not None:
         last_idx = len(energy_np) - 1
@@ -301,7 +300,7 @@ def _expand_cond_for_patches(
         )
         for k, v in cond.items()
     }
-    if not _model_encodes_energy(model):
+    if not model_encodes_energy(model):
         return flat_cond
     scale_floor = max(float(getattr(model, "energy_scale_ev", 1000.0)), 1e-6)
     if e_dev is not None:
@@ -560,33 +559,22 @@ def assemble_prediction_metadata(
     return pd.DataFrame(records)
 
 
-def _is_missing_one_hot(val: Any) -> bool:
-    """Return True if a one-hot column entry is None, NA, or scalar NaN."""
-    if val is None or val is pd.NA:
-        return True
-    if isinstance(val, (float, np.floating)):
-        return bool(np.isnan(val))
-    return False
-
-
 def _prepare_inference_film_records(
     sub_df: pd.DataFrame, target_tool: str, cfg: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    """Populate target_tool and missing target_tool_one_hot on records."""
+    """Populate target_tool and missing scalar target_tool_index on records."""
     tool_map = cfg.get("tool_index_mapping")
-    num_tools = len(tool_map) if tool_map else cfg.get("num_tools")
-    fallback_vec: list[float] | None = None
-    if tool_map and target_tool in tool_map and num_tools:
-        fallback_vec = [0.0] * int(num_tools)
-        fallback_vec[int(tool_map[target_tool])] = 1.0
+    fallback_idx: int | None = (
+        int(tool_map[target_tool])
+        if tool_map and target_tool in tool_map
+        else None
+    )
 
     records: list[dict[str, Any]] = []
     for raw_rec in sub_df.to_dict("records"):
         rec = {**raw_rec, "target_tool": target_tool}
-        if fallback_vec is not None and _is_missing_one_hot(
-            rec.get("target_tool_one_hot")
-        ):
-            rec["target_tool_one_hot"] = fallback_vec
+        if fallback_idx is not None and pd.isna(rec.get("target_tool_index")):
+            rec["target_tool_index"] = fallback_idx
         records.append(rec)
     return records
 
@@ -605,7 +593,7 @@ def _extract_film_condition(
     records = _prepare_inference_film_records(sub_df, target_tool, cfg)
     eff_bounds = (
         np.zeros((len(records), 2), dtype=np.float32)
-        if energy_bounds is None and _model_encodes_energy(m)
+        if energy_bounds is None and model_encodes_energy(m)
         else energy_bounds
     )
     return build_model_film_condition(
@@ -879,12 +867,13 @@ def _assemble_prediction_outputs(
 
 def predict_spectra(
     models: dict[str, nn.Module],
-    data: tuple[np.ndarray, np.ndarray, pd.DataFrame] | dict[str, Any],
+    data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
-) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
+    encoding_spec: DatasetEncodingSpec | None = None,
+) -> SpectralDataBundle:
     """Apply trained models to source spectra to predict target spectra."""
     ary_intensity, ary_energy, df_meta = _extract_prediction_inputs(data)
-    cfg = dict(config or {})
+    cfg = encoding_spec.merge_into(config) if encoding_spec is not None else dict(config or {})
     default_src, default_tgt = _default_tools()
     source_tool = str(cfg.get("source_tool", default_src))
     target_tool = str(cfg.get("target_tool", default_tgt))
@@ -905,4 +894,6 @@ def predict_spectra(
     pred_energies, df_meta_pred = _assemble_prediction_outputs(
         source_df, ary_intensity, ary_energy, source_tool, target_tool, cfg
     )
-    return pred_intensities, pred_energies, df_meta_pred
+    return SpectralDataBundle(
+        pred_intensities, pred_energies, df_meta_pred
+    ).validate()

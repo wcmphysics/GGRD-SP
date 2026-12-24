@@ -28,6 +28,7 @@ from models.trainer import (
     format_loss_log10,
 )
 from utility.bundle import SpectralDataBundle
+from utility.contracts import DatasetEncodingSpec
 from utility.evaluation import calculate_prediction_metrics
 from utility.quantification import calculate_atomic_percentage_split_statistics
 
@@ -481,25 +482,16 @@ def train_second_stage_models(
     datasets: dict[str, dict[str, Any]],
     criterion: SpectralLoss,
     config: dict[str, Any] | None = None,
+    encoding_spec: DatasetEncodingSpec | None = None,
 ) -> dict[str, Any]:
-    """Train Stage 9B residual correction models without Bayesian optimization.
-
-    Parameters
-    ----------
-    datasets : dict[str, dict[str, Any]]
-        Output of ``build_second_stage_datasets``.
-    criterion : SpectralLoss
-        Reconstructed-spectrum loss criterion.
-    config : dict[str, Any] | None, optional
-        Second-stage configuration (expects ``train_config``).
-
-    Returns
-    -------
-    dict[str, Any]
-        Dictionary with ``models``, ``histories``, and ``best_val_losses``.
-    """
+    """Train Stage 9B residual correction models without Bayesian optimization."""
     cfg = config or {}
-    train_cfg = dict(cfg.get("train_config") or cfg)
+    base_train_cfg = dict(cfg.get("train_config") or cfg)
+    train_cfg = (
+        encoding_spec.merge_into(base_train_cfg)
+        if encoding_spec is not None
+        else base_train_cfg
+    )
     models_map: dict[str, ResidualCorrectionWrapper] = {}
     histories_map: dict[str, dict[str, list[float]]] = {}
     best_losses: dict[str, float] = {}
@@ -523,13 +515,18 @@ def predict_second_stage_spectra(
     models_2nd: dict[str, ResidualCorrectionWrapper],
     bundle_pred_1st: SpectralDataBundle,
     config: dict[str, Any] | None = None,
+    encoding_spec: DatasetEncodingSpec | None = None,
 ) -> tuple[SpectralDataBundle, np.ndarray]:
     """Apply Stage 9B residual predictions to 1st-model predicted spectra.
 
     Rows with ``split_2nd_model == "none"`` retain their 1st-model prediction
     with zero residual.
     """
-    cfg = config or {}
+    cfg = (
+        encoding_spec.merge_into(config)
+        if encoding_spec is not None
+        else dict(config or {})
+    )
     clamp_non_negative = bool(cfg.get("clamp_non_negative", True))
     df_meta = bundle_pred_1st.df_meta.copy()
     if "split_2nd_model" not in df_meta.columns:

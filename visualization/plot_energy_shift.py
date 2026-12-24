@@ -14,8 +14,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
 from utility.energy_shift import compute_paired_energy_shifts
-from visualization.common import _check_meta, _finish_fig, _setup_subplot_grid
+from visualization.common import check_meta, finish_fig, setup_subplot_grid
 
 __all__ = [
     "plot_energy_shift_vs_time",
@@ -79,7 +80,7 @@ def plot_energy_shift_vs_time(
     plot_config: dict[str, Any] | None = None,
 ) -> plt.Figure:
     """Plot peak energy shift (target - source) vs. time per region."""
-    _check_meta(
+    check_meta(
         df_shifts, {"region", "time", "delta_e", "material"}, name="df_shifts"
     )
     cfg = plot_config or {}
@@ -87,7 +88,7 @@ def plot_energy_shift_vs_time(
     codes = sorted(df_shifts["material"].astype(str).unique())
     colors = _code_color_map(codes)
 
-    fig, _, flat_axes = _setup_subplot_grid(len(regions), col_w=5.4, row_h=3.8)
+    fig, _, flat_axes = setup_subplot_grid(len(regions), col_w=5.4, row_h=3.8)
     for ax, region in zip(flat_axes, regions):
         sub = df_shifts[df_shifts["region"].astype(str) == region]
         for code in codes:
@@ -110,7 +111,7 @@ def plot_energy_shift_vs_time(
         ax.grid(True, linestyle="--", alpha=0.4)
 
     _add_shared_code_legend(fig, codes, colors)
-    _finish_fig(
+    finish_fig(
         fig,
         cfg,
         title=cfg.get("title", "Energy Shift vs. Measurement Time"),
@@ -124,7 +125,7 @@ def plot_energy_shift_vs_die(
     plot_config: dict[str, Any] | None = None,
 ) -> plt.Figure:
     """Plot peak energy shift (target - source) vs. die index per region."""
-    _check_meta(
+    check_meta(
         df_shifts, {"region", "die", "delta_e", "material"}, name="df_shifts"
     )
     cfg = plot_config or {}
@@ -136,7 +137,7 @@ def plot_energy_shift_vs_die(
     n_codes = max(1, len(codes))
     offsets = np.linspace(-0.18, 0.18, n_codes) if n_codes > 1 else [0.0]
 
-    fig, _, flat_axes = _setup_subplot_grid(len(regions), col_w=5.2, row_h=3.8)
+    fig, _, flat_axes = setup_subplot_grid(len(regions), col_w=5.2, row_h=3.8)
     for ax, region in zip(flat_axes, regions):
         sub = df_shifts[df_shifts["region"].astype(str) == region]
         for code, dx in zip(codes, offsets):
@@ -169,7 +170,7 @@ def plot_energy_shift_vs_die(
         ax.grid(True, linestyle="--", alpha=0.4)
 
     _add_shared_code_legend(fig, codes, colors)
-    _finish_fig(
+    finish_fig(
         fig,
         cfg,
         title=cfg.get("title", "Energy Shift vs. Die Index"),
@@ -183,7 +184,7 @@ def plot_target_vs_source_peak_energy(
     plot_config: dict[str, Any] | None = None,
 ) -> plt.Figure:
     """Plot target peak energy vs. source peak energy per region."""
-    _check_meta(
+    check_meta(
         df_shifts,
         {"region", "source_peak_energy", "target_peak_energy", "material"},
         name="df_shifts",
@@ -193,7 +194,7 @@ def plot_target_vs_source_peak_energy(
     codes = sorted(df_shifts["material"].astype(str).unique())
     colors = _code_color_map(codes)
 
-    fig, _, flat_axes = _setup_subplot_grid(len(regions), col_w=5.0, row_h=4.0)
+    fig, _, flat_axes = setup_subplot_grid(len(regions), col_w=5.0, row_h=4.0)
     for ax, region in zip(flat_axes, regions):
         sub = df_shifts[df_shifts["region"].astype(str) == region]
         for code in codes:
@@ -228,7 +229,7 @@ def plot_target_vs_source_peak_energy(
         ax.grid(True, linestyle="--", alpha=0.4)
 
     _add_shared_code_legend(fig, codes, colors)
-    _finish_fig(
+    finish_fig(
         fig,
         cfg,
         title=cfg.get("title", "Target vs. Source Peak Energy (y = x is Delta E = 0)"),
@@ -250,7 +251,8 @@ def plot_energy_shift_diagnostics(
         precomputed
         if isinstance(precomputed, pd.DataFrame)
         else compute_paired_energy_shifts(
-            ary_intensity, ary_energy, df_meta, config=cfg
+            SpectralDataBundle(ary_intensity, ary_energy, df_meta),
+            config=cfg,
         )
     )
     if df_shifts.empty:

@@ -1,10 +1,9 @@
 """Feature-wise Linear Modulation (FiLM) module.
 
-Enables dynamic feature conditioning using metadata (die one-hot,
-physically scaled die position (die_x, die_y), tool one-hot, standardized
-measurement time, standardized source die flux, relative regional intensity,
-region one-hot, element multi-hot, and energy bounds) with a configurable
-MLP depth and without target data leakage.
+Enables dynamic feature conditioning using metadata (scalar categorical
+indices and ``element_bitmask``, physically scaled die position, standardized
+time and source die flux, relative regional intensity, wafer properties, and
+energy bounds) with a configurable MLP depth and zero target leakage.
 """
 
 from typing import Any
@@ -12,6 +11,7 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 
 def _parse_required_float(val: Any, field_name: str) -> float:
@@ -39,11 +39,16 @@ def _extract_meta_column(meta: Any, key: str, n: int) -> list[Any]:
     """Extract a list of length n for a metadata key from dict or list."""
     if isinstance(meta, dict):
         val = meta.get(key)
+        is_seq = (
+            isinstance(val, (list, tuple, np.ndarray, torch.Tensor))
+            and not isinstance(val, (str, bytes))
+            and getattr(val, "ndim", 1) >= 1
+        )
+        if is_seq and len(val) == n:
+            return list(val)
         if n == 1:
             return [val]
-        if isinstance(val, (list, tuple, np.ndarray, torch.Tensor)) and not isinstance(
-            val, (str, bytes)
-        ):
+        if is_seq:
             return list(val)
         return [val] * n
     if isinstance(meta, list) and meta:
@@ -51,52 +56,128 @@ def _extract_meta_column(meta: Any, key: str, n: int) -> list[Any]:
     return [None] * n
 
 
-def _extract_vector_column(
-    meta: Any, key: str, n: int, device: torch.device | None
-) -> torch.Tensor:
-    """Extract 2D float tensor of shape (N, D) for pre-computed one-hot or multi-hot."""
-    raw_vals = _extract_meta_column(meta, key, n)
-    if any(x is None or (isinstance(x, float) and np.isnan(x)) for x in raw_vals):
-        raise ValueError(
-            f"Metadata field '{key}' contains missing, null, or unpaired entries. "
-            f"Ensure '{key}' is properly populated in df_meta before FiLM conditioning."
+def _require_num_classes(config: dict[str, Any], count_key: str, flag_key: str) -> int:
+    """Validate and return positive integer class count for an encoding flag."""
+    if count_key not in config or config[count_key] is None:
+        raise KeyError(
+            f"FiLM configuration with '{flag_key}=True' requires '{count_key}'."
         )
-    try:
-        arr = np.asarray(raw_vals, dtype=np.float32)
-        if arr.ndim == 1 and n == 1:
-            arr = arr.reshape(1, -1)
-        elif arr.ndim != 2:
+    raw = config[count_key]
+    if isinstance(raw, bool) or not isinstance(raw, (int, np.integer)) or int(raw) < 1:
+        raise ValueError(
+            f"'{count_key}' must be a positive integer, got {raw!r}."
+        )
+    return int(raw)
+
+
+def _parse_required_int_index(val: Any, field_name: str) -> int:
+    """Parse non-null integer index or bitmask value, rejecting bool/floats."""
+    if val is None or pd.isna(val):
+        raise ValueError(
+            f"Metadata field '{field_name}' is missing or null. "
+            f"Ensure '{field_name}' is populated in df_meta."
+        )
+    raw_val = val.item() if hasattr(val, "item") else val
+    if isinstance(raw_val, bool):
+        raise ValueError(
+            f"Metadata field '{field_name}' must be an integer, got bool {raw_val!r}."
+        )
+    if isinstance(raw_val, (int, np.integer)):
+        return int(raw_val)
+    if isinstance(raw_val, (float, np.floating)):
+        if np.isfinite(raw_val) and float(raw_val).is_integer():
+            return int(raw_val)
+    raise ValueError(
+        f"Invalid integer value {val!r} in metadata field '{field_name}'."
+    )
+
+
+def _extract_one_hot_from_index(
+    meta: Any,
+    key: str,
+    num_classes: int,
+    n: int,
+    device: torch.device | None,
+) -> torch.Tensor:
+    """Materialize (N, num_classes) float32 one-hot tensor from scalar index."""
+    raw_vals = _extract_meta_column(meta, key, n)
+    if len(raw_vals) != n:
+        raise ValueError(
+            f"Metadata field '{key}' length ({len(raw_vals)}) does not match "
+            f"expected batch size ({n})."
+        )
+    indices = [_parse_required_int_index(v, key) for v in raw_vals]
+    for idx in indices:
+        if not (0 <= idx < num_classes):
             raise ValueError(
-                f"Expected 2D array for '{key}', got shape {arr.shape}."
+                f"Metadata field '{key}' index {idx} out of bounds for "
+                f"num_classes={num_classes}."
             )
-        t = torch.from_numpy(arr)
-        return t.to(device) if device is not None else t
-    except Exception as exc:
-        raise ValueError(f"Failed to convert '{key}' into float tensor: {exc}") from exc
+    idx_t = torch.tensor(indices, dtype=torch.long, device=device)
+    return F.one_hot(idx_t, num_classes=num_classes).to(torch.float32)
+
+
+def _extract_multi_hot_from_bitmask(
+    meta: Any,
+    key: str,
+    num_elements: int,
+    n: int,
+    device: torch.device | None,
+) -> torch.Tensor:
+    """Materialize (N, num_elements) float32 multi-hot tensor from bitmask."""
+    raw_vals = _extract_meta_column(meta, key, n)
+    if len(raw_vals) != n:
+        raise ValueError(
+            f"Metadata field '{key}' length ({len(raw_vals)}) does not match "
+            f"expected batch size ({n})."
+        )
+    masks = [_parse_required_int_index(v, key) for v in raw_vals]
+    for mask in masks:
+        if mask < 0:
+            raise ValueError(
+                f"Metadata field '{key}' must be non-negative, got {mask}."
+            )
+        if mask >= (1 << num_elements):
+            raise ValueError(
+                f"Metadata field '{key}' bitmask {mask} has bits outside "
+                f"num_elements={num_elements} (max={(1 << num_elements) - 1})."
+            )
+    if num_elements < 63:
+        mask_t = torch.tensor(masks, dtype=torch.int64, device=device).unsqueeze(-1)
+        shifts = torch.arange(num_elements, dtype=torch.int64, device=device)
+        return ((mask_t >> shifts) & 1).to(torch.float32)
+    rows = [
+        [float((mask >> bit) & 1) for bit in range(num_elements)]
+        for mask in masks
+    ]
+    return torch.tensor(rows, dtype=torch.float32, device=device)
 
 
 def _extract_categorical_one_hot_tensors(
     meta: Any,
     n: int,
     device: torch.device | None,
-    encode_die: bool,
-    encode_tool: bool,
-    encode_region: bool,
+    config: dict[str, Any],
 ) -> dict[str, torch.Tensor]:
-    """Extract pre-computed one-hot tensors for die, tools, and region."""
+    """Materialize one-hot tensors for die, tools, and region from indices."""
     ret: dict[str, torch.Tensor] = {}
-    if encode_die:
-        ret["die_one_hot"] = _extract_vector_column(meta, "die_one_hot", n, device)
-    if encode_tool:
-        ret["source_tool_one_hot"] = _extract_vector_column(
-            meta, "source_tool_one_hot", n, device
+    if bool(config["encode_die"]):
+        num_dies = _require_num_classes(config, "num_dies", "encode_die")
+        ret["die_one_hot"] = _extract_one_hot_from_index(
+            meta, "die_index", num_dies, n, device
         )
-        ret["target_tool_one_hot"] = _extract_vector_column(
-            meta, "target_tool_one_hot", n, device
+    if bool(config["encode_tool"]):
+        num_tools = _require_num_classes(config, "num_tools", "encode_tool")
+        ret["source_tool_one_hot"] = _extract_one_hot_from_index(
+            meta, "source_tool_index", num_tools, n, device
         )
-    if encode_region:
-        ret["region_one_hot"] = _extract_vector_column(
-            meta, "region_one_hot", n, device
+        ret["target_tool_one_hot"] = _extract_one_hot_from_index(
+            meta, "target_tool_index", num_tools, n, device
+        )
+    if bool(config["encode_region"]):
+        num_regions = _require_num_classes(config, "num_regions", "encode_region")
+        ret["region_one_hot"] = _extract_one_hot_from_index(
+            meta, "region_index", num_regions, n, device
         )
     return ret
 
@@ -271,6 +352,11 @@ def _extract_energy_bounds_tensor(
 def _has_matching_scalar_batch(d: dict[str, Any], n: int) -> bool:
     """Check if any scalar metadata entry has batch length n."""
     scalar_keys = (
+        "die_index",
+        "source_tool_index",
+        "target_tool_index",
+        "region_index",
+        "element_bitmask",
         "time_standardized",
         "total_flux_single_die_standardized",
         "relative_intensity_single_region",
@@ -286,49 +372,30 @@ def _has_matching_scalar_batch(d: dict[str, Any], n: int) -> bool:
     )
 
 
-def _has_matching_vector_batch(d: dict[str, Any], n: int) -> bool:
-    """Check if any vector metadata entry has batch length n."""
-    vector_keys = (
-        "die_one_hot",
-        "source_tool_one_hot",
-        "target_tool_one_hot",
-        "region_one_hot",
-        "element_multi_hot",
-    )
-    for k in vector_keys:
-        val = d.get(k)
-        if isinstance(val, (list, tuple)) and len(val) == n and len(val) > 0:
-            if isinstance(val[0], (list, tuple, np.ndarray, torch.Tensor)):
-                return True
-        if isinstance(val, (np.ndarray, torch.Tensor)) and val.ndim >= 2:
-            return True
-    return False
-
-
 def _is_multi_sample_batch(d: dict[str, Any], default_num_samples: int) -> bool:
     """Check if dictionary values match the multi-sample batch length."""
-    return _has_matching_scalar_batch(d, default_num_samples) or _has_matching_vector_batch(
-        d, default_num_samples
-    )
+    return _has_matching_scalar_batch(d, default_num_samples)
 
 
 def _is_single_value_entry(v: Any) -> bool:
-    """Check if a single dictionary value corresponds to an unbatched scalar or vector."""
+    """Return True if a dict value is an unbatched scalar or 1D vector."""
     if v is None:
         return True
-    if np.isscalar(v) and (pd.isna(v) or isinstance(v, (int, float, str, np.number))):
-        return True
-    if isinstance(v, (list, tuple)) and len(v) > 0 and not isinstance(
-        v[0], (list, tuple, np.ndarray, torch.Tensor)
+    if np.isscalar(v) and (
+        pd.isna(v) or isinstance(v, (int, float, str, np.number))
     ):
         return True
-    return isinstance(v, (np.ndarray, torch.Tensor)) and v.ndim == 1
+    return False
 
 
-def _is_single_sample_record(d: dict[str, Any], default_num_samples: int) -> bool:
-    """Check if dictionary represents a single sample record rather than column batches."""
+def _is_single_sample_record(
+    d: dict[str, Any], default_num_samples: int
+) -> bool:
+    """Return True when dict holds one sample instead of column batches."""
     if default_num_samples > 1:
         return not _is_multi_sample_batch(d, default_num_samples)
+    if _has_matching_scalar_batch(d, 1):
+        return False
     return any(_is_single_value_entry(v) for v in d.values())
 
 
@@ -398,14 +465,7 @@ def prepare_film_condition_tensor(
     dev = torch.device(dev_cfg) if dev_cfg is not None else device
     meta, n = _resolve_sample_count(metadata, int(config.get("num_samples", 1)))
 
-    cat_tensors = _extract_categorical_one_hot_tensors(
-        meta,
-        n,
-        dev,
-        encode_die=bool(config["encode_die"]),
-        encode_tool=bool(config["encode_tool"]),
-        encode_region=bool(config["encode_region"]),
-    )
+    cat_tensors = _extract_categorical_one_hot_tensors(meta, n, dev, config)
     cont_tensors = _extract_continuous_condition_tensors(
         meta,
         n,
@@ -419,8 +479,11 @@ def prepare_film_condition_tensor(
 
     elem_energy_tensors: dict[str, torch.Tensor] = {}
     if bool(config["encode_elements"]):
-        elem_energy_tensors["element_multi_hot"] = _extract_vector_column(
-            meta, "element_multi_hot", n, dev
+        num_elements = _require_num_classes(
+            config, "num_elements", "encode_elements"
+        )
+        elem_energy_tensors["element_multi_hot"] = _extract_multi_hot_from_bitmask(
+            meta, "element_bitmask", num_elements, n, dev
         )
 
     eb = _extract_energy_bounds_tensor(
@@ -463,11 +526,14 @@ def _compute_film_feature_dim(
     config: dict[str, Any],
     count_key: str | None,
     width_factor: int,
+    flag_key: str = "",
 ) -> int:
     """Compute input feature width contributed by one FiLM encoding flag."""
     if not is_active:
         return 0
-    return width_factor * int(config[count_key]) if count_key else width_factor
+    if count_key:
+        return width_factor * _require_num_classes(config, count_key, flag_key)
+    return width_factor
 
 
 def _is_batched_dict_value(metadata: dict[str, Any], val: Any) -> bool:
@@ -551,7 +617,7 @@ class FiLMGenerator(nn.Module):
             setattr(self, flag_key, active)
             any_enabled = any_enabled or active
             in_dim += _compute_film_feature_dim(
-                active, config, count_key, factor
+                active, config, count_key, factor, flag_key=flag_key
             )
 
         if not any_enabled:

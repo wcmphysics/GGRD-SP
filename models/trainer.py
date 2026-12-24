@@ -30,13 +30,13 @@ from models.factory import (
 )
 from models.film import build_model_film_condition
 from models.inference import (
-    _model_encodes_energy,
     predict_sliding_window_spectrum,
     predict_sliding_window_tensor,
     resolve_window_and_stride,
 )
 from models.layers import (
     forward_spectral_model,
+    model_encodes_energy,
     resolve_model_device,
     validate_odd_kernel_size,
     validate_positive_int,
@@ -793,7 +793,7 @@ def _try_prepare_vectorized_sw_inputs(
     val_x, val_y = tensors
     resolve_window_and_stride(cfg, seq_len=val_x.shape[-1])
     needs_energy = (
-        getattr(model, "accepts_energy", False) or _model_encodes_energy(model)
+        getattr(model, "accepts_energy", False) or model_encodes_energy(model)
     )
     val_energy = (
         _extract_dataset_energy(full_val_dataset, tuple(val_x.shape))
@@ -805,7 +805,7 @@ def _try_prepare_vectorized_sw_inputs(
 
     val_cond: dict[str, torch.Tensor] | None = None
     if getattr(model, "use_film", False):
-        if _model_encodes_energy(model) and val_energy is None:
+        if model_encodes_energy(model) and val_energy is None:
             return None
         val_meta = _extract_dataset_metadata(full_val_dataset)
         val_bounds = (

@@ -19,9 +19,9 @@ from visualization.plot_split_distribution import (
 )
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_energy_shift import plot_energy_shift_diagnostics
-from visualization.plot_intensity_ratio import plot_intensity_ratio_diagnostics
-from visualization.plot_spot_overlap import plot_spot_overlap_diagnostics
-from utility.intensity_ratio import compute_paired_intensity_ratios
+from diagnostics.intensity_ratio import compute_paired_intensity_ratios
+from diagnostics.plot_intensity_ratio import plot_intensity_ratio_diagnostics
+from diagnostics.plot_spot_overlap import plot_spot_overlap_diagnostics
 from visualization.plot_gp_flux_components import plot_gp_flux_kernel_contributions
 from visualization.plot_noise_analysis import (
     plot_denoise_atomic_percentage_mae,
@@ -45,7 +45,9 @@ from visualization.plot_timeline import (
     plot_normalized_max_intensity_vs_time,
     plot_pairing_timeline,
 )
+from utility.bundle import SpectralDataBundle
 from utility.config_schema import GlobalConfig
+from utility.contracts import VisualizationInputs
 from visualization.plot_training import plot_training_history
 
 DEFAULT_PLOT_TOGGLES: dict[str, bool] = {
@@ -267,12 +269,10 @@ def _render_gp_flux_timelines(
     rendered: list[str],
 ) -> None:
     """Render GP die flux timeline and kernel contributions."""
-    gp_bundle = pipeline_data.get("gp_bundle") or pipeline_data.get(
-        "gp_die_flux_bundle"
-    )
+    gp_bundle = pipeline_data.get("gp_bundle")
     if not gp_bundle:
         return
-    gp_flux_cfg = cfg.get("gp_flux_config") or cfg.get("gp_flux") or {}
+    gp_flux_cfg = cfg.get("gp_flux_config") or {}
     gp_plots = gp_flux_cfg.get("plot") or {}
     explicit_plots = cfg.get("plots") or {}
     output_dir = (cfg.get("_dispatch_ctx") or _resolve_dispatch_context(cfg))[
@@ -417,9 +417,11 @@ def _prepare_shared_ratio_cfgs(
             "excursion_metric": str(ratio_cfg.get("excursion_metric", metric)),
         }
         shared_df = compute_paired_intensity_ratios(
-            pipeline_data["ary_intensity"],
-            pipeline_data["ary_energy"],
-            pipeline_data["df_meta"],
+            SpectralDataBundle(
+                pipeline_data["ary_intensity"],
+                pipeline_data["ary_energy"],
+                pipeline_data["df_meta"],
+            ),
             config=shared_cfg,
         )
         ratio_cfg["df_ratios"] = shared_df
@@ -760,9 +762,7 @@ def _render_denoise_comparison_sweep_plot(
     rendered: list[str],
 ) -> None:
     """Render multi-method de-noising parameter sweep comparison plot."""
-    denoise_comp_cfg = cfg.get("denoise_comparison_config") or cfg.get(
-        "denoise_comparison"
-    )
+    denoise_comp_cfg = cfg.get("denoise_comparison_config")
     explicit_plots = cfg.get("plots") or {}
     fallback_enabled = (
         denoise_comp_cfg.get("enabled")
@@ -1074,58 +1074,60 @@ def _dispatch_evaluation_and_quant_plots(
     _render_quantification_plots(plot_toggles, pipeline_data, cfg, rendered)
 
 
+def _visualization_inputs_to_dict(
+    inputs: VisualizationInputs,
+) -> dict[str, Any]:
+    """Build internal dispatcher mapping from canonical VisualizationInputs."""
+    orig = inputs.data_original
+    return {
+        "df_meta": orig.df_meta,
+        "ary_intensity": orig.ary_intensity,
+        "ary_energy": orig.ary_energy,
+        "data_original": orig,
+        "data_predicted": inputs.data_predicted,
+        "data_original_2nd": inputs.data_original_2nd,
+        "data_predicted_2nd": inputs.data_predicted_2nd,
+        "training_results": inputs.training_results,
+        "training_results_2nd": inputs.training_results_2nd,
+        "df_atomic_percentage_samples": inputs.df_atomic_percentage_samples,
+        "df_atomic_percentage_samples_2nd": (
+            inputs.df_atomic_percentage_samples_2nd
+        ),
+        "gp_bundle": inputs.gp_bundle,
+        "noise_analysis": inputs.noise_analysis,
+        "denoise_intensity_pair": inputs.denoise_intensity_pair,
+        "df_denoise_atomic_samples": inputs.df_denoise_atomic_samples,
+        "df_peak_energy_shifts": inputs.df_peak_energy_shifts,
+        "df_intensity_ratios": inputs.df_intensity_ratios,
+    }
+
+
 def dispatch_visualizations(
-    pipeline_data: dict[str, Any],
+    pipeline_data: VisualizationInputs,
     config: dict[str, Any] | None = None,
 ) -> list[str]:
-    """Execute enabled diagnostic plots based on configuration flags.
-
-    Parameters
-    ----------
-    pipeline_data : dict[str, Any]
-        Packaged pipeline artifacts and data containing:
-        - 'df_meta': metadata DataFrame.
-        - 'ary_intensity': 2D measured intensity array.
-        - 'ary_energy': 2D binding energy array.
-        - 'data_original': tuple of (intensity, energy, df_meta).
-        - 'data_predicted': tuple of (pred_intensity, energy, pred_meta).
-        - 'training_results': model training histories dictionary.
-        - 'df_atomic_percentage_samples': atomic percentage DataFrame.
-        - 'gp_bundle': GP flux model bundle (optional).
-        - 'gp_flux_config': GP flux configuration (optional).
-        - 'noise_analysis': tuple of (signal, noise) arrays (optional).
-    config : dict[str, Any] | None, optional
-        Visualization configuration dictionary containing:
-        - 'show_plots' (bool): master switch to display plots (default True).
-        - 'plots' (dict[str, bool]): individual plot enablement toggles.
-        - 'source_tool' (str): source tool identifier.
-        - 'target_tool' (str): target tool identifier.
-        - 'example_region' (str): region for diagnostic single-region plots.
-        - 'die' (int): die index (default 0).
-        - 'session_splits' (dict | list): split session mapping.
-        - 'use_sliding_window' (bool): whether sliding window is active.
-        - 'noise_plot_config' (dict): config for spectral noise plot.
-
-    Returns
-    -------
-    list[str]
-        List of plot identifier strings that were successfully rendered.
-    """
+    """Execute enabled diagnostic plots from typed VisualizationInputs."""
+    if not isinstance(pipeline_data, VisualizationInputs):
+        raise TypeError(
+            "dispatch_visualizations requires a VisualizationInputs instance, "
+            f"got {type(pipeline_data).__name__}."
+        )
     cfg = config or {}
     show_plots = bool(cfg.get("show_plots", True))
     if not show_plots:
         return []
 
+    payload = _visualization_inputs_to_dict(pipeline_data)
     plot_toggles = {**DEFAULT_PLOT_TOGGLES, **(cfg.get("plots") or {})}
     dispatch_cfg = {**cfg, "_dispatch_ctx": _resolve_dispatch_context(cfg)}
     rendered: list[str] = []
 
-    _dispatch_timeline_plots(plot_toggles, pipeline_data, dispatch_cfg, rendered)
+    _dispatch_timeline_plots(plot_toggles, payload, dispatch_cfg, rendered)
     _dispatch_noise_and_spectral_plots(
-        plot_toggles, pipeline_data, dispatch_cfg, rendered
+        plot_toggles, payload, dispatch_cfg, rendered
     )
     _dispatch_evaluation_and_quant_plots(
-        plot_toggles, pipeline_data, dispatch_cfg, rendered
+        plot_toggles, payload, dispatch_cfg, rendered
     )
 
     return rendered
