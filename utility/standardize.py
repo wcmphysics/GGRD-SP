@@ -213,10 +213,10 @@ def inverse_standardize_spectral_intensity(
         df_out[_RMS_COLUMN] = pd.Series(dtype=np.float64)
         return SpectralDataBundle(ary_inv, ary_energy, df_out).validate()
 
-    # Validate spectrum indices and select non-'none' rows to rescale.
+    # Validate spectrum indices and split column, then select active rows.
     _validate_required_columns(
         df_out,
-        ("spectrum_index",),
+        ("spectrum_index", "split"),
         "inverse_standardize_spectral_intensity",
     )
     n_total = len(ary_inv)
@@ -226,11 +226,7 @@ def inverse_standardize_spectral_intensity(
     _validate_unique_spectrum_indices(
         df_out, valid_mask, "inverse_standardize_spectral_intensity"
     )
-    active_mask = (
-        valid_mask & (df_out["split"] != "none")
-        if "split" in df_out.columns
-        else valid_mask
-    )
+    active_mask = valid_mask & df_out["split"].isin(_ACTIVE_SPLITS)
 
     df_out[_RMS_COLUMN] = np.float64(1.0)
     idx = df_out.loc[active_mask, "spectrum_index"].to_numpy(dtype=int)

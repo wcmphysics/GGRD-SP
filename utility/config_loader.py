@@ -271,6 +271,34 @@ def _inject_quantification_defaults(
         merge_subdict_defaults(
             metrics_rep, "quantification_config", copy.deepcopy(quant)
         )
+    sec = resolved.get("second_stage")
+    if isinstance(sec, dict):
+        sec_metrics = sec.setdefault("metrics_report", {})
+        if isinstance(sec_metrics, dict):
+            merge_subdict_defaults(
+                sec_metrics, "quantification_config", copy.deepcopy(quant)
+            )
+        merge_subdict_defaults(sec, "quantification", copy.deepcopy(quant))
+
+
+def _inject_metrics_defaults(
+    metrics_rep: dict[str, Any], norm_by_max: bool
+) -> None:
+    """Populate normalized_by_target_max and default MSE metric key."""
+    metrics_rep.setdefault("normalized_by_target_max", norm_by_max)
+    mse_metric = "MSE_normalized_by_target" if norm_by_max else "MSE"
+    existing_metrics = list(
+        metrics_rep.get(
+            "metrics",
+            [
+                "peak_error_percentage",
+                "chebyshev_error_peak_normalized_percentage",
+            ],
+        )
+    )
+    if mse_metric not in existing_metrics and "MSE" not in existing_metrics:
+        existing_metrics = [mse_metric, *existing_metrics]
+    metrics_rep["metrics"] = existing_metrics
 
 
 def _inject_evaluation_settings(
@@ -286,20 +314,18 @@ def _inject_evaluation_settings(
     )
     metrics_rep = resolved.setdefault("metrics_report", {})
     if isinstance(metrics_rep, dict):
-        metrics_rep.setdefault("normalized_by_target_max", norm_by_max)
-        mse_metric = "MSE_normalized_by_target" if norm_by_max else "MSE"
-        existing_metrics = list(
-            metrics_rep.get(
-                "metrics",
-                [
-                    "peak_error_percentage",
-                    "chebyshev_error_peak_normalized_percentage",
-                ],
-            )
+        _inject_metrics_defaults(metrics_rep, norm_by_max)
+    sec = resolved.get("second_stage")
+    if isinstance(sec, dict):
+        sec_cost = sec.get("cost", {})
+        sec_norm = (
+            sec_cost.get("normalized_by_target_max", norm_by_max)
+            if isinstance(sec_cost, dict)
+            else norm_by_max
         )
-        if mse_metric not in existing_metrics and "MSE" not in existing_metrics:
-            existing_metrics = [mse_metric, *existing_metrics]
-        metrics_rep["metrics"] = existing_metrics
+        sec_metrics = sec.setdefault("metrics_report", {})
+        if isinstance(sec_metrics, dict):
+            _inject_metrics_defaults(sec_metrics, sec_norm)
 
     noise_plot = resolved.setdefault("noise_plot", {})
     vis = resolved.setdefault("visualization", {})
@@ -352,8 +378,17 @@ def _inject_second_stage_settings(
         film_cfg.setdefault("num_regions", len(context["regions"]))
         use_film = bool(train_cfg.get("use_film", True))
         film_cfg["use_film"] = use_film
-        for k, v in film_cfg.items():
-            train_cfg.setdefault(k, v)
+        sec["use_film"] = use_film
+        main_film = resolved.get("film", {})
+        if isinstance(main_film, dict):
+            for meta_key in ("material_elements", "element_vocab"):
+                if meta_key in main_film:
+                    film_cfg.setdefault(
+                        meta_key, copy.deepcopy(main_film[meta_key])
+                    )
+        sec.setdefault("film_config", copy.deepcopy(film_cfg))
+        if isinstance(prediction, dict):
+            prediction.setdefault("film_config", copy.deepcopy(film_cfg))
 
 
 def _resolve_materials_and_vocab(resolved: dict[str, Any]) -> None:

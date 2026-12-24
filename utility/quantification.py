@@ -14,7 +14,7 @@ import pandas as pd
 from schemas.common import GlobalConfig, resolve_subconfig
 from schemas.reporting import QuantificationConfig
 from utility.bundle import SpectralDataBundle
-from utility.config_io import DEFAULT_BASE_CONFIG_DIR, load_yaml
+from utility.config_io import load_yaml
 from utility.reporting import format_split_comparison_table
 from utility.shirley import (
     calculate_shirley_background,
@@ -45,16 +45,15 @@ def _extract_rsf_from_dict(cfg: dict[str, Any]) -> dict[str, float] | None:
 
 
 def load_rsf_table(
-    config_or_path: dict[str, Any] | str | Path | None = None,
+    config_or_path: dict[str, Any] | str | Path,
 ) -> dict[str, float]:
     """Load Scofield relative sensitivity factor (RSF) table from configuration.
 
     Parameters
     ----------
-    config_or_path : dict[str, Any] | str | Path | None, optional
+    config_or_path : dict[str, Any] | str | Path
         Configuration dictionary containing 'quantification.rsf_table' or
-        'rsf_table', file path to YAML, or None (defaults to
-        'config/base/config.yaml').
+        'rsf_table', or file path to a YAML file.
 
     Returns
     -------
@@ -68,90 +67,39 @@ def load_rsf_table(
     KeyError
         If 'rsf_table' is missing.
     ValueError
-        If 'rsf_table' content is invalid.
+        If 'rsf_table' content is invalid or empty.
     """
-    if config_or_path is None:
-        config_or_path = DEFAULT_BASE_CONFIG_DIR / "config.yaml"
     if isinstance(config_or_path, (str, Path)):
-        return _load_rsf_from_yaml(Path(config_or_path))
-    if isinstance(config_or_path, dict):
+        tbl = _load_rsf_from_yaml(Path(config_or_path))
+    elif isinstance(config_or_path, dict):
         tbl = _extract_rsf_from_dict(config_or_path)
-        if tbl is not None:
-            return tbl
-    raise KeyError(
-        "Configuration missing required 'rsf_table' "
-        "(or 'quantification.rsf_table')."
-    )
+        if tbl is None:
+            raise KeyError(
+                "Configuration missing required 'rsf_table' "
+                "(or 'quantification.rsf_table')."
+            )
+    else:
+        raise ValueError(
+            "load_rsf_table requires a config dict or YAML path, "
+            f"got {type(config_or_path).__name__}."
+        )
+    if not tbl:
+        raise ValueError(
+            "RSF table ('rsf_table') must be non-empty; no default RSF "
+            "fallback is allowed."
+        )
+    return tbl
 
 
-class _LazyScofieldRSF(dict):
-    """Lazy dictionary wrapper deferring load_rsf_table() until first access."""
-
-    def __init__(self, config_or_path: Any = None) -> None:
-        super().__init__()
-        self._config_or_path = config_or_path
-        self._loaded = False
-
-    def _ensure_loaded(self) -> None:
-        if not self._loaded:
-            self._loaded = True
-            super().update(load_rsf_table(self._config_or_path))
-
-    def __getitem__(self, key: Any) -> Any:
-        self._ensure_loaded()
-        return super().__getitem__(key)
-
-    def __iter__(self) -> Any:
-        self._ensure_loaded()
-        return super().__iter__()
-
-    def __len__(self) -> int:
-        self._ensure_loaded()
-        return super().__len__()
-
-    def keys(self) -> Any:
-        self._ensure_loaded()
-        return super().keys()
-
-    def values(self) -> Any:
-        self._ensure_loaded()
-        return super().values()
-
-    def items(self) -> Any:
-        self._ensure_loaded()
-        return super().items()
-
-    def __contains__(self, key: Any) -> bool:
-        self._ensure_loaded()
-        return super().__contains__(key)
-
-    def __repr__(self) -> str:
-        self._ensure_loaded()
-        return super().__repr__()
-
-    def __str__(self) -> str:
-        self._ensure_loaded()
-        return super().__str__()
-
-    def __bool__(self) -> bool:
-        self._ensure_loaded()
-        return len(self) > 0
-
-    def __eq__(self, other: Any) -> bool:
-        self._ensure_loaded()
-        return super().__eq__(other)
-
-    def copy(self) -> dict:
-        self._ensure_loaded()
-        return super().copy()
-
-    def get(self, key: Any, default: Any = None) -> Any:
-        self._ensure_loaded()
-        return super().get(key, default)
-
-
-# Standard Scofield relative sensitivity factors (RSF) for Al-Ka excitation (lazily loaded)
-DEFAULT_SCOFIELD_RSF: dict[str, float] = _LazyScofieldRSF()
+def _require_non_empty_rsf_table(cfg: dict[str, Any]) -> dict[str, float]:
+    """Require an explicit non-empty rsf_table dictionary in config."""
+    rsf_table = cfg.get("rsf_table")
+    if not isinstance(rsf_table, dict) or not rsf_table:
+        raise ValueError(
+            "Quantification requires an explicit non-empty 'rsf_table' in "
+            "config (no default RSF fallback is allowed)."
+        )
+    return rsf_table
 
 
 def _mean_std(
@@ -172,12 +120,10 @@ def get_default_quantification_config() -> dict[str, Any]:
     Returns
     -------
     dict[str, Any]
-        Dictionary packaging quantification parameters from QuantificationConfig schema.
+        Dictionary packaging quantification parameters from
+        QuantificationConfig schema (with ``rsf_table=None``).
     """
-    cfg = resolve_subconfig(QuantificationConfig)
-    if not cfg.get("rsf_table"):
-        cfg["rsf_table"] = dict(DEFAULT_SCOFIELD_RSF)
-    return cfg
+    return resolve_subconfig(QuantificationConfig)
 
 
 def _filter_quantification_rows(
@@ -370,9 +316,7 @@ def calculate_atomic_percentages(
     if config is not None:
         cfg = resolve_subconfig(QuantificationConfig, {**cfg, **config})
 
-    rsf_table = cfg.get("rsf_table")
-    if not isinstance(rsf_table, dict):
-        raise KeyError("Configuration missing required 'rsf_table' dictionary.")
+    rsf_table = _require_non_empty_rsf_table(cfg)
 
     filtered_df = _filter_quantification_rows(df_meta, cfg)
     _warn_if_distorted_normalization(cfg)
@@ -405,8 +349,7 @@ def _resolve_split_quantification_config(
     quant_cfg.setdefault("material", cfg.get("material", "all"))
     if "rsf_table" in cfg:
         quant_cfg["rsf_table"] = cfg["rsf_table"]
-    elif "rsf_table" not in quant_cfg:
-        quant_cfg["rsf_table"] = dict(DEFAULT_SCOFIELD_RSF)
+    _require_non_empty_rsf_table(quant_cfg)
     if "normalization_mode" in cfg:
         quant_cfg["normalization_mode"] = cfg["normalization_mode"]
     return splits_filter, quant_cfg
@@ -937,10 +880,12 @@ def compare_denoised_atomic_percentages(
 
     quant_cfg: dict[str, Any] = {
         "material": cfg.get("material", global_defaults.material),
-        "rsf_table": cfg.get("rsf_table") or dict(DEFAULT_SCOFIELD_RSF),
     }
     if isinstance(cfg.get("quantification"), dict):
         quant_cfg.update(cfg["quantification"])
+    if cfg.get("rsf_table") is not None:
+        quant_cfg["rsf_table"] = cfg["rsf_table"]
+    _require_non_empty_rsf_table(quant_cfg)
 
     bundle_raw_filt = SpectralDataBundle(
         data_non_denoised.ary_intensity, data_non_denoised.ary_energy, df_filtered

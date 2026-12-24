@@ -3,13 +3,19 @@
 
 from utility.bundle import SpectralDataBundle
 from utility.contracts import (
+    DatasetBundle,
     DatasetEncodingSpec,
     DenoiseResult,
+    GPFluxResult,
     NoiseAnalysisResult,
     NormalizationResult,
     PreprocessResult,
+    RegionTrainResult,
+    SecondStageResult,
     SplitResult,
     StandardizationResult,
+    TrainedModelEntry,
+    TrainingResult,
     VisualizationInputs,
 )
 from utility.config_loader import (
@@ -82,7 +88,6 @@ from utility.pseudo_measurement import (
     get_default_measurement_config,
 )
 from utility.quantification import (
-    DEFAULT_SCOFIELD_RSF,
     calculate_atomic_percentage_split_statistics,
     calculate_atomic_percentages,
     compare_denoised_atomic_percentages,
@@ -94,13 +99,19 @@ from utility.quantification import (
 __all__ = [
     # Config loading
     "SpectralDataBundle",
+    "DatasetBundle",
     "DatasetEncodingSpec",
     "DenoiseResult",
+    "GPFluxResult",
     "NoiseAnalysisResult",
     "NormalizationResult",
     "PreprocessResult",
+    "RegionTrainResult",
+    "SecondStageResult",
     "SplitResult",
     "StandardizationResult",
+    "TrainedModelEntry",
+    "TrainingResult",
     "VisualizationInputs",
     "load_yaml",
     "load_config",
@@ -157,7 +168,6 @@ __all__ = [
     "format_side_by_side_atomic_percentages",
     "get_default_quantification_config",
     "load_rsf_table",
-    "DEFAULT_SCOFIELD_RSF",
     # Patching
     "calculate_window_points",
     "extract_sliding_windows",
