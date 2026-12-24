@@ -12,12 +12,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from utility.intensity_ratio import (
+from diagnostics.intensity_ratio import (
     compute_paired_intensity_ratios,
     compute_spot_distance_spread_summary,
 )
+from utility.bundle import SpectralDataBundle
+from utility.contracts import VisualizationInputs
 from visualization.dispatcher import DEFAULT_PLOT_TOGGLES, dispatch_visualizations
-from visualization.plot_spot_overlap import (
+from diagnostics.plot_spot_overlap import (
     plot_overlap_binned_spread,
     plot_overlap_delta_xy_map,
     plot_overlap_distance_by_order,
@@ -235,8 +237,7 @@ class TestSpotOverlapMetrics(unittest.TestCase):
                 "die": 0, "die_x": 0.0, "die_y": 0.0,
             },
         ]
-        df_ratios = compute_paired_intensity_ratios(
-            ary_i, ary_e, pd.DataFrame(rows), config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, pd.DataFrame(rows)), config={"source_tool": "K4"}
         )
         s1 = df_ratios[df_ratios["measurement_id"] == "S1"].iloc[0]
         s2 = df_ratios[df_ratios["measurement_id"] == "S2"].iloc[0]
@@ -249,8 +250,7 @@ class TestSpotOverlapMetrics(unittest.TestCase):
     def test_spread_summary_counts_std_and_bootstrap_ci(self) -> None:
         """Verifies bin counts, std_log_ratio, and bootstrap CI ordering."""
         ary_i, ary_e, df_meta = _build_overlap_dataset()
-        df_ratios = compute_paired_intensity_ratios(
-            ary_i, ary_e, df_meta, config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
         )
         df_sum = compute_spot_distance_spread_summary(
             df_ratios,
@@ -310,8 +310,7 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
             {"single_order": True},
         ):
             ary_i, ary_e, df_meta = _build_overlap_dataset(**kwargs)
-            df_ratios = compute_paired_intensity_ratios(
-                ary_i, ary_e, df_meta, config={"source_tool": "K4"}
+            df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
             )
             self.assertIsNotNone(plot_overlap_distance_by_order(df_ratios))
             self.assertIsNotNone(plot_overlap_binned_spread(df_ratios))
@@ -372,8 +371,7 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
                 "die": 0, "die_x": 0.05, "die_y": 0.0,
             },
         ]
-        df_ratios = compute_paired_intensity_ratios(
-            ary_i, ary_e, pd.DataFrame(rows), config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, pd.DataFrame(rows)), config={"source_tool": "K4"}
         )
         m3 = df_ratios[df_ratios["measurement_id"] == "M3"].iloc[0]
         self.assertTrue(np.isnan(m3["source_prior_shot_min_distance"]))
@@ -405,7 +403,9 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as tmpdir_off:
             rendered_off = dispatch_visualizations(
-                {"ary_intensity": ary_i, "ary_energy": ary_e, "df_meta": df_meta},
+                VisualizationInputs(
+                    data_original=SpectralDataBundle(ary_i, ary_e, df_meta)
+                ),
                 config={
                     "show_plots": False,
                     "output_directory": tmpdir_off,
@@ -422,11 +422,9 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
                 wraps=compute_paired_intensity_ratios,
             ) as mock_compute:
                 rendered = dispatch_visualizations(
-                    {
-                        "ary_intensity": ary_i,
-                        "ary_energy": ary_e,
-                        "df_meta": df_meta,
-                    },
+                    VisualizationInputs(
+                        data_original=SpectralDataBundle(ary_i, ary_e, df_meta)
+                    ),
                     config={
                         "show_plots": True,
                         "output_directory": tmpdir,

@@ -11,7 +11,6 @@ import pandas as pd
 matplotlib.use("Agg")  # Non-interactive backend for testing
 
 from denoise import (
-    compare_denoised_atomic_percentages,
     create_mean_and_confidence_curves,
     denoise_regional_spectra,
     denoise_spectrum_fourier,
@@ -21,6 +20,8 @@ from denoise import (
     perform_spectral_noise_analysis,
     trace_gp_hyperparameter_convergence,
 )
+from utility.bundle import SpectralDataBundle
+from utility.quantification import compare_denoised_atomic_percentages
 from visualization.plot_noise_analysis import (
     plot_denoise_atomic_percentage_mae,
     plot_denoise_spectrum_comparison,
@@ -65,13 +66,13 @@ class TestNoiseAnalysisAndDenoising(unittest.TestCase):
         for noise_model in ("homoscedastic", "poisson_scaled"):
             with self.subTest(noise_model=noise_model):
                 cfg = {**_FAST, "noise_model": noise_model}
-                model = fit_regional_spectrum_by_gp(ary_e[0], ary_i[0], cfg)
+                model = fit_regional_spectrum_by_gp(ary_i[0], ary_e[0], cfg)
                 mean, half = create_mean_and_confidence_curves(model, ary_e[0], cfg)
                 self.assertEqual(mean.shape, ary_e[0].shape)
                 self.assertTrue((half > 0).all())
 
         # Latent vs observation confidence intervals
-        model = fit_regional_spectrum_by_gp(ary_e[0], ary_i[0], _FAST)
+        model = fit_regional_spectrum_by_gp(ary_i[0], ary_e[0], _FAST)
         _, obs = create_mean_and_confidence_curves(model, ary_e[0], {"confidence_type": "observation"})
         _, lat = create_mean_and_confidence_curves(model, ary_e[0], {"confidence_type": "latent"})
         self.assertTrue((obs >= lat).all())
@@ -87,7 +88,7 @@ class TestNoiseAnalysisAndDenoising(unittest.TestCase):
 
         # SavGol
         sig_sg, conf_sg, (sigma_sg, snr_sg, _) = denoise_spectrum_savgol(
-            energy, noisy, {"window_length": 11, "polynomial_order": 3}
+            noisy, energy, {"window_length": 11, "polynomial_order": 3}
         )
         self.assertLess(float(np.sqrt(np.mean((sig_sg - clean) ** 2))), raw_rmse)
         self.assertGreater(snr_sg, 5.0)
@@ -96,7 +97,7 @@ class TestNoiseAnalysisAndDenoising(unittest.TestCase):
         for tt in ("stationary", "discrete"):
             with self.subTest(wavelet=tt):
                 sig_wv, _, (_, snr_wv, _) = denoise_spectrum_wavelet(
-                    energy, noisy, {"transform_type": tt, "wavelet_name": "sym4", "decomposition_level": 2}
+                    noisy, energy, {"transform_type": tt, "wavelet_name": "sym4", "decomposition_level": 2}
                 )
                 self.assertLess(float(np.sqrt(np.mean((sig_wv - clean) ** 2))), raw_rmse)
                 self.assertGreater(snr_wv, 5.0)
@@ -105,7 +106,7 @@ class TestNoiseAnalysisAndDenoising(unittest.TestCase):
         for ft in ("dct", "butterworth"):
             with self.subTest(fourier=ft):
                 sig_ft, _, (_, snr_ft, _) = denoise_spectrum_fourier(
-                    energy, noisy, {"filter_type": ft, "cutoff_ratio": 0.25}
+                    noisy, energy, {"filter_type": ft, "cutoff_ratio": 0.25}
                 )
                 self.assertLess(float(np.sqrt(np.mean((sig_ft - clean) ** 2))), raw_rmse)
                 self.assertGreater(snr_ft, 5.0)
@@ -113,7 +114,11 @@ class TestNoiseAnalysisAndDenoising(unittest.TestCase):
     def test_orchestration_and_selective_denoising(self) -> None:
         """Verify perform_spectral_noise_analysis and selective region denoise masking."""
         ary_i, ary_e, df_meta = _make_data({"Ti2p": 0.02, "O1s": 0.2})
-        sig, noise, df_out = perform_spectral_noise_analysis(ary_i, ary_e, df_meta, {"method": "savgol", "show_progress": False})
+        bundle = SpectralDataBundle(ary_i, ary_e, df_meta)
+        noise_res = perform_spectral_noise_analysis(
+            bundle, {"method": "savgol", "show_progress": False}
+        )
+        sig, df_out = noise_res.ary_signal, noise_res.bundle.df_meta
         self.assertEqual(sig.shape, (8, 100))
         analysed = df_out[df_out["noise_analysis_index"].notna()]
         by_reg = analysed.groupby("region")[["gp_noise_sigma", "gp_snr"]].mean()
@@ -121,9 +126,12 @@ class TestNoiseAnalysisAndDenoising(unittest.TestCase):
 
         # Selective regional denoise and apply_denoise toggle
         raw_backup = ary_i.copy()
-        active_f, non_den, den = denoise_regional_spectra(
-            ary_i, ary_e, df_meta, {"apply_denoise": False, "regions": ["Ti2p"], "method": "savgol"}
+        den_res = denoise_regional_spectra(
+            bundle, {"apply_denoise": False, "regions": ["Ti2p"], "method": "savgol"}
         )
+        active_f = den_res.bundle_active.ary_intensity
+        non_den = den_res.bundle_non_denoised.ary_intensity
+        den = den_res.bundle_denoised.ary_intensity
         np.testing.assert_array_equal(active_f, raw_backup)
         np.testing.assert_array_equal(non_den, raw_backup)
 
@@ -135,12 +143,13 @@ class TestNoiseAnalysisAndDenoising(unittest.TestCase):
     def test_defensive_error_handling(self) -> None:
         """Table-driven test for invalid noise and denoise configurations."""
         ary_i, ary_e, df_meta = _make_data({"Ti2p": 0.05, "O1s": 0.05})
+        bundle = SpectralDataBundle(ary_i, ary_e, df_meta)
         with self.assertRaises(ValueError):
-            denoise_spectrum_savgol(ary_e[0], ary_i[0], {"window_length": 10})  # Even window
+            denoise_spectrum_savgol(ary_i[0], ary_e[0], {"window_length": 10})  # Even window
         with self.assertRaises(ValueError):
-            denoise_spectrum_fourier(ary_e[0], ary_i[0], {"cutoff_ratio": 1.5})
+            denoise_spectrum_fourier(ary_i[0], ary_e[0], {"cutoff_ratio": 1.5})
         with self.assertRaises(ValueError):
-            perform_spectral_noise_analysis(ary_i, ary_e, df_meta, {**_FAST, "regions": ["BadRegion"]})
+            perform_spectral_noise_analysis(bundle, {**_FAST, "regions": ["BadRegion"]})
 
 
 class TestNoiseVisualization(unittest.TestCase):
@@ -160,7 +169,7 @@ class TestNoiseVisualization(unittest.TestCase):
     def test_plot_spectral_noise_analysis_and_convergence(self) -> None:
         """Verify diagnostic multi-panel noise plots and GP parameter convergence tracing."""
         h = trace_gp_hyperparameter_convergence(
-            self.ary_e[0], self.ary_i[0], {"training": {"num_iterations": 10, "learning_rate": 0.1}}
+            self.ary_i[0], self.ary_e[0], {"training": {"num_iterations": 10, "learning_rate": 0.1}}
         )
         self.assertIn("loss", h)
         self.assertEqual(len(h["loss"]), 10)
@@ -176,9 +185,12 @@ class TestNoiseVisualization(unittest.TestCase):
 
     def test_plot_denoise_comparisons(self) -> None:
         """Verify raw vs denoised spectral comparison and atomic percentage MAE plots."""
-        _, ary_raw, ary_den = denoise_regional_spectra(
-            self.ary_i, self.ary_e, self.df_meta, {"regions": ["Ti2p"], "method": "savgol"}
+        bundle = SpectralDataBundle(self.ary_i, self.ary_e, self.df_meta)
+        den_res = denoise_regional_spectra(
+            bundle, {"regions": ["Ti2p"], "method": "savgol"}
         )
+        ary_raw = den_res.bundle_non_denoised.ary_intensity
+        ary_den = den_res.bundle_denoised.ary_intensity
         fig_spec, axes = plot_denoise_spectrum_comparison(
             self.ary_e, (ary_raw, ary_den), self.df_meta, {"die": 0}
         )
@@ -187,7 +199,7 @@ class TestNoiseVisualization(unittest.TestCase):
         self.assertEqual(len(lines), 2)
 
         df_samples, df_summary = compare_denoised_atomic_percentages(
-            self.ary_e, (ary_raw, ary_den), self.df_meta
+            den_res.bundle_non_denoised, den_res.bundle_denoised
         )
         fig_box, ax_box = plot_denoise_atomic_percentage_mae(df_samples)
         self.assertIsInstance(fig_box, matplotlib.figure.Figure)

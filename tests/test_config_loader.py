@@ -214,16 +214,20 @@ class TestConfigLoader(unittest.TestCase):
         from unittest.mock import patch
         import numpy as np
         import pandas as pd
+        from utility.bundle import SpectralDataBundle
+        from utility.contracts import VisualizationInputs
         from visualization.dispatcher import dispatch_visualizations
 
         df_meta = pd.DataFrame(
             [{"measurement_id": "M1", "die": 0, "region": "Ti2p", "spectrum_index": 0}]
         )
-        data = {
-            "df_meta": df_meta,
-            "ary_intensity": np.ones((1, 10)),
-            "ary_energy": np.linspace(450, 460, 10).reshape(1, 10),
-        }
+        data = VisualizationInputs(
+            data_original=SpectralDataBundle(
+                np.ones((1, 10)),
+                np.linspace(450, 460, 10).reshape(1, 10),
+                df_meta,
+            )
+        )
         disabled_keys = (
             "pairing_timeline",
             "spectral_noise_analysis",

@@ -10,12 +10,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from utility.intensity_ratio import (
+from diagnostics.intensity_ratio import (
     compute_paired_intensity_ratios,
     compute_ratio_variance_decomposition,
 )
+from utility.bundle import SpectralDataBundle
+from utility.contracts import VisualizationInputs
 from visualization.dispatcher import DEFAULT_PLOT_TOGGLES, dispatch_visualizations
-from visualization.plot_intensity_ratio import (
+from diagnostics.plot_intensity_ratio import (
     plot_intensity_ratio_diagnostics,
     plot_ratio_calendar_timeline,
     plot_ratio_spatial_xy,
@@ -153,8 +155,7 @@ class TestIntensityRatioComputation(unittest.TestCase):
     def test_double_ratio_signed_lag_reuse_and_spot_distance(self) -> None:
         """Verifies double ratios, signed dt, t7 reuse count, and distance."""
         ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
-        df_ratios = compute_paired_intensity_ratios(
-            ary_i, ary_e, df_meta, config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
         )
         self.assertEqual(len(df_ratios), 18 * 2 * 4)
         self.assertEqual(df_ratios["anchor_region"].iloc[0], "O1s")
@@ -192,10 +193,7 @@ class TestIntensityRatioComputation(unittest.TestCase):
     def test_explicit_excursion_window_and_invalid_inputs(self) -> None:
         """Verifies explicit excursion_window override and error handling."""
         ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
-        df_win = compute_paired_intensity_ratios(
-            ary_i,
-            ary_e,
-            df_meta,
+        df_win = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta),
             config={
                 "source_tool": "K4",
                 "excursion_window": ["2026-01-15", "2026-01-21"],
@@ -208,12 +206,10 @@ class TestIntensityRatioComputation(unittest.TestCase):
         self.assertGreater(len(exc_times), 0)
 
         with self.assertRaises(ValueError):
-            compute_paired_intensity_ratios(
-                ary_i, ary_e, df_meta, config={"anchor_region": "MISSING"}
+            compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"anchor_region": "MISSING"}
             )
         with self.assertRaises(ValueError):
-            compute_paired_intensity_ratios(
-                ary_i, ary_e, df_meta, config={"excursion_window": ["2026-01-01"]}
+            compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"excursion_window": ["2026-01-01"]}
             )
 
     def test_variance_decomposition_tracks_signal_and_handles_missing(self) -> None:
@@ -221,8 +217,7 @@ class TestIntensityRatioComputation(unittest.TestCase):
         ary_i, ary_e, df_meta = _build_synthetic_paired_dataset(
             include_xy=False, include_t7=False
         )
-        df_ratios = compute_paired_intensity_ratios(
-            ary_i, ary_e, df_meta, config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
         )
         df_r2 = compute_ratio_variance_decomposition(
             df_ratios, config={"metric": "net_area"}
@@ -238,8 +233,7 @@ class TestIntensityRatioComputation(unittest.TestCase):
         df_bad = df_meta.copy()
         df_bad.loc[df_bad.index[0], "measurement_id"] = np.nan
         df_bad.loc[df_bad.index[0], "split"] = np.nan
-        df_ratios = compute_paired_intensity_ratios(
-            ary_i, ary_e, df_bad, config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_bad), config={"source_tool": "K4"}
         )
         self.assertTrue(df_ratios["measurement_id"].isna().any())
         self.assertTrue(df_ratios["split"].isna().any())
@@ -295,8 +289,7 @@ class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
     def test_multimaterial_and_order_coloring_labels(self) -> None:
         """Verifies material legends in reuse plot and order labels in lag."""
         ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
-        df_ratios = compute_paired_intensity_ratios(
-            ary_i, ary_e, df_meta, config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
         )
         fig_lag = plot_ratio_vs_signed_time_diff(df_ratios)
         lag_labels = fig_lag.axes[0].get_legend_handles_labels()[1]
@@ -317,8 +310,7 @@ class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
         ary_i, ary_e, df_meta = _build_synthetic_paired_dataset(
             include_excursion=False, include_xy=False, include_t7=False
         )
-        df_ratios = compute_paired_intensity_ratios(
-            ary_i, ary_e, df_meta, config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
         )
         df_r2 = compute_ratio_variance_decomposition(df_ratios)
 
@@ -332,8 +324,7 @@ class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
     def test_plot_edge_cases_missing_region_shifted_grid_and_cols(self) -> None:
         """Handles absent target_region, shifted grids, and missing columns."""
         ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
-        df_ratios = compute_paired_intensity_ratios(
-            ary_i, ary_e, df_meta, config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
         )
         df_nan_die = df_ratios.copy()
         df_nan_die["die"] = np.nan
@@ -364,11 +355,9 @@ class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
         ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
         with tempfile.TemporaryDirectory() as tmpdir:
             rendered = dispatch_visualizations(
-                {
-                    "ary_intensity": ary_i,
-                    "ary_energy": ary_e,
-                    "df_meta": df_meta,
-                },
+                VisualizationInputs(
+                    data_original=SpectralDataBundle(ary_i, ary_e, df_meta)
+                ),
                 config={
                     "show_plots": True,
                     "output_directory": tmpdir,

@@ -253,12 +253,12 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
         y = (x * 1.05).astype(np.float32)
         meta = [
             {
-                "die_one_hot": np.eye(3, dtype=np.float32)[i % 3],
-                "source_tool_one_hot": np.array([1.0, 0.0], dtype=np.float32),
-                "target_tool_one_hot": np.array([0.0, 1.0], dtype=np.float32),
+                "die_index": i % 3,
+                "source_tool_index": 0,
+                "target_tool_index": 1,
                 "time_standardized": float(i) * 0.1,
                 "total_flux_single_die_standardized": float(i) * 0.1,
-                "region_one_hot": np.eye(2, dtype=np.float32)[0],
+                "region_index": 0,
                 "relative_intensity_single_region": 0.5,
                 "energy_bounds": np.array([0.45, 0.47], dtype=np.float32),
             }
@@ -347,12 +347,12 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
         y = (x * 1.05).astype(np.float32)
         meta = [
             {
-                "die_one_hot": np.eye(3, dtype=np.float32)[i % 3],
-                "source_tool_one_hot": np.array([1.0, 0.0], dtype=np.float32),
-                "target_tool_one_hot": np.array([0.0, 1.0], dtype=np.float32),
+                "die_index": i % 3,
+                "source_tool_index": 0,
+                "target_tool_index": 1,
                 "time_standardized": float(i) * 0.1,
                 "total_flux_single_die_standardized": float(i) * 0.1,
-                "region_one_hot": np.eye(2, dtype=np.float32)[0],
+                "region_index": 0,
                 "relative_intensity_single_region": 0.5,
                 "energy_bounds": np.array([0.45, 0.47], dtype=np.float32),
             }

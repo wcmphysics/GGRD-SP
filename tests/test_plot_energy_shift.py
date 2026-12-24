@@ -10,6 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
 from utility.energy_shift import (
     compute_paired_energy_shifts,
     estimate_peak_energy,
@@ -128,9 +129,9 @@ class TestEnergyShiftPlots(unittest.TestCase):
     def test_compute_paired_shifts_distinguishes_codes_and_signs(self) -> None:
         """Computes positive/negative delta_e and preserves material codes."""
         df_shifts = compute_paired_energy_shifts(
-            self.ary_intensity,
-            self.ary_energy,
-            self.df_meta,
+            SpectralDataBundle(
+                self.ary_intensity, self.ary_energy, self.df_meta
+            ),
             config={"source_tool": "K4"},
         )
         self.assertEqual(len(df_shifts), 8)
@@ -160,9 +161,9 @@ class TestEnergyShiftPlots(unittest.TestCase):
         df_with_meta["split"] = "train"
 
         df_shifts = compute_paired_energy_shifts(
-            self.ary_intensity,
-            self.ary_energy,
-            df_with_meta,
+            SpectralDataBundle(
+                self.ary_intensity, self.ary_energy, df_with_meta
+            ),
             config={"source_tool": "K4"},
         )
         for col in (
@@ -181,9 +182,9 @@ class TestEnergyShiftPlots(unittest.TestCase):
 
         # Missing 'path' in df_meta still yields a 'path' column (None values).
         df_no_path = compute_paired_energy_shifts(
-            self.ary_intensity,
-            self.ary_energy,
-            self.df_meta,
+            SpectralDataBundle(
+                self.ary_intensity, self.ary_energy, self.df_meta
+            ),
             config={"source_tool": "K4"},
         )
         self.assertIn("path", df_no_path.columns)

@@ -141,10 +141,17 @@ class TestGPFluxPipeline(unittest.TestCase):
             "noise_relative_std": 0.01,
             "seed": 42,
         }
-        i_arr, e_arr, meta = generate_pseudo_measurements(gen_cfg)
-        meta = calculate_flux_and_intensity(i_arr, e_arr, meta)
-        meta = pair_source_target_spectra(
-            meta,
+        from utility.bundle import SpectralDataBundle
+
+        raw_bundle = generate_pseudo_measurements(gen_cfg)
+        meta = calculate_flux_and_intensity(
+            raw_bundle.ary_intensity, raw_bundle.ary_energy, raw_bundle.df_meta
+        )
+        bundle = SpectralDataBundle(
+            raw_bundle.ary_intensity, raw_bundle.ary_energy, meta
+        )
+        bundle = pair_source_target_spectra(
+            bundle,
             {
                 "source_tool": "J4",
                 "target_tool": "J5",
@@ -152,8 +159,8 @@ class TestGPFluxPipeline(unittest.TestCase):
                 "material": "all",
             },
         )
-        meta, _, _ = split_measurement_sessions(
-            meta,
+        split_res = split_measurement_sessions(
+            bundle,
             {
                 "source_tool": "J4",
                 "target_tool": "J5",
@@ -162,7 +169,7 @@ class TestGPFluxPipeline(unittest.TestCase):
                 "test_ratio": 0.25,
             },
         )
-        cls.df_meta = meta
+        cls.df_meta = split_res.bundle.df_meta
 
     def test_build_gp_flux_dataset(self) -> None:
         """Verify dataset extraction, absolute elapsed days, and splitting."""
@@ -375,18 +382,26 @@ class TestGPFluxPipeline(unittest.TestCase):
             "interval_hours_range": (2.0, 5.0),
             "seed": 7,
         }
-        i_arr, e_arr, meta = generate_pseudo_measurements(gen_cfg)
-        meta = calculate_flux_and_intensity(i_arr, e_arr, meta)
-        meta = pair_source_target_spectra(
-            meta,
+        from utility.bundle import SpectralDataBundle
+
+        raw_bundle = generate_pseudo_measurements(gen_cfg)
+        meta = calculate_flux_and_intensity(
+            raw_bundle.ary_intensity, raw_bundle.ary_energy, raw_bundle.df_meta
+        )
+        sb = SpectralDataBundle(
+            raw_bundle.ary_intensity, raw_bundle.ary_energy, meta
+        )
+        sb = pair_source_target_spectra(
+            sb,
             {"source_tool": "J4", "target_tool": "J5", "material": "all"},
         )
-        meta, _, _ = split_measurement_sessions(
-            meta,
+        split_res = split_measurement_sessions(
+            sb,
             {"source_tool": "J4", "target_tool": "J5", "seed": 7},
         )
         bundle, df_m = run_gp_flux_pipeline(
-            meta, {"training": {"num_iterations": 5, "learning_rate": 0.05}}
+            split_res.bundle.df_meta,
+            {"training": {"num_iterations": 5, "learning_rate": 0.05}},
         )
         self.assertEqual(len(bundle["models"]), 4)
         self.assertIn(("J4", "TiAlC", "RCP_A"), bundle["models"])

@@ -11,7 +11,7 @@ import pandas as pd
 import yaml
 
 from utility.config_io import load_yaml
-from utility.delta_e_benchmark import (
+from benchmarks.delta_e_benchmark import (
     DEFAULT_MODEL_SPECS,
     DEFAULT_REGION_ORDER,
     ENERGY_INPUT_MODEL_SPECS,
@@ -27,7 +27,7 @@ from utility.delta_e_benchmark import (
     run_delta_e_benchmark,
 )
 from utility.pseudo_measurement import generate_pseudo_measurements
-from visualization.plot_delta_e_benchmark import (
+from benchmarks.plot_delta_e_benchmark import (
     _style_for_model,
     plot_film_ablation_heatmap,
     plot_metric_vs_delta_e_ratio,
@@ -493,7 +493,7 @@ class TestRunDeltaEBenchmarkIntegration(unittest.TestCase):
             out_root = tmp_path / "outputs"
 
             with patch(
-                "utility.delta_e_benchmark.utility.generate_pseudo_measurements",
+                "benchmarks.delta_e_benchmark.utility.generate_pseudo_measurements",
                 wraps=generate_pseudo_measurements,
             ) as gen_spy:
                 result = run_delta_e_benchmark(

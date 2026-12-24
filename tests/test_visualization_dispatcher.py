@@ -4,9 +4,12 @@ import unittest
 from unittest.mock import patch
 import matplotlib
 matplotlib.use("Agg")
+from dataclasses import replace
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
+from utility.contracts import VisualizationInputs
 from visualization.dispatcher import (
     DEFAULT_PLOT_TOGGLES,
     dispatch_visualizations,
@@ -38,23 +41,15 @@ class TestVisualizationDispatcher(unittest.TestCase):
                 for i in range(4)
             ]
         )
-        self.pipeline_data = {
-            "df_meta": self.df_meta,
-            "ary_intensity": self.ary_intensity,
-            "ary_energy": self.ary_energy,
-            "data_original": (
-                self.ary_intensity,
-                self.ary_energy,
-                self.df_meta,
-            ),
-            "data_predicted": (
-                self.ary_intensity,
-                self.ary_energy,
-                self.df_meta,
-            ),
-            "training_results": {"histories": {"Al2p": {"train_loss": [1.0], "val_loss": [0.9]}}},
-            "df_atomic_percentage_samples": pd.DataFrame({"Al": [50.0], "O": [50.0]}),
-        }
+        self.bundle_orig = SpectralDataBundle(
+            self.ary_intensity, self.ary_energy, self.df_meta
+        )
+        self.pipeline_data = VisualizationInputs(
+            data_original=self.bundle_orig,
+            data_predicted=self.bundle_orig,
+            training_results={"histories": {"Al2p": {"train_loss": [1.0], "val_loss": [0.9]}}},
+            df_atomic_percentage_samples=pd.DataFrame({"Al": [50.0], "O": [50.0]}),
+        )
 
     def test_show_plots_false_renders_nothing(self) -> None:
         """Verify show_plots=False returns empty list and skips rendering."""
@@ -123,13 +118,13 @@ class TestVisualizationDispatcher(unittest.TestCase):
         mock_denoise_at: unittest.mock.MagicMock,
     ) -> None:
         """Verify denoise comparison plots dispatch when toggles active."""
-        data = {
-            **self.pipeline_data,
-            "denoise_intensity_pair": (self.ary_intensity, self.ary_intensity),
-            "df_denoise_atomic_samples": pd.DataFrame(
+        data = replace(
+            self.pipeline_data,
+            denoise_intensity_pair=(self.ary_intensity, self.ary_intensity),
+            df_denoise_atomic_samples=pd.DataFrame(
                 {"region": ["Al2p"], "abs_diff_atomic_percentage": [0.1]}
             ),
-        }
+        )
         cfg = {
             "show_plots": True,
             "plots": {
@@ -155,7 +150,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
         """Verify gp_die_flux_timeline dispatches plot_gp_die_flux_timeline."""
         gp_bundle = {"models": {}, "datasets": {}}
         gp_flux_cfg = {"plots": {"gp_die_flux_timeline": True}}
-        data = {**self.pipeline_data, "gp_bundle": gp_bundle}
+        data = replace(self.pipeline_data, gp_bundle=gp_bundle)
         cfg = {
             "show_plots": True,
             "gp_flux_config": gp_flux_cfg,
@@ -222,13 +217,12 @@ class TestVisualizationDispatcher(unittest.TestCase):
             ]
         )
         ary = np.ones((2, 10))
-        data = {
-            "df_meta": df_meta,
-            "ary_intensity": ary,
-            "ary_energy": np.tile(np.linspace(13, 23, 10), (2, 1)),
-            "data_original": (ary, ary, df_meta),
-            "noise_analysis": (ary, ary * 0.1),
-        }
+        data = VisualizationInputs(
+            data_original=SpectralDataBundle(
+                ary, np.tile(np.linspace(13, 23, 10), (2, 1)), df_meta
+            ),
+            noise_analysis=(ary, ary * 0.1),
+        )
         enabled = {
             "shirley_background",
             "spectral_noise_analysis",
@@ -396,21 +390,23 @@ class TestVisualizationDispatcher(unittest.TestCase):
         mock_atom_mae: unittest.mock.MagicMock,
     ) -> None:
         """Both 1st-model and 2nd-model evaluation/quantification plots render."""
-        data_orig_2nd = (self.ary_intensity * 2.0, self.ary_energy, self.df_meta)
-        data_2nd = (self.ary_intensity, self.ary_energy, self.df_meta)
+        data_orig_2nd = SpectralDataBundle(
+            self.ary_intensity * 2.0, self.ary_energy, self.df_meta
+        )
+        data_2nd = self.bundle_orig
         splits_1st = {"train": ["M_0"], "val": [], "test": []}
         splits_2nd = {"train": ["M_2"], "val": [], "test": []}
-        pipeline_data = {
-            **self.pipeline_data,
-            "data_original_2nd": data_orig_2nd,
-            "data_predicted_2nd": data_2nd,
-            "training_results_2nd": {
+        pipeline_data = replace(
+            self.pipeline_data,
+            data_original_2nd=data_orig_2nd,
+            data_predicted_2nd=data_2nd,
+            training_results_2nd={
                 "histories": {"Al2p": {"train_loss": [0.5], "val_loss": [0.4]}}
             },
-            "df_atomic_percentage_samples_2nd": pd.DataFrame(
+            df_atomic_percentage_samples_2nd=pd.DataFrame(
                 {"Al": [50.0], "O": [50.0]}
             ),
-        }
+        )
         cfg = {
             "show_plots": True,
             "output_directory": "out_test",
@@ -448,7 +444,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
         first_stage_calls = mock_pred_cmp.call_args_list[:3]
         second_stage_calls = mock_pred_cmp.call_args_list[3:]
         for call in first_stage_calls:
-            self.assertIs(call.args[0], self.pipeline_data["data_original"])
+            self.assertIs(call.args[0], self.pipeline_data.data_original)
             self.assertEqual(call.kwargs["config"]["session_splits"], splits_1st)
         for call in second_stage_calls:
             self.assertIs(call.args[0], data_orig_2nd)
@@ -462,12 +458,12 @@ class TestVisualizationDispatcher(unittest.TestCase):
         mock_atom_mae: unittest.mock.MagicMock,
     ) -> None:
         """Verify atomic_percentage.splits filters both 1st and 2nd models."""
-        data = {
-            **self.pipeline_data,
-            "df_atomic_percentage_samples_2nd": pd.DataFrame(
+        data = replace(
+            self.pipeline_data,
+            df_atomic_percentage_samples_2nd=pd.DataFrame(
                 {"Al": [50.0], "O": [50.0]}
             ),
-        }
+        )
         cfg = {
             "show_plots": True,
             "output_directory": "out_test",

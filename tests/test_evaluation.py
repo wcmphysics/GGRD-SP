@@ -159,32 +159,32 @@ class TestEvaluationMetrics(unittest.TestCase):
         """Verify format_side_by_side_metrics produces multi-split columns."""
         df_samples = pd.DataFrame([
             {
-                "region": "Al2p", "split": "train", "normalized_mse": 0.001,
+                "region": "Al2p", "split": "train", "MSE_normalized_by_target": 0.001,
                 "rmse": 10.0, "peak_error_percentage": 2.0,
                 "chebyshev_error_peak_normalized_percentage": 4.0,
             },
             {
-                "region": "Al2p", "split": "val", "normalized_mse": 0.002,
+                "region": "Al2p", "split": "val", "MSE_normalized_by_target": 0.002,
                 "rmse": 12.0, "peak_error_percentage": 2.5,
                 "chebyshev_error_peak_normalized_percentage": 5.0,
             },
             {
-                "region": "Al2p", "split": "test", "normalized_mse": 0.003,
+                "region": "Al2p", "split": "test", "MSE_normalized_by_target": 0.003,
                 "rmse": 14.0, "peak_error_percentage": 3.0,
                 "chebyshev_error_peak_normalized_percentage": 6.0,
             },
             {
-                "region": "O1s", "split": "train", "normalized_mse": 0.004,
+                "region": "O1s", "split": "train", "MSE_normalized_by_target": 0.004,
                 "rmse": 20.0, "peak_error_percentage": 1.5,
                 "chebyshev_error_peak_normalized_percentage": 3.0,
             },
             {
-                "region": "O1s", "split": "val", "normalized_mse": 0.005,
+                "region": "O1s", "split": "val", "MSE_normalized_by_target": 0.005,
                 "rmse": 22.0, "peak_error_percentage": 1.8,
                 "chebyshev_error_peak_normalized_percentage": 3.5,
             },
             {
-                "region": "O1s", "split": "test", "normalized_mse": 0.006,
+                "region": "O1s", "split": "test", "MSE_normalized_by_target": 0.006,
                 "rmse": 25.0, "peak_error_percentage": 2.2,
                 "chebyshev_error_peak_normalized_percentage": 4.5,
             },
@@ -210,7 +210,7 @@ class TestEvaluationMetrics(unittest.TestCase):
         custom_cfg = {
             "splits": ["train", "val", "test"],
             "metrics": [
-                "norm_mse",
+                "mse_normalized_by_target",
                 "rmse",
                 "peak_error_percentage",
                 "chebyshev_error_peak_normalized_percentage",
@@ -240,7 +240,7 @@ class TestEvaluationMetrics(unittest.TestCase):
             config={
                 "splits": ["train", "test"],
                 "metrics": [
-                    "norm_mse",
+                    "mse_normalized_by_target",
                     "chebyshev_error_peak_normalized_percentage",
                 ],
                 "format_str": False,

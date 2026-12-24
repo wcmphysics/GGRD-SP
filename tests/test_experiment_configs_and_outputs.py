@@ -216,12 +216,13 @@ class TestRunOutputAndVisualizationArchiving(unittest.TestCase):
             )
             ary_e = np.tile(np.linspace(450.0, 470.0, 16), (2, 1))
             ary_i = np.ones((2, 16))
-            data = {
-                "df_meta": df_meta,
-                "ary_intensity": ary_i,
-                "ary_energy": ary_e,
-                "training_results": {"histories": {"Ti2p": {"train_loss": [1.0, 0.5], "val_loss": [1.1, 0.6]}}},
-            }
+            from utility.bundle import SpectralDataBundle
+            from utility.contracts import VisualizationInputs
+
+            data = VisualizationInputs(
+                data_original=SpectralDataBundle(ary_i, ary_e, df_meta),
+                training_results={"histories": {"Ti2p": {"train_loss": [1.0, 0.5], "val_loss": [1.1, 0.6]}}},
+            )
             toggles = {k: False for k in DEFAULT_PLOT_TOGGLES}
             toggles["training_history"] = True
             toggles["pairing_timeline"] = True

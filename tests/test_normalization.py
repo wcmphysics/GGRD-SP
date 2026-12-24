@@ -1,10 +1,11 @@
-"""Unit tests for Stage 2 spectral normalization."""
+"""Unit tests for Stage 5 spectral normalization."""
 
 import unittest
 import warnings
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
 from utility.normalization import normalize_spectral_data
 
 
@@ -56,35 +57,31 @@ class TestNormalization(unittest.TestCase):
                 },
             ]
         )
+        self.bundle = SpectralDataBundle(
+            self.ary_intensity, self.ary_energy, self.df_meta
+        )
 
     def test_normalize_by_total_flux_single_die(self) -> None:
         """Verify by_total_flux_single_die mode divides each region by die flux."""
-        norm_i, norm_e, meta = normalize_spectral_data(
-            self.ary_intensity,
-            self.ary_energy,
-            self.df_meta,
+        res = normalize_spectral_data(
+            self.bundle,
             config={"normalization_mode": "by_total_flux_single_die"},
         )
+        self.assertEqual(res.normalization_mode, "by_total_flux_single_die")
+        norm_i, norm_e = res.bundle.ary_intensity, res.bundle.ary_energy
         self.assertEqual(norm_i.shape, self.ary_intensity.shape)
         np.testing.assert_array_equal(norm_e, self.ary_energy)
-
-        # Die 0 total flux: area(0) + area(1) = (100 * 10) + (200 * 10) = 3000
-        expected_0 = 100.0 / 3000.0
-        np.testing.assert_allclose(norm_i[0], expected_0, rtol=1e-5)
+        np.testing.assert_allclose(norm_i[0], 100.0 / 3000.0, rtol=1e-5)
 
     def test_normalize_by_mean_intensity_single_die(self) -> None:
         """Verify by_mean_intensity_single_die divides each region by die mean."""
-        norm_i, norm_e, meta = normalize_spectral_data(
-            self.ary_intensity,
-            self.ary_energy,
-            self.df_meta,
+        res = normalize_spectral_data(
+            self.bundle,
             config={"normalization_mode": "by_mean_intensity_single_die"},
         )
-        self.assertEqual(norm_i.shape, self.ary_intensity.shape)
-        # Die 0: 100 / 150 = 2/3, 200 / 150 = 4/3
+        norm_i = res.bundle.ary_intensity
         np.testing.assert_allclose(norm_i[0], 100.0 / 150.0, rtol=1e-5)
         np.testing.assert_allclose(norm_i[1], 200.0 / 150.0, rtol=1e-5)
-        # Die 1: 300 / 350, 400 / 350
         np.testing.assert_allclose(norm_i[2], 300.0 / 350.0, rtol=1e-5)
         np.testing.assert_allclose(norm_i[3], 400.0 / 350.0, rtol=1e-5)
 
@@ -95,44 +92,43 @@ class TestNormalization(unittest.TestCase):
         df_no_col = self.df_meta.drop(columns=["mean_intensity_single_die"])
         with self.assertRaises(ValueError) as ctx:
             normalize_spectral_data(
-                self.ary_intensity,
-                self.ary_energy,
-                df_no_col,
+                SpectralDataBundle(
+                    self.ary_intensity, self.ary_energy, df_no_col
+                ),
                 config={"normalization_mode": "by_mean_intensity_single_die"},
             )
         self.assertIn("mean_intensity_single_die", str(ctx.exception))
 
     def test_normalize_by_regional_max_intensity(self) -> None:
         """Verify by_regional_max_intensity normalizes each spectrum to peak 1.0."""
-        norm_i, norm_e, meta = normalize_spectral_data(
-            self.ary_intensity,
-            self.ary_energy,
-            self.df_meta,
+        res = normalize_spectral_data(
+            self.bundle,
             config={"normalization_mode": "by_regional_max_intensity"},
         )
         for idx in range(4):
-            self.assertAlmostEqual(float(norm_i[idx].max()), 1.0, places=5)
+            self.assertAlmostEqual(
+                float(res.bundle.ary_intensity[idx].max()), 1.0, places=5
+            )
 
     def test_normalize_no_normalization(self) -> None:
-        """Verify no_normalization mode leaves intensity unscaled."""
-        norm_i, norm_e, meta = normalize_spectral_data(
-            self.ary_intensity,
-            self.ary_energy,
-            self.df_meta,
+        """Verify no_normalization leaves intensity unscaled without attrs."""
+        res = normalize_spectral_data(
+            self.bundle,
             config={"normalization_mode": "no_normalization"},
         )
-        self.assertEqual(norm_i.shape, self.ary_intensity.shape)
-        np.testing.assert_array_equal(norm_i, self.ary_intensity)
-        self.assertIn("normalization_scale", meta.columns)
+        meta = res.bundle.df_meta
+        self.assertEqual(res.normalization_mode, "no_normalization")
+        self.assertNotIn("normalization_mode", meta.attrs)
+        np.testing.assert_array_equal(
+            res.bundle.ary_intensity, self.ary_intensity
+        )
         np.testing.assert_array_equal(meta["normalization_scale"].to_numpy(), 1.0)
         pd.testing.assert_frame_equal(
             meta.drop(columns=["normalization_scale"]), self.df_meta
         )
 
     def test_normalize_by_regional_max_intensity_of_source(self) -> None:
-        """Verify by_regional_max_intensity_of_source divides paired source and target
-        by source peak while leaving unpaired spectra unscaled.
-        """
+        """Paired source & target divided by source peak; unpaired untouched."""
         paired_meta = pd.DataFrame(
             [
                 {
@@ -169,19 +165,16 @@ class TestNormalization(unittest.TestCase):
                 },
             ]
         )
-        norm_i, norm_e, meta = normalize_spectral_data(
-            self.ary_intensity,
-            self.ary_energy,
-            paired_meta,
+        res = normalize_spectral_data(
+            SpectralDataBundle(
+                self.ary_intensity, self.ary_energy, paired_meta
+            ),
             config={"normalization_mode": "by_regional_max_intensity_of_source"},
         )
-        # Source 0 (peak 100): 100 / 100 = 1.0
+        norm_i = res.bundle.ary_intensity
         np.testing.assert_allclose(norm_i[0], 1.0, rtol=1e-5)
-        # Paired Target 2 (orig 300): 300 / 100 = 3.0
         np.testing.assert_allclose(norm_i[2], 3.0, rtol=1e-5)
-        # Unpaired Source 1: left unscaled at 200.0
         np.testing.assert_allclose(norm_i[1], 200.0, rtol=1e-5)
-        # Unpaired Target 3: left unscaled at 400.0
         np.testing.assert_allclose(norm_i[3], 400.0, rtol=1e-5)
 
     def test_normalize_scale_less_than_eps_emits_warning(self) -> None:
@@ -192,46 +185,45 @@ class TestNormalization(unittest.TestCase):
 
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            norm_i, _, _ = normalize_spectral_data(
-                zero_intensity,
-                self.ary_energy,
-                df_zero,
+            normalize_spectral_data(
+                SpectralDataBundle(zero_intensity, self.ary_energy, df_zero),
                 config={
                     "normalization_mode": "by_mean_intensity_single_die",
                     "eps": 1e-6,
                 },
             )
-            self.assertTrue(any(issubclass(w.category, UserWarning) for w in caught))
             self.assertTrue(
-                any("<= eps" in str(w.message) for w in caught)
+                any(issubclass(w.category, UserWarning) for w in caught)
             )
+            self.assertTrue(any("<= eps" in str(w.message) for w in caught))
 
     def test_invalid_normalization_mode_raises(self) -> None:
         """Verify ValueError is raised for unrecognized normalization_mode."""
         with self.assertRaises(ValueError) as ctx:
             normalize_spectral_data(
-                self.ary_intensity,
-                self.ary_energy,
-                self.df_meta,
+                self.bundle,
                 config={"normalization_mode": "invalid_mode"},
             )
         self.assertIn("invalid_mode", str(ctx.exception))
 
     def test_normalization_scale_attached(self) -> None:
-        """Verify normalization_scale column is attached to df_meta across modes."""
-        _, _, meta_flux = normalize_spectral_data(
-            self.ary_intensity, self.ary_energy, self.df_meta,
+        """Verify normalization_scale column is attached across modes."""
+        res_flux = normalize_spectral_data(
+            self.bundle,
             config={"normalization_mode": "by_total_flux_single_die"},
         )
-        self.assertIn("normalization_scale", meta_flux.columns)
-        self.assertAlmostEqual(meta_flux["normalization_scale"].iloc[0], 3000.0)
+        self.assertNotIn("normalization_mode", res_flux.bundle.df_meta.attrs)
+        self.assertAlmostEqual(
+            res_flux.bundle.df_meta["normalization_scale"].iloc[0], 3000.0
+        )
 
-        _, _, meta_mean = normalize_spectral_data(
-            self.ary_intensity, self.ary_energy, self.df_meta,
+        res_mean = normalize_spectral_data(
+            self.bundle,
             config={"normalization_mode": "by_mean_intensity_single_die"},
         )
-        self.assertIn("normalization_scale", meta_mean.columns)
-        self.assertAlmostEqual(meta_mean["normalization_scale"].iloc[0], 150.0)
+        self.assertAlmostEqual(
+            res_mean.bundle.df_meta["normalization_scale"].iloc[0], 150.0
+        )
 
 
 if __name__ == "__main__":

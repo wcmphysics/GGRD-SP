@@ -180,8 +180,25 @@ class TestSecondStageSplitting(unittest.TestCase):
                 },
             ]
         )
-        df_out, _, splits = split_measurement_sessions(
-            df_meta,
+        from utility.bundle import SpectralDataBundle
+
+        def _wrap(df: pd.DataFrame) -> SpectralDataBundle:
+            df = df.copy()
+            if "die" not in df.columns:
+                df["die"] = 0
+            if "region" not in df.columns:
+                df["region"] = "Ti2p"
+            if "spectrum_index" not in df.columns:
+                df["spectrum_index"] = np.arange(len(df))
+            n = len(df)
+            return SpectralDataBundle(
+                np.ones((n, 8), dtype=np.float32),
+                np.tile(np.linspace(450.0, 460.0, 8, dtype=np.float32), (n, 1)),
+                df,
+            )
+
+        split_res = split_measurement_sessions(
+            _wrap(df_meta),
             {
                 "method": "material",
                 "split_column": "split_2nd_model",
@@ -193,6 +210,7 @@ class TestSecondStageSplitting(unittest.TestCase):
                 },
             },
         )
+        df_out, splits = split_res.bundle.df_meta, split_res.session_splits
         self.assertIn("split_2nd_model", df_out.columns)
         self.assertEqual(
             df_out.loc[df_out["material"] == "PMG", "split_2nd_model"].iloc[0],
@@ -217,9 +235,17 @@ class TestSecondStageSplitting(unittest.TestCase):
                 }
             ]
         )
+        from utility.bundle import SpectralDataBundle
+
+        df_meta = df_meta.assign(die=0, region="Ti2p", spectrum_index=[0])
+        bundle = SpectralDataBundle(
+            np.ones((1, 8), dtype=np.float32),
+            np.linspace(450.0, 460.0, 8, dtype=np.float32).reshape(1, 8),
+            df_meta,
+        )
         with self.assertRaises(ValueError):
             split_measurement_sessions(
-                df_meta,
+                bundle,
                 {
                     "method": "material",
                     "split_column": "split_2nd_model",
@@ -438,6 +464,82 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         self.assertEqual(
             bundle_pred_2nd.ary_intensity.shape,
             bundle_pred_with_xy.ary_intensity.shape,
+        )
+
+    def test_stage_9b_categorical_film_survives_predict_spectra(self) -> None:
+        """Stage 9B categorical FiLM trains & predicts using scalar indices."""
+        from models.inference import predict_spectra
+        from utility.preprocessing import preprocess
+        import torch.nn as nn
+
+        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        prep_res = preprocess(bundle_target)
+        df_src = prep_res.bundle.df_meta.copy()
+        df_src = df_src[df_src["tool"] == "K4"].reset_index(drop=True)
+        df_src["spectrum_index"] = np.arange(len(df_src))
+        bundle_src = SpectralDataBundle(
+            bundle_pred_1st.ary_intensity[: len(df_src)],
+            bundle_pred_1st.ary_energy[: len(df_src)],
+            df_src,
+        )
+        bundle_pred_from_model = predict_spectra(
+            models={"all": nn.Identity()},
+            data=bundle_src,
+            config={"source_tool": "K4", "target_tool": "J5"},
+            encoding_spec=prep_res.encoding_spec,
+        )
+        for col in (
+            "die_index",
+            "source_tool_index",
+            "target_tool_index",
+            "region_index",
+            "element_bitmask",
+        ):
+            self.assertIn(col, bundle_pred_from_model.df_meta.columns)
+
+        sec_cfg = {
+            "unified_model": True,
+            "train_config": {
+                "resnet_channel": 8,
+                "num_layers": 2,
+                "kernel_size": 3,
+                "dropout": 0.0,
+                "use_batch_norm": False,
+                "padding_mode": "reflect",
+                "use_film": True,
+                "use_energy_input_channels": False,
+                "learning_rate": 0.005,
+                "epochs": 2,
+                "batch_size": 4,
+                "patience": 5,
+                "scheduler_type": "plateau",
+                **_base_film_cfg(
+                    encode_die=True,
+                    encode_tool=True,
+                    encode_region=True,
+                    encode_elements=True,
+                    encode_thickness=False,
+                    encode_temperature=False,
+                ),
+            },
+            "prediction": {"clamp_non_negative": True},
+        }
+        datasets = build_second_stage_datasets(
+            prep_res.bundle, bundle_pred_from_model, config=sec_cfg
+        )
+        criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
+        res = train_second_stage_models(
+            datasets, criterion, config=sec_cfg, encoding_spec=prep_res.encoding_spec
+        )
+        bundle_pred_2nd, _ = predict_second_stage_spectra(
+            res["models"],
+            bundle_pred_from_model,
+            config=sec_cfg["prediction"],
+            encoding_spec=prep_res.encoding_spec,
+        )
+        self.assertEqual(
+            bundle_pred_2nd.ary_intensity.shape,
+            bundle_pred_from_model.ary_intensity.shape,
         )
 
 

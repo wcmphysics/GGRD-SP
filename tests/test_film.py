@@ -18,21 +18,21 @@ class TestFiLMModulation(unittest.TestCase):
     def setUp(self) -> None:
         self.sample_meta = [
             {
-                "die_one_hot": [1.0, 0.0, 0.0],
-                "source_tool_one_hot": [1.0, 0.0],
-                "target_tool_one_hot": [0.0, 1.0],
-                "region_one_hot": [0.0, 1.0, 0.0, 0.0],
-                "element_multi_hot": [1.0, 1.0, 0.0],
+                "die_index": 0,
+                "source_tool_index": 0,
+                "target_tool_index": 1,
+                "region_index": 1,
+                "element_bitmask": 3,
                 "total_flux_single_die_standardized": -0.5,
                 "time_standardized": -1.0,
                 "relative_intensity_single_region": 0.85,
             },
             {
-                "die_one_hot": [0.0, 0.0, 1.0],
-                "source_tool_one_hot": [1.0, 0.0],
-                "target_tool_one_hot": [0.0, 1.0],
-                "region_one_hot": [0.0, 0.0, 0.0, 1.0],
-                "element_multi_hot": [0.0, 1.0, 1.0],
+                "die_index": 2,
+                "source_tool_index": 0,
+                "target_tool_index": 1,
+                "region_index": 3,
+                "element_bitmask": 6,
                 "total_flux_single_die_standardized": 1.25,
                 "time_standardized": 1.0,
                 "relative_intensity_single_region": 1.30,
@@ -87,13 +87,13 @@ class TestFiLMModulation(unittest.TestCase):
         """Verify missing mandatory metadata keys or unpaired rows raise error."""
         cfg = {**self.base_cfg, "num_samples": 1}
 
-        # Missing die_one_hot
-        bad_meta = [{k: v for k, v in self.sample_meta[0].items() if k != "die_one_hot"}]
+        # Missing die_index
+        bad_meta = [{k: v for k, v in self.sample_meta[0].items() if k != "die_index"}]
         with self.assertRaises(ValueError):
             prepare_film_condition_tensor(bad_meta, config=cfg)
 
-        # Unpaired row with target_tool_one_hot = None
-        unpaired_meta = [{**self.sample_meta[0], "target_tool_one_hot": None}]
+        # Unpaired row with target_tool_index = None
+        unpaired_meta = [{**self.sample_meta[0], "target_tool_index": None}]
         with self.assertRaises(ValueError):
             prepare_film_condition_tensor(unpaired_meta, config=cfg)
 
@@ -206,11 +206,22 @@ class TestFiLMModulation(unittest.TestCase):
             "encode_relative_intensity": False,
             "encode_elements": False,
         }
-        for bad_meta in ([{}], [{"region_one_hot": None}]):
+        for bad_meta in ([{}], [{"region_index": None}], [{"region_index": 9}]):
             with self.assertRaises(ValueError):
                 prepare_film_condition_tensor(bad_meta, config=region_cfg)
 
-        cond = prepare_film_condition_tensor([{"region_one_hot": [0.0, 1.0, 0.0, 0.0]}], config=region_cfg)
+        elem_cfg = {**region_cfg, "encode_region": False, "encode_elements": True}
+        with self.assertRaises(ValueError):
+            prepare_film_condition_tensor(
+                [{"element_bitmask": 1 << elem_cfg["num_elements"]}],
+                config=elem_cfg,
+            )
+        cond_b1 = prepare_film_condition_tensor(
+            {"region_index": [2]}, config=region_cfg
+        )
+        self.assertEqual(cond_b1["region_one_hot"].tolist(), [[0.0, 0.0, 1.0, 0.0]])
+
+        cond = prepare_film_condition_tensor([{"region_index": 1}], config=region_cfg)
         self.assertEqual(cond["region_one_hot"].tolist(), [[0.0, 1.0, 0.0, 0.0]])
 
         fg = FiLMGenerator(channels_list=[8], config=region_cfg)

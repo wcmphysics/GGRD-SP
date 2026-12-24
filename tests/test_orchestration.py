@@ -45,9 +45,9 @@ class TestOrchestrationPipeline(unittest.TestCase):
             },
             "seed": 123,
         }
-        ary_i, ary_e, df_meta = generate_pseudo_measurements(pseudo_cfg)
-        df_meta = pair_source_target_spectra(
-            df_meta,
+        bundle = generate_pseudo_measurements(pseudo_cfg)
+        bundle = pair_source_target_spectra(
+            bundle,
             config={
                 "source_tool": "J4",
                 "target_tool": "H1",
@@ -55,10 +55,15 @@ class TestOrchestrationPipeline(unittest.TestCase):
                 "material": "all",
             },
         )
-        ary_i, ary_e, df_meta = normalize_spectral_data(ary_i, ary_e, df_meta)
-        df_meta, _, session_splits = split_measurement_sessions(
-            df_meta, config={"source_tool": "J4", "target_tool": "H1", "seed": 42}
+        norm_res = normalize_spectral_data(bundle)
+        split_res = split_measurement_sessions(
+            norm_res.bundle,
+            config={"source_tool": "J4", "target_tool": "H1", "seed": 42},
         )
+        ary_i = split_res.bundle.ary_intensity
+        ary_e = split_res.bundle.ary_energy
+        df_meta = split_res.bundle.df_meta.copy()
+        session_splits = split_res.session_splits
         unique_tools = sorted(
             set(df_meta["tool"].dropna().astype(str).unique())
             | set(df_meta["target_tool"].dropna().astype(str).unique())

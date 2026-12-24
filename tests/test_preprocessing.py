@@ -4,6 +4,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
 from utility.preprocessing import preprocess
 
 
@@ -18,9 +19,9 @@ class TestPreprocessing(unittest.TestCase):
             np.linspace(100.0, 150.0, self.n_points, dtype=np.float32),
             (self.n_samples, 1),
         )
-        self.ary_intensity = np.ones(
-            (self.n_samples, self.n_points), dtype=np.float32
-        ) * 10.0
+        self.ary_intensity = (
+            np.ones((self.n_samples, self.n_points), dtype=np.float32) * 10.0
+        )
 
         self.df_meta = pd.DataFrame([
             {
@@ -64,95 +65,116 @@ class TestPreprocessing(unittest.TestCase):
                 "split": "test",
             },
         ])
-
-    def test_preprocess_physical_metrics_and_mappings(self) -> None:
-        """Verify physical metrics, tool mappings, and region mappings are created."""
-        df_out, tool_map, reg_map = preprocess(
+        self.bundle = SpectralDataBundle(
             self.ary_intensity, self.ary_energy, self.df_meta
         )
 
-        # Check physical metrics
+    def test_preprocess_physical_metrics_and_scalar_mappings(self) -> None:
+        """Verify metrics, scalar indices/bitmask, and no list one-hot cols."""
+        res = preprocess(self.bundle)
+        df_out = res.bundle.df_meta
+        spec = res.encoding_spec
+
+        # Physical metrics present.
         self.assertIn("total_flux_single_region", df_out.columns)
         self.assertIn("mean_intensity_single_region", df_out.columns)
         self.assertIn("total_flux_single_die", df_out.columns)
         self.assertIn("mean_intensity_single_die", df_out.columns)
 
-        # Check categorical tool mappings
-        self.assertIn("source_tool_index", df_out.columns)
-        self.assertIn("target_tool_index", df_out.columns)
-        self.assertIn("J4", tool_map)
-        self.assertIn("J5", tool_map)
-        self.assertEqual(df_out["source_tool_index"].iloc[0], tool_map["J4"])
-        self.assertEqual(df_out["target_tool_index"].iloc[0], tool_map["J5"])
+        # Scalar indices and element bitmask present; list columns removed.
+        for col in (
+            "die_index",
+            "source_tool_index",
+            "target_tool_index",
+            "region_index",
+            "element_bitmask",
+        ):
+            self.assertIn(col, df_out.columns)
+        for old_col in (
+            "die_one_hot",
+            "source_tool_one_hot",
+            "target_tool_one_hot",
+            "region_one_hot",
+            "element_multi_hot",
+        ):
+            self.assertNotIn(old_col, df_out.columns)
 
-        # Check region mappings
-        self.assertIn("region_index", df_out.columns)
-        self.assertIn("Al2p", reg_map)
-        self.assertIn("Ti2p", reg_map)
+        self.assertEqual(
+            df_out["source_tool_index"].iloc[0], spec.tool_index_mapping["J4"]
+        )
+        self.assertEqual(
+            df_out["target_tool_index"].iloc[0], spec.tool_index_mapping["J5"]
+        )
+        self.assertEqual(spec.num_regions, 2)
+        self.assertEqual(spec.num_elements, 2)
 
     def test_preprocess_feature_standardization_on_train_split(self) -> None:
         """Verify continuous features are standardized when split is present."""
-        df_out, _, _ = preprocess(
-            self.ary_intensity, self.ary_energy, self.df_meta
+        res = preprocess(self.bundle)
+        self.assertIn("time_standardized", res.bundle.df_meta.columns)
+        self.assertIn(
+            "total_flux_single_die_standardized", res.bundle.df_meta.columns
         )
-        self.assertIn("time_standardized", df_out.columns)
-        self.assertIn("total_flux_single_die_standardized", df_out.columns)
 
-    def test_preprocess_registers_into_config(self) -> None:
-        """Verify config dictionaries are updated with mappings."""
-        config = {
-            "training": {},
-            "prediction": {},
-        }
-        df_out, tool_map, reg_map = preprocess(
-            self.ary_intensity, self.ary_energy, self.df_meta, config=config
-        )
-        self.assertEqual(config["training"]["num_tools"], len(tool_map))
-        self.assertEqual(config["training"]["region_index_mapping"], reg_map)
-        self.assertEqual(config["prediction"]["region_index_mapping"], reg_map)
+    def test_preprocess_does_not_mutate_config(self) -> None:
+        """Verify preprocess returns encoding_spec without mutating config."""
+        config: dict[str, dict] = {"training": {}, "prediction": {}, "film": {}}
+        res = preprocess(self.bundle, config=config)
+        self.assertEqual(config["training"], {})
+        self.assertEqual(config["prediction"], {})
+        self.assertEqual(config["film"], {})
+        self.assertEqual(res.encoding_spec.num_tools, 2)
+        merged = res.encoding_spec.merge_into(config["training"])
+        self.assertEqual(merged["num_tools"], 2)
+        self.assertEqual(config["training"], {})
 
     def test_preprocess_without_target_tool_or_split(self) -> None:
         """Verify robust execution when target_tool or split are absent."""
         df_minimal = self.df_meta[
             ["spectrum_index", "tool", "measurement_id", "die", "region"]
         ].copy()
-        df_out, tool_map, reg_map = preprocess(
-            self.ary_intensity, self.ary_energy, df_minimal
+        res = preprocess(
+            SpectralDataBundle(self.ary_intensity, self.ary_energy, df_minimal)
         )
-        self.assertIn("source_tool_index", df_out.columns)
-        self.assertNotIn("target_tool_index", df_out.columns)
-        self.assertNotIn("time_standardized", df_out.columns)
-        self.assertEqual(len(tool_map), 2)
+        self.assertIn("source_tool_index", res.bundle.df_meta.columns)
+        self.assertNotIn("target_tool_index", res.bundle.df_meta.columns)
+        self.assertNotIn("time_standardized", res.bundle.df_meta.columns)
+        self.assertEqual(res.encoding_spec.num_tools, 2)
 
     def test_preprocess_missing_required_columns(self) -> None:
         """Verify ValueError is raised when required columns are missing."""
         for col in ["spectrum_index", "measurement_id", "die", "region", "tool"]:
             df_missing = self.df_meta.drop(columns=[col])
             with self.assertRaises(ValueError) as ctx:
-                preprocess(self.ary_intensity, self.ary_energy, df_missing)
+                preprocess(
+                    SpectralDataBundle(
+                        self.ary_intensity, self.ary_energy, df_missing
+                    )
+                )
             self.assertIn("missing required columns", str(ctx.exception))
 
     def test_preprocess_custom_fit_split(self) -> None:
         """Verify continuous feature standardization uses custom fit_split."""
-        df_out, _, _ = preprocess(
-            self.ary_intensity,
-            self.ary_energy,
-            self.df_meta,
-            config={"fit_split": "val"},
+        res = preprocess(self.bundle, config={"fit_split": "val"})
+        self.assertIn("time_standardized", res.bundle.df_meta.columns)
+        self.assertIn(
+            "total_flux_single_die_standardized", res.bundle.df_meta.columns
         )
-        self.assertIn("time_standardized", df_out.columns)
-        self.assertIn("total_flux_single_die_standardized", df_out.columns)
 
     def test_spectral_data_bundle_validation(self) -> None:
         """Verify SpectralDataBundle validates dimensions, shapes, and metadata."""
-        from utility.bundle import SpectralDataBundle
-
-        bundle = SpectralDataBundle(self.ary_intensity, self.ary_energy, self.df_meta)
+        bundle = SpectralDataBundle(
+            self.ary_intensity, self.ary_energy, self.df_meta
+        )
         self.assertIs(bundle.validate(), bundle)
         with self.assertRaises(ValueError):
-            SpectralDataBundle(np.ones((2, 3, 4)), self.ary_energy, self.df_meta).validate()
+            SpectralDataBundle(
+                np.ones((2, 3, 4)), self.ary_energy, self.df_meta
+            ).validate()
         with self.assertRaises(ValueError):
-            SpectralDataBundle(self.ary_intensity, np.ones((2, 3)), self.df_meta).validate()
+            SpectralDataBundle(
+                self.ary_intensity, np.ones((2, 3)), self.df_meta
+            ).validate()
 
 
 if __name__ == "__main__":

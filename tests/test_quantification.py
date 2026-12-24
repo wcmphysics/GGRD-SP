@@ -36,26 +36,26 @@ class TestShirleyBackground(unittest.TestCase):
         # Flat spectrum produces zero net area
         energy_flat = np.linspace(100, 110, 50)
         intensity_flat = np.full(50, 25.0)
-        bg_flat, area_flat = calculate_shirley_background(energy_flat, intensity_flat)
+        bg_flat, area_flat = calculate_shirley_background(intensity_flat, energy_flat)
         np.testing.assert_allclose(bg_flat, intensity_flat, atol=1e-6)
         self.assertAlmostEqual(area_flat, 0.0, places=4)
 
         # Descending energy grid works identically
         energy_desc = np.linspace(80, 70, 50)
         intensity_desc = 10.0 + 30.0 * np.exp(-0.5 * ((energy_desc - 75.0) / 0.8) ** 2)
-        bg_desc, area_desc = calculate_shirley_background(energy_desc, intensity_desc)
+        bg_desc, area_desc = calculate_shirley_background(intensity_desc, energy_desc)
         self.assertGreater(area_desc, 0.0)
         self.assertEqual(len(bg_desc), len(intensity_desc))
 
         # Length mismatch raises ValueError
         with self.assertRaises(ValueError):
-            calculate_shirley_background(np.array([1, 2, 3]), np.array([1, 2]))
+            calculate_shirley_background(np.array([1, 2]), np.array([1, 2, 3]))
 
     def test_shirley_endpoint_determination_strategies(self) -> None:
         """Verify edge, minima, and direct endpoint resolution with averaging."""
         # 1. Edge strategy
         idx_1, idx_2, i_1, i_2 = determine_shirley_endpoints(
-            self.energy, self.intensity, config={"strategy": "edge", "average_width_ev": 0.0}
+            self.intensity, self.energy, config={"strategy": "edge", "average_width_ev": 0.0}
         )
         self.assertEqual((idx_1, idx_2), (0, len(self.intensity) - 1))
         self.assertAlmostEqual(i_1, self.intensity[0], places=5)
@@ -66,14 +66,14 @@ class TestShirleyBackground(unittest.TestCase):
         int_shoulders[:10] += 30.0
         int_shoulders[-10:] += 30.0
         idx_m1, idx_m2, _, _ = determine_shirley_endpoints(
-            self.energy, int_shoulders, config={"strategy": "minima", "average_width_ev": 0.0}
+            int_shoulders, self.energy, config={"strategy": "minima", "average_width_ev": 0.0}
         )
         self.assertTrue(0 < idx_m1 < idx_m2 < len(self.intensity) - 1)
 
         # 3. Direct strategy with endpoints
         idx_d1, idx_d2, i_d1, i_d2 = determine_shirley_endpoints(
-            self.energy,
             self.intensity,
+            self.energy,
             config={"strategy": "direct", "energy_endpoints": (72.0, 78.0), "average_width_ev": 0.0},
         )
         expected_d1 = int(np.argmin(np.abs(self.energy - 72.0)))
@@ -84,8 +84,8 @@ class TestShirleyBackground(unittest.TestCase):
 
         # Reversed order produces identical indices
         idx_r1, idx_r2, _, _ = determine_shirley_endpoints(
-            self.energy,
             self.intensity,
+            self.energy,
             config={"strategy": "direct", "energy_endpoints": (78.0, 72.0), "average_width_ev": 0.0},
         )
         self.assertEqual((idx_d1, idx_d2), (idx_r1, idx_r2))
@@ -98,20 +98,20 @@ class TestShirleyBackground(unittest.TestCase):
 
         # Without averaging
         _, _, raw_i1, _ = determine_shirley_endpoints(
-            self.energy, noisy_int, config={"strategy": "edge", "average_width_ev": 0.0}
+            noisy_int, self.energy, config={"strategy": "edge", "average_width_ev": 0.0}
         )
         self.assertEqual(raw_i1, 50.0)
 
         # With averaging
         _, _, avg_i1, _ = determine_shirley_endpoints(
-            self.energy, noisy_int, config={"strategy": "edge", "average_width_ev": 1.0}
+            noisy_int, self.energy, config={"strategy": "edge", "average_width_ev": 1.0}
         )
         self.assertGreater(avg_i1, 90.0)
         self.assertLess(avg_i1, 100.0)
 
         # Background calculation with B(E) <= I(E)
         bg, net_area = calculate_shirley_background(
-            self.energy, self.intensity, config={"strategy": "minima", "average_width_ev": 1.0}
+            self.intensity, self.energy, config={"strategy": "minima", "average_width_ev": 1.0}
         )
         self.assertTrue(np.all(bg <= self.intensity + 1e-6))
         self.assertGreater(net_area, 0.0)
@@ -129,7 +129,7 @@ class TestShirleyBackground(unittest.TestCase):
         for name, cfg, expected_error in error_cases:
             with self.subTest(case=name):
                 with self.assertRaises(expected_error):
-                    determine_shirley_endpoints(self.energy, self.intensity, config=cfg)
+                    determine_shirley_endpoints(self.intensity, self.energy, config=cfg)
 
 
 class TestAtomicPercentageQuantification(unittest.TestCase):
@@ -156,15 +156,18 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
             "n_points": 60,
             "seed": 42,
         }
-        cls.ary_int, cls.ary_ene, cls.meta_df = generate_pseudo_measurements(config)
+        from utility.bundle import SpectralDataBundle
+
+        cls.bundle = generate_pseudo_measurements(config)
+        cls.ary_int, cls.ary_ene, cls.meta_df = cls.bundle
 
     def test_calculate_atomic_percentages_normalization_and_overrides(self) -> None:
         """Verify atomic percentages sum to 100%, respect custom RSF, and handle zero area."""
+        from utility.bundle import SpectralDataBundle
+
         meas_id = "TiAlC-RCP_NMG_A-M-J4-00000"
         df_per_die, df_summary = calculate_atomic_percentages(
-            self.ary_ene,
-            self.ary_int,
-            self.meta_df,
+            self.bundle,
             config={"measurement_id": meas_id},
         )
         at_cols = [c for c in df_per_die.columns if c.endswith("_atomic_percentage")]
@@ -176,9 +179,7 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
         custom_rsf = dict(DEFAULT_SCOFIELD_RSF)
         custom_rsf["Al2p"] = DEFAULT_SCOFIELD_RSF["Al2p"] * 2.0
         df_custom, _ = calculate_atomic_percentages(
-            self.ary_ene,
-            self.ary_int,
-            self.meta_df,
+            self.bundle,
             config={"measurement_id": meas_id, "rsf_table": custom_rsf},
         )
         self.assertLess(
@@ -189,9 +190,7 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
         # Flat / zero area spectra safely yield 0.0% without NaNs
         flat_int = np.full_like(self.ary_int, 10.0)
         df_flat, _ = calculate_atomic_percentages(
-            self.ary_ene,
-            flat_int,
-            self.meta_df,
+            SpectralDataBundle(flat_int, self.ary_ene, self.meta_df),
             config={"measurement_id": meas_id},
         )
         self.assertTrue((df_flat[at_cols] == 0.0).all().all())
@@ -202,43 +201,32 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
         # Non-positive RSF
         with self.assertRaises(ValueError):
             calculate_atomic_percentages(
-                self.ary_ene, self.ary_int, self.meta_df, config={"rsf_table": {"Al2p": -1.0}}
+                self.bundle, config={"rsf_table": {"Al2p": -1.0}}
             )
         # Missing RSF table
         with self.assertRaises(KeyError):
             calculate_atomic_percentages(
-                self.ary_ene, self.ary_int, self.meta_df, config={"rsf_table": None, "measurement_id": "M1"}
+                self.bundle, config={"rsf_table": None, "measurement_id": "M1"}
             )
         # Non-matching filter raises ValueError (not NameError).
         with self.assertRaisesRegex(ValueError, "No spectra found matching"):
             calculate_atomic_percentages(
-                self.ary_ene,
-                self.ary_int,
-                self.meta_df,
+                self.bundle,
                 config={"measurement_id": "NON_EXISTENT"},
             )
         # Missing element RSF in table raises KeyError naming the missing region
         with self.assertRaises(KeyError):
             calculate_atomic_percentages(
-                self.ary_ene, self.ary_int, self.meta_df,
+                self.bundle,
                 config={"rsf_table": {"Al2p": 0.537}, "measurement_id": "TiAlC-RCP_NMG_A-M-J4-00000"}
             )
 
-        # Normalization mode warning via config
+        # Normalization mode warning via explicit config (no df_meta.attrs)
         with self.assertWarns(UserWarning):
             calculate_atomic_percentages(
-                self.ary_ene, self.ary_int, self.meta_df,
+                self.bundle,
                 config={"measurement_id": "TiAlC-RCP_NMG_A-M-J4-00000",
                         "normalization_mode": "by_regional_max_intensity_of_source"}
-            )
-
-        # Normalization mode warning via df_meta.attrs
-        meta_with_attrs = self.meta_df.copy()
-        meta_with_attrs.attrs["normalization_mode"] = "by_regional_max_intensity"
-        with self.assertWarns(UserWarning):
-            calculate_atomic_percentages(
-                self.ary_ene, self.ary_int, meta_with_attrs,
-                config={"measurement_id": "TiAlC-RCP_NMG_A-M-J4-00000"}
             )
 
         # load_rsf_table and _LazyScofieldRSF checks
@@ -286,10 +274,12 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
         )
         meta_pred["spectrum_index"] = np.arange(len(meta_pred))
 
+        from utility.bundle import SpectralDataBundle
+
         ary_pred = self.ary_int[:len(meta_pred)] * 1.05
         df_samples, df_summary = calculate_atomic_percentage_split_statistics(
-            (self.ary_int, self.ary_ene, meta_orig),
-            (ary_pred, self.ary_ene[:len(meta_pred)], meta_pred),
+            SpectralDataBundle(self.ary_int, self.ary_ene, meta_orig),
+            SpectralDataBundle(ary_pred, self.ary_ene[:len(meta_pred)], meta_pred),
             config={"splits": ["train", "test"]},
         )
         self.assertFalse(df_samples.empty)
@@ -327,8 +317,8 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
             "n_points": 50,
             "seed": 42,
         }
-        ary_i, ary_e, meta = generate_pseudo_measurements(cfg)
-        df_die, _ = calculate_atomic_percentages(ary_e, ary_i, meta)
+        bundle = generate_pseudo_measurements(cfg)
+        df_die, _ = calculate_atomic_percentages(bundle)
         tialc_row = df_die[df_die["material"] == "TiAlC"].iloc[0]
         hfo2_row = df_die[df_die["material"] == "HfO2"].iloc[0]
         # Unprobed regions must be NaN, while probed regions sum to 100%

@@ -404,11 +404,11 @@ class TestCPUExecution(unittest.TestCase):
         meta = [
             {
                 "region": "Al2p" if i % 2 == 0 else "Ti2p",
-                "die_one_hot": [1.0, 0.0],
-                "source_tool_one_hot": [1.0, 0.0],
-                "target_tool_one_hot": [0.0, 1.0],
-                "region_one_hot": [1.0, 0.0],
-                "element_multi_hot": [1.0, 0.0],
+                "die_index": 0,
+                "source_tool_index": 0,
+                "target_tool_index": 1,
+                "region_index": 0,
+                "element_bitmask": 1,
                 "total_flux_single_die_standardized": float(i) * 0.1,
                 "time_standardized": float(i) * -0.1,
                 "relative_intensity_single_region": 1.0,
@@ -489,11 +489,11 @@ class TestCPUExecution(unittest.TestCase):
         e_arr = np.tile(np.linspace(10.0, 20.0, n_pts, dtype=np.float32), (4, 1))
         meta = [
             {
-                "die_one_hot": [1.0, 0.0],
-                "source_tool_one_hot": [1.0, 0.0],
-                "target_tool_one_hot": [0.0, 1.0],
-                "region_one_hot": [1.0, 0.0],
-                "element_multi_hot": [1.0, 0.0],
+                "die_index": 0,
+                "source_tool_index": 0,
+                "target_tool_index": 1,
+                "region_index": 0,
+                "element_bitmask": 1,
                 "total_flux_single_die_standardized": 0.0,
                 "time_standardized": 0.0,
                 "relative_intensity_single_region": 1.0,
