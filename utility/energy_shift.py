@@ -6,6 +6,8 @@ import numpy as np
 import pandas as pd
 from scipy.signal import savgol_filter
 
+from utility.bundle import SpectralDataBundle
+
 __all__ = [
     "estimate_peak_energy",
     "compute_paired_energy_shifts",
@@ -121,12 +123,15 @@ def _extract_optional_shift_metadata(
 
 
 def compute_paired_energy_shifts(
-    ary_intensity: np.ndarray,
-    ary_energy: np.ndarray,
-    df_meta: pd.DataFrame,
+    data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
 ) -> pd.DataFrame:
     """Compute source/target peak energies and delta_e for paired spectra."""
+    ary_intensity, ary_energy, df_meta = (
+        data.ary_intensity,
+        data.ary_energy,
+        data.df_meta,
+    )
     _validate_shift_meta(
         df_meta,
         {"spectrum_index", "target_spectrum_index", "region", "time", "die"},

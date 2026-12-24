@@ -6,6 +6,9 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
+from utility.contracts import StandardizationResult
+
 _ACTIVE_SPLITS: tuple[str, ...] = ("train", "val", "test")
 _RMS_COLUMN: str = "intensity_standardization_rms"
 
@@ -68,79 +71,28 @@ def _parse_fit_config(config: dict[str, Any] | None) -> tuple[str, float]:
     return source_tool.strip(), eps
 
 
-def _extract_recorded_rms(df: pd.DataFrame) -> float:
-    """Extract and validate the scalar RMS factor from a metadata DataFrame."""
-    # Ensure the recorded RMS column exists and select active rows.
-    if _RMS_COLUMN not in df.columns:
+def _validate_positive_rms(rms: float) -> float:
+    """Validate that an explicit RMS scaling factor is finite and positive."""
+    if isinstance(rms, bool) or not isinstance(rms, (int, float, np.number)):
         raise ValueError(
-            f"Inverse intensity standardization requires '{_RMS_COLUMN}' in "
-            "df_meta or reference_df_meta; column was not found."
+            f"Inverse intensity standardization 'rms' must be a finite positive "
+            f"float; got {rms!r}."
         )
-    if "split" in df.columns:
-        subset = df[df["split"].isin(_ACTIVE_SPLITS)]
-        if subset.empty:
-            raise ValueError(
-                "No rows with split in ('train', 'val', 'test') found when "
-                f"reading '{_RMS_COLUMN}' for inverse standardization."
-            )
-    else:
-        subset = df
-        if subset.empty:
-            raise ValueError(
-                f"Cannot extract '{_RMS_COLUMN}' from an empty metadata "
-                "DataFrame."
-            )
-
-    # Validate that all recorded RMS values are finite, positive, and equal.
-    values = subset[_RMS_COLUMN].to_numpy(dtype=np.float64)
-    if not np.all(np.isfinite(values)):
+    rms_val = float(rms)
+    if not np.isfinite(rms_val) or rms_val <= 0.0:
         raise ValueError(
-            f"Non-finite '{_RMS_COLUMN}' values encountered; expected finite "
-            "positive scalars."
+            f"Inverse intensity standardization 'rms' must be finite and > 0; "
+            f"got {rms_val!r}."
         )
-    if np.any(values <= 0.0):
-        raise ValueError(
-            f"Non-positive '{_RMS_COLUMN}' values encountered; expected "
-            f"positive scalars, got min={float(np.min(values)):.4e}."
-        )
-    rms = float(values[0])
-    if not np.allclose(values, rms, rtol=1e-6, atol=1e-12):
-        raise ValueError(
-            f"Inconsistent '{_RMS_COLUMN}' values across standardized rows; "
-            f"expected a single scalar RMS, got range "
-            f"[{float(np.min(values)):.4e}, {float(np.max(values)):.4e}]."
-        )
-    return rms
+    return rms_val
 
 
 def fit_intensity_standardization(
-    ary_intensity: np.ndarray,
-    df_meta: pd.DataFrame,
+    data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
 ) -> float:
-    """Fit scalar RMS intensity scale strictly on source-tool training rows.
-
-    Parameters
-    ----------
-    ary_intensity : np.ndarray
-        2D normalized intensity array of shape (N_total, N_points).
-    df_meta : pd.DataFrame
-        Metadata DataFrame containing 'split', 'tool', and 'spectrum_index'.
-    config : dict[str, Any] | None, optional
-        Standardization configuration containing 'source_tool' and optional
-        'eps' (default 1e-6).
-
-    Returns
-    -------
-    float
-        Positive scalar RMS standardization factor (>= eps).
-
-    Raises
-    ------
-    ValueError
-        If required columns or source_tool are missing, eps <= 0, no matching
-        source-tool training rows exist, or computed RMS is non-finite.
-    """
+    """Fit scalar RMS intensity scale strictly on source-tool training rows."""
+    ary_intensity, df_meta = data.ary_intensity, data.df_meta
     # Validate config, intensity shape, and required metadata columns.
     source_tool, eps = _parse_fit_config(config)
     _validate_intensity_array(ary_intensity, "fit_intensity_standardization")
@@ -196,35 +148,20 @@ def fit_intensity_standardization(
 
 
 def standardize_spectral_intensity(
-    ary_intensity: np.ndarray,
-    ary_energy: np.ndarray,
-    df_meta: pd.DataFrame,
+    data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
-) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
+) -> StandardizationResult:
     """Apply scale-only RMS standardization to normalized spectral intensities.
 
     Fits the scalar RMS strictly on source-tool training rows and divides all
     source and target spectra with split in ('train', 'val', 'test') by RMS,
     leaving unpaired rows (split == 'none') untouched.
-
-    Parameters
-    ----------
-    ary_intensity : np.ndarray
-        2D normalized intensity array of shape (N_total, N_points).
-    ary_energy : np.ndarray
-        2D binding energy array of shape (N_total, N_points).
-    df_meta : pd.DataFrame
-        Metadata DataFrame containing 'split', 'tool', and 'spectrum_index'.
-    config : dict[str, Any] | None, optional
-        Standardization configuration ('enabled', 'eps', 'source_tool').
-
-    Returns
-    -------
-    tuple[np.ndarray, np.ndarray, pd.DataFrame]
-        Tuple of (ary_intensity_standardized, ary_energy, df_meta_out) with
-        'intensity_standardization_rms' recorded in df_meta_out.
     """
-    # Validate input shape and short-circuit when standardization is disabled.
+    ary_intensity, ary_energy, df_meta = (
+        data.ary_intensity,
+        data.ary_energy,
+        data.df_meta,
+    )
     _validate_intensity_array(ary_intensity, "standardize_spectral_intensity")
     cfg = config or {}
     enabled = bool(cfg.get("enabled", False))
@@ -233,11 +170,11 @@ def standardize_spectral_intensity(
 
     if not enabled:
         df_out[_RMS_COLUMN] = np.float64(1.0)
-        df_out.attrs["intensity_standardization_enabled"] = False
-        return ary_out, ary_energy, df_out
+        bundle_out = SpectralDataBundle(ary_out, ary_energy, df_out).validate()
+        return StandardizationResult(bundle=bundle_out, enabled=False, rms=1.0)
 
     # Fit scalar RMS on source-train rows and scale all active split spectra.
-    rms = fit_intensity_standardization(ary_intensity, df_meta, config=cfg)
+    rms = fit_intensity_standardization(data, config=cfg)
     df_out[_RMS_COLUMN] = np.float64(1.0)
 
     n_total = len(ary_out)
@@ -251,47 +188,32 @@ def standardize_spectral_intensity(
         ary_out[idx] /= np.float32(rms)
         df_out.loc[active_mask, _RMS_COLUMN] = np.float64(rms)
 
-    df_out.attrs["intensity_standardization_enabled"] = True
-    return ary_out, ary_energy, df_out
+    bundle_out = SpectralDataBundle(ary_out, ary_energy, df_out).validate()
+    return StandardizationResult(bundle=bundle_out, enabled=True, rms=rms)
 
 
 def inverse_standardize_spectral_intensity(
-    ary_intensity: np.ndarray,
-    df_meta: pd.DataFrame,
-    reference_df_meta: pd.DataFrame | None = None,
-) -> tuple[np.ndarray, pd.DataFrame]:
-    """Invert RMS intensity standardization using recorded metadata factor.
-
-    Parameters
-    ----------
-    ary_intensity : np.ndarray
-        2D standardized intensity array (e.g., Stage 10 model predictions).
-    df_meta : pd.DataFrame
-        Metadata DataFrame for ary_intensity containing 'spectrum_index'.
-    reference_df_meta : pd.DataFrame | None, optional
-        Reference metadata DataFrame holding 'intensity_standardization_rms'
-        (e.g., Stage 5 df_meta when inverting Stage 10 predictions).
-
-    Returns
-    -------
-    tuple[np.ndarray, pd.DataFrame]
-        Tuple of (ary_intensity_unstandardized, df_meta_out) with
-        'intensity_standardization_rms' recorded on df_meta_out.
-    """
-    # Validate input shape and extract recorded scalar RMS factor.
+    data: SpectralDataBundle,
+    rms: float,
+) -> SpectralDataBundle:
+    """Invert RMS intensity standardization with an explicit scalar factor."""
+    ary_intensity, ary_energy, df_meta = (
+        data.ary_intensity,
+        data.ary_energy,
+        data.df_meta,
+    )
     _validate_intensity_array(
         ary_intensity, "inverse_standardize_spectral_intensity"
     )
-    source_meta = reference_df_meta if reference_df_meta is not None else df_meta
-    rms = _extract_recorded_rms(source_meta)
+    rms_val = _validate_positive_rms(rms)
 
     df_out = df_meta.copy()
     ary_inv = ary_intensity.astype(np.float32, copy=True)
     if df_out.empty:
         df_out[_RMS_COLUMN] = pd.Series(dtype=np.float64)
-        return ary_inv, df_out
+        return SpectralDataBundle(ary_inv, ary_energy, df_out).validate()
 
-    # Validate spectrum indices and select rows to rescale back to I_norm.
+    # Validate spectrum indices and select non-'none' rows to rescale.
     _validate_required_columns(
         df_out,
         ("spectrum_index",),
@@ -304,19 +226,16 @@ def inverse_standardize_spectral_intensity(
     _validate_unique_spectrum_indices(
         df_out, valid_mask, "inverse_standardize_spectral_intensity"
     )
-    if "split" not in df_out.columns:
-        active_mask = valid_mask
-    elif reference_df_meta is not None:
-        # Predicted metadata may use 'unassigned'/'unpaired'; skip only 'none'.
-        active_mask = valid_mask & (df_out["split"] != "none")
-    else:
-        active_mask = valid_mask & df_out["split"].isin(_ACTIVE_SPLITS)
+    active_mask = (
+        valid_mask & (df_out["split"] != "none")
+        if "split" in df_out.columns
+        else valid_mask
+    )
 
-    # Multiply active rows by RMS and record the factor on df_meta_out.
     df_out[_RMS_COLUMN] = np.float64(1.0)
     idx = df_out.loc[active_mask, "spectrum_index"].to_numpy(dtype=int)
     if idx.size > 0:
-        ary_inv[idx] *= np.float32(rms)
-        df_out.loc[active_mask, _RMS_COLUMN] = np.float64(rms)
+        ary_inv[idx] *= np.float32(rms_val)
+        df_out.loc[active_mask, _RMS_COLUMN] = np.float64(rms_val)
 
-    return ary_inv, df_out
+    return SpectralDataBundle(ary_inv, ary_energy, df_out).validate()

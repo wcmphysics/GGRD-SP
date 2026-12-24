@@ -414,10 +414,7 @@ _CHEBYSHEV_ERR_SPEC = (
 METRIC_SPECS: dict[str, tuple[str, str, Any]] = {
     "mse": _MSE_SPEC,
     "mse_normalized_by_target": _NORM_MSE_SPEC,
-    "norm_mse": _NORM_MSE_SPEC,
-    "normalized_mse": _NORM_MSE_SPEC,
     "rmse": _RMSE_SPEC,
-    "rms": _RMSE_SPEC,
     "peak_error_percentage": _PEAK_ERR_SPEC,
     "chebyshev_error_peak_normalized_percentage": _CHEBYSHEV_ERR_SPEC,
 }
@@ -435,9 +432,8 @@ def _resolve_metric_column(
     if actual_col not in columns and col_name in (
         "MSE",
         "MSE_normalized_by_target",
-        "normalized_mse",
     ):
-        for alt in ("MSE_normalized_by_target", "MSE", "normalized_mse"):
+        for alt in ("MSE_normalized_by_target", "MSE"):
             if alt in columns:
                 actual_col = alt
                 actual_label = "MSE" if alt == "MSE" else "norm_mse"
@@ -480,11 +476,8 @@ def format_side_by_side_metrics(
     cfg = config or {}
     is_normalized = cfg.get("normalized_by_target_max")
     if is_normalized is None:
-        is_normalized = (
-            "MSE_normalized_by_target" in df_per_sample.columns
-            or "normalized_mse" in df_per_sample.columns
-        )
-    default_mse_key = "norm_mse" if is_normalized else "mse"
+        is_normalized = "MSE_normalized_by_target" in df_per_sample.columns
+    default_mse_key = "mse_normalized_by_target" if is_normalized else "mse"
     chosen_metrics = list(
         cfg.get(
             "metrics",

@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
 from utility.material_profiles import (
     compute_intrinsic_profile_max,
     resolve_material_region_profile,
@@ -247,7 +248,6 @@ def get_default_measurement_config() -> dict[str, Any]:
         },
         "die_variation_std": 0.015,
         "die_base_factors": DEFAULT_DIE_FACTORS_NMG,
-        "die_repeatability_std": 0.015,
         "time_decay_rate": 0.005,
         "maintenance_interval_days": 30.0,
         "maintenance_jump_noise_std": 0.03,
@@ -851,17 +851,7 @@ def _resolve_die_scales_config(
             int(k): float(v) for k, v in die_base_factors_cfg.items()
         }
 
-    cfg_in = config or {}
-    if "die_repeatability_std" in cfg_in:
-        die_rep_std = float(cfg_in["die_repeatability_std"])
-    elif "die_variation_std" in cfg_in:
-        die_rep_std = float(cfg_in["die_variation_std"])
-    else:
-        die_rep_std = float(
-            merged_config.get(
-                "die_repeatability_std", merged_config["die_variation_std"]
-            )
-        )
+    die_rep_std = float(merged_config["die_variation_std"])
     return die_base_factors, die_rep_std
 
 
@@ -1035,7 +1025,7 @@ def _synthesize_tool_sessions(
 
 def generate_pseudo_measurements(
     config: dict[str, Any] | None = None,
-) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
+) -> SpectralDataBundle:
     """Generate multi-material, recipe-driven synthetic XPS spectra.
 
     Fulfills Stage 1 of the program structure defined in AGENTS.md.
@@ -1051,10 +1041,8 @@ def generate_pseudo_measurements(
 
     Returns
     -------
-    tuple[np.ndarray, np.ndarray, pd.DataFrame]
-        - ary_intensity: 2D array of shape (N_total, N_points)
-        - ary_energy: 2D array of shape (N_total, N_points)
-        - df_meta: DataFrame of length N_total describing each spectrum
+    SpectralDataBundle
+        Validated bundle of (ary_intensity, ary_energy, df_meta).
     """
     # Merge user overrides onto defaults and validate configuration structure.
     merged_config = get_default_measurement_config()
@@ -1142,10 +1130,10 @@ def generate_pseudo_measurements(
                     gen_state, mat_name, rcp_name, tool, timelines[tool], spectrum_idx
                 )
 
-    return (
+    return SpectralDataBundle(
         gen_state["ary_intensity"],
         gen_state["ary_energy"],
         pd.DataFrame(gen_state["meta_records"]),
-    )
+    ).validate()
 
 

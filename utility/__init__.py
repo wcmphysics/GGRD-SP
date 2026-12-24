@@ -2,6 +2,16 @@
 """
 
 from utility.bundle import SpectralDataBundle
+from utility.contracts import (
+    DatasetEncodingSpec,
+    DenoiseResult,
+    NoiseAnalysisResult,
+    NormalizationResult,
+    PreprocessResult,
+    SplitResult,
+    StandardizationResult,
+    VisualizationInputs,
+)
 from utility.config_loader import (
     MODEL_CONFIG_MAP,
     NO_SLIDING_WINDOW_MODEL_TYPES,
@@ -24,11 +34,6 @@ from utility.config_schema import PipelineConfig
 from utility.energy_shift import (
     compute_paired_energy_shifts,
     estimate_peak_energy,
-)
-from utility.intensity_ratio import (
-    compute_paired_intensity_ratios,
-    compute_ratio_variance_decomposition,
-    compute_spot_distance_spread_summary,
 )
 from utility.evaluation import (
     calculate_prediction_metrics,
@@ -53,12 +58,7 @@ from utility.pairing import (
     get_default_pairing_config,
     pair_source_target_spectra,
 )
-from utility.preprocessing import (
-    DatasetMetadata,
-    PreprocessOutput,
-    inject_dataset_metadata,
-    preprocess,
-)
+from utility.preprocessing import preprocess
 from utility.reporting import format_split_comparison_table
 from utility.shirley import (
     calculate_shirley_background,
@@ -86,6 +86,7 @@ from utility.quantification import (
     DEFAULT_SCOFIELD_RSF,
     calculate_atomic_percentage_split_statistics,
     calculate_atomic_percentages,
+    compare_denoised_atomic_percentages,
     format_side_by_side_atomic_percentages,
     get_default_quantification_config,
     load_rsf_table,
@@ -94,6 +95,14 @@ from utility.quantification import (
 __all__ = [
     # Config loading
     "SpectralDataBundle",
+    "DatasetEncodingSpec",
+    "DenoiseResult",
+    "NoiseAnalysisResult",
+    "NormalizationResult",
+    "PreprocessResult",
+    "SplitResult",
+    "StandardizationResult",
+    "VisualizationInputs",
     "PipelineConfig",
     "load_yaml",
     "load_config",
@@ -139,9 +148,6 @@ __all__ = [
     "pair_source_target_spectra",
     "get_default_pairing_config",
     "split_measurement_sessions",
-    "DatasetMetadata",
-    "PreprocessOutput",
-    "inject_dataset_metadata",
     "preprocess",
     "format_split_comparison_table",
     # Quantification
@@ -149,6 +155,7 @@ __all__ = [
     "determine_shirley_endpoints",
     "calculate_atomic_percentages",
     "calculate_atomic_percentage_split_statistics",
+    "compare_denoised_atomic_percentages",
     "format_side_by_side_atomic_percentages",
     "get_default_quantification_config",
     "load_rsf_table",
@@ -159,9 +166,6 @@ __all__ = [
     "reconstruct_from_patches",
     # Metrics
     "compute_paired_energy_shifts",
-    "compute_paired_intensity_ratios",
-    "compute_ratio_variance_decomposition",
-    "compute_spot_distance_spread_summary",
     "estimate_peak_energy",
     "calculate_prediction_metrics",
     "format_side_by_side_metrics",

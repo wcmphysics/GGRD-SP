@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import linear_sum_assignment
 
+from utility.bundle import SpectralDataBundle
 from utility.config_schema import PairingConfig, resolve_subconfig
 
 
@@ -439,9 +440,9 @@ def _prepare_pairing_setup(
 
 
 def pair_source_target_spectra(
-    df_meta: pd.DataFrame,
+    data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
-) -> pd.DataFrame:
+) -> SpectralDataBundle:
     """Pair source tool spectra to target tool spectra with 1-to-1 matching.
 
     Fulfills Stage 2 of AGENTS.md:
@@ -457,17 +458,16 @@ def pair_source_target_spectra(
 
     Parameters
     ----------
-    df_meta : pd.DataFrame
-        Metadata DataFrame containing: 'tool', 'measurement_id', 'time',
-        'die', 'region', and 'spectrum_index'.
-    config : dict[str, Any]
-        Configuration dictionary. Must contain required key 'material'
-        ('all' to pair each material separately, or a specific material string).
+    data : SpectralDataBundle
+        Input spectral bundle containing metadata with 'tool',
+        'measurement_id', 'time', 'die', 'region', and 'spectrum_index'.
+    config : dict[str, Any] | None
+        Configuration dictionary containing pairing options.
 
     Returns
     -------
-    pd.DataFrame
-        A new DataFrame with pairing columns appended, retaining original index.
+    SpectralDataBundle
+        Validated bundle with pairing columns appended to df_meta.
 
     Raises
     ------
@@ -477,7 +477,7 @@ def pair_source_target_spectra(
         If configuration parameters are invalid.
     """
     result_df, cfg, materials, has_t7, matcher = _prepare_pairing_setup(
-        df_meta, config
+        data.df_meta, config
     )
     source_tool = cfg["source_tool"]
     target_tool = cfg["target_tool"]
@@ -501,7 +501,7 @@ def pair_source_target_spectra(
         has_recipe=has_recipe,
         material_thresholds=material_thresholds,
     )
-    return _assemble_paired_columns(
+    df_paired = _assemble_paired_columns(
         result_df,
         all_session_pairs,
         source_tool,
@@ -509,3 +509,6 @@ def pair_source_target_spectra(
         threshold_hours,
         material_thresholds=material_thresholds,
     )
+    return SpectralDataBundle(
+        data.ary_intensity, data.ary_energy, df_paired
+    ).validate()

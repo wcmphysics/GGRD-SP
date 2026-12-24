@@ -5,6 +5,8 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
+from utility.contracts import NormalizationResult
 from utility.flux_and_intensity import compute_die_total_flux
 
 _VALID_NORMALIZATION_MODES = (
@@ -116,34 +118,24 @@ def _assign_normalization_scale_column(
 
 
 def normalize_spectral_data(
-    ary_intensity: np.ndarray,
-    ary_energy: np.ndarray,
-    df_meta: pd.DataFrame,
+    data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
-) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
-    """Normalize spectral intensity arrays.
+) -> NormalizationResult:
+    """Normalize spectral intensity arrays and return typed result.
 
     Parameters
     ----------
-    ary_intensity : np.ndarray
-        2D intensity array of shape (N_total, N_points).
-    ary_energy : np.ndarray
-        2D binding energy array of shape (N_total, N_points).
-    df_meta : pd.DataFrame
-        Metadata DataFrame containing 'measurement_id', 'die', and
-        'spectrum_index' (and 'target_spectrum_index' for
-        'by_regional_max_intensity_of_source').
+    data : SpectralDataBundle
+        Input bundle containing intensity, energy, and metadata with
+        'measurement_id', 'die', and 'spectrum_index' (plus
+        'target_spectrum_index' for 'by_regional_max_intensity_of_source').
     config : dict[str, Any] | None, optional
-        Configuration dictionary:
-        - 'normalization_mode': 'by_total_flux_single_die' (default),
-          'by_regional_max_intensity', 'by_regional_max_intensity_of_source',
-          'by_mean_intensity_single_die', or 'no_normalization'.
-        - 'eps': minimum positive floor (default 1e-6).
+        Configuration dictionary with 'normalization_mode' and 'eps'.
 
     Returns
     -------
-    tuple[np.ndarray, np.ndarray, pd.DataFrame]
-        Tuple of (ary_intensity_normalized, ary_energy, df_meta).
+    NormalizationResult
+        Typed container with normalized ``bundle`` and ``normalization_mode``.
 
     Raises
     ------
@@ -151,6 +143,11 @@ def normalize_spectral_data(
         If normalization_mode is unknown, or required metadata columns are
         missing.
     """
+    ary_intensity, ary_energy, df_meta_in = (
+        data.ary_intensity,
+        data.ary_energy,
+        data.df_meta,
+    )
     # Validate normalization mode and epsilon floor before mutating copies.
     cfg = config or {}
     norm_mode = str(
@@ -167,7 +164,7 @@ def normalize_spectral_data(
             f"Supported options are {list(_VALID_NORMALIZATION_MODES)}."
         )
 
-    df_meta = df_meta.copy()
+    df_meta = df_meta_in.copy()
     ary_norm = ary_intensity.astype(np.float32, copy=True)
     n_total = len(ary_norm)
     valid_df = df_meta[
@@ -175,8 +172,10 @@ def normalize_spectral_data(
     ]
     if norm_mode == "no_normalization" or valid_df.empty:
         df_meta["normalization_scale"] = 1.0
-        df_meta.attrs["normalization_mode"] = norm_mode
-        return ary_norm, ary_energy, df_meta
+        bundle_out = SpectralDataBundle(ary_norm, ary_energy, df_meta).validate()
+        return NormalizationResult(
+            bundle=bundle_out, normalization_mode=norm_mode
+        )
 
     # Apply paired source-max or per-spectrum scaling and record scale factor.
     scales_record = np.ones(n_total, dtype=np.float64)
@@ -194,5 +193,5 @@ def normalize_spectral_data(
         scales_record[idx] = scales.ravel()
 
     _assign_normalization_scale_column(df_meta, scales_record)
-    df_meta.attrs["normalization_mode"] = norm_mode
-    return ary_norm, ary_energy, df_meta
+    bundle_out = SpectralDataBundle(ary_norm, ary_energy, df_meta).validate()
+    return NormalizationResult(bundle=bundle_out, normalization_mode=norm_mode)

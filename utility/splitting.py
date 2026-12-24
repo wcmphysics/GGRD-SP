@@ -4,6 +4,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
+from utility.contracts import SplitResult
+
 
 _VALID_SPLIT_NAMES: tuple[str, ...] = ("train", "val", "test")
 
@@ -572,7 +575,7 @@ def _resolve_session_split_sets(
     """Determine train, val, and test session sets from config."""
     # Dispatch to explicit, grouped, or random session splitting strategy.
     method = str(cfg.get("method", "random")).lower()
-    if method in ("direct", "direct_assignment"):
+    if method == "direct":
         train_s, val_s, test_s = _execute_direct_split(
             source_sessions,
             cfg.get("direct_assignment"),
@@ -608,42 +611,29 @@ def _resolve_session_split_sets(
 
 
 def split_measurement_sessions(
-    df_meta: pd.DataFrame,
+    data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
-) -> tuple[pd.DataFrame, dict[str, str], dict[str, set[str]]]:
+) -> SplitResult:
     """Partition paired measurement sessions into train, val, and test splits.
 
     Assigns all dies and spectral regions belonging to a physical measurement
-    session into the same split group, populating the 'split' column in df_meta.
+    session into the same split group, populating the split column in df_meta.
 
     Parameters
     ----------
-    df_meta : pd.DataFrame
-        Metadata DataFrame with 'measurement_id' and 'target_measurement_id'.
+    data : SpectralDataBundle
+        Input bundle with 'measurement_id' and 'target_measurement_id'.
     config : dict[str, Any] | None, optional
-        Configuration dictionary:
-        - 'method': 'random' (default), 'direct', 'code_name', or 'material'.
-        - 'train_ratio': fraction for training split (default 0.5).
-        - 'val_ratio': fraction for validation split (default 0.2).
-        - 'test_ratio': fraction for held-out test split (default 0.3).
-        - 'seed': random seed for permutation (default None).
-        - 'source_tool': optional source tool filter string.
-        - 'target_tool': optional target tool filter string.
-        - 'direct_assignment': dict of 'train', 'val', 'test' session ID lists.
-        - 'code_name_assignment': dict of 'train', 'val', 'test' code lists.
-        - 'material_splits': dict mapping material name to
-          {'train', 'val', 'test'} ratios summing to 1.0.
+        Configuration dictionary specifying splitting strategy and ratios.
 
     Returns
     -------
-    tuple[pd.DataFrame, dict[str, str], dict[str, set[str]]]
-        Tuple of:
-        - df_meta with 'split' column ('train', 'val', 'test', or 'none').
-        - measurement_mapping: dict mapping source measurement ID to target ID.
-        - session_splits: dict mapping 'train', 'val', 'test' to source ID sets.
+    SplitResult
+        Typed container with updated ``bundle``, ``measurement_mapping``,
+        and ``session_splits``.
     """
     cfg = config or {}
-    df_meta = df_meta.copy()
+    df_meta = data.df_meta.copy()
     split_column = str(cfg.get("split_column", "split"))
     mapping, source_sessions = _build_session_mapping(df_meta, cfg)
     session_splits = _resolve_session_split_sets(
@@ -652,4 +642,11 @@ def split_measurement_sessions(
     _populate_split_column(
         df_meta, session_splits, mapping, split_column=split_column
     )
-    return df_meta, mapping, session_splits
+    bundle_out = SpectralDataBundle(
+        data.ary_intensity, data.ary_energy, df_meta
+    ).validate()
+    return SplitResult(
+        bundle=bundle_out,
+        measurement_mapping=mapping,
+        session_splits=session_splits,
+    )
