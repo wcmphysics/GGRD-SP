@@ -4,8 +4,12 @@ import unittest
 import numpy as np
 import pandas as pd
 import torch
+import torch.nn as nn
 
+from models.cnn_1homo import ResNet1Homo1D
 from models.film import FiLMGenerator, prepare_film_condition_tensor
+from models.homo1d import Homo1D
+from models.resnet import ResNet1D
 
 
 class TestFiLMModulation(unittest.TestCase):
@@ -216,6 +220,232 @@ class TestFiLMModulation(unittest.TestCase):
         skip_cfg = {**region_cfg, "encode_region": False, "encode_flux": True}
         cond_skip = prepare_film_condition_tensor([{"total_flux_single_die_standardized": 0.5}], config=skip_cfg)
         self.assertNotIn("region_one_hot", cond_skip)
+
+    def test_die_position_encoding_formats_and_scaling(self) -> None:
+        """Verify die_x/die_y scaling across dict, batch, list, DataFrame."""
+        pos_cfg = {
+            **self.base_cfg,
+            "encode_die": False,
+            "encode_die_position": True,
+            "encode_tool": False,
+            "encode_flux": False,
+            "encode_time": False,
+            "encode_energy": False,
+            "encode_region": False,
+            "encode_relative_intensity": False,
+            "encode_elements": False,
+        }
+        records = [
+            {"die_x": 75.0, "die_y": -150.0},
+            {"die_x": -30.0, "die_y": 0.0},
+        ]
+        # Default scale = 150.0 mm
+        cond_list = prepare_film_condition_tensor(records, config=pos_cfg)
+        self.assertEqual(cond_list["die_position_scaled"].shape, (2, 2))
+        torch.testing.assert_close(
+            cond_list["die_position_scaled"],
+            torch.tensor([[0.5, -1.0], [-0.2, 0.0]], dtype=torch.float32),
+        )
+        # Single-sample dict, DataFrame, and batched dict (list & ndarray)
+        cond_single = prepare_film_condition_tensor(records[0], config=pos_cfg)
+        torch.testing.assert_close(
+            cond_single["die_position_scaled"],
+            torch.tensor([[0.5, -1.0]], dtype=torch.float32),
+        )
+        cond_df = prepare_film_condition_tensor(
+            pd.DataFrame(records), config=pos_cfg
+        )
+        torch.testing.assert_close(
+            cond_df["die_position_scaled"], cond_list["die_position_scaled"]
+        )
+        batch_dict = {
+            "die_x": np.array([75.0, -30.0]),
+            "die_y": [-150.0, 0.0],
+        }
+        cond_batch = prepare_film_condition_tensor(
+            batch_dict,
+            config={
+                **pos_cfg,
+                "num_samples": 2,
+                "die_position_scale_mm": 100.0,
+            },
+        )
+        torch.testing.assert_close(
+            cond_batch["die_position_scaled"],
+            torch.tensor([[0.75, -1.5], [-0.3, 0.0]], dtype=torch.float32),
+        )
+        fg_pos = FiLMGenerator(
+            [8], config={**pos_cfg, "die_position_scale_mm": 100.0}
+        )
+        cond_fg_batch = fg_pos.prepare_condition_tensor(batch_dict)
+        torch.testing.assert_close(
+            cond_fg_batch["die_position_scaled"],
+            cond_batch["die_position_scaled"],
+        )
+
+    def test_die_position_dimensions_skip_and_errors(self) -> None:
+        """Verify die position dimension accounting, skipping, and errors."""
+        both_cfg = {**self.base_cfg, "encode_die_position": True}
+        fg_both = FiLMGenerator([8], config=both_cfg)
+        self.assertEqual(fg_both.in_dim, 21)
+        self.assertTrue(fg_both.get_condition_config()["encode_die_position"])
+
+        only_pos_cfg = {
+            **self.base_cfg,
+            "encode_die": False,
+            "encode_die_position": True,
+            "encode_tool": False,
+            "encode_flux": False,
+            "encode_time": False,
+            "encode_energy": False,
+            "encode_region": False,
+            "encode_relative_intensity": False,
+            "encode_elements": False,
+        }
+        fg_pos = FiLMGenerator([8], config=only_pos_cfg)
+        self.assertEqual(fg_pos.in_dim, 2)
+        with self.assertRaisesRegex(KeyError, "die_position_scaled"):
+            fg_pos({})
+
+        # Skip when disabled
+        off_cfg = {**self.base_cfg, "encode_die_position": False}
+        cond_off = prepare_film_condition_tensor(
+            self.sample_meta,
+            energy_bounds=np.array([[100.0, 106.0], [105.0, 111.0]]),
+            config=off_cfg,
+        )
+        self.assertNotIn("die_position_scaled", cond_off)
+
+        # Invalid coordinates
+        for bad_meta in (
+            [{}],
+            [{"die_x": 10.0}],
+            [{"die_x": None, "die_y": 10.0}],
+            [{"die_x": float("nan"), "die_y": 10.0}],
+            [{"die_x": 10.0, "die_y": float("inf")}],
+        ):
+            with self.subTest(bad_meta=bad_meta):
+                with self.assertRaises(ValueError):
+                    prepare_film_condition_tensor(bad_meta, config=only_pos_cfg)
+
+        # Mismatched batch lengths must raise instead of truncating silently
+        for bad_batch in (
+            {"die_x": [75.0, -30.0], "die_y": [-150.0, 0.0, 99.0]},
+            {"die_x": [75.0, -30.0], "die_y": [-150.0]},
+        ):
+            with self.subTest(bad_batch=bad_batch):
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    prepare_film_condition_tensor(
+                        bad_batch,
+                        config={**only_pos_cfg, "num_samples": 2},
+                    )
+
+        # Invalid scale values
+        valid_meta = [{"die_x": 10.0, "die_y": 20.0}]
+        for bad_scale in (0.0, -10.0, float("nan"), float("inf"), True, "150"):
+            with self.subTest(bad_scale=bad_scale):
+                with self.assertRaises(ValueError):
+                    prepare_film_condition_tensor(
+                        valid_meta,
+                        config={
+                            **only_pos_cfg,
+                            "die_position_scale_mm": bad_scale,
+                        },
+                    )
+
+    def test_num_hidden_layers_structure_identity_and_grads(self) -> None:
+        """Verify configurable FiLM MLP depth, identity init, and gradients."""
+        pos_meta = [
+            {**self.sample_meta[0], "die_x": 30.0, "die_y": -45.0},
+            {**self.sample_meta[1], "die_x": -60.0, "die_y": 90.0},
+        ]
+        we = np.array([[100.0, 106.0], [105.0, 111.0]])
+        for n_layers in (1, 2, 3, 4):
+            with self.subTest(num_hidden_layers=n_layers):
+                cfg = {
+                    **self.base_cfg,
+                    "encode_die_position": True,
+                    "num_hidden_layers": n_layers,
+                }
+                fg = FiLMGenerator([8, 16], config=cfg)
+                self.assertEqual(fg.num_hidden_layers, n_layers)
+                self.assertEqual(len(fg.mlp), 2 * n_layers)
+                linear_layers = [m for m in fg.mlp if isinstance(m, nn.Linear)]
+                relu_layers = [m for m in fg.mlp if isinstance(m, nn.ReLU)]
+                self.assertEqual(len(linear_layers), n_layers)
+                self.assertEqual(len(relu_layers), n_layers)
+                self.assertEqual(linear_layers[0].in_features, 21)
+                for layer in linear_layers:
+                    self.assertEqual(layer.out_features, 32)
+
+                cond = fg.prepare_condition_tensor(pos_meta, energy_bounds=we)
+                mods = fg(cond)
+                for gamma, beta in mods:
+                    torch.testing.assert_close(gamma, torch.ones_like(gamma))
+                    torch.testing.assert_close(beta, torch.zeros_like(beta))
+
+                # Perturb head weights to verify gradients reach every layer.
+                for proj in (*fg.gamma_projs, *fg.beta_projs):
+                    nn.init.normal_(proj.weight, std=0.1)
+                loss = sum(g.sum() + b.sum() for g, b in fg(cond))
+                loss.backward()
+                for layer in linear_layers:
+                    self.assertIsNotNone(layer.weight.grad)
+                    self.assertTrue(torch.isfinite(layer.weight.grad).all())
+                    self.assertGreater(float(layer.weight.grad.abs().sum()), 0.0)
+
+        for bad_layers in (0, -1, True, False, 1.5, "2"):
+            with self.subTest(bad_layers=bad_layers):
+                with self.assertRaises(ValueError):
+                    FiLMGenerator(
+                        [8],
+                        config={**self.base_cfg, "num_hidden_layers": bad_layers},
+                    )
+
+    def test_models_with_die_position_and_custom_depth(self) -> None:
+        """Verify ResNet1D and 1-homogeneous models support new FiLM options."""
+        pos_meta = [
+            {**self.sample_meta[0], "die_x": 45.0, "die_y": -30.0},
+            {**self.sample_meta[1], "die_x": -75.0, "die_y": 60.0},
+        ]
+        we = np.array([[100.0, 110.0], [120.0, 130.0]])
+        x = torch.rand(2, 1, 24) + 0.1
+        energy = torch.stack(
+            [torch.linspace(100.0, 110.0, 24), torch.linspace(120.0, 130.0, 24)]
+        )
+        shared_cfg = {
+            **self.base_cfg,
+            "encode_die_position": True,
+            "num_hidden_layers": 3,
+            "resnet_channel": 8,
+            "kernel_size": 3,
+            "dropout": 0.0,
+            "use_batch_norm": False,
+            "padding_mode": "reflect",
+            "use_film": True,
+        }
+        resnet = ResNet1D(24, {**shared_cfg, "film_shortcut": True})
+        self.assertEqual(resnet.film_gen.num_hidden_layers, 3)
+        self.assertEqual(resnet.shortcut_film_gen.num_hidden_layers, 3)
+        cond = resnet.film_gen.prepare_condition_tensor(pos_meta, energy_bounds=we)
+        out = resnet(x, cond=cond)
+        self.assertEqual(out.shape, x.shape)
+
+        # Verify strict 1-homogeneity on ResNet1Homo1D and Homo1D.
+        homo_cfg = {
+            **shared_cfg,
+            "encode_flux": False,
+            "encode_relative_intensity": False,
+        }
+        for model in (ResNet1Homo1D(24, homo_cfg), Homo1D(24, homo_cfg)):
+            m_cond = model.film_gen.prepare_condition_tensor(
+                pos_meta, energy_bounds=we
+            )
+            y_base = model(x, cond=m_cond, energy=energy)
+            y_scaled = model(3.5 * x, cond=m_cond, energy=energy)
+            torch.testing.assert_close(
+                y_scaled, 3.5 * y_base, rtol=1e-4, atol=1e-5
+            )
 
 
 if __name__ == "__main__":

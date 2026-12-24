@@ -15,8 +15,10 @@ from utility.config_schema import (
     BayesianSearchSpaceConfig,
     DataGenerationConfig,
     DenoiseSavgolConfig,
+    FiLMConfig,
     GlobalConfig,
     PipelineConfig,
+    SecondStageConfig,
     SplittingConfig,
     StandardizationConfig,
     TrainConfig,
@@ -354,6 +356,46 @@ class TestConfigSchema(unittest.TestCase):
             with self.subTest(bad_search_space=bad_ss):
                 with self.assertRaises(ValidationError):
                     BayesianSearchSpaceConfig(**bad_ss)
+
+    def test_film_die_position_and_hidden_layers_schema(self) -> None:
+        """Verify FiLMConfig defaults, validation, and JSON schema exports."""
+        film_def = FiLMConfig()
+        self.assertTrue(film_def.encode_die_position)
+        self.assertEqual(film_def.die_position_scale_mm, 150.0)
+        self.assertEqual(film_def.num_hidden_layers, 2)
+
+        sec_film = SecondStageConfig().film
+        self.assertFalse(sec_film.encode_die_position)
+        self.assertEqual(sec_film.die_position_scale_mm, 150.0)
+        self.assertEqual(sec_film.num_hidden_layers, 2)
+
+        loaded = PipelineConfig.from_yaml("config/base/config.yaml")
+        self.assertTrue(loaded.film.encode_die_position)
+        self.assertFalse(loaded.second_stage.film.encode_die_position)
+        self.assertEqual(loaded.film.num_hidden_layers, 2)
+
+        for bad_layers in (0, -1, True, False, 1.5, "2"):
+            with self.subTest(num_hidden_layers=bad_layers):
+                with self.assertRaises(ValidationError):
+                    FiLMConfig(num_hidden_layers=bad_layers)
+
+        for bad_scale in (0.0, -5.0, True, float("nan"), float("inf")):
+            with self.subTest(die_position_scale_mm=bad_scale):
+                with self.assertRaises(ValidationError):
+                    FiLMConfig(die_position_scale_mm=bad_scale)
+
+        for schema_path in (
+            Path("config/config.schema.json"),
+            Path("config/experiment.schema.json"),
+        ):
+            schema = json.loads(schema_path.read_text(encoding="utf-8"))
+            film_props = schema["$defs"]["FiLMConfig"]["properties"]
+            for key in (
+                "encode_die_position",
+                "die_position_scale_mm",
+                "num_hidden_layers",
+            ):
+                self.assertIn(key, film_props)
 
 
 if __name__ == "__main__":

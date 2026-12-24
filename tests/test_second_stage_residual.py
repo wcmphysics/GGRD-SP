@@ -8,6 +8,7 @@ import torch
 
 from models.cost import SpectralLoss
 from models.film import FiLMGenerator, prepare_film_condition_tensor
+from models.inference import assemble_prediction_metadata
 from models.residual_stage import (
     ResidualCorrectionWrapper,
     build_second_stage_datasets,
@@ -376,6 +377,68 @@ class TestSecondStageEndToEnd(unittest.TestCase):
     def test_unified_and_regional_layouts(self) -> None:
         self._run_layout(unified_model=True)
         self._run_layout(unified_model=False)
+
+    def test_die_position_propagation_and_second_stage_film_depth(self) -> None:
+        """Verify die_x/die_y propagate into Stage 9B and custom depth works."""
+        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        df_src = bundle_pred_1st.df_meta.copy()
+        df_src["die_x"] = np.linspace(-75.0, 75.0, len(df_src))
+        df_src["die_y"] = np.linspace(30.0, -30.0, len(df_src))
+
+        df_pred_meta = assemble_prediction_metadata(
+            df_src,
+            config={
+                "source_tool": "K4",
+                "target_tool": "J5",
+                "n_points": bundle_pred_1st.ary_intensity.shape[1],
+            },
+        )
+        self.assertIn("die_x", df_pred_meta.columns)
+        self.assertIn("die_y", df_pred_meta.columns)
+        np.testing.assert_allclose(df_pred_meta["die_x"], df_src["die_x"])
+        np.testing.assert_allclose(df_pred_meta["die_y"], df_src["die_y"])
+
+        bundle_pred_with_xy = SpectralDataBundle(
+            bundle_pred_1st.ary_intensity, bundle_pred_1st.ary_energy, df_src
+        )
+        sec_cfg = {
+            "unified_model": True,
+            "train_config": {
+                "resnet_channel": 8,
+                "num_layers": 2,
+                "kernel_size": 3,
+                "dropout": 0.0,
+                "use_batch_norm": False,
+                "padding_mode": "reflect",
+                "use_film": True,
+                "use_energy_input_channels": False,
+                "learning_rate": 0.005,
+                "epochs": 2,
+                "batch_size": 4,
+                "patience": 5,
+                "scheduler_type": "plateau",
+                **_base_film_cfg(
+                    encode_die_position=True,
+                    die_position_scale_mm=150.0,
+                    num_hidden_layers=3,
+                ),
+            },
+            "prediction": {"clamp_non_negative": True},
+        }
+        datasets = build_second_stage_datasets(
+            bundle_target, bundle_pred_with_xy, config=sec_cfg
+        )
+        criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
+        res = train_second_stage_models(datasets, criterion, config=sec_cfg)
+        self.assertEqual(res["models"]["all"].film_gen.num_hidden_layers, 3)
+        self.assertEqual(res["models"]["all"].film_gen.in_dim, 4)
+        bundle_pred_2nd, _ = predict_second_stage_spectra(
+            res["models"], bundle_pred_with_xy, config=sec_cfg["prediction"]
+        )
+        self.assertEqual(
+            bundle_pred_2nd.ary_intensity.shape,
+            bundle_pred_with_xy.ary_intensity.shape,
+        )
 
 
 if __name__ == "__main__":
