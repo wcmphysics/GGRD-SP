@@ -15,7 +15,9 @@ dataset:
   unified_window_stride_ev: 2.0
   window_size_ev: 6.0
 film:
+  die_position_scale_mm: 150.0
   encode_die: true
+  encode_die_position: true
   encode_elements: true
   encode_energy: true
   encode_flux: true
@@ -27,6 +29,7 @@ film:
   encode_tool: true
   energy_scale_ev: 1000.0
   hidden_dim: 32
+  num_hidden_layers: 2
   relative_learning_rate: 0.1
   temperature_offset_c: 400.0
   temperature_scale_c: 1000.0
@@ -106,7 +109,9 @@ second_stage:
     w_shape: 0.0
   enabled: false
   film:
+    die_position_scale_mm: 150.0
     encode_die: false
+    encode_die_position: false
     encode_elements: false
     encode_energy: false
     encode_flux: false
@@ -118,6 +123,7 @@ second_stage:
     encode_tool: false
     energy_scale_ev: 1000.0
     hidden_dim: 16
+    num_hidden_layers: 2
     relative_learning_rate: 0.1
     temperature_offset_c: 400.0
     temperature_scale_c: 1000.0

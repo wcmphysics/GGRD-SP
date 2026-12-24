@@ -834,6 +834,7 @@ class FiLMConfig(BaseModel):
     """Feature-wise Linear Modulation conditioning parameters."""
 
     encode_die: bool = True
+    encode_die_position: bool = True
     encode_tool: bool = True
     encode_flux: bool = True
     encode_time: bool = True
@@ -843,13 +844,42 @@ class FiLMConfig(BaseModel):
     encode_elements: bool = True
     encode_thickness: bool = False
     encode_temperature: bool = False
+    die_position_scale_mm: float = Field(150.0, gt=0.0)
     thickness_scale_nm: float = Field(10.0, gt=0.0)
     temperature_offset_c: float = 400.0
     temperature_scale_c: float = Field(1000.0, gt=0.0)
     energy_scale_ev: float = Field(1000.0, gt=0.0)
     hidden_dim: int = Field(32, gt=0)
+    num_hidden_layers: int = Field(2, ge=1)
     relative_learning_rate: float = Field(0.1, gt=0.0)
     model_config = ConfigDict(extra="allow")
+
+    @field_validator("num_hidden_layers", mode="before")
+    @classmethod
+    def validate_num_hidden_layers(cls, val: Any) -> int:
+        """Reject booleans and non-integers for FiLM MLP depth."""
+        if isinstance(val, bool) or not isinstance(val, int):
+            raise ValueError(
+                f"film.num_hidden_layers must be an integer >= 1, got {val!r}."
+            )
+        return val
+
+    @field_validator("die_position_scale_mm", mode="before")
+    @classmethod
+    def validate_die_position_scale_mm(cls, val: Any) -> float:
+        """Reject booleans, non-numeric, and non-finite wafer scale values."""
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            raise ValueError(
+                "film.die_position_scale_mm must be a finite float > 0, "
+                f"got {val!r}."
+            )
+        scale = float(val)
+        if not math.isfinite(scale):
+            raise ValueError(
+                "film.die_position_scale_mm must be a finite float > 0, "
+                f"got {val!r}."
+            )
+        return scale
 
 
 def _ensure_non_empty_unique(name: str, values: Any) -> list[Any]:
@@ -1423,6 +1453,7 @@ def _default_second_stage_film() -> FiLMConfig:
     """Build default FiLM config for Stage 9B (thickness & temperature only)."""
     return FiLMConfig(
         encode_die=False,
+        encode_die_position=False,
         encode_tool=False,
         encode_flux=False,
         encode_time=False,

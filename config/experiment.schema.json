@@ -1634,6 +1634,11 @@
           "title": "Encode Die",
           "type": "boolean"
         },
+        "encode_die_position": {
+          "default": true,
+          "title": "Encode Die Position",
+          "type": "boolean"
+        },
         "encode_tool": {
           "default": true,
           "title": "Encode Tool",
@@ -1679,6 +1684,12 @@
           "title": "Encode Temperature",
           "type": "boolean"
         },
+        "die_position_scale_mm": {
+          "default": 150.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Die Position Scale Mm",
+          "type": "number"
+        },
         "thickness_scale_nm": {
           "default": 10.0,
           "exclusiveMinimum": 0.0,
@@ -1706,6 +1717,12 @@
           "default": 32,
           "exclusiveMinimum": 0,
           "title": "Hidden Dim",
+          "type": "integer"
+        },
+        "num_hidden_layers": {
+          "default": 2,
+          "minimum": 1,
+          "title": "Num Hidden Layers",
           "type": "integer"
         },
         "relative_learning_rate": {
