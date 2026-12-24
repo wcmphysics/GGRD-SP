@@ -17,6 +17,8 @@ from utility.patching import extract_sliding_windows, reconstruct_from_patches
 _EXTRA_PREDICTION_METRIC_COLS: tuple[str, ...] = (
     "recipe",
     "t7_code",
+    "die_x",
+    "die_y",
     "thickness",
     "temperature",
     "split_2nd_model",

@@ -1,9 +1,10 @@
 """Feature-wise Linear Modulation (FiLM) module.
 
 Enables dynamic feature conditioning using metadata (die one-hot,
-tool one-hot, standardized measurement time, standardized source
-die flux, relative regional intensity, region one-hot, element multi-hot,
-and energy bounds) without target data leakage.
+physically scaled die position (die_x, die_y), tool one-hot, standardized
+measurement time, standardized source die flux, relative regional intensity,
+region one-hot, element multi-hot, and energy bounds) with a configurable
+MLP depth and without target data leakage.
 """
 
 from typing import Any
@@ -149,6 +150,48 @@ def _extract_continuous_condition_tensors(
     return ret
 
 
+def _extract_die_position_tensor(
+    meta: Any,
+    n: int,
+    device: torch.device | None,
+    config: dict[str, Any],
+) -> dict[str, torch.Tensor]:
+    """Extract and physically scale wafer die coordinates (die_x, die_y)."""
+    if not bool(config.get("encode_die_position", False)):
+        return {}
+    raw_scale = config.get("die_position_scale_mm", 150.0)
+    if isinstance(raw_scale, bool) or not isinstance(raw_scale, (int, float)):
+        raise ValueError(
+            "die_position_scale_mm must be finite and > 0, "
+            f"got {raw_scale!r}."
+        )
+    scale_mm = float(raw_scale)
+    if not np.isfinite(scale_mm) or scale_mm <= 0.0:
+        raise ValueError(
+            f"die_position_scale_mm must be finite and > 0, got {scale_mm}."
+        )
+    x_vals = _extract_meta_column(meta, "die_x", n)
+    y_vals = _extract_meta_column(meta, "die_y", n)
+    for field_name, vals in (("die_x", x_vals), ("die_y", y_vals)):
+        if len(vals) != n:
+            raise ValueError(
+                f"Metadata field '{field_name}' length ({len(vals)}) does not "
+                f"match expected batch size ({n})."
+            )
+    coords = [
+        [
+            _parse_required_float(x, "die_x") / scale_mm,
+            _parse_required_float(y, "die_y") / scale_mm,
+        ]
+        for x, y in zip(x_vals, y_vals)
+    ]
+    return {
+        "die_position_scaled": torch.tensor(
+            coords, dtype=torch.float32, device=device
+        )
+    }
+
+
 def _extract_wafer_condition_tensors(
     meta: Any,
     n: int,
@@ -231,6 +274,8 @@ def _has_matching_scalar_batch(d: dict[str, Any], n: int) -> bool:
         "time_standardized",
         "total_flux_single_die_standardized",
         "relative_intensity_single_region",
+        "die_x",
+        "die_y",
         "thickness",
         "temperature",
     )
@@ -369,6 +414,7 @@ def prepare_film_condition_tensor(
         encode_time=bool(config["encode_time"]),
         encode_rel_int=bool(config["encode_relative_intensity"]),
     )
+    die_pos_tensors = _extract_die_position_tensor(meta, n, dev, config)
     wafer_tensors = _extract_wafer_condition_tensors(meta, n, dev, config)
 
     elem_energy_tensors: dict[str, torch.Tensor] = {}
@@ -388,11 +434,18 @@ def prepare_film_condition_tensor(
     if eb is not None:
         elem_energy_tensors["energy_bounds"] = eb
 
-    return {**cat_tensors, **cont_tensors, **wafer_tensors, **elem_energy_tensors}
+    return {
+        **cat_tensors,
+        **die_pos_tensors,
+        **cont_tensors,
+        **wafer_tensors,
+        **elem_energy_tensors,
+    }
 
 
 _FILM_DIMENSION_SPECS: tuple[tuple[str, bool, str | None, int], ...] = (
     ("encode_die", True, "num_dies", 1),
+    ("encode_die_position", False, None, 2),
     ("encode_tool", True, "num_tools", 2),
     ("encode_region", True, "num_regions", 1),
     ("encode_elements", True, "num_elements", 1),
@@ -444,6 +497,33 @@ def _infer_metadata_batch_size(metadata: Any) -> int:
     return 1
 
 
+def _resolve_num_hidden_layers(config: dict[str, Any]) -> int:
+    """Validate and return FiLM MLP hidden layer count (>= 1)."""
+    raw_layers = config.get("num_hidden_layers", 2)
+    if (
+        isinstance(raw_layers, bool)
+        or not isinstance(raw_layers, int)
+        or raw_layers < 1
+    ):
+        raise ValueError(
+            f"num_hidden_layers must be an integer >= 1, got {raw_layers!r}."
+        )
+    return raw_layers
+
+
+def _build_film_mlp(
+    in_dim: int, hidden_dim: int, num_hidden_layers: int
+) -> nn.Sequential:
+    """Build shared FiLM MLP trunk with num_hidden_layers Linear+ReLU blocks."""
+    layers: list[nn.Module] = []
+    layer_in = in_dim
+    for _ in range(num_hidden_layers):
+        layers.append(nn.Linear(layer_in, hidden_dim))
+        layers.append(nn.ReLU(inplace=True))
+        layer_in = hidden_dim
+    return nn.Sequential(*layers)
+
+
 class FiLMGenerator(nn.Module):
     """Generates feature-wise linear modulation parameters via dense MLP.
 
@@ -481,17 +561,14 @@ class FiLMGenerator(nn.Module):
             )
 
         hidden_dim = int(config["hidden_dim"])
+        num_hidden_layers = _resolve_num_hidden_layers(config)
         self.in_dim = in_dim
+        self.num_hidden_layers = num_hidden_layers
         self.channels_list = list(channels_list)
         self.config = dict(config)
 
-        # Build shared 2-layer MLP trunk and zero-initialized affine heads.
-        self.mlp = nn.Sequential(
-            nn.Linear(in_dim, hidden_dim),
-            nn.ReLU(inplace=True),
-            nn.Linear(hidden_dim, hidden_dim),
-            nn.ReLU(inplace=True),
-        )
+        # Build shared configurable MLP trunk and zero-initialized affine heads.
+        self.mlp = _build_film_mlp(in_dim, hidden_dim, num_hidden_layers)
         self.gamma_projs = nn.ModuleList(
             [nn.Linear(hidden_dim, c) for c in self.channels_list]
         )
@@ -508,6 +585,7 @@ class FiLMGenerator(nn.Module):
         """Collect and validate active conditioning feature tensors."""
         encodings = (
             (self.encode_die, ("die_one_hot",)),
+            (self.encode_die_position, ("die_position_scaled",)),
             (self.encode_tool, ("source_tool_one_hot", "target_tool_one_hot")),
             (self.encode_region, ("region_one_hot",)),
             (self.encode_elements, ("element_multi_hot",)),
@@ -563,6 +641,7 @@ class FiLMGenerator(nn.Module):
             "num_samples": num_samples,
             "energy_scale_ev": energy_scale_ev,
             "encode_die": self.encode_die,
+            "encode_die_position": self.encode_die_position,
             "encode_tool": self.encode_tool,
             "encode_flux": self.encode_flux,
             "encode_time": self.encode_time,
