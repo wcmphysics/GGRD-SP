@@ -9,13 +9,19 @@ import pandas as pd
 from utility.bundle import SpectralDataBundle
 
 __all__ = [
+    "DatasetBundle",
     "DatasetEncodingSpec",
     "DenoiseResult",
+    "GPFluxResult",
     "NoiseAnalysisResult",
     "NormalizationResult",
     "PreprocessResult",
+    "RegionTrainResult",
+    "SecondStageResult",
     "SplitResult",
     "StandardizationResult",
+    "TrainedModelEntry",
+    "TrainingResult",
     "VisualizationInputs",
 ]
 
@@ -105,6 +111,96 @@ class StandardizationResult:
     rms: float
 
 
+@dataclass(frozen=True)
+class GPFluxResult:
+    """Output contract of Stage 6 GP die-flux modeling."""
+
+    models: dict[Any, tuple[Any, Any]]
+    datasets: dict[Any, dict[str, Any]]
+    config: dict[str, Any]
+    plot_data: dict[int, dict[str, Any]]
+    df_metrics: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class DatasetBundle:
+    """Output contract for one Stage 7 (or Stage 9B) dataset bundle."""
+
+    dataset_train: Any
+    dataset_val: Any
+    dataset_test: Any | None
+    dataset_train_full: Any
+    window_size_points: int
+    sliding_stride_points: int
+    full_spectrum_length: int
+    regions: tuple[str, ...] = ()
+    region_index_mapping: dict[str, int] | None = None
+
+
+@dataclass(frozen=True)
+class TrainedModelEntry:
+    """Trained spectral model with optional sliding-window geometry."""
+
+    model: Any
+    window_size: int | None = None
+    stride: int | None = None
+
+    def __post_init__(self) -> None:
+        if (self.window_size is None) != (self.stride is None):
+            raise ValueError(
+                "TrainedModelEntry requires window_size and stride to be both "
+                f"None or both positive ints, got window_size={self.window_size!r}, "
+                f"stride={self.stride!r}."
+            )
+        if self.window_size is not None and self.window_size < 1:
+            raise ValueError(
+                f"TrainedModelEntry.window_size must be >= 1, got {self.window_size!r}."
+            )
+        if self.stride is not None and self.stride < 1:
+            raise ValueError(
+                f"TrainedModelEntry.stride must be >= 1, got {self.stride!r}."
+            )
+
+    @property
+    def is_sliding_window(self) -> bool:
+        """Return True when this model uses sliding-window inference."""
+        return self.window_size is not None
+
+
+@dataclass(frozen=True)
+class RegionTrainResult:
+    """Output contract of single-region model training."""
+
+    model: Any
+    best_val_loss: float
+    best_epoch: int
+    history: dict[str, list[float]]
+    config: dict[str, Any]
+    window_size: int | None = None
+    stride: int | None = None
+
+
+@dataclass(frozen=True)
+class TrainingResult:
+    """Output contract of Stage 9 orchestrated model training."""
+
+    models: dict[str, TrainedModelEntry]
+    val_evaluation: dict[str, float]
+    histories: dict[str, dict[str, list[float]]]
+    bayesian_opt_results: dict[str, dict[str, Any]]
+    unified: bool
+    model_type: str
+
+
+@dataclass(frozen=True)
+class SecondStageResult:
+    """Output contract of Stage 9B residual correction training."""
+
+    models: dict[str, Any]
+    histories: dict[str, dict[str, list[float]]]
+    best_val_losses: dict[str, float]
+
+
 @dataclass
 class VisualizationInputs:
     """Canonical Stage 13 artifact payload with zero duplicate aliases."""
@@ -113,11 +209,11 @@ class VisualizationInputs:
     data_predicted: SpectralDataBundle | None = None
     data_original_2nd: SpectralDataBundle | None = None
     data_predicted_2nd: SpectralDataBundle | None = None
-    training_results: dict[str, Any] | None = None
-    training_results_2nd: dict[str, Any] | None = None
+    training_results: TrainingResult | None = None
+    training_results_2nd: SecondStageResult | None = None
     df_atomic_percentage_samples: pd.DataFrame | None = None
     df_atomic_percentage_samples_2nd: pd.DataFrame | None = None
-    gp_bundle: dict[str, Any] | None = None
+    gp_result: GPFluxResult | None = None
     noise_analysis: tuple[np.ndarray, np.ndarray] | None = None
     denoise_intensity_pair: tuple[np.ndarray, np.ndarray] | None = None
     df_denoise_atomic_samples: pd.DataFrame | None = None
