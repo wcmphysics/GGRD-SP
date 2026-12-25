@@ -94,6 +94,38 @@ def draw_binned_median(
         ax.plot(bx, by, color=color, linewidth=1.8, marker="o", label=label)
 
 
+def draw_median_iqr_band(
+    ax: plt.Axes,
+    x_vals: np.ndarray,
+    y_vals: np.ndarray,
+    *,
+    color: str,
+    label: str,
+    n_bins: int = 6,
+) -> None:
+    """Overlay binned median line and shaded 25%-75% IQR band."""
+    valid = np.isfinite(x_vals) & np.isfinite(y_vals)
+    xv, yv = x_vals[valid], y_vals[valid]
+    if xv.size < 4 or np.unique(xv).size < 2:
+        return
+    edges = np.linspace(float(np.min(xv)), float(np.max(xv)), n_bins + 1)
+    bx: list[float] = []
+    q25_l: list[float] = []
+    q50_l: list[float] = []
+    q75_l: list[float] = []
+    for lo, hi in zip(edges[:-1], edges[1:]):
+        mask = (xv >= lo) & (xv <= hi if hi == edges[-1] else xv < hi)
+        if np.any(mask):
+            q25, q50, q75 = np.quantile(yv[mask], [0.25, 0.5, 0.75])
+            bx.append(float(np.median(xv[mask])))
+            q25_l.append(float(q25))
+            q50_l.append(float(q50))
+            q75_l.append(float(q75))
+    if len(bx) >= 2:
+        ax.plot(bx, q50_l, color=color, linewidth=1.7, marker="o", label=label)
+        ax.fill_between(bx, q25_l, q75_l, color=color, alpha=0.16)
+
+
 def render_spatial_placeholder(
     ax: plt.Axes, title: str, message: str
 ) -> None:

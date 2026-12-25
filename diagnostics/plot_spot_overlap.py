@@ -27,6 +27,7 @@ from diagnostics.intensity_ratio import (
 from utility.bundle import SpectralDataBundle
 from diagnostics.plot_helpers import (
     draw_binned_median,
+    draw_median_iqr_band,
     draw_spectral_overlay_column,
     mean_anchor_normalized_curve,
     render_spatial_placeholder,
@@ -46,38 +47,6 @@ __all__ = [
     "plot_overlap_prior_shot_distance",
     "plot_spot_overlap_diagnostics",
 ]
-
-
-def _draw_median_iqr_band(
-    ax: plt.Axes,
-    x_vals: np.ndarray,
-    y_vals: np.ndarray,
-    *,
-    color: str,
-    label: str,
-    n_bins: int = 6,
-) -> None:
-    """Overlay binned median line and shaded 25%-75% IQR band."""
-    valid = np.isfinite(x_vals) & np.isfinite(y_vals)
-    xv, yv = x_vals[valid], y_vals[valid]
-    if xv.size < 4 or np.unique(xv).size < 2:
-        return
-    edges = np.linspace(float(np.min(xv)), float(np.max(xv)), n_bins + 1)
-    bx: list[float] = []
-    q25_l: list[float] = []
-    q50_l: list[float] = []
-    q75_l: list[float] = []
-    for lo, hi in zip(edges[:-1], edges[1:]):
-        mask = (xv >= lo) & (xv <= hi if hi == edges[-1] else xv < hi)
-        if np.any(mask):
-            q25, q50, q75 = np.quantile(yv[mask], [0.25, 0.5, 0.75])
-            bx.append(float(np.median(xv[mask])))
-            q25_l.append(float(q25))
-            q50_l.append(float(q50))
-            q75_l.append(float(q75))
-    if len(bx) >= 2:
-        ax.plot(bx, q50_l, color=color, linewidth=1.7, marker="o", label=label)
-        ax.fill_between(bx, q25_l, q75_l, color=color, alpha=0.16)
 
 
 def _draw_order_zoom_panel(
@@ -110,7 +79,7 @@ def _draw_order_zoom_panel(
             ax.scatter(
                 dist[mask], ratio[mask], color=color, s=22, alpha=0.45
             )
-            _draw_median_iqr_band(
+            draw_median_iqr_band(
                 ax, dist[mask], ratio[mask], color=color, label=label
             )
 
@@ -379,9 +348,17 @@ def plot_overlap_binned_spread(
     fig, axes = plt.subplots(
         n_rows, 2, figsize=(12.8, 3.8 * n_rows), squeeze=False
     )
+    pre_spread = cfg.get("df_spread_summary")
     for row_idx, region in enumerate(plot_regions):
-        sum_cfg = {**cfg, "target_region": region, "metric": cols["metric"]}
-        df_sum = compute_spot_distance_spread_summary(df_ratios, config=sum_cfg)
+        if isinstance(pre_spread, dict) and isinstance(
+            pre_spread.get(region), pd.DataFrame
+        ):
+            df_sum = pre_spread[region]
+        else:
+            sum_cfg = {**cfg, "target_region": region, "metric": cols["metric"]}
+            df_sum = compute_spot_distance_spread_summary(
+                df_ratios, config=sum_cfg
+            )
         _draw_binned_spread_row(axes[row_idx], df_sum, region, threshold)
 
     finish_fig(

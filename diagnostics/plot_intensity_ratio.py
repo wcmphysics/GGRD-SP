@@ -32,7 +32,12 @@ from diagnostics.plot_helpers import (
     resolve_non_anchor_regions,
     resolve_regions,
 )
-from visualization.common import check_meta, finish_fig, setup_subplot_grid
+from visualization.common import (
+    build_category_color_map,
+    check_meta,
+    finish_fig,
+    setup_subplot_grid,
+)
 
 __all__ = [
     "plot_ratio_calendar_timeline",
@@ -48,8 +53,9 @@ __all__ = [
 
 def _material_color_map(materials: list[str]) -> dict[str, Any]:
     """Assign distinct tab10/tab20 colors to sorted material names."""
-    cmap = plt.get_cmap("tab10" if len(materials) <= 10 else "tab20")
-    return {mat: cmap(i % cmap.N) for i, mat in enumerate(materials)}
+    return build_category_color_map(
+        materials, cmap_name="tab10" if len(materials) <= 10 else "tab20"
+    )
 
 
 def _extract_material_series(df_sub: pd.DataFrame) -> pd.Series:
@@ -996,16 +1002,21 @@ def plot_intensity_ratio_diagnostics(
     if df_ratios.empty:
         return []
 
-    # Compute progressive cross-validated R^2 variance decomposition.
+    # Reuse precomputed R^2 variance table when provided; else compute once.
     target_reg, _ = resolve_regions(df_ratios, cfg)
-    df_r2 = compute_ratio_variance_decomposition(
-        df_ratios,
-        config={
-            "target_region": target_reg,
-            "metric": metric,
-            "ridge_alpha": float(cfg.get("ridge_alpha", 1.0)),
-            "n_splits": int(cfg.get("n_splits", 5)),
-        },
+    pre_r2 = cfg.get("df_r2")
+    df_r2 = (
+        pre_r2
+        if isinstance(pre_r2, pd.DataFrame)
+        else compute_ratio_variance_decomposition(
+            df_ratios,
+            config={
+                "target_region": target_reg,
+                "metric": metric,
+                "ridge_alpha": float(cfg.get("ridge_alpha", 1.0)),
+                "n_splits": int(cfg.get("n_splits", 5)),
+            },
+        )
     )
 
     # Render and optionally save all diagnostic figures (per-region overlays).
