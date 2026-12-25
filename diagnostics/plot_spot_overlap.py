@@ -755,7 +755,7 @@ def plot_overlap_multiregion_and_shape(
     )
 
     # Compare bottom 25% vs top 25% R_r target spectra inside d < threshold.
-    anchor_suffix = "peak_intensity" if cols["metric"] == "peak" else "net_area"
+    anchor_suffix = "peak_intensity" if cols["metric"] == "peak" else "area"
     anchor_col = f"anchor_target_{anchor_suffix}"
     can_overlay = (
         {"inter_tool_spot_distance", "target_spectrum_index", anchor_col}.issubset(

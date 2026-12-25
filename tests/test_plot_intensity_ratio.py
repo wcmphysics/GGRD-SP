@@ -227,7 +227,7 @@ class TestIntensityRatioComputation(unittest.TestCase):
         df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
         )
         df_r2 = compute_ratio_variance_decomposition(
-            df_ratios, config={"metric": "net_area"}
+            df_ratios, config={"metric": "area"}
         )
         self.assertEqual(len(df_r2), 6)
         self.assertGreater(float(df_r2["r2_score"].iloc[0]), 0.3)
@@ -287,7 +287,7 @@ class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
                 plot_config={
                     "source_tool": "K4",
                     "output_dir": tmpdir,
-                    "metric": "net_area",
+                    "metric": "area",
                     "df_ratios": self.df_ratios,
                 },
             )

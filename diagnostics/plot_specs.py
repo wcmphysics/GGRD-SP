@@ -26,7 +26,6 @@ _RATIO_SIGNATURE_KEYS: tuple[str, ...] = (
     "excursion_metric",
     "metric",
     "eps",
-    "shirley_config",
 )
 
 
@@ -48,6 +47,10 @@ def _build_diag_cfg(
         "output_dir": ctx.output_dir,
         **overrides,
     }
+    if ctx.raw_config.get("quantification_config") is not None:
+        plot_cfg.setdefault(
+            "quantification_config", ctx.raw_config["quantification_config"]
+        )
     if precomputed is not None:
         plot_cfg["df_ratios"] = precomputed
     return plot_cfg
@@ -83,6 +86,10 @@ def prepare_shared_diagnostic_ratios(
         **ratio_ov,
         "excursion_metric": str(ratio_ov.get("excursion_metric", metric)),
     }
+    if config.get("quantification_config") is not None:
+        shared_cfg.setdefault(
+            "quantification_config", config["quantification_config"]
+        )
     return compute_paired_intensity_ratios(orig, config=shared_cfg)
 
 

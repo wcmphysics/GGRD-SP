@@ -445,7 +445,7 @@ def plot_ratio_spectral_overlay(
     """Plot Normal vs. Excursion anchor- and peak-normalized overlays."""
     cfg = plot_config or {}
     cols = resolve_metric_cols(str(cfg.get("metric", "peak")))
-    anchor_suffix = "peak_intensity" if cols["metric"] == "peak" else "net_area"
+    anchor_suffix = "peak_intensity" if cols["metric"] == "peak" else "area"
     src_anchor_col = f"anchor_source_{anchor_suffix}"
     tgt_anchor_col = f"anchor_target_{anchor_suffix}"
     check_meta(
@@ -684,7 +684,7 @@ def _select_secondary_ratio_series(
     raw_col = (
         "source_peak_intensity"
         if "peak" in norm_col
-        else "source_net_area"
+        else "source_area"
     )
     avail = set(df_ratios["region"].astype(str).unique())
 

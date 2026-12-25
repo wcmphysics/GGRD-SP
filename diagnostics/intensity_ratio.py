@@ -16,7 +16,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import SplineTransformer, StandardScaler
 
 from utility.bundle import SpectralDataBundle
-from utility.shirley import calculate_shirley_background
+from utility.shirley import calculate_shirley_backgrounds_batch
 
 __all__ = [
     "compute_paired_intensity_ratios",
@@ -24,7 +24,7 @@ __all__ = [
     "compute_spot_distance_spread_summary",
 ]
 
-_VALID_METRICS: tuple[str, ...] = ("peak", "net_area")
+_VALID_METRICS: tuple[str, ...] = ("peak", "area")
 _REQUIRED_META_COLS: set[str] = {
     "spectrum_index",
     "target_spectrum_index",
@@ -53,7 +53,7 @@ def _validate_ratio_inputs(
 
 
 def _validate_metric_name(metric: str) -> str:
-    """Validate metric selector is 'peak' or 'net_area'."""
+    """Validate metric selector is 'peak' or 'area'."""
     norm = str(metric).lower()
     if norm not in _VALID_METRICS:
         raise ValueError(
@@ -281,22 +281,22 @@ def _attach_double_ratios(
         + [
             "source_peak_intensity",
             "target_peak_intensity",
-            "source_net_area",
-            "target_net_area",
+            "source_area",
+            "target_area",
         ]
     ].rename(
         columns={
             "source_peak_intensity": "anchor_source_peak_intensity",
             "target_peak_intensity": "anchor_target_peak_intensity",
-            "source_net_area": "anchor_source_net_area",
-            "target_net_area": "anchor_target_net_area",
+            "source_area": "anchor_source_area",
+            "target_area": "anchor_target_area",
         }
     )
     anchor_rows = anchor_rows.drop_duplicates(subset=session_key, keep="first")
     merged = df_out.merge(anchor_rows, on=session_key, how="left")
     merged["anchor_region"] = anchor_region
 
-    # Compute peak-height and net-area anchor-normalized double ratios.
+    # Compute peak-height and area anchor-normalized double ratios.
     for prefix, src_col, tgt_col, a_src_col, a_tgt_col in (
         (
             "peak",
@@ -307,10 +307,10 @@ def _attach_double_ratios(
         ),
         (
             "area",
-            "source_net_area",
-            "target_net_area",
-            "anchor_source_net_area",
-            "anchor_target_net_area",
+            "source_area",
+            "target_area",
+            "anchor_source_area",
+            "anchor_target_area",
         ),
     ):
         src_norm = _safe_divide(
@@ -332,9 +332,8 @@ def _attach_double_ratios(
 
 
 def _metric_column_prefix(metric: str) -> str:
-    """Map validated metric selector ('peak' or 'net_area') to column prefix."""
-    norm = _validate_metric_name(metric)
-    return "peak" if norm == "peak" else "area"
+    """Map validated metric selector ('peak' or 'area') to column prefix."""
+    return _validate_metric_name(metric)
 
 
 def _flag_excursion_rows(
@@ -382,20 +381,64 @@ def _flag_excursion_rows(
     return df_out[key_col].isin(excursion_keys)
 
 
+def _resolve_pair_areas(
+    ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
+    df_meta: pd.DataFrame,
+    paired: pd.DataFrame,
+    quant_cfg: dict[str, Any],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Read precomputed df_meta['area'] or compute via 2D batch Shirley."""
+    src_indices = paired["spectrum_index"].to_numpy(dtype=int)
+    tgt_indices = paired["target_spectrum_index"].to_numpy(dtype=int)
+    if "area" in df_meta.columns:
+        all_idx = df_meta["spectrum_index"].to_numpy(dtype=int)
+        all_area = df_meta["area"].to_numpy(dtype=np.float64)
+        area_map = dict(zip(all_idx.tolist(), all_area.tolist()))
+        src_areas = np.array(
+            [area_map.get(int(i), np.nan) for i in src_indices],
+            dtype=np.float64,
+        )
+        tgt_areas = np.array(
+            [area_map.get(int(i), np.nan) for i in tgt_indices],
+            dtype=np.float64,
+        )
+        if np.all(np.isfinite(src_areas)) and np.all(np.isfinite(tgt_areas)):
+            return src_areas, tgt_areas
+
+    # Standalone fallback: batch 2D Shirley once per region on unique indices.
+    regions = paired["region"].astype(str).to_numpy()
+    src_areas = np.empty(len(paired), dtype=np.float64)
+    tgt_areas = np.empty(len(paired), dtype=np.float64)
+    for reg in pd.unique(regions):
+        pos = np.flatnonzero(regions == reg)
+        r_cfg = {**quant_cfg, "region": str(reg)}
+        src_areas[pos] = calculate_shirley_backgrounds_batch(
+            ary_intensity[src_indices[pos]],
+            ary_energy[src_indices[pos]],
+            config=r_cfg,
+        )
+        tgt_areas[pos] = calculate_shirley_backgrounds_batch(
+            ary_intensity[tgt_indices[pos]],
+            ary_energy[tgt_indices[pos]],
+            config=r_cfg,
+        )
+    return src_areas, tgt_areas
+
+
 def _compute_paired_row_metrics(
     row: Any,
     ary_intensity: np.ndarray,
-    ary_energy: np.ndarray,
     lookups: tuple[dict[int, pd.Timestamp], dict[int, float], dict[int, float]],
     columns: set[str],
-    shirley_cfg: dict[str, Any],
+    pair_areas: tuple[float, float],
     reuse_count: float,
 ) -> dict[str, Any]:
     """Compute peak height, Shirley area, lag, and spot offset for one pair."""
     time_map, x_map, y_map = lookups
     src_idx = int(row.spectrum_index)
     tgt_idx = int(row.target_spectrum_index)
-    region = str(row.region)
+    src_area, tgt_area = pair_areas
 
     # Resolve source/target timestamps and signed inter-tool lag in hours.
     src_time = pd.to_datetime(row.time)
@@ -406,19 +449,10 @@ def _compute_paired_row_metrics(
         else np.nan
     )
 
-    # Compute Shirley-subtracted net areas for both paired spectra.
-    s_cfg = {**shirley_cfg, "region": region}
-    _, src_area = calculate_shirley_background(
-        ary_intensity[src_idx], ary_energy[src_idx], config=s_cfg
-    )
-    _, tgt_area = calculate_shirley_background(
-        ary_intensity[tgt_idx], ary_energy[tgt_idx], config=s_cfg
-    )
-
     # Combine trace metadata, spectral metrics, and die spot offsets.
     return {
         **_extract_row_trace_metadata(row, columns, reuse_count),
-        "region": region,
+        "region": str(row.region),
         "time": src_time,
         "target_time": tgt_time,
         "signed_time_diff_hours": signed_dt_h,
@@ -427,8 +461,8 @@ def _compute_paired_row_metrics(
         "target_spectrum_index": tgt_idx,
         "source_peak_intensity": float(np.max(ary_intensity[src_idx])),
         "target_peak_intensity": float(np.max(ary_intensity[tgt_idx])),
-        "source_net_area": float(src_area),
-        "target_net_area": float(tgt_area),
+        "source_area": float(src_area),
+        "target_area": float(tgt_area),
         **_compute_spot_offsets(src_idx, tgt_idx, x_map, y_map),
     }
 
@@ -449,7 +483,7 @@ def compute_paired_intensity_ratios(
         Optional settings: ``source_tool``, ``anchor_region``,
         ``target_region``, ``example_region``, ``excursion_window``,
         ``excursion_mad_threshold``, ``excursion_metric``, ``eps``, and
-        ``shirley_config``.
+        ``quantification_config``.
 
     Returns
     -------
@@ -465,7 +499,7 @@ def compute_paired_intensity_ratios(
     cfg = config or {}
     eps = float(cfg.get("eps", 1e-12))
     src_tool = cfg.get("source_tool")
-    shirley_cfg = dict(cfg.get("shirley_config") or {})
+    quant_cfg = dict(cfg.get("quantification_config") or {})
 
     # Filter to paired source rows and compute reuse counts before row loop.
     paired = df_meta[df_meta["target_spectrum_index"].notna()].copy()
@@ -481,15 +515,21 @@ def compute_paired_intensity_ratios(
     target_region = _resolve_target_region(avail_regions, anchor_region, cfg)
     lookups = _build_spectrum_lookups(df_meta)
     reuse_counts = _compute_t7_reuse_counts(paired)
+    src_areas, tgt_areas = _resolve_pair_areas(
+        ary_intensity, ary_energy, df_meta, paired, quant_cfg
+    )
     columns = set(paired.columns)
 
-    # Extract peak heights, Shirley net areas, signed lag, and spot offsets.
+    # Extract peak heights, Shirley areas, signed lag, and spot offsets.
     records = [
         _compute_paired_row_metrics(
-            row, ary_intensity, ary_energy, lookups, columns, shirley_cfg, rc
+            row, ary_intensity, lookups, columns, (sa, ta), rc
         )
-        for row, rc in zip(
-            paired.itertuples(index=False), reuse_counts.tolist()
+        for row, sa, ta, rc in zip(
+            paired.itertuples(index=False),
+            src_areas.tolist(),
+            tgt_areas.tolist(),
+            reuse_counts.tolist(),
         )
     ]
     df_out = _attach_double_ratios(pd.DataFrame(records), anchor_region, eps)
@@ -773,7 +813,7 @@ def compute_spot_distance_spread_summary(
         Output DataFrame from ``compute_paired_intensity_ratios``.
     config : dict[str, Any] | None, optional
         Optional settings: ``target_region``, ``metric`` ('peak' or
-        'net_area'), ``bin_edges`` (mm), ``n_bootstrap`` (default 200),
+        'area'), ``bin_edges`` (mm), ``n_bootstrap`` (default 200),
         and ``seed`` (default 42).
 
     Returns
@@ -1048,7 +1088,7 @@ def compute_ratio_variance_decomposition(
         Output DataFrame from ``compute_paired_intensity_ratios``.
     config : dict[str, Any] | None, optional
         Optional settings: ``target_region``, ``metric`` ('peak' or
-        'net_area'), ``ridge_alpha`` (default 1.0), and ``n_splits`` (def 5).
+        'area'), ``ridge_alpha`` (default 1.0), and ``n_splits`` (def 5).
 
     Returns
     -------

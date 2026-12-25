@@ -19,13 +19,13 @@ __all__ = [
 
 
 def resolve_metric_cols(metric: str) -> dict[str, str]:
-    """Return ratio DataFrame column names for 'peak' or 'net_area'."""
+    """Return ratio DataFrame column names for 'peak' or 'area'."""
     norm = str(metric).lower()
-    if norm not in ("peak", "net_area"):
+    if norm not in ("peak", "area"):
         raise ValueError(
-            f"metric must be 'peak' or 'net_area', got {metric!r}."
+            f"metric must be 'peak' or 'area', got {metric!r}."
         )
-    label = "Peak" if norm == "peak" else "Net Area"
+    label = "Peak" if norm == "peak" else "Area"
     prefix = "peak" if norm == "peak" else "area"
     return {
         "metric": norm,
