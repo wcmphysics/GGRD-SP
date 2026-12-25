@@ -12,6 +12,7 @@ __all__ = [
     "DatasetBundle",
     "DatasetEncodingSpec",
     "DenoiseResult",
+    "DiagnosticsResult",
     "GPFluxResult",
     "NoiseAnalysisResult",
     "NormalizationResult",
@@ -201,6 +202,16 @@ class SecondStageResult:
     best_val_losses: dict[str, float]
 
 
+@dataclass(frozen=True)
+class DiagnosticsResult:
+    """Output contract of data-diagnostic computations for Stage 13."""
+
+    df_intensity_ratios: pd.DataFrame | None = None
+    df_overlap_ratios: pd.DataFrame | None = None
+    df_variance_decomposition: pd.DataFrame | None = None
+    spot_spread_summaries: dict[str, pd.DataFrame] | None = None
+
+
 @dataclass
 class VisualizationInputs:
     """Canonical Stage 13 artifact payload with zero duplicate aliases."""
@@ -218,4 +229,4 @@ class VisualizationInputs:
     denoise_intensity_pair: tuple[np.ndarray, np.ndarray] | None = None
     df_denoise_atomic_samples: pd.DataFrame | None = None
     df_peak_energy_shifts: pd.DataFrame | None = None
-    df_intensity_ratios: pd.DataFrame | None = None
+    diagnostics_result: DiagnosticsResult | None = None

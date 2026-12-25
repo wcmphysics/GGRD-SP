@@ -35,6 +35,9 @@ from utility.run_output import (
     get_git_revision_info,
     save_run_metric_tables,
 )
+from visualization.plot_delta_e_benchmark import (
+    generate_delta_e_benchmark_plots,
+)
 
 DEFAULT_REGION_ORDER: tuple[str, ...] = ("Si2p", "Cl2p", "O1s", "N1s", "Ti2p")
 DEFAULT_RATIOS: tuple[float, ...] = (1.0, 1.5, 2.0, 3.0, 4.0)
@@ -843,9 +846,6 @@ def _save_benchmark_artifacts(
 
     if not cfg.get("generate_plots", True):
         return []
-    from benchmarks.plot_delta_e_benchmark import (
-        generate_delta_e_benchmark_plots,
-    )
 
     return generate_delta_e_benchmark_plots(
         df_overall, df_per_region, run_dir, config={"region_order": cfg["region_order"]}
@@ -1027,7 +1027,7 @@ def _filter_model_specs(
 def _build_arg_parser() -> argparse.ArgumentParser:
     """Create CLI argument parser for the delta-E benchmark runner."""
     parser = argparse.ArgumentParser(
-        prog="python -m benchmarks.delta_e_benchmark",
+        prog="python -m diagnostics.delta_e_benchmark",
         description="Run cross-region delta-E heterogeneity benchmark.",
     )
     parser.add_argument(
