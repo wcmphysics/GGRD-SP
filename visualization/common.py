@@ -1,5 +1,6 @@
 """Common plotting infrastructure, canvas management, and style utilities."""
 
+from collections.abc import Sequence
 import colorsys
 from pathlib import Path
 from typing import Any
@@ -9,19 +10,20 @@ import numpy as np
 import pandas as pd
 
 __all__ = [
-    "_prepare_canvas",
-    "setup_subplot_grid",
-    "save_figure",
-    "_format_gp_group_label",
-    "_resolve_gp_plot_die",
-    "_finalize_plot",
-    "finish_fig",
+    "build_category_color_map",
     "check_meta",
-    "_derive_tool_die_shades",
+    "derive_tool_die_shades",
+    "finalize_plot",
+    "finish_fig",
+    "format_gp_group_label",
+    "prepare_canvas",
+    "resolve_gp_plot_die",
+    "save_figure",
+    "setup_subplot_grid",
 ]
 
 
-def _prepare_canvas(
+def prepare_canvas(
     ax: Any = None,
     figsize: tuple[float, float] = (8, 5),
     nrows: int = 1,
@@ -89,7 +91,7 @@ def _extract_plot_die(cfg: dict[str, Any] | None) -> int | None:
     return None
 
 
-def _resolve_gp_plot_die(
+def resolve_gp_plot_die(
     base_cfg: dict[str, Any] | None,
     override_cfg: dict[str, Any] | None,
 ) -> int:
@@ -101,7 +103,7 @@ def _resolve_gp_plot_die(
     return 0 if base_die is None else base_die
 
 
-def _format_gp_group_label(key: Any) -> str:
+def format_gp_group_label(key: Any) -> str:
     """Format a tool string or (tool, material, recipe) key for display."""
     if isinstance(key, tuple) and len(key) == 3:
         parts = [str(p) for p in (key[1], key[2]) if p is not None]
@@ -109,63 +111,41 @@ def _format_gp_group_label(key: Any) -> str:
     return str(key[0]) if isinstance(key, tuple) and key else str(key)
 
 
-def _apply_axis_formatting(
-    ax: plt.Axes,
-    cfg: dict[str, Any],
-    *,
-    title: str | None,
-    xlabel: str | None,
-    ylabel: str | None,
-    invert_x: bool,
-    grid: bool,
-    grid_alpha: float,
-) -> None:
+def _apply_axis_formatting(ax: plt.Axes, cfg: dict[str, Any]) -> None:
     """Apply labels, x-axis inversion, and grid styling to an Axes."""
     for val, setter in (
-        (title or cfg.get("title"), ax.set_title),
-        (xlabel or cfg.get("xlabel"), ax.set_xlabel),
-        (ylabel or cfg.get("ylabel"), ax.set_ylabel),
+        (cfg.get("title"), ax.set_title),
+        (cfg.get("xlabel"), ax.set_xlabel),
+        (cfg.get("ylabel"), ax.set_ylabel),
     ):
         if val:
             setter(val)
-    if cfg.get("invert_x", invert_x) and not ax.xaxis_inverted():
+    if cfg.get("invert_x", True) and not ax.xaxis_inverted():
         ax.invert_xaxis()
-    if cfg.get("grid", grid):
+    if cfg.get("grid", True):
         ax.grid(
-            True, linestyle="--", alpha=float(cfg.get("grid_alpha", grid_alpha))
+            True, linestyle="--", alpha=float(cfg.get("grid_alpha", 0.6))
         )
 
 
-def _finalize_plot(
+def finalize_plot(
     ax: plt.Axes,
     config: dict[str, Any] | None = None,
     *,
     fig: plt.Figure | None = None,
-    title: str | None = None,
-    xlabel: str | None = None,
-    ylabel: str | None = None,
-    invert_x: bool = True,
-    grid: bool = True,
-    grid_alpha: float = 0.6,
-    show: bool = False,
     **kwargs: Any,
 ) -> None:
     """Apply standard plot styling, labels, inverted x-axis, and display."""
-    cfg = {**kwargs, **(config or {})}
-    _apply_axis_formatting(
-        ax,
-        cfg,
-        title=title,
-        xlabel=xlabel,
-        ylabel=ylabel,
-        invert_x=invert_x,
-        grid=grid,
-        grid_alpha=grid_alpha,
-    )
+    raw_cfg = config or {}
+    cfg = {**kwargs, **raw_cfg}
+    for key in ("title", "xlabel", "ylabel"):
+        if kwargs.get(key):
+            cfg[key] = kwargs[key]
+    _apply_axis_formatting(ax, cfg)
     if fig is not None:
         fig.tight_layout()
         save_figure(fig, cfg, default_dpi=150)
-    if cfg.get("show", show):
+    if cfg.get("show", False):
         plt.show()
 
 
@@ -199,8 +179,23 @@ def check_meta(
         raise KeyError(f"{name} missing columns: {sorted(missing)}")
 
 
-def _derive_tool_die_shades(base_color: Any) -> dict[str, str]:
+def build_category_color_map(
+    labels: Sequence[str], cmap_name: str = "tab10"
+) -> dict[str, Any]:
+    """Assign deterministic matplotlib colors to unique sorted labels."""
+    unique = sorted({str(lbl) for lbl in labels})
+    if not unique:
+        return {}
+    cmap = plt.get_cmap(cmap_name)
+    if cmap_name in ("tab10", "tab20"):
+        return {lbl: cmap(i % cmap.N) for i, lbl in enumerate(unique)}
+    positions = np.linspace(0.0, 1.0, max(len(unique), 1))
+    return {lbl: cmap(pos) for lbl, pos in zip(unique, positions)}
+
+
+def derive_tool_die_shades(base_color: Any) -> dict[str, str]:
     """Derive 3-tier colors (center, donut, edge) from base color."""
+    # Handle black/red presets before falling back to HLS lightness shifts.
     if (norm := str(base_color).lower().strip()) in (
         "black",
         "#000000",
@@ -229,5 +224,5 @@ def _derive_tool_die_shades(base_color: Any) -> dict[str, str]:
                 )
             ),
         }
-    except Exception:
+    except ValueError:
         return {"center": "#333333", "donut": "#777777", "edge": "#bbbbbb"}
