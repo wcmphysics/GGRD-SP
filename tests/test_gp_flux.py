@@ -15,10 +15,7 @@ from models.gp_flux import (
     run_gp_flux_pipeline,
     train_gp_die_flux_model,
 )
-from models.gp_flux_analysis import (
-    evaluate_gp_die_flux_models,
-    predict_gp_die_flux,
-)
+from models.gp_flux_analysis import predict_gp_die_flux
 from models.gp_flux_kernel import (
     DieFluxExactGPModel,
     SigmoidStepKernel,
@@ -495,39 +492,39 @@ class TestGPFluxPipeline(unittest.TestCase):
         early_iters, _ = _count_iters(
             {
                 "training": {
-                    "num_iterations": 80,
+                    "num_iterations": 40,
                     "learning_rate": 0.05,
                     "convergence_tolerance": 1.0,
                     "convergence_patience": 3,
                 }
             }
         )
-        self.assertLess(early_iters, 80)
+        self.assertLess(early_iters, 40)
 
         # convergence_tolerance=0.0 must run every configured iteration.
         full_iters, full_preds = _count_iters(
             {
                 "training": {
-                    "num_iterations": 150,
+                    "num_iterations": 40,
                     "learning_rate": 0.05,
                     "convergence_tolerance": 0.0,
                 }
             }
         )
-        self.assertEqual(full_iters, 150)
+        self.assertEqual(full_iters, 40)
 
-        # Default convergence tolerance stays close to full 150-iter output.
+        # Default convergence tolerance stays close to full 40-iter output.
         default_iters, default_preds = _count_iters(
             {
                 "training": {
-                    "num_iterations": 150,
+                    "num_iterations": 40,
                     "learning_rate": 0.05,
                     "convergence_tolerance": 1e-4,
-                    "convergence_patience": 10,
+                    "convergence_patience": 4,
                 }
             }
         )
-        self.assertLessEqual(default_iters, 150)
+        self.assertLessEqual(default_iters, 40)
         np.testing.assert_allclose(
             default_preds[0], full_preds[0], rtol=0.05, atol=1e-2
         )

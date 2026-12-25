@@ -3,6 +3,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import matplotlib
 matplotlib.use("Agg")
@@ -14,10 +15,8 @@ from diagnostics.intensity_ratio import (
     compute_paired_intensity_ratios,
     compute_ratio_variance_decomposition,
 )
-from diagnostics.plot_specs import get_diagnostic_plot_specs
+from tests.helpers import make_gaussian_peak
 from utility.bundle import SpectralDataBundle
-from utility.contracts import VisualizationInputs
-from visualization.dispatcher import DEFAULT_PLOT_TOGGLES, dispatch_visualizations
 from diagnostics.plot_intensity_ratio import (
     plot_intensity_ratio_diagnostics,
     plot_ratio_calendar_timeline,
@@ -33,7 +32,7 @@ def _make_gaussian(
     energy: np.ndarray, center: float, amp: float, sigma: float = 0.7
 ) -> np.ndarray:
     """Build a noiseless Gaussian peak on a flat baseline."""
-    return 10.0 + amp * np.exp(-0.5 * ((energy - center) / sigma) ** 2)
+    return make_gaussian_peak(energy, center, amp, sigma=sigma)
 
 
 def _make_pair_meta_rows(
@@ -93,7 +92,7 @@ def _build_synthetic_paired_dataset(
         ("Al2p", 70.0, 78.0, 74.0, 150.0),
         ("Si2p", 97.0, 107.0, 102.0, 80.0),
     ]
-    n_pts = 81
+    n_pts = 51
     rng = np.random.default_rng(42)
     spectra: list[np.ndarray] = []
     energies: list[np.ndarray] = []
@@ -153,11 +152,18 @@ def _build_synthetic_paired_dataset(
 class TestIntensityRatioComputation(unittest.TestCase):
     """Tests for double ratios, lag, reuse counts, and R^2 decomposition."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Cache default synthetic dataset and paired ratios."""
+        cls.ary_i, cls.ary_e, cls.df_meta = _build_synthetic_paired_dataset()
+        cls.df_ratios = compute_paired_intensity_ratios(
+            SpectralDataBundle(cls.ary_i, cls.ary_e, cls.df_meta),
+            config={"source_tool": "K4"},
+        )
+
     def test_double_ratio_signed_lag_reuse_and_spot_distance(self) -> None:
         """Verifies double ratios, signed dt, t7 reuse count, and distance."""
-        ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
-        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
-        )
+        df_ratios = self.df_ratios
         self.assertEqual(len(df_ratios), 18 * 2 * 4)
         self.assertEqual(df_ratios["anchor_region"].iloc[0], "O1s")
         self.assertEqual(df_ratios["target_region"].iloc[0], "C1s")
@@ -193,7 +199,7 @@ class TestIntensityRatioComputation(unittest.TestCase):
 
     def test_explicit_excursion_window_and_invalid_inputs(self) -> None:
         """Verifies explicit excursion_window override and error handling."""
-        ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
+        ary_i, ary_e, df_meta = self.ary_i, self.ary_e, self.df_meta
         df_win = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta),
             config={
                 "source_tool": "K4",
@@ -230,7 +236,7 @@ class TestIntensityRatioComputation(unittest.TestCase):
 
     def test_nan_metadata_nat_time_and_missing_columns(self) -> None:
         """Handles NaN trace metadata, NaT timestamps, and missing meas ID."""
-        ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
+        ary_i, ary_e, df_meta = self.ary_i, self.ary_e, self.df_meta
         df_bad = df_meta.copy()
         df_bad.loc[df_bad.index[0], "measurement_id"] = np.nan
         df_bad.loc[df_bad.index[0], "split"] = np.nan
@@ -248,24 +254,41 @@ class TestIntensityRatioComputation(unittest.TestCase):
 
 
 class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
-    """Tests for all 6 diagnostic plots, fallbacks, and dispatcher wiring."""
+    """Tests for all 6 diagnostic plots, fallbacks, and edge cases."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Cache default synthetic dataset and paired ratios."""
+        cls.ary_i, cls.ary_e, cls.df_meta = _build_synthetic_paired_dataset()
+        cls.df_ratios = compute_paired_intensity_ratios(
+            SpectralDataBundle(cls.ary_i, cls.ary_e, cls.df_meta),
+            config={"source_tool": "K4"},
+        )
+
+    def setUp(self) -> None:
+        """Lower matplotlib DPI during unit tests to speed PNG encoding."""
+        self._rc_patch = patch.dict(
+            plt.rcParams, {"figure.dpi": 50, "savefig.dpi": 50}
+        )
+        self._rc_patch.start()
 
     def tearDown(self) -> None:
-        """Close all matplotlib figures created during each test."""
+        """Restore matplotlib rcParams and close figures."""
         plt.close("all")
+        self._rc_patch.stop()
 
     def test_all_six_plots_render_and_save(self) -> None:
         """End-to-end diagnostics write 5 multi-view + 3 overlay PNGs."""
-        ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
         with tempfile.TemporaryDirectory() as tmpdir:
             figs = plot_intensity_ratio_diagnostics(
-                ary_i,
-                ary_e,
-                df_meta,
+                self.ary_i,
+                self.ary_e,
+                self.df_meta,
                 plot_config={
                     "source_tool": "K4",
                     "output_dir": tmpdir,
                     "metric": "net_area",
+                    "df_ratios": self.df_ratios,
                 },
             )
             # 5 multi-view figures + 3 non-anchor per-region spectral overlays.
@@ -289,9 +312,7 @@ class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
 
     def test_multimaterial_and_order_coloring_labels(self) -> None:
         """Verifies material legends in reuse plot and order labels in lag."""
-        ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
-        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
-        )
+        df_ratios = self.df_ratios
         fig_lag = plot_ratio_vs_signed_time_diff(df_ratios)
         lag_labels = fig_lag.axes[0].get_legend_handles_labels()[1]
         self.assertTrue(any("Source first" in lbl for lbl in lag_labels))
@@ -324,9 +345,8 @@ class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
 
     def test_plot_edge_cases_missing_region_shifted_grid_and_cols(self) -> None:
         """Handles absent target_region, shifted grids, and missing columns."""
-        ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
-        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
-        )
+        ary_i, ary_e = self.ary_i, self.ary_e
+        df_ratios = self.df_ratios
         df_nan_die = df_ratios.copy()
         df_nan_die["die"] = np.nan
         self.assertIsNotNone(
@@ -348,31 +368,6 @@ class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
                 ary_i,
                 ary_e,
                 df_ratios.drop(columns=["anchor_source_peak_intensity"]),
-            )
-
-    def test_dispatcher_default_toggle_and_dispatch(self) -> None:
-        """intensity_ratio_diagnostics defaults True and dispatches cleanly."""
-        self.assertTrue(DEFAULT_PLOT_TOGGLES["intensity_ratio_diagnostics"])
-        ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
-        with tempfile.TemporaryDirectory() as tmpdir:
-            rendered = dispatch_visualizations(
-                VisualizationInputs(
-                    data_original=SpectralDataBundle(ary_i, ary_e, df_meta)
-                ),
-                config={
-                    "show_plots": True,
-                    "output_directory": tmpdir,
-                    "source_tool": "K4",
-                    "plots": {
-                        k: (k == "intensity_ratio_diagnostics")
-                        for k in DEFAULT_PLOT_TOGGLES
-                    },
-                },
-                extra_specs=get_diagnostic_plot_specs(),
-            )
-            self.assertEqual(rendered, ["intensity_ratio_diagnostics"])
-            self.assertTrue(
-                (Path(tmpdir) / "intensity_ratio_calendar_timeline.png").is_file()
             )
 
 

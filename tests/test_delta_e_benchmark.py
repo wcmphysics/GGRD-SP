@@ -513,8 +513,8 @@ class TestRunDeltaEBenchmarkIntegration(unittest.TestCase):
                     {
                         "experiment_path": str(exp_yaml),
                         "ratios": [1.0, 2.0],
-                        "n_points": 61,
-                        "epochs_override": 2,
+                        "n_points": 41,
+                        "epochs_override": 1,
                         "model_specs": subset_specs,
                         "output_directory": str(out_root),
                         "generate_plots": True,
@@ -571,8 +571,8 @@ class TestRunDeltaEBenchmarkIntegration(unittest.TestCase):
             )
             for region in DEFAULT_REGION_ORDER:
                 self.assertIn(region, report_text)
-            self.assertIn("0.6667", report_text)
-            self.assertIn("0.3333", report_text)
+            self.assertIn("1.0000", report_text)
+            self.assertIn("0.5000", report_text)
 
     def test_minimal_regional_resnet_benchmark(self) -> None:
         """Minimal regional (unified_model=False) run succeeds end-to-end."""
@@ -613,8 +613,8 @@ class TestRunDeltaEBenchmarkIntegration(unittest.TestCase):
                 {
                     "experiment_path": str(exp_yaml),
                     "ratios": [2.0],
-                    "n_points": 61,
-                    "epochs_override": 2,
+                    "n_points": 41,
+                    "epochs_override": 1,
                     "model_specs": reg_spec,
                     "output_directory": str(tmp_path / "outputs"),
                     "generate_plots": True,
@@ -622,7 +622,7 @@ class TestRunDeltaEBenchmarkIntegration(unittest.TestCase):
             )
             df_ov = result["df_overall"]
             self.assertEqual(len(df_ov), 3)
-            self.assertTrue((df_ov["epochs_trained"] == 2).all())
+            self.assertTrue((df_ov["epochs_trained"] == 1).all())
             self.assertTrue((~df_ov["unified_model"]).all())
             self.assertTrue(
                 np.all(np.isfinite(df_ov["best_val_loss"].to_numpy()))

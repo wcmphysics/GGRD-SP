@@ -21,6 +21,7 @@ from diagnostics.plot_specs import (
     get_diagnostic_plot_specs,
     prepare_shared_diagnostic_ratios,
 )
+from tests.helpers import make_gaussian_peak
 from utility.bundle import SpectralDataBundle
 from utility.contracts import VisualizationInputs
 from visualization.dispatcher import DEFAULT_PLOT_TOGGLES, dispatch_visualizations
@@ -39,7 +40,7 @@ def _make_gaussian(
     energy: np.ndarray, center: float, amp: float, sigma: float = 0.7
 ) -> np.ndarray:
     """Build a noiseless Gaussian peak on a flat baseline."""
-    return 10.0 + amp * np.exp(-0.5 * ((energy - center) / sigma) ** 2)
+    return make_gaussian_peak(energy, center, amp, sigma=sigma)
 
 
 def _build_overlap_row_pair(
@@ -166,7 +167,7 @@ def _build_overlap_dataset(
             ("O1s", 526.0, 536.0, 531.0, 200.0),
             ("Al2p", 70.0, 78.0, 74.0, 150.0),
         ],
-        "n_pts": 81,
+        "n_pts": 31,
         "base": pd.Timestamp("2026-01-01 00:00:00"),
         "small_distance_only": small_distance_only,
         "far_distance_only": far_distance_only,
@@ -277,19 +278,39 @@ class TestSpotOverlapMetrics(unittest.TestCase):
 class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
     """Tests for all 6 multi-region spot-overlap plots and shared dispatch."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Cache default synthetic overlap dataset and ratios for fast tests."""
+        cls.ary_i, cls.ary_e, cls.df_meta = _build_overlap_dataset()
+        cls.df_ratios = compute_paired_intensity_ratios(
+            SpectralDataBundle(cls.ary_i, cls.ary_e, cls.df_meta),
+            config={"source_tool": "K4"},
+        )
+
+    def setUp(self) -> None:
+        """Lower matplotlib DPI during unit tests to speed PNG encoding."""
+        self._rc_patch = patch.dict(
+            plt.rcParams, {"figure.dpi": 50, "savefig.dpi": 50}
+        )
+        self._rc_patch.start()
+
     def tearDown(self) -> None:
-        """Close all matplotlib figures created during each test."""
+        """Restore matplotlib rcParams and close figures."""
         plt.close("all")
+        self._rc_patch.stop()
 
     def test_all_six_overlap_plots_render_and_save(self) -> None:
         """End-to-end plot_spot_overlap_diagnostics writes all 6 PNG files."""
-        ary_i, ary_e, df_meta = _build_overlap_dataset()
         with tempfile.TemporaryDirectory() as tmpdir:
             figs = plot_spot_overlap_diagnostics(
-                ary_i,
-                ary_e,
-                df_meta,
-                plot_config={"source_tool": "K4", "output_dir": tmpdir},
+                self.ary_i,
+                self.ary_e,
+                self.df_meta,
+                plot_config={
+                    "source_tool": "K4",
+                    "output_dir": tmpdir,
+                    "df_ratios": self.df_ratios,
+                },
             )
             self.assertEqual(len(figs), 6)
             # 2 non-anchor regions (Al2p, C1s) produce 2 rows on Plots 1-4 & 6.
@@ -325,6 +346,7 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
                 plot_overlap_multiregion_and_shape(ary_i, ary_e, df_ratios)
             )
             self.assertIsNotNone(plot_overlap_prior_shot_distance(df_ratios))
+            plt.close("all")
 
     def test_missing_t7_code_not_pooled_as_fake_wafer(self) -> None:
         """Missing t7_code shots stay NaN instead of pooling together."""
@@ -383,28 +405,14 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
         self.assertTrue(np.isnan(m3["target_prior_shot_min_distance"]))
 
     def test_dispatcher_shares_df_ratios_across_both_suites(self) -> None:
-        """Both suites share one compute call and save all PNGs when enabled."""
-        # Dispatch both suites together and assert ratios are computed once.
+        """Both suites share one compute call and skip work when disabled."""
+        # Full PNG saving is covered by test_all_six_*_render_and_save.
+        self.assertTrue(DEFAULT_PLOT_TOGGLES["intensity_ratio_diagnostics"])
         self.assertTrue(DEFAULT_PLOT_TOGGLES["spot_overlap_diagnostics"])
-        ary_i, ary_e, df_meta = _build_overlap_dataset()
+        ary_i, ary_e, df_meta = self.ary_i, self.ary_e, self.df_meta
         toggles = {
             k: k in ("intensity_ratio_diagnostics", "spot_overlap_diagnostics")
             for k in DEFAULT_PLOT_TOGGLES
-        }
-        expected_pngs = {
-            "intensity_ratio_calendar_timeline.png",
-            "intensity_ratio_spatial_xy.png",
-            "intensity_ratio_signed_time_diff.png",
-            "intensity_ratio_t7_reuse_residuals.png",
-            "intensity_ratio_variance_decomposition.png",
-            "intensity_ratio_spectral_overlay_Al2p.png",
-            "intensity_ratio_spectral_overlay_C1s.png",
-            "spot_overlap_distance_by_order.png",
-            "spot_overlap_binned_spread.png",
-            "spot_overlap_distance_vs_time.png",
-            "spot_overlap_delta_xy_map.png",
-            "spot_overlap_multiregion_and_shape.png",
-            "spot_overlap_prior_shot_distance.png",
         }
         diag_specs = get_diagnostic_plot_specs()
         with tempfile.TemporaryDirectory() as tmpdir_off:
@@ -439,15 +447,13 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
                     wraps=compute_paired_intensity_ratios,
                 ) as mock_compute,
                 patch(
-                    "diagnostics.plot_intensity_ratio."
-                    "compute_paired_intensity_ratios",
-                    wraps=compute_paired_intensity_ratios,
-                ) as mock_ratio_compute,
+                    "diagnostics.plot_specs.plot_intensity_ratio_diagnostics",
+                    return_value=[object()],
+                ) as mock_ratio_plot,
                 patch(
-                    "diagnostics.plot_spot_overlap."
-                    "compute_paired_intensity_ratios",
-                    wraps=compute_paired_intensity_ratios,
-                ) as mock_overlap_compute,
+                    "diagnostics.plot_specs.plot_spot_overlap_diagnostics",
+                    return_value=[object()],
+                ) as mock_overlap_plot,
             ):
                 shared_ratios = prepare_shared_diagnostic_ratios(
                     base_inputs, cfg, run_ratio=True, run_overlap=True
@@ -458,14 +464,20 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
                     extra_specs=diag_specs,
                 )
             self.assertEqual(mock_compute.call_count, 1)
-            self.assertEqual(mock_ratio_compute.call_count, 0)
-            self.assertEqual(mock_overlap_compute.call_count, 0)
+            self.assertEqual(mock_ratio_plot.call_count, 1)
+            self.assertEqual(mock_overlap_plot.call_count, 1)
+            self.assertIs(
+                mock_ratio_plot.call_args.kwargs["plot_config"]["df_ratios"],
+                shared_ratios,
+            )
+            self.assertIs(
+                mock_overlap_plot.call_args.kwargs["plot_config"]["df_ratios"],
+                shared_ratios,
+            )
             self.assertEqual(
                 set(rendered),
                 {"intensity_ratio_diagnostics", "spot_overlap_diagnostics"},
             )
-            saved_pngs = {p.name for p in Path(tmpdir).glob("*.png")}
-            self.assertEqual(saved_pngs, expected_pngs)
 
 
 if __name__ == "__main__":

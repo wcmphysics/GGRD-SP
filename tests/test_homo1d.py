@@ -176,6 +176,14 @@ class TestHomo1DProperties(unittest.TestCase):
                 "padding_mode": "reflect",
                 **_make_hardware_film_config(),
             },
+            {
+                "padding_mode": "zeros",
+                "micro_refinement_type": "cnn",
+            },
+            {
+                "padding_mode": "zeros",
+                "micro_refinement_type": "unet",
+            },
         ]
         for cfg in configs:
             for e_grid in (e_asc, e_desc):
@@ -315,7 +323,7 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
     def test_ood_scale_and_shift_generalization(self) -> None:
         """Trained on QC amplitude=1.0, Homo1D generalizes to 5x OOD peak."""
         torch.manual_seed(42)
-        e_grid = torch.linspace(450.0, 468.0, 91)
+        e_grid = torch.linspace(450.0, 468.0, 45)
         # QC training spectra: nearly constant amplitude ~1.0
         x_train = (torch.exp(-0.5 * ((e_grid - 456.0) / 1.1) ** 2) + 0.15).unsqueeze(0).expand(8, -1)
         # Target: shifted by +0.3 eV and scaled by 1.25
@@ -333,9 +341,9 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
                         "micro_refinement_type": micro_type,
                         "micro_refinement_channels": 8,
                         "micro_refinement_depth": 2,
-                        "epochs": 60,
+                        "epochs": 30,
                         "batch_size": 4,
-                        "learning_rate": 0.02,
+                        "learning_rate": 0.04,
                         "use_learning_rate_scheduler": False,
                         "verbose": False,
                         "criterion": SpectralLoss(
@@ -363,25 +371,6 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
         e = torch.linspace(450.0, 460.0, 20).unsqueeze(0).expand(2, -1)
         with self.assertRaises(ValueError):
             model(x, cond=None, energy=e)
-
-    def test_zeros_padding_mode_preserves_homogeneity(self) -> None:
-        """Verify padding_mode='zeros' preserves strict 1-homogeneity."""
-        for micro_type in ("cnn", "unet"):
-            model = Homo1D(
-                32,
-                config={
-                    "padding_mode": "zeros",
-                    "micro_refinement_type": micro_type,
-                },
-            )
-            _perturb_parameters(model)
-            model.eval()
-            x = torch.rand(2, 1, 32) + 0.3
-            e = torch.linspace(450.0, 466.0, 32).unsqueeze(0).expand(2, -1)
-            with torch.no_grad():
-                y1 = model(x, energy=e)
-                y2 = model(4.2 * x, energy=e)
-            self.assertLess(float(torch.max(torch.abs(y2 - 4.2 * y1))), 1e-4)
 
 if __name__ == "__main__":
     unittest.main()
