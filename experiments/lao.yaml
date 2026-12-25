@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=../config/experiment.schema.json
+# Standalone LAO experiment (train=0.5, val=0.2, test=0.3)
+global:
+  model_type: 1homo
+  example_region: La3d
+
+data_generation:
+  material_recipes:
+    LAO:
+      LAO_RCP:
+        K4: 30
+        J5: 28
+
+pairing:
+  material_time_threshold_hours:
+    LAO: 12.0
+
+splitting:
+  method: material
+  material_splits:
+    LAO:
+      train: 0.5
+      val: 0.2
+      test: 0.3
+
+denoise:
+  regions:
+    - "N1s"
+  denoise_comparison:
+    spectrum:
+      region: La3d

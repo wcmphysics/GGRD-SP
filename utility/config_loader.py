@@ -16,8 +16,8 @@ from schemas.model_specs import (
 )
 from schemas.pipeline import PipelineConfig
 from utility.config_io import (
-    DEFAULT_BASE_CONFIG_DIR,
     DEFAULT_CONFIG_DIR,
+    DEFAULT_EXPERIMENTS_DIR,
     backfill_stage_and_model_defaults,
     load_layered_raw_config,
     load_yaml,
@@ -564,13 +564,13 @@ def resolve_pipeline_config(
 
 
 def list_available_experiments(
-    config_dir: str | Path = DEFAULT_CONFIG_DIR,
+    experiments_dir: str | Path = DEFAULT_EXPERIMENTS_DIR,
 ) -> list[str]:
-    """Return sorted experiment names (YAML stems) in config_dir."""
-    cfg_path = Path(config_dir)
-    if not cfg_path.is_dir():
+    """Return sorted experiment names (YAML stems) in experiments_dir."""
+    exp_path = Path(experiments_dir)
+    if not exp_path.is_dir():
         return []
-    return sorted(p.stem for p in cfg_path.glob("*.yaml") if p.is_file())
+    return sorted(p.stem for p in exp_path.glob("*.yaml") if p.is_file())
 
 
 def _extract_cli_experiment_arg(cli_args: list[str] | None) -> str | None:
@@ -595,34 +595,34 @@ def _extract_cli_experiment_arg(cli_args: list[str] | None) -> str | None:
 
 
 def resolve_experiment_path(
-    default_path: str | Path = "config/pmg_pmg_e.yaml",
+    default_path: str | Path = "experiments/pmg_pmg_e.yaml",
     cli_args: list[str] | None = None,
     *,
-    config_dir: str | Path = DEFAULT_CONFIG_DIR,
+    experiments_dir: str | Path = DEFAULT_EXPERIMENTS_DIR,
 ) -> Path:
     """Resolve active experiment YAML path from CLI --experiment or default."""
     selected = _extract_cli_experiment_arg(cli_args)
     if not selected:
         return Path(default_path)
 
-    cfg_dir = Path(config_dir)
+    exp_dir = Path(experiments_dir)
     candidates = [
         Path(selected),
-        cfg_dir / selected,
-        cfg_dir / f"{selected}.yaml",
+        exp_dir / selected,
+        exp_dir / f"{selected}.yaml",
     ]
     resolved = next((p for p in candidates if p.is_file()), None)
     if resolved is None:
-        avail = list_available_experiments(cfg_dir)
+        avail = list_available_experiments(exp_dir)
         raise FileNotFoundError(
             f"Experiment config '{selected}' not found. "
-            f"Available experiments in '{cfg_dir}': {avail}."
+            f"Available experiments in '{exp_dir}': {avail}."
         )
     return resolved
 
 
 def load_config(
-    file_path: str | Path = "config/base/config.yaml",
+    file_path: str | Path = "config/config.yaml",
     *,
     base_dir: str | Path | None = None,
     validate: bool = True,
@@ -633,7 +633,7 @@ def load_config(
     ----------
     file_path : str | Path, optional
         Path to experiment or base configuration YAML (default:
-        'config/base/config.yaml').
+        'config/config.yaml').
     base_dir : str | Path | None, optional
         Optional directory containing base defaults when loading an overlay.
     validate : bool, optional

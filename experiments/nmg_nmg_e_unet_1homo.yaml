@@ -1,7 +1,7 @@
-# yaml-language-server: $schema=experiment.schema.json
-# Paired NMG (train/val) -> NMG_E (test) cross-material experiment (ASPP 1-homogeneous)
+# yaml-language-server: $schema=../config/experiment.schema.json
+# Paired NMG (train/val) -> NMG_E (test) cross-material experiment (UNet 1-homogeneous)
 global:
-  model_type: aspp_1homo
+  model_type: unet_1homo
 
 data_generation:
   material_recipes:

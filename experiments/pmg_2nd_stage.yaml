@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=experiment.schema.json
+# yaml-language-server: $schema=../config/experiment.schema.json
 # Paired PMG (1st train/val) -> PMG_E1 (2nd train) -> PMG_E2 (2nd val/test)
 global:
   model_type: resnet

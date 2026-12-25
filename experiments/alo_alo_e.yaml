@@ -1,35 +1,35 @@
-# yaml-language-server: $schema=experiment.schema.json
-# Paired HFO (train/val) -> HFO_E (test) cross-material experiment
+# yaml-language-server: $schema=../config/experiment.schema.json
+# Paired ALO (train/val) -> ALO_E (test) cross-material experiment
 global:
   model_type: 1homo
-  example_region: Hf4f
+  example_region: Al2p
 
 data_generation:
   material_recipes:
-    HFO:
-      HFO_RCP:
+    ALO:
+      ALO_RCP:
         K4: 30
         J5: 28
-    HFO_E:
-      HFO_RCP:
+    ALO_E:
+      ALO_RCP:
         K4: 16
         J5: 14
 
 pairing:
   material_time_threshold_hours:
-    HFO: 12.0
-    HFO_E: 12.0
+    ALO: 12.0
+    ALO_E: 12.0
 
 splitting:
   method: material
   material_splits:
-    HFO:
+    ALO:
       train: 0.7
       val: 0.3
-    HFO_E:
+    ALO_E:
       test: 1.0
 
 denoise:
   denoise_comparison:
     spectrum:
-      region: Hf4f
+      region: Al2p

@@ -7,8 +7,8 @@ from typing import Any
 import yaml
 
 from utility.config_loader import (
-    DEFAULT_BASE_CONFIG_DIR,
     DEFAULT_CONFIG_DIR,
+    DEFAULT_EXPERIMENTS_DIR,
     list_available_experiments,
     load_config,
     resolve_experiment_path,
@@ -26,8 +26,8 @@ UNSET = _UnsetType()
 
 def _resolve_target_path(
     target: str | Path,
-    config_dir: str | Path = DEFAULT_CONFIG_DIR,
-    base_dir: str | Path = DEFAULT_BASE_CONFIG_DIR,
+    experiments_dir: str | Path = DEFAULT_EXPERIMENTS_DIR,
+    base_dir: str | Path = DEFAULT_CONFIG_DIR,
 ) -> Path:
     """Resolve 'base', experiment name, or YAML path to an existing file."""
     target_str = str(target).strip()
@@ -39,7 +39,9 @@ def _resolve_target_path(
             )
         return base_cfg
     return resolve_experiment_path(
-        target_str, cli_args=["--experiment", target_str], config_dir=config_dir
+        target_str,
+        cli_args=["--experiment", target_str],
+        experiments_dir=experiments_dir,
     )
 
 
@@ -65,31 +67,31 @@ def _format_diff_value(val: Any) -> str:
 
 
 def list_experiments(
-    config_dir: str | Path = DEFAULT_CONFIG_DIR,
+    experiments_dir: str | Path = DEFAULT_EXPERIMENTS_DIR,
     *,
     print_output: bool = True,
 ) -> list[str]:
-    """List available experiment YAML names in config_dir."""
-    experiments = list_available_experiments(config_dir)
+    """List available experiment YAML names in experiments_dir."""
+    experiments = list_available_experiments(experiments_dir)
     if print_output:
         if experiments:
             print("Available experiments:")
             for name in experiments:
                 print(f"  - {name}")
         else:
-            print(f"No experiment YAML files found in '{config_dir}'.")
+            print(f"No experiment YAML files found in '{experiments_dir}'.")
     return experiments
 
 
 def show_config(
     experiment: str | Path,
     *,
-    config_dir: str | Path = DEFAULT_CONFIG_DIR,
-    base_dir: str | Path = DEFAULT_BASE_CONFIG_DIR,
+    experiments_dir: str | Path = DEFAULT_EXPERIMENTS_DIR,
+    base_dir: str | Path = DEFAULT_CONFIG_DIR,
     print_output: bool = True,
 ) -> dict[str, Any]:
     """Load, validate, and optionally print a resolved config as YAML."""
-    target_path = _resolve_target_path(experiment, config_dir, base_dir)
+    target_path = _resolve_target_path(experiment, experiments_dir, base_dir)
     resolved = load_config(target_path, base_dir=base_dir, validate=True)
     if print_output:
         print(f"# Resolved config for: {target_path.as_posix()}")
@@ -101,17 +103,17 @@ def diff_configs(
     exp_a: str | Path,
     exp_b: str | Path = "base",
     *,
-    config_dir: str | Path = DEFAULT_CONFIG_DIR,
-    base_dir: str | Path = DEFAULT_BASE_CONFIG_DIR,
+    experiments_dir: str | Path = DEFAULT_EXPERIMENTS_DIR,
+    base_dir: str | Path = DEFAULT_CONFIG_DIR,
     print_output: bool = True,
 ) -> dict[str, tuple[Any, Any]]:
     """Compute and optionally print key-level differences between two configs.
 
     Defaults ``exp_b`` to ``'base'`` so ``diff_configs('nmg')`` compares the
-    experiment against ``config/base/config.yaml``.
+    experiment against ``config/config.yaml``.
     """
-    path_a = _resolve_target_path(exp_a, config_dir, base_dir)
-    path_b = _resolve_target_path(exp_b, config_dir, base_dir)
+    path_a = _resolve_target_path(exp_a, experiments_dir, base_dir)
+    path_b = _resolve_target_path(exp_b, experiments_dir, base_dir)
     cfg_a = load_config(path_a, base_dir=base_dir, validate=True)
     cfg_b = load_config(path_b, base_dir=base_dir, validate=True)
 
@@ -144,20 +146,20 @@ def validate_experiments(
     target: str | Path | None = None,
     *,
     all_experiments: bool = False,
-    config_dir: str | Path = DEFAULT_CONFIG_DIR,
-    base_dir: str | Path = DEFAULT_BASE_CONFIG_DIR,
+    experiments_dir: str | Path = DEFAULT_EXPERIMENTS_DIR,
+    base_dir: str | Path = DEFAULT_CONFIG_DIR,
     print_output: bool = True,
 ) -> dict[str, bool]:
-    """Validate one experiment or all experiments in config_dir."""
+    """Validate one experiment or all experiments in experiments_dir."""
     if all_experiments or target is None:
-        names = list_available_experiments(config_dir)
-        targets = [Path(config_dir) / f"{name}.yaml" for name in names]
+        names = list_available_experiments(experiments_dir)
+        targets = [Path(experiments_dir) / f"{name}.yaml" for name in names]
     else:
-        targets = [_resolve_target_path(target, config_dir, base_dir)]
+        targets = [_resolve_target_path(target, experiments_dir, base_dir)]
 
     if not targets:
         raise FileNotFoundError(
-            f"No experiment YAML files found in '{config_dir}'."
+            f"No experiment YAML files found in '{experiments_dir}'."
         )
 
     results: dict[str, bool] = {}
@@ -198,7 +200,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--all",
         action="store_true",
         dest="all_experiments",
-        help="Validate all experiments in config/.",
+        help="Validate all experiments in experiments/.",
     )
     return parser
 

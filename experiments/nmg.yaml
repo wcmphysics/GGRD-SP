@@ -1,24 +1,20 @@
-# yaml-language-server: $schema=experiment.schema.json
-# Standalone ALO experiment (train=0.5, val=0.2, test=0.3)
-global:
-  model_type: 1homo
-  example_region: Al2p
-
+# yaml-language-server: $schema=../config/experiment.schema.json
+# Standalone NMG experiment (train=0.5, val=0.2, test=0.3)
 data_generation:
   material_recipes:
-    ALO:
-      ALO_RCP:
+    NMG:
+      NMG_RCP:
         K4: 30
         J5: 28
 
 pairing:
   material_time_threshold_hours:
-    ALO: 12.0
+    NMG: 12.0
 
 splitting:
   method: material
   material_splits:
-    ALO:
+    NMG:
       train: 0.5
       val: 0.2
       test: 0.3
@@ -26,4 +22,4 @@ splitting:
 denoise:
   denoise_comparison:
     spectrum:
-      region: Al2p
+      region: C1s

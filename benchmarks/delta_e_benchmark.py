@@ -163,8 +163,8 @@ __all__ = [
 def get_default_delta_e_benchmark_config() -> dict[str, Any]:
     """Return default configuration for the delta-E heterogeneity sweep."""
     return {
-        "experiment_path": "config/pmg_pmg_e.yaml",
-        "base_config_dir": "config/base",
+        "experiment_path": "experiments/pmg_pmg_e.yaml",
+        "base_config_dir": "config",
         "recipe_name": "TiN_RCP",
         "region_order": list(DEFAULT_REGION_ORDER),
         "ratios": list(DEFAULT_RATIOS),

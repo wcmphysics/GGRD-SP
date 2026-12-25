@@ -72,7 +72,7 @@ class _SecondStageArtifacts:
 def main() -> None:
     """Execute sequential pipeline stages 1-13 and archive run outputs."""
     # Resolve experiment YAML, plot display switch, and CPU sparse invariants.
-    experiment_config = "config/pmg_pmg_e.yaml"
+    experiment_config = "experiments/pmg_pmg_e.yaml"
     experiment_path = utility.resolve_experiment_path(
         experiment_config, cli_args=sys.argv[1:]
     )

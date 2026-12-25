@@ -19,7 +19,7 @@ def parse_element_symbol(region_name: str) -> str:
 
 
 DEFAULT_CONFIG_DIR: Path = Path("config")
-DEFAULT_BASE_CONFIG_DIR: Path = Path("config/base")
+DEFAULT_EXPERIMENTS_DIR: Path = Path("experiments")
 
 REPLACE_DICT_PATHS: frozenset[tuple[str, ...]] = frozenset(
     {
@@ -138,14 +138,10 @@ def load_model_yaml(
 def _resolve_candidate_file(
     file_name: str, config_dir: str | Path | None = None
 ) -> Path | None:
-    """Find first existing file in config_dir or DEFAULT_BASE_CONFIG_DIR."""
+    """Find first existing file in config_dir or DEFAULT_CONFIG_DIR."""
     candidates: list[Path] = []
     if config_dir is not None:
-        cfg_path = Path(config_dir)
-        candidates.append(cfg_path / file_name)
-        if (cfg_path / "base").is_dir():
-            candidates.append(cfg_path / "base" / file_name)
-    candidates.append(DEFAULT_BASE_CONFIG_DIR / file_name)
+        candidates.append(Path(config_dir) / file_name)
     candidates.append(DEFAULT_CONFIG_DIR / file_name)
     return next((p for p in candidates if p.is_file()), None)
 
@@ -325,11 +321,14 @@ def load_layered_raw_config(
     target_path = Path(file_path)
     raw_target = load_yaml(target_path)
 
-    sibling_base = target_path.parent / "base"
     resolved_base_dir: Path | None = (
         Path(base_dir)
         if base_dir is not None
-        else (sibling_base if (sibling_base / "config.yaml").is_file() else None)
+        else (
+            DEFAULT_CONFIG_DIR
+            if (DEFAULT_CONFIG_DIR / "config.yaml").is_file()
+            else None
+        )
     )
 
     if resolved_base_dir is not None:
@@ -352,7 +351,7 @@ def load_layered_raw_config(
     effective_dir = target_path.parent
     is_base_config = (
         target_path.resolve()
-        == (DEFAULT_BASE_CONFIG_DIR / "config.yaml").resolve()
+        == (DEFAULT_CONFIG_DIR / "config.yaml").resolve()
         or (
             resolved_base_dir is not None
             and (resolved_base_dir / "config.yaml").resolve()

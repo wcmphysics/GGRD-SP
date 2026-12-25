@@ -1,5 +1,5 @@
-# yaml-language-server: $schema=experiment.schema.json
-# Standalone HFO experiment (train=0.5, val=0.2, test=0.3)
+# yaml-language-server: $schema=../config/experiment.schema.json
+# Paired HFO (train/val) -> HFO_E (test) cross-material experiment
 global:
   model_type: 1homo
   example_region: Hf4f
@@ -10,18 +10,24 @@ data_generation:
       HFO_RCP:
         K4: 30
         J5: 28
+    HFO_E:
+      HFO_RCP:
+        K4: 16
+        J5: 14
 
 pairing:
   material_time_threshold_hours:
     HFO: 12.0
+    HFO_E: 12.0
 
 splitting:
   method: material
   material_splits:
     HFO:
-      train: 0.5
-      val: 0.2
-      test: 0.3
+      train: 0.7
+      val: 0.3
+    HFO_E:
+      test: 1.0
 
 denoise:
   denoise_comparison:

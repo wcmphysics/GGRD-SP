@@ -1,20 +1,24 @@
-# yaml-language-server: $schema=experiment.schema.json
-# Standalone NMG experiment (train=0.5, val=0.2, test=0.3)
+# yaml-language-server: $schema=../config/experiment.schema.json
+# Standalone HFO experiment (train=0.5, val=0.2, test=0.3)
+global:
+  model_type: 1homo
+  example_region: Hf4f
+
 data_generation:
   material_recipes:
-    NMG:
-      NMG_RCP:
+    HFO:
+      HFO_RCP:
         K4: 30
         J5: 28
 
 pairing:
   material_time_threshold_hours:
-    NMG: 12.0
+    HFO: 12.0
 
 splitting:
   method: material
   material_splits:
-    NMG:
+    HFO:
       train: 0.5
       val: 0.2
       test: 0.3
@@ -22,4 +26,4 @@ splitting:
 denoise:
   denoise_comparison:
     spectrum:
-      region: C1s
+      region: Hf4f
