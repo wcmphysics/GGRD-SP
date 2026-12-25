@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
 from visualization.common import save_figure
 
 SPLIT_ORDER: tuple[str, ...] = ("train", "val", "test")
@@ -233,7 +234,7 @@ def _render_split_region_row(
 
 
 def plot_split_spectrum_distribution(
-    data_original: tuple[np.ndarray, np.ndarray, pd.DataFrame] | Any,
+    data_original: SpectralDataBundle,
     config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, np.ndarray]:
     """Plot regional spectrum distributions comparing train, val, and test.
@@ -244,9 +245,8 @@ def plot_split_spectrum_distribution(
 
     Parameters
     ----------
-    data_original : tuple[np.ndarray, np.ndarray, pd.DataFrame] | Any
-        Tuple or SpectralDataBundle yielding (ary_intensity, ary_energy,
-        df_meta).
+    data_original : SpectralDataBundle
+        Measured spectral data bundle (ary_intensity, ary_energy, df_meta).
     config : dict[str, Any] | None, optional
         Optional plotting settings: 'die', 'regions', 'invert_x', 'figsize',
         'dpi', 'save_path', 'title', and 'show'.
@@ -256,7 +256,14 @@ def plot_split_spectrum_distribution(
     tuple[plt.Figure, np.ndarray]
         The Matplotlib Figure and 2D array of Axes with shape (n_rows, 2).
     """
-    ary_i, ary_e, df_meta = data_original[0], data_original[1], data_original[2]
+    if not isinstance(data_original, SpectralDataBundle):
+        raise TypeError(
+            "plot_split_spectrum_distribution requires data_original to be a "
+            f"SpectralDataBundle, got {type(data_original).__name__}."
+        )
+    ary_i = data_original.ary_intensity
+    ary_e = data_original.ary_energy
+    df_meta = data_original.df_meta
     cfg = config or {}
     die_filter = cfg.get("die")
     invert_x = bool(cfg.get("invert_x", True))

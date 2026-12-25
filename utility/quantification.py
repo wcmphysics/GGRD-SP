@@ -560,8 +560,8 @@ def _summarize_split_atomic_samples(
 
 
 def calculate_atomic_percentage_split_statistics(
-    data_original: tuple[np.ndarray, np.ndarray, pd.DataFrame],
-    data_predicted: tuple[np.ndarray, np.ndarray, pd.DataFrame],
+    data_original: SpectralDataBundle,
+    data_predicted: SpectralDataBundle,
     config: dict[str, Any] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Calculate atomic percentage statistics across data splits.
@@ -575,10 +575,10 @@ def calculate_atomic_percentage_split_statistics(
 
     Parameters
     ----------
-    data_original : tuple[np.ndarray, np.ndarray, pd.DataFrame]
-        Original measured data (ary_intensity, ary_energy, df_meta).
-    data_predicted : tuple[np.ndarray, np.ndarray, pd.DataFrame]
-        Predicted data (ary_intensity_pred, ary_energy_pred, df_meta_pred).
+    data_original : SpectralDataBundle
+        Original measured bundle (ary_intensity, ary_energy, df_meta).
+    data_predicted : SpectralDataBundle
+        Predicted bundle (ary_intensity_pred, ary_energy_pred, df_meta_pred).
     config : dict[str, Any] | None, optional
         Configuration dictionary:
         - 'splits' (list[str]): Splits to evaluate (default ['train', 'test']).
@@ -592,8 +592,24 @@ def calculate_atomic_percentage_split_statistics(
         - df_samples: Detailed DataFrame per (split, measurement, die, element).
         - df_summary: Summary DataFrame aggregated by (split, element).
     """
-    ary_intensity_orig, ary_energy_orig, df_meta_orig = data_original
-    ary_intensity_pred, ary_energy_pred, df_meta_pred = data_predicted
+    if not isinstance(data_original, SpectralDataBundle):
+        raise TypeError(
+            "calculate_atomic_percentage_split_statistics requires "
+            "data_original to be a SpectralDataBundle, got "
+            f"{type(data_original).__name__}."
+        )
+    if not isinstance(data_predicted, SpectralDataBundle):
+        raise TypeError(
+            "calculate_atomic_percentage_split_statistics requires "
+            "data_predicted to be a SpectralDataBundle, got "
+            f"{type(data_predicted).__name__}."
+        )
+    ary_intensity_orig = data_original.ary_intensity
+    ary_energy_orig = data_original.ary_energy
+    df_meta_orig = data_original.df_meta
+    ary_intensity_pred = data_predicted.ary_intensity
+    ary_energy_pred = data_predicted.ary_energy
+    df_meta_pred = data_predicted.df_meta
     splits_filter, quant_cfg = _resolve_split_quantification_config(config or {})
 
     # Compute per-die atomic percentages on original and predicted spectra.

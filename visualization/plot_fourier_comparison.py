@@ -9,16 +9,26 @@ from scipy.fft import dct
 from scipy.signal import butter, freqz
 
 from denoise.fourier import denoise_spectrum_fourier
+from utility.bundle import SpectralDataBundle
 from visualization.common import save_figure
 
 
 def select_comparison_spectrum(
-    data: tuple[np.ndarray, np.ndarray, pd.DataFrame],
+    data: SpectralDataBundle,
     selector: dict[str, Any],
     label: str = "Comparison",
 ) -> tuple[np.ndarray, np.ndarray]:
     """Select exactly one spectrum (raw, energies) and strip padding."""
-    intensity, energy, metadata = data
+    if not isinstance(data, SpectralDataBundle):
+        raise TypeError(
+            "select_comparison_spectrum requires a SpectralDataBundle, "
+            f"got {type(data).__name__}."
+        )
+    intensity, energy, metadata = (
+        data.ary_intensity,
+        data.ary_energy,
+        data.df_meta,
+    )
     matches = metadata
     for key in ("measurement_id", "die", "region"):
         matches = matches[matches[key] == selector[key]]
@@ -32,8 +42,13 @@ def select_comparison_spectrum(
     return intensity[index, :num_points], energy[index, :num_points]
 
 
-def plot_fourier_comparison(data: tuple, config: dict) -> None:
+def plot_fourier_comparison(data: SpectralDataBundle, config: dict) -> None:
     """Save a comparison of filter responses and smoothed spectra."""
+    if not isinstance(data, SpectralDataBundle):
+        raise TypeError(
+            "plot_fourier_comparison requires a SpectralDataBundle, "
+            f"got {type(data).__name__}."
+        )
     raw, energies = select_comparison_spectrum(
         data, config["spectrum"], label="Fourier"
     )

@@ -19,12 +19,10 @@ from utility.contracts import (
     VisualizationInputs,
 )
 from utility.config_loader import (
-    MODEL_CONFIG_MAP,
     NO_SLIDING_WINDOW_MODEL_TYPES,
     list_available_experiments,
     load_config,
     load_yaml,
-    merge_dedicated_model_config,
     resolve_experiment_path,
     resolve_pipeline_config,
 )
@@ -118,8 +116,6 @@ __all__ = [
     "resolve_pipeline_config",
     "resolve_experiment_path",
     "list_available_experiments",
-    "merge_dedicated_model_config",
-    "MODEL_CONFIG_MAP",
     "NO_SLIDING_WINDOW_MODEL_TYPES",
     # Config inspection / notebook helpers
     "list_experiments",

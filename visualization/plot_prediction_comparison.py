@@ -7,6 +7,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
 from utility.evaluation import match_prediction_source_target_indices
 from visualization.common import finalize_plot, finish_fig
 
@@ -335,15 +336,19 @@ def _render_all_comparison_panels(
     axes_to_use: list[plt.Axes],
     regions: list[str],
     matched: dict[str, list[tuple[int, int, int]]],
-    data_orig: tuple[np.ndarray, np.ndarray, pd.DataFrame],
-    data_pred: tuple[np.ndarray, np.ndarray, pd.DataFrame],
+    data_orig: SpectralDataBundle,
+    data_pred: SpectralDataBundle,
     info: dict[str, Any],
     ax_res: plt.Axes | None,
     cfg: dict[str, Any],
 ) -> None:
     """Render all regional panels and assert at least one spectrum matched."""
-    ary_i_orig, ary_e_orig, meta_orig = data_orig
-    ary_i_pred, ary_e_pred, _ = data_pred
+    ary_i_orig, ary_e_orig, meta_orig = (
+        data_orig.ary_intensity,
+        data_orig.ary_energy,
+        data_orig.df_meta,
+    )
+    ary_i_pred, ary_e_pred = data_pred.ary_intensity, data_pred.ary_energy
     orig_by_idx = {int(r.spectrum_index): r for r in meta_orig.itertuples()}
     plotted = sum(
         1
@@ -418,16 +423,21 @@ def _row_norm_scale(row: Any) -> float:
 
 
 def _rescale_comparison_to_original(
-    data_orig: tuple[np.ndarray, np.ndarray, pd.DataFrame],
-    data_pred: tuple[np.ndarray, np.ndarray, pd.DataFrame],
+    data_orig: SpectralDataBundle,
+    data_pred: SpectralDataBundle,
     matched: dict[str, list[tuple[int, int, int]]],
-) -> tuple[
-    tuple[np.ndarray, np.ndarray, pd.DataFrame],
-    tuple[np.ndarray, np.ndarray, pd.DataFrame],
-]:
+) -> tuple[SpectralDataBundle, SpectralDataBundle]:
     """Rescale matched source, target, and predicted spectra to raw counts."""
-    ary_i_orig, ary_e_orig, meta_orig = data_orig
-    ary_i_pred, ary_e_pred, meta_pred = data_pred
+    ary_i_orig, ary_e_orig, meta_orig = (
+        data_orig.ary_intensity,
+        data_orig.ary_energy,
+        data_orig.df_meta,
+    )
+    ary_i_pred, ary_e_pred, meta_pred = (
+        data_pred.ary_intensity,
+        data_pred.ary_energy,
+        data_pred.df_meta,
+    )
     if "normalization_scale" not in meta_orig.columns:
         warnings.warn(
             "use_original_intensity=True requested, but 'normalization_scale' "
@@ -458,19 +468,29 @@ def _rescale_comparison_to_original(
                 scaled_pred_indices.add(i_p)
 
     return (
-        (orig_scaled, ary_e_orig, meta_orig),
-        (pred_scaled, ary_e_pred, meta_pred),
+        SpectralDataBundle(orig_scaled, ary_e_orig, meta_orig),
+        SpectralDataBundle(pred_scaled, ary_e_pred, meta_pred),
     )
 
 
 def plot_prediction_comparison(
-    data_original: Any,
-    data_predicted: Any,
+    data_original: SpectralDataBundle,
+    data_predicted: SpectralDataBundle,
     config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, Any]:
     """Plot overlay of Source, True Target, and Transformed spectra."""
+    if not isinstance(data_original, SpectralDataBundle):
+        raise TypeError(
+            "plot_prediction_comparison requires data_original to be a "
+            f"SpectralDataBundle, got {type(data_original).__name__}."
+        )
+    if not isinstance(data_predicted, SpectralDataBundle):
+        raise TypeError(
+            "plot_prediction_comparison requires data_predicted to be a "
+            f"SpectralDataBundle, got {type(data_predicted).__name__}."
+        )
     cfg = config or {}
-    meta_orig, meta_pred = data_original[2], data_predicted[2]
+    meta_orig, meta_pred = data_original.df_meta, data_predicted.df_meta
     meas_id, die, src_rows, tgt_m = _resolve_comparison_session_data(
         meta_orig, meta_pred, cfg
     )

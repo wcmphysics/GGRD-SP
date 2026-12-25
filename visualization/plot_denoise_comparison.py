@@ -13,6 +13,7 @@ from denoise.wavelet import (
     denoise_spectrum_wavelet,
     estimate_mad_noise_sigma,
 )
+from utility.bundle import SpectralDataBundle
 from visualization.common import save_figure
 from visualization.plot_fourier_comparison import (
     plot_fourier_comparison,
@@ -124,9 +125,14 @@ def _resolve_comparison_selector(
     return {**selector, "measurement_id": chosen}
 
 
-def plot_denoise_comparison(data: tuple, config: dict) -> None:
+def plot_denoise_comparison(data: SpectralDataBundle, config: dict) -> None:
     """Save separate figures comparing three denoising methods."""
-    selector = _resolve_comparison_selector(data[2], config["spectrum"])
+    if not isinstance(data, SpectralDataBundle):
+        raise TypeError(
+            "plot_denoise_comparison requires a SpectralDataBundle, "
+            f"got {type(data).__name__}."
+        )
+    selector = _resolve_comparison_selector(data.df_meta, config["spectrum"])
     raw, energy = select_comparison_spectrum(data, selector, label="Denoise")
     output = Path(config["output_directory"])
     output.mkdir(parents=True, exist_ok=True)

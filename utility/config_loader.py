@@ -11,7 +11,6 @@ from typing import Any
 from schemas.common import GlobalConfig
 from schemas.denoise import DenoiseConfig
 from schemas.model_specs import (
-    MODEL_CONFIG_MAP,
     NO_SLIDING_WINDOW_MODEL_TYPES,
     validate_effective_pipeline_capabilities,
 )
@@ -22,7 +21,6 @@ from utility.config_io import (
     backfill_stage_and_model_defaults,
     load_layered_raw_config,
     load_yaml,
-    merge_dedicated_model_config,
     merge_subdict_defaults,
     parse_element_symbol,
 )

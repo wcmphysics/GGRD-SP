@@ -11,6 +11,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
 from utility.reporting import format_split_comparison_table
 
 
@@ -158,7 +159,7 @@ def _match_single_prediction_row(
         dict[tuple[str, str, str], tuple[str | None, int | None]],
     ],
 ) -> tuple[str, tuple[int, int, int]] | None:
-    """Match a single prediction record to its source and target spectrum indices."""
+    """Match one prediction record to its source and target indices."""
     reg = str(pred_row.region)
     if regions_set is not None and reg not in regions_set:
         return None
@@ -309,9 +310,21 @@ def _build_empty_metrics_summary(mse_col: str) -> pd.DataFrame:
     )
 
 
+def _require_spectral_bundle(
+    value: Any, arg_name: str, caller: str
+) -> SpectralDataBundle:
+    """Validate that value is a SpectralDataBundle or raise TypeError."""
+    if not isinstance(value, SpectralDataBundle):
+        raise TypeError(
+            f"{caller} requires {arg_name} to be a SpectralDataBundle, "
+            f"got {type(value).__name__}."
+        )
+    return value
+
+
 def calculate_prediction_metrics(
-    data_original: tuple[np.ndarray, np.ndarray, pd.DataFrame],
-    data_predicted: tuple[np.ndarray, np.ndarray, pd.DataFrame],
+    data_original: SpectralDataBundle,
+    data_predicted: SpectralDataBundle,
     config: dict[str, Any] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Calculate quantitative metrics comparing predicted and target spectra.
@@ -321,22 +334,30 @@ def calculate_prediction_metrics(
 
     Parameters
     ----------
-    data_original : tuple[np.ndarray, np.ndarray, pd.DataFrame]
-        Original measured data (ary_intensity, ary_energy, df_meta).
-    data_predicted : tuple[np.ndarray, np.ndarray, pd.DataFrame]
-        Predicted data (ary_intensity_pred, ary_energy_pred, df_meta_pred).
+    data_original : SpectralDataBundle
+        Original measured bundle (ary_intensity, ary_energy, df_meta).
+    data_predicted : SpectralDataBundle
+        Predicted bundle (ary_intensity_pred, ary_energy_pred, df_meta_pred).
     config : dict[str, Any] | None, optional
         Configuration dictionary:
         - 'regions' (list[str] | None): Specific regions to evaluate.
-        - 'eps' (float): Epsilon floor for maximum normalization (default 1e-12).
+        - 'eps' (float): Epsilon floor for max normalization (default 1e-12).
 
     Returns
     -------
     tuple[pd.DataFrame, pd.DataFrame]
         (df_per_sample, df_summary_by_region)
     """
-    ary_intensity_orig, _, df_meta_orig = data_original
-    ary_intensity_pred, _, df_meta_pred = data_predicted
+    orig_bundle = _require_spectral_bundle(
+        data_original, "data_original", "calculate_prediction_metrics"
+    )
+    pred_bundle = _require_spectral_bundle(
+        data_predicted, "data_predicted", "calculate_prediction_metrics"
+    )
+    ary_intensity_orig = orig_bundle.ary_intensity
+    df_meta_orig = orig_bundle.df_meta
+    ary_intensity_pred = pred_bundle.ary_intensity
+    df_meta_pred = pred_bundle.df_meta
     cfg = config or {}
     eps = max(float(cfg.get("eps", 1e-12)), 1e-12)
     norm_by_tgt_max = bool(cfg.get("normalized_by_target_max", True))
@@ -443,6 +464,31 @@ def _resolve_metric_column(
     return col_name, actual_label
 
 
+def _resolve_requested_metric_specs(
+    df_per_sample: pd.DataFrame,
+    chosen_metrics: list[str],
+    is_normalized: bool,
+) -> list[dict[str, Any]]:
+    """Resolve requested metric names into formatting specification dicts."""
+    metric_specs: list[dict[str, Any]] = []
+    for m in chosen_metrics:
+        m_lower = str(m).lower()
+        if m_lower not in METRIC_SPECS:
+            raise ValueError(
+                f"Unknown metric '{m}'. Choose from: {list(METRIC_SPECS.keys())}"
+            )
+        col_name, label, fmt_fn = METRIC_SPECS[m_lower]
+        actual_col, actual_label = _resolve_metric_column(
+            df_per_sample.columns, col_name, label, is_normalized
+        )
+        metric_specs.append({
+            "col": actual_col,
+            "label": actual_label,
+            "formatter": fmt_fn,
+        })
+    return metric_specs
+
+
 def format_side_by_side_metrics(
     df_per_sample: pd.DataFrame,
     config: dict[str, Any] | None = None,
@@ -503,22 +549,9 @@ def format_side_by_side_metrics(
     )
 
     # Resolve metric specifications
-    metric_specs: list[dict[str, Any]] = []
-    for m in chosen_metrics:
-        m_lower = str(m).lower()
-        if m_lower not in METRIC_SPECS:
-            raise ValueError(
-                f"Unknown metric '{m}'. Choose from: {list(METRIC_SPECS.keys())}"
-            )
-        col_name, label, fmt_fn = METRIC_SPECS[m_lower]
-        actual_col, actual_label = _resolve_metric_column(
-            df_per_sample.columns, col_name, label, bool(is_normalized)
-        )
-        metric_specs.append({
-            "col": actual_col,
-            "label": actual_label,
-            "formatter": fmt_fn,
-        })
+    metric_specs = _resolve_requested_metric_specs(
+        df_per_sample, chosen_metrics, bool(is_normalized)
+    )
 
     return format_split_comparison_table(
         df_per_sample,

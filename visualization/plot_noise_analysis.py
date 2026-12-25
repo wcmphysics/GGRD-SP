@@ -10,6 +10,7 @@ import seaborn as sns
 from matplotlib.figure import Figure
 
 from denoise import trace_gp_hyperparameter_convergence
+from utility.bundle import SpectralDataBundle
 from visualization.common import (
     finalize_plot,
     finish_fig,
@@ -324,7 +325,7 @@ def _resolve_gp_histories(
 
 
 def plot_gp_hyperparameter_convergence(
-    data: tuple[np.ndarray, np.ndarray, pd.DataFrame],
+    data: SpectralDataBundle,
     plot_config: dict[str, Any] | None = None,
 ) -> Figure:
     """Plot the optimization convergence of GP hyperparameters over iterations.
@@ -337,8 +338,8 @@ def plot_gp_hyperparameter_convergence(
 
     Parameters
     ----------
-    data : tuple[np.ndarray, np.ndarray, pd.DataFrame]
-        Tuple of (ary_intensity, ary_energy, df_meta).
+    data : SpectralDataBundle
+        Measured spectral bundle (ary_intensity, ary_energy, df_meta).
     plot_config : dict[str, Any] | None, optional
         Configuration dictionary:
         - 'measurement_id' (str | None): Measurement session to sample
@@ -361,11 +362,14 @@ def plot_gp_hyperparameter_convergence(
     Figure
         The created 4-panel matplotlib Figure.
     """
-    if not (isinstance(data, tuple) and len(data) == 3):
-        raise ValueError(
-            "data must be a 3-tuple (ary_intensity, ary_energy, df_meta)."
+    if not isinstance(data, SpectralDataBundle):
+        raise TypeError(
+            "plot_gp_hyperparameter_convergence requires a SpectralDataBundle, "
+            f"got {type(data).__name__}."
         )
-    ary_intensity, ary_energy, df_meta = data
+    ary_intensity = data.ary_intensity
+    ary_energy = data.ary_energy
+    df_meta = data.df_meta
     if df_meta.empty:
         raise ValueError("df_meta is empty.")
 

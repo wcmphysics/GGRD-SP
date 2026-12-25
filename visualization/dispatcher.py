@@ -15,6 +15,7 @@ from schemas.reporting import (
     is_plot_active,
     is_save_only_mode,
 )
+from utility.bundle import SpectralDataBundle
 from utility.contracts import VisualizationInputs
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_energy_shift import plot_energy_shift_diagnostics
@@ -76,8 +77,8 @@ VALID_SPLITS: frozenset[str] = frozenset({"train", "val", "test"})
 class _StageEvalView:
     """Unified view of 1st- or 2nd-stage evaluation and quantification data."""
 
-    data_original: Any
-    data_predicted: Any
+    data_original: SpectralDataBundle | None
+    data_predicted: SpectralDataBundle | None
     training_results: Any
     df_atomic: pd.DataFrame | None
     session_splits: dict[str, Any] | None
@@ -376,7 +377,7 @@ def _render_gp_hyperparameter_convergence(
     if meas_id is None:
         return []
     plot_gp_hyperparameter_convergence(
-        (orig.ary_intensity, orig.ary_energy, orig.df_meta),
+        orig,
         plot_config={
             "measurement_id": meas_id,
             "die": ctx.die,
@@ -497,9 +498,7 @@ def _render_denoise_comparison(
     orig = inputs.data_original
     resolved = _resolve_denoise_comparison_config(denoise_comp_cfg, orig.df_meta)
     resolved["output_directory"] = ctx.output_dir
-    plot_denoise_comparison(
-        (orig.ary_intensity, orig.ary_energy, orig.df_meta), resolved
-    )
+    plot_denoise_comparison(orig, resolved)
     return ["denoise_comparison"]
 
 
@@ -538,8 +537,8 @@ def _render_stage_prediction_splits(
             "measurement_id"
         )
         if chosen_meas is None and not has_paired_split_session(
-            view.data_original[2],
-            view.data_predicted[2],
+            view.data_original.df_meta,
+            view.data_predicted.df_meta,
             view.session_splits,
             split_name,
         ):

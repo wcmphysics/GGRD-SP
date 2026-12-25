@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
 from utility.evaluation import match_prediction_source_target_indices
 from visualization.common import save_figure
 
@@ -341,15 +342,26 @@ def _build_distribution_row_entries(
 
 
 def plot_regional_spectrum_distribution(
-    data_original: Any,
-    data_predicted: Any,
+    data_original: SpectralDataBundle,
+    data_predicted: SpectralDataBundle,
     config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, Any]:
     """Plot regional mean/std spectra and absolute error distributions."""
-    (ary_i_orig, ary_e_orig, meta_orig), (ary_i_pred, _, meta_pred) = (
-        data_original,
-        data_predicted,
-    )
+    if not isinstance(data_original, SpectralDataBundle):
+        raise TypeError(
+            "plot_regional_spectrum_distribution requires data_original to be "
+            f"a SpectralDataBundle, got {type(data_original).__name__}."
+        )
+    if not isinstance(data_predicted, SpectralDataBundle):
+        raise TypeError(
+            "plot_regional_spectrum_distribution requires data_predicted to be "
+            f"a SpectralDataBundle, got {type(data_predicted).__name__}."
+        )
+    ary_i_orig = data_original.ary_intensity
+    ary_e_orig = data_original.ary_energy
+    meta_orig = data_original.df_meta
+    ary_i_pred = data_predicted.ary_intensity
+    meta_pred = data_predicted.df_meta
     cfg = config or {}
     split = cfg.get("split", "test")
     die_filter = cfg.get("die")

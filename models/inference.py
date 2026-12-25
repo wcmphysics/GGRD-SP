@@ -278,18 +278,15 @@ def _predict_all_regions(
 
 
 def _extract_prediction_inputs(
-    data: SpectralDataBundle | tuple[np.ndarray, np.ndarray, pd.DataFrame] | dict[str, Any],
+    data: SpectralDataBundle,
 ) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
-    """Extract intensity, energy arrays, and metadata from input container."""
-    if isinstance(data, SpectralDataBundle):
-        return data.ary_intensity, data.ary_energy, data.df_meta
-    if isinstance(data, dict):
-        return data["ary_intensity"], data["ary_energy"], data["df_meta"]
-    if isinstance(data, (tuple, list)):
-        return data[0], data[1], data[2]
-    raise TypeError(
-        f"Expected SpectralDataBundle, tuple, or dict, got {type(data)}."
-    )
+    """Validate and unpack intensity, energy, and metadata from bundle."""
+    if not isinstance(data, SpectralDataBundle):
+        raise TypeError(
+            "predict_spectra requires a SpectralDataBundle instance, "
+            f"got {type(data).__name__}."
+        )
+    return data.ary_intensity, data.ary_energy, data.df_meta
 
 
 def _normalize_prediction_models(
