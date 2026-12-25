@@ -400,14 +400,16 @@ class TransmissionAndInelasticBlock1D(nn.Module):
         self,
         x_2d: torch.Tensor,
         energy_2d: torch.Tensor,
-        cond_gain_scale: torch.Tensor | None = None,
-        cond_gain_shift: torch.Tensor | None = None,
-        cond_tail_scale: torch.Tensor | None = None,
+        cond_params: dict[str, Any] | None = None,
         *,
         assume_ascending: bool = False,
         precomputed_basis: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Apply cumulative inelastic tail and smooth multiplicative gain."""
+        params = cond_params or {}
+        cond_tail_scale = params.get("cond_tail_scale")
+        cond_gain_scale = params.get("cond_gain_scale")
+        cond_gain_shift = params.get("cond_gain_shift")
         signal = x_2d
         if self.use_inelastic_tail and self.inelastic_coef is not None:
             tail = self._compute_inelastic_tail(
@@ -875,9 +877,7 @@ class Homo1D(BaseSpectralModel1D):
         y_asc = self.transmission_block(
             x_res,
             e_asc,
-            cond_gain_scale=f_params["cond_gain_scale"],
-            cond_gain_shift=f_params["cond_gain_shift"],
-            cond_tail_scale=f_params["cond_tail_scale"],
+            cond_params=f_params,
             assume_ascending=True,
             precomputed_basis=shared_basis,
         )

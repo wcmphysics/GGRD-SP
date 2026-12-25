@@ -556,11 +556,11 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
                 config={},
             )
 
-        wrapped = _make_sw_cached_train_fn(_fake_train, True, 16)
         with patch(
             "models.dataset.SpectrumPatchDataset",
             wraps=SpectrumPatchDataset,
         ) as spy_init:
+            wrapped = _make_sw_cached_train_fn(_fake_train, True, 16)
             wrapped(ds_pair, ds_pair, {"window_size": 8, "stride": 4})
             wrapped(ds_pair, ds_pair, {"window_size": 8, "stride": 4})
             wrapped(ds_pair, ds_pair, {"window_size": 8, "stride": 2})
