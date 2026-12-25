@@ -469,6 +469,105 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
         self.assertEqual(fixed, {"learning_rate": 1e-3})
         self.assertEqual(searched, {})
 
+    def test_phase6_tuple_keys_1homo_mlp_dedup_csv_and_sw_reuse(self) -> None:
+        """Verify tuple keys, 1homo MLP 7119 combos, append CSV, SW reuse."""
+        import csv
+        from unittest.mock import patch
+
+        import torch
+
+        from models.bayesian_opt import _make_sw_cached_train_fn
+        from models.bo_recorder import BayesianOptTrialRecorder
+        from models.bo_search_space import (
+            canonical_param_key,
+            enumerate_valid_combinations,
+            partition_search_space,
+        )
+        from models.dataset import SpectrumPatchDataset
+        from utility.config_io import load_yaml
+        from utility.contracts import RegionTrainResult
+
+        # Tuple keys distinguish bool True/False from int 1/0.
+        k_bool = canonical_param_key({"a": True}, ["a"], already_canonical=True)
+        k_int = canonical_param_key({"a": 1}, ["a"], already_canonical=True)
+        self.assertIsInstance(k_bool, tuple)
+        self.assertNotEqual(k_bool, k_int)
+
+        # 1homo.yaml collapses unused poly degrees in mlp mode -> 7,119 valid.
+        cfg = load_yaml("config/base/1homo.yaml")
+        fixed, searched = partition_search_space(
+            cfg["bayesian_opt"]["search_space"], "1homo", False
+        )
+        _, n_valid, n_total = enumerate_valid_combinations(
+            cfg["train_config"], fixed, searched, "1homo", 100, False
+        )
+        self.assertEqual(n_total, 62208)
+        self.assertEqual(n_valid, 7119)
+
+        # Append-only CSV writes header once + each recorded row cleanly.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            rec = BayesianOptTrialRecorder(
+                tmpdir,
+                model_type="resnet",
+                region="Ti2p",
+                config={
+                    "fixed_parameters": {"batch_size": 8},
+                    "search_space": {"learning_rate": [1e-3, 1e-4]},
+                    "num_trials_requested": 2,
+                    "total_valid_combinations": 2,
+                    "epochs_per_trial": 1,
+                },
+            )
+            rec.write_initial()
+            for idx, lr in enumerate((1e-3, 1e-4), start=1):
+                rec.record_trial(
+                    {
+                        "trial_number": idx,
+                        "trial_id": idx - 1,
+                        "status": "completed",
+                        "parameters": {"learning_rate": lr},
+                        "train_loss": 0.1 * idx,
+                        "val_loss": 0.2 * idx,
+                        "best_epoch": 1,
+                        "is_best_so_far": idx == 1,
+                        "elapsed_seconds": 0.5,
+                        "error": None,
+                    },
+                    {"learning_rate": 1e-3},
+                    0.2,
+                )
+            with open(rec.csv_path, encoding="utf-8", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(len(rows), 2)
+            self.assertEqual([r["trial_number"] for r in rows], ["1", "2"])
+
+        # SW patch cache reuses SpectrumPatchDataset for identical (ws, stride).
+        ds_pair = SpectrumPairDataset(torch.randn(2, 16), torch.randn(2, 16))
+        seen_ds: list[object] = []
+
+        def _fake_train(ds_tr: object, ds_va: object, config: dict) -> RegionTrainResult:
+            del ds_va, config
+            seen_ds.append(ds_tr)
+            return RegionTrainResult(
+                model=torch.nn.Identity(),
+                best_val_loss=0.1,
+                best_epoch=1,
+                history={"train_loss": [0.1], "val_loss": [0.1]},
+                config={},
+            )
+
+        wrapped = _make_sw_cached_train_fn(_fake_train, True, 16)
+        with patch(
+            "models.dataset.SpectrumPatchDataset",
+            wraps=SpectrumPatchDataset,
+        ) as spy_init:
+            wrapped(ds_pair, ds_pair, {"window_size": 8, "stride": 4})
+            wrapped(ds_pair, ds_pair, {"window_size": 8, "stride": 4})
+            wrapped(ds_pair, ds_pair, {"window_size": 8, "stride": 2})
+        self.assertIs(seen_ds[0], seen_ds[1])
+        self.assertIsNot(seen_ds[0], seen_ds[2])
+        self.assertEqual(spy_init.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -86,13 +86,22 @@ def _validate_homo1d_micro_trial(
     return None
 
 
+_CURVE_POLY_DEFAULTS: dict[str, Any] = {
+    "shift_polynomial_degree": 1,
+    "gain_polynomial_degree": 3,
+}
+
+
 def _canonicalize_homo1d_micro_params(
     out: dict[str, Any],
     locked: frozenset[str] | set[str],
     canon_defaults: dict[str, Any] | None,
 ) -> None:
-    """Collapse inactive micro_refinement_* parameters to canonical defaults."""
-    defaults = canon_defaults or _MICRO_REFINEMENT_DEFAULTS
+    """Collapse inactive micro_refinement_* and MLP-unused poly degrees."""
+    defaults = canon_defaults or {
+        **_MICRO_REFINEMENT_DEFAULTS,
+        **_CURVE_POLY_DEFAULTS,
+    }
     raw_type = out.get(
         "micro_refinement_type",
         defaults.get("micro_refinement_type", "none"),
@@ -101,6 +110,16 @@ def _canonicalize_homo1d_micro_params(
     for key in _MICRO_REFINEMENT_INACTIVE_KEYS.get(eff_type, ()):
         if key not in locked and key in out:
             out[key] = defaults.get(key, _MICRO_REFINEMENT_DEFAULTS[key])
+    curve_mode = str(
+        out.get(
+            "energy_curve_mode",
+            defaults.get("energy_curve_mode", "chebyshev"),
+        )
+    ).lower()
+    if curve_mode == "mlp":
+        for key, fallback in _CURVE_POLY_DEFAULTS.items():
+            if key not in locked and key in out:
+                out[key] = defaults.get(key, fallback)
 
 
 def _build_homo1d_canonical_defaults(
@@ -108,16 +127,25 @@ def _build_homo1d_canonical_defaults(
     fixed_overrides: dict[str, Any],
     searched_candidates: dict[str, list[Any]],
 ) -> dict[str, Any]:
-    """Compute canonical placeholder values for inactive micro parameters."""
+    """Compute canonical placeholders for inactive micro and poly params."""
     defaults: dict[str, Any] = {
         "micro_refinement_type": str(
             fixed_overrides.get(
                 "micro_refinement_type",
                 base_cfg.get("micro_refinement_type", "none"),
             )
-        ).lower()
+        ).lower(),
+        "energy_curve_mode": str(
+            fixed_overrides.get(
+                "energy_curve_mode",
+                base_cfg.get("energy_curve_mode", "chebyshev"),
+            )
+        ).lower(),
     }
-    for key, fallback in _MICRO_REFINEMENT_DEFAULTS.items():
+    for key, fallback in {
+        **_MICRO_REFINEMENT_DEFAULTS,
+        **_CURVE_POLY_DEFAULTS,
+    }.items():
         if key in searched_candidates:
             defaults[key] = min(searched_candidates[key])
         elif key in fixed_overrides:

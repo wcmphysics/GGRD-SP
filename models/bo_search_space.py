@@ -124,6 +124,19 @@ def canonicalize_hierarchy_params(
     return out
 
 
+def _freeze_param_value(val: Any) -> Any:
+    """Convert parameter value to a hashable key preserving bool vs int."""
+    if isinstance(val, bool):
+        return (bool, val)
+    if isinstance(val, list):
+        return tuple(_freeze_param_value(v) for v in val)
+    if isinstance(val, dict):
+        return tuple(
+            sorted((k, _freeze_param_value(v)) for k, v in val.items())
+        )
+    return val
+
+
 def canonical_param_key(
     params: dict[str, Any],
     tracked_keys: Sequence[str],
@@ -131,16 +144,20 @@ def canonical_param_key(
     canon_defaults: dict[str, Any] | None = None,
     *,
     model_type: str | None = None,
-) -> str:
-    """Return deterministic JSON key for deduplicating parameter sets."""
-    canon = canonicalize_hierarchy_params(
-        params,
-        fixed_keys=fixed_keys,
-        canon_defaults=canon_defaults,
-        model_type=model_type,
+    already_canonical: bool = False,
+) -> tuple[Any, ...]:
+    """Return hashable tuple key for deduplicating parameter sets."""
+    canon = (
+        params
+        if already_canonical
+        else canonicalize_hierarchy_params(
+            params,
+            fixed_keys=fixed_keys,
+            canon_defaults=canon_defaults,
+            model_type=model_type,
+        )
     )
-    subset = {k: canon.get(k) for k in sorted(tracked_keys)}
-    return json.dumps(subset, sort_keys=True)
+    return tuple((k, _freeze_param_value(canon.get(k))) for k in tracked_keys)
 
 
 def _check_sw_bounds(
@@ -651,7 +668,7 @@ def enumerate_valid_combinations(
     tracked_keys = sorted(set(fixed_overrides.keys()) | set(keys))
 
     valid_pool: list[dict[str, Any]] = []
-    seen_canon: set[str] = set()
+    seen_canon: set[tuple[Any, ...]] = set()
     for combo in itertools.product(*lists):
         raw_params = {**fixed_overrides, **dict(zip(keys, combo))}
         canon_params = canonicalize_hierarchy_params(
@@ -661,11 +678,7 @@ def enumerate_valid_combinations(
             model_type=model_type,
         )
         key = canonical_param_key(
-            canon_params,
-            tracked_keys,
-            fixed_keys=fixed_keys,
-            canon_defaults=canon_defaults,
-            model_type=model_type,
+            canon_params, tracked_keys, already_canonical=True
         )
         if key in seen_canon:
             continue
@@ -685,27 +698,35 @@ class SearchSpaceContext:
     fixed_keys: frozenset[str] | set[str] | None = None
     canon_defaults: dict[str, Any] | None = None
     model_type: str | None = None
+    pool_keys: Sequence[tuple[Any, ...]] | None = None
 
 
 def pick_unseen_valid_combo(
     valid_pool: list[dict[str, Any]],
-    seen_keys: set[str],
+    seen_keys: set[tuple[Any, ...]],
     rng: random.Random,
     space_ctx: SearchSpaceContext,
 ) -> dict[str, Any] | None:
     """Select a random unseen valid parameter dict, or None if exhausted."""
-    unseen = [
-        p
-        for p in valid_pool
-        if canonical_param_key(
-            p,
-            space_ctx.tracked_keys,
-            fixed_keys=space_ctx.fixed_keys,
-            canon_defaults=space_ctx.canon_defaults,
-            model_type=space_ctx.model_type,
-        )
-        not in seen_keys
-    ]
+    if space_ctx.pool_keys is not None:
+        unseen = [
+            p
+            for p, k in zip(valid_pool, space_ctx.pool_keys)
+            if k not in seen_keys
+        ]
+    else:
+        unseen = [
+            p
+            for p in valid_pool
+            if canonical_param_key(
+                p,
+                space_ctx.tracked_keys,
+                fixed_keys=space_ctx.fixed_keys,
+                canon_defaults=space_ctx.canon_defaults,
+                model_type=space_ctx.model_type,
+            )
+            not in seen_keys
+        ]
     if not unseen:
         return None
     return dict(rng.choice(unseen))

@@ -46,6 +46,7 @@ class AxSearchContext:
     total_valid_combinations: int
     total_grid_combinations: int
     model_type: str | None = None
+    pool_keys: list[tuple[Any, ...]] | None = None
 
 
 def _build_recorder(
@@ -324,7 +325,7 @@ def _record_and_log_outcome(
 def _acquire_unique_valid_trial(
     ax_client: AxClient,
     ctx: dict[str, Any],
-) -> tuple[int, dict[str, Any], str] | None:
+) -> tuple[int, dict[str, Any], tuple[Any, ...]] | None:
     """Acquire an unseen valid trial from Ax, falling back via attach_trial."""
     try:
         raw_params, trial_id = ax_client.get_next_trial()
@@ -352,11 +353,7 @@ def _acquire_unique_valid_trial(
         model_type=model_type,
     )
     key = canonical_param_key(
-        merged_params,
-        tracked_keys,
-        fixed_keys=fixed_keys,
-        canon_defaults=canon_defaults,
-        model_type=model_type,
+        merged_params, tracked_keys, already_canonical=True
     )
     trial_probe = {**ctx["base_train_cfg"], **merged_params}
     incompat = (
@@ -381,6 +378,7 @@ def _acquire_unique_valid_trial(
             fixed_keys=fixed_keys,
             canon_defaults=canon_defaults,
             model_type=model_type,
+            pool_keys=ctx.get("pool_keys"),
         ),
     )
     if fallback is None:
@@ -393,11 +391,7 @@ def _acquire_unique_valid_trial(
         model_type=model_type,
     )
     fb_key = canonical_param_key(
-        merged_fb,
-        tracked_keys,
-        fixed_keys=fixed_keys,
-        canon_defaults=canon_defaults,
-        model_type=model_type,
+        merged_fb, tracked_keys, already_canonical=True
     )
     ax_encoded = ctx["encode_fn"](merged_fb)
     _, attached_id = ax_client.attach_trial(parameters=ax_encoded)
@@ -409,7 +403,7 @@ def _build_acquire_context(
     search_params: list[dict[str, Any]],
     fixed_overrides: dict[str, Any],
     base_train_cfg: dict[str, Any],
-    seen_keys: set[str],
+    seen_keys: set[tuple[Any, ...]],
     seed: int | None,
 ) -> tuple[Callable[[dict[str, Any]], dict[str, Any]], dict[str, Any]]:
     """Build parameter codecs and unseen-trial acquisition context."""
@@ -420,6 +414,14 @@ def _build_acquire_context(
         canon_defaults: dict[str, Any] | None = ax_context.canon_defaults
         compatibility_fn = ax_context.compatibility_fn
         valid_pool = list(ax_context.valid_pool)
+        pool_keys = (
+            list(ax_context.pool_keys)
+            if ax_context.pool_keys is not None
+            else [
+                canonical_param_key(p, tracked_keys, already_canonical=True)
+                for p in valid_pool
+            ]
+        )
     else:
         decode_fn = lambda p: dict(p)
         encode_fn = lambda p: dict(p)
@@ -428,6 +430,7 @@ def _build_acquire_context(
         canon_defaults = None
         compatibility_fn = None
         valid_pool = []
+        pool_keys = []
 
     acquire_ctx = {
         "decode_fn": decode_fn,
@@ -440,6 +443,7 @@ def _build_acquire_context(
         "compatibility_fn": compatibility_fn,
         "base_train_cfg": base_train_cfg,
         "valid_pool": valid_pool,
+        "pool_keys": pool_keys,
         "model_type": ax_context.model_type if ax_context is not None else None,
         "rng": random.Random(seed),
     }
@@ -494,7 +498,7 @@ def _init_ax_search_state(
     )
     base_train_cfg = _build_base_train_cfg(cfg, search_params, fixed_overrides)
     raw_max_attempts = cfg.get("max_attempts", bo_defaults.max_attempts)
-    seen_keys: set[str] = set()
+    seen_keys: set[tuple[Any, ...]] = set()
     decode_fn, acquire_ctx = _build_acquire_context(
         ax_context,
         search_params,
@@ -655,6 +659,36 @@ def run_ax_search(
         ax_logger.setLevel(prev_ax_level)
 
 
+def _make_sw_cached_train_fn(
+    train_fn: Callable[[Any, Any, dict[str, Any]], RegionTrainResult],
+    use_sw: bool,
+    full_len: int,
+) -> Callable[[Any, Any, dict[str, Any]], RegionTrainResult]:
+    """Wrap train_fn to cache SpectrumPatchDataset by (window_size, stride)."""
+    from models.dataset import SpectrumPairDataset, SpectrumPatchDataset
+
+    sw_patch_cache: dict[tuple[int, int], SpectrumPatchDataset] = {}
+
+    def _cached_train_fn(
+        ds_train: Dataset, ds_val: Dataset, config: dict[str, Any]
+    ) -> RegionTrainResult:
+        eff_train = ds_train
+        if use_sw and isinstance(ds_train, SpectrumPairDataset):
+            w_size = min(full_len, int(config.get("window_size", 15)))
+            s_step = max(
+                1, min(w_size, int(config.get("stride", max(1, w_size // 2))))
+            )
+            geo = (w_size, s_step)
+            if geo not in sw_patch_cache:
+                sw_patch_cache[geo] = SpectrumPatchDataset(
+                    ds_train, window_size=w_size, stride=s_step
+                )
+            eff_train = sw_patch_cache[geo]
+        return train_fn(eff_train, ds_val, config=config)
+
+    return _cached_train_fn
+
+
 def optimize_model_hyperparameters(
     train_dataset: Dataset,
     val_dataset: Dataset,
@@ -793,6 +827,14 @@ def optimize_model_hyperparameters(
     tracked_keys = sorted(
         set(fixed_overrides.keys()) | set(searched_candidates.keys())
     )
+    pool_keys = list(
+        map(
+            lambda p: canonical_param_key(
+                p, tracked_keys, already_canonical=True
+            ),
+            valid_pool,
+        )
+    )
     ax_context = AxSearchContext(
         decode_fn=decode_fn,
         encode_fn=encode_fn,
@@ -807,13 +849,16 @@ def optimize_model_hyperparameters(
         total_valid_combinations=valid_combos,
         total_grid_combinations=total_combos,
         model_type=model_type,
+        pool_keys=pool_keys,
     )
     opt_cfg = {**cfg, "num_trials": num_trials}
     opt_cfg.setdefault(
         "experiment_name", f"{model_type}_spectral_transfer_optimization"
     )
     return run_ax_search(
-        train_fn=train_model_region,
+        train_fn=_make_sw_cached_train_fn(
+            train_model_region, use_sw, full_len
+        ),
         train_dataset=train_dataset,
         val_dataset=val_dataset,
         parameters=parameters,

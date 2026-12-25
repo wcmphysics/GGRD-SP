@@ -104,7 +104,7 @@ class BayesianOptTrialRecorder:
     def write_initial(self) -> None:
         """Write initial empty run metadata and CSV header before Trial 0."""
         self._write_json()
-        self._write_csv()
+        self._write_csv_header()
 
     def record_trial(
         self,
@@ -121,7 +121,7 @@ class BayesianOptTrialRecorder:
             else None
         )
         self._write_json()
-        self._write_csv()
+        self._append_csv_row(trial_record)
 
     def finalize(
         self,
@@ -138,6 +138,65 @@ class BayesianOptTrialRecorder:
             else None
         )
         self._write_json()
+
+    def _csv_fieldnames(self) -> list[str]:
+        """Return ordered CSV column names for BO trial rows."""
+        return [
+            "trial_number",
+            "ax_trial_id",
+            "status",
+            "explored_valid_percentage",
+            "train_loss",
+            "val_loss",
+            "best_epoch",
+            "is_best_so_far",
+            "elapsed_seconds",
+            "error",
+            *self.param_columns,
+        ]
+
+    def _format_csv_row(self, trial: dict[str, Any]) -> dict[str, Any]:
+        """Format a single trial record dict into a CSV row mapping."""
+        params = trial.get("parameters") or {}
+        t_num = trial.get("trial_number")
+        row_pct = (
+            round(100.0 * int(t_num) / self.total_valid_combinations, 4)
+            if t_num is not None and self.total_valid_combinations > 0
+            else None
+        )
+        row = {
+            "trial_number": t_num,
+            "ax_trial_id": trial.get("trial_id"),
+            "status": trial.get("status"),
+            "explored_valid_percentage": _csv_cell_value(row_pct),
+            "train_loss": _csv_cell_value(trial.get("train_loss")),
+            "val_loss": _csv_cell_value(trial.get("val_loss")),
+            "best_epoch": _csv_cell_value(trial.get("best_epoch")),
+            "is_best_so_far": bool(trial.get("is_best_so_far", False)),
+            "elapsed_seconds": _csv_cell_value(trial.get("elapsed_seconds")),
+            "error": _csv_cell_value(trial.get("error")),
+        }
+        for col in self.param_columns:
+            row[col] = _csv_cell_value(
+                params.get(col, self.fixed_parameters.get(col))
+            )
+        return row
+
+    def _write_csv_header(self) -> None:
+        """Create CSV file with header row and fsync to disk."""
+        with open(self.csv_path, "w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=self._csv_fieldnames())
+            writer.writeheader()
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def _append_csv_row(self, trial: dict[str, Any]) -> None:
+        """Append one formatted trial row to CSV and fsync to disk."""
+        with open(self.csv_path, "a", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=self._csv_fieldnames())
+            writer.writerow(self._format_csv_row(trial))
+            handle.flush()
+            os.fsync(handle.fileno())
 
     def _write_json(self) -> None:
         """Atomically write full BO state to the JSON summary file."""
@@ -176,52 +235,3 @@ class BayesianOptTrialRecorder:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_path, self.json_path)
-
-    def _write_csv(self) -> None:
-        """Write all recorded trials to CSV and flush to disk."""
-        fieldnames = [
-            "trial_number",
-            "ax_trial_id",
-            "status",
-            "explored_valid_percentage",
-            "train_loss",
-            "val_loss",
-            "best_epoch",
-            "is_best_so_far",
-            "elapsed_seconds",
-            "error",
-            *self.param_columns,
-        ]
-        # Serialize header and all trial rows, then flush and fsync to disk.
-        with open(self.csv_path, "w", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=fieldnames)
-            writer.writeheader()
-            for trial in self.trials:
-                params = trial.get("parameters") or {}
-                t_num = trial.get("trial_number")
-                row_pct = (
-                    round(100.0 * int(t_num) / self.total_valid_combinations, 4)
-                    if t_num is not None and self.total_valid_combinations > 0
-                    else None
-                )
-                row = {
-                    "trial_number": t_num,
-                    "ax_trial_id": trial.get("trial_id"),
-                    "status": trial.get("status"),
-                    "explored_valid_percentage": _csv_cell_value(row_pct),
-                    "train_loss": _csv_cell_value(trial.get("train_loss")),
-                    "val_loss": _csv_cell_value(trial.get("val_loss")),
-                    "best_epoch": _csv_cell_value(trial.get("best_epoch")),
-                    "is_best_so_far": bool(trial.get("is_best_so_far", False)),
-                    "elapsed_seconds": _csv_cell_value(
-                        trial.get("elapsed_seconds")
-                    ),
-                    "error": _csv_cell_value(trial.get("error")),
-                }
-                for col in self.param_columns:
-                    row[col] = _csv_cell_value(
-                        params.get(col, self.fixed_parameters.get(col))
-                    )
-                writer.writerow(row)
-            handle.flush()
-            os.fsync(handle.fileno())
