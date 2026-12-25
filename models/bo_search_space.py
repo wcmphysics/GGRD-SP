@@ -146,7 +146,7 @@ def canonical_param_key(
     model_type: str | None = None,
     already_canonical: bool = False,
 ) -> tuple[Any, ...]:
-    """Return hashable tuple key for deduplicating parameter sets."""
+    """Return hashable tuple key (expects pre-sorted tracked_keys)."""
     canon = (
         params
         if already_canonical

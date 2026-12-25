@@ -232,9 +232,13 @@ def recompute_active_atomic_percentage_from_area(
     if df_meta.empty:
         return pd.Series(dtype=np.float64, index=df_meta.index)
     rsf_vec = _lookup_rsf_vector(df_meta, rsf_table)
-    area_vec = np.maximum(
-        0.0, df_meta["area"].to_numpy(dtype=np.float64)
-    )
+    area_vec = df_meta["area"].to_numpy(dtype=np.float64)
+    if not np.all(np.isfinite(area_vec)):
+        raise ValueError(
+            "df_meta['area'] contains non-finite (NaN/Inf) values; cannot "
+            "compute per-die atomic percentages safely."
+        )
+    area_vec = np.maximum(0.0, area_vec)
     scaled = area_vec / rsf_vec
     id_cols = (
         ["measurement_id", "die"]
@@ -269,6 +273,9 @@ def _compute_tier_quant_arrays(
         and modified_mask is not None
         and len(modified_mask) == len(df_meta)
         and {"net_area_raw", "area_raw"}.issubset(base_bundle.df_meta.columns)
+        and np.array_equal(
+            base_bundle.df_meta["spectrum_index"].to_numpy(), idx
+        )
     )
     if not can_reuse:
         net_area = np.asarray(
@@ -358,7 +365,7 @@ def populate_bundle_quantification_columns(
     ).validate()
 
 
-def _has_explicit_shirley_override(config: dict[str, Any] | None) -> bool:
+def has_explicit_shirley_override(config: dict[str, Any] | None) -> bool:
     """Return True if caller passed explicit Shirley endpoint overrides."""
     if not config:
         return False
@@ -530,7 +537,7 @@ def calculate_atomic_percentages(
         "recipe" in filtered_df.columns and filtered_df["recipe"].notna().any()
     )
     use_precomp = (
-        not _has_explicit_shirley_override(config)
+        not has_explicit_shirley_override(config)
         and "area" in filtered_df.columns
         and filtered_df["area"].notna().all()
     )

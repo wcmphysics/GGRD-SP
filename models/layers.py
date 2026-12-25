@@ -238,16 +238,29 @@ def build_conv1d_layer(
 
 def _get_cached_conv1d_weights(module: nn.Module) -> tuple[torch.Tensor, ...]:
     """Return cached tuple of trainable Conv1d weight tensors on module."""
-    cached = getattr(module, "_cached_conv1d_l2_weights", None)
-    if cached is not None and all(w.requires_grad for w in cached):
-        return cached
-    weights = tuple(
-        m.weight
-        for m in module.modules()
-        if isinstance(m, nn.Conv1d) and m.weight.requires_grad
+    cached = getattr(module, "_cached_conv1d_l2_state", None)
+    if cached is not None:
+        all_weights, grad_flags, trainable = cached
+        cur_flags = tuple(w.requires_grad for w in all_weights)
+        if cur_flags == grad_flags:
+            return trainable
+        trainable = tuple(w for w in all_weights if w.requires_grad)
+        object.__setattr__(
+            module,
+            "_cached_conv1d_l2_state",
+            (all_weights, cur_flags, trainable),
+        )
+        return trainable
+
+    all_weights = tuple(
+        m.weight for m in module.modules() if isinstance(m, nn.Conv1d)
     )
-    object.__setattr__(module, "_cached_conv1d_l2_weights", weights)
-    return weights
+    grad_flags = tuple(w.requires_grad for w in all_weights)
+    trainable = tuple(w for w in all_weights if w.requires_grad)
+    object.__setattr__(
+        module, "_cached_conv1d_l2_state", (all_weights, grad_flags, trainable)
+    )
+    return trainable
 
 
 def compute_conv1d_l2_reg(module: nn.Module) -> torch.Tensor:

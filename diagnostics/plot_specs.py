@@ -26,6 +26,7 @@ _RATIO_SIGNATURE_KEYS: tuple[str, ...] = (
     "excursion_metric",
     "metric",
     "eps",
+    "quantification_config",
 )
 
 

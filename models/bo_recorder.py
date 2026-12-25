@@ -192,6 +192,8 @@ class BayesianOptTrialRecorder:
 
     def _append_csv_row(self, trial: dict[str, Any]) -> None:
         """Append one formatted trial row to CSV and fsync to disk."""
+        if not self.csv_path.exists():
+            self._write_csv_header()
         with open(self.csv_path, "a", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=self._csv_fieldnames())
             writer.writerow(self._format_csv_row(trial))

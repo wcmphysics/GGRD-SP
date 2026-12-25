@@ -16,6 +16,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import SplineTransformer, StandardScaler
 
 from utility.bundle import SpectralDataBundle
+from utility.quantification import has_explicit_shirley_override
 from utility.shirley import calculate_shirley_backgrounds_batch
 
 __all__ = [
@@ -391,7 +392,9 @@ def _resolve_pair_areas(
     """Read precomputed df_meta['area'] or compute via 2D batch Shirley."""
     src_indices = paired["spectrum_index"].to_numpy(dtype=int)
     tgt_indices = paired["target_spectrum_index"].to_numpy(dtype=int)
-    if "area" in df_meta.columns:
+    if "area" in df_meta.columns and not has_explicit_shirley_override(
+        quant_cfg
+    ):
         all_idx = df_meta["spectrum_index"].to_numpy(dtype=int)
         all_area = df_meta["area"].to_numpy(dtype=np.float64)
         area_map = dict(zip(all_idx.tolist(), all_area.tolist()))

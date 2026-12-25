@@ -257,9 +257,7 @@ def _run_stage_4(
         base_bundle=denoise_res.bundle_non_denoised,
         modified_mask=modified_mask,
     )
-    active_ary = (
-        denoise_res.bundle_active.ary_intensity
-    )
+    active_ary = denoise_res.bundle_active.ary_intensity
     denoise_res = DenoiseResult(
         bundle_active=SpectralDataBundle(
             active_ary,

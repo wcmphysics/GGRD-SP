@@ -674,9 +674,18 @@ def _make_sw_cached_train_fn(
     ) -> RegionTrainResult:
         eff_train = ds_train
         if use_sw and isinstance(ds_train, SpectrumPairDataset):
-            w_size = min(full_len, int(config.get("window_size", 15)))
+            raw_ws = config.get(
+                "window_size_choice", config.get("window_size")
+            )
+            w_size = min(full_len, 15 if raw_ws is None else int(raw_ws))
+            raw_stride = config.get("stride")
+            default_stride = max(1, w_size // 2)
             s_step = max(
-                1, min(w_size, int(config.get("stride", max(1, w_size // 2))))
+                1,
+                min(
+                    w_size,
+                    default_stride if raw_stride is None else int(raw_stride),
+                ),
             )
             geo = (w_size, s_step)
             if geo not in sw_patch_cache:

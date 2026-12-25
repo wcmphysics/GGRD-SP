@@ -232,67 +232,6 @@ def match_prediction_source_target_indices(
     return matched
 
 
-def _evaluate_matched_triplet(
-    y_true: np.ndarray,
-    y_pred: np.ndarray,
-    region: str,
-    pred_row: Any,
-    src_row: Any,
-    tgt_row: Any,
-    mse_col: str,
-    norm_by_tgt_max: bool,
-    eps: float,
-) -> dict[str, Any]:
-    """Compute sample-level spectral prediction metrics for one triplet."""
-    src_meas_id = str(
-        getattr(
-            pred_row,
-            "source_measurement_id",
-            src_row.measurement_id if src_row else "",
-        )
-    )
-    tgt_meas_id = str(tgt_row.measurement_id) if tgt_row else ""
-    die_raw = pred_row.die
-    try:
-        die: int | str = int(die_raw)
-    except (ValueError, TypeError):
-        die = str(die_raw)
-
-    # Guard against near-zero target peak intensity before normalization.
-    diff = y_pred - y_true
-    raw_max_true = float(np.max(np.abs(y_true)))
-    if raw_max_true < eps:
-        warnings.warn(
-            f"Target spectrum max intensity {raw_max_true} is smaller than "
-            f"{eps}; flooring denominator to {eps} to prevent division by "
-            "zero.",
-            UserWarning,
-            stacklevel=3,
-        )
-        max_true = eps
-    else:
-        max_true = raw_max_true
-    max_pred = float(np.max(y_pred))
-    mse_val = float(
-        np.mean((diff / max_true) ** 2)
-        if norm_by_tgt_max
-        else np.mean(diff**2)
-    )
-    return {
-        "source_measurement_id": src_meas_id,
-        "target_measurement_id": tgt_meas_id,
-        "region": region,
-        "die": die,
-        "split": str(getattr(pred_row, "split", "all")),
-        mse_col: mse_val,
-        "rmse": float(np.sqrt(np.mean(diff**2))),
-        "peak_error_percentage": float(abs(max_pred - max_true) / max_true * 100.0),
-        "chebyshev_error_peak_normalized_percentage": float(
-            np.max(np.abs(diff)) / max_true * 100.0
-        ),
-    }
-
-
 def _build_empty_metrics_summary(mse_col: str) -> pd.DataFrame:
     """Return an empty regional metrics summary DataFrame with schema cols."""
     return pd.DataFrame(
@@ -335,8 +274,8 @@ def _compute_region_metrics_batch(
     mse_col, norm_by_tgt_max, eps = metric_opts
     tgt_idx = np.array([t for _, t, _ in triplets], dtype=int)
     pred_idx = np.array([p for _, _, p in triplets], dtype=int)
-    y_true = ary_orig[tgt_idx]
-    y_pred = ary_pred[pred_idx]
+    y_true = ary_orig[tgt_idx].astype(np.float64, copy=False)
+    y_pred = ary_pred[pred_idx].astype(np.float64, copy=False)
     diff = y_pred - y_true
 
     # Guard near-zero target peak intensities before computing relative errors.
@@ -354,7 +293,11 @@ def _compute_region_metrics_batch(
     max_true = np.where(low_mask, eps, raw_max_true)
     max_pred = np.max(y_pred, axis=1)
     mean_sq = np.mean(diff**2, axis=1)
-    mse_vals = mean_sq / (max_true**2) if norm_by_tgt_max else mean_sq
+    mse_vals = (
+        np.mean((diff / max_true[:, None]) ** 2, axis=1)
+        if norm_by_tgt_max
+        else mean_sq
+    )
     rmse_vals = np.sqrt(mean_sq)
     peak_err = np.abs(max_pred - max_true) / max_true * 100.0
     cheb_err = np.max(np.abs(diff), axis=1) / max_true * 100.0
