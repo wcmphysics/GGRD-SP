@@ -249,6 +249,31 @@ def _inject_model_and_training_settings(
         prediction.setdefault("film_config", copy.deepcopy(film))
 
 
+def _inject_quant_into_downstream_sections(
+    resolved: dict[str, Any],
+    quant: dict[str, Any],
+    rsf_tbl: Any,
+) -> None:
+    """Propagate quantification and RSF table into downstream sections."""
+    if rsf_tbl:
+        norm_cfg = resolved.setdefault("normalization", {})
+        if isinstance(norm_cfg, dict) and norm_cfg.get("rsf_table") is None:
+            norm_cfg["rsf_table"] = copy.deepcopy(rsf_tbl)
+    viz_cfg = resolved.setdefault("visualization", {})
+    if isinstance(viz_cfg, dict):
+        merge_subdict_defaults(
+            viz_cfg, "quantification_config", copy.deepcopy(quant)
+        )
+    sec = resolved.get("second_stage")
+    if isinstance(sec, dict):
+        sec_metrics = sec.setdefault("metrics_report", {})
+        if isinstance(sec_metrics, dict):
+            merge_subdict_defaults(
+                sec_metrics, "quantification_config", copy.deepcopy(quant)
+            )
+        merge_subdict_defaults(sec, "quantification", copy.deepcopy(quant))
+
+
 def _inject_quantification_defaults(
     resolved: dict[str, Any], material: str
 ) -> None:
@@ -269,14 +294,7 @@ def _inject_quantification_defaults(
         merge_subdict_defaults(
             metrics_rep, "quantification_config", copy.deepcopy(quant)
         )
-    sec = resolved.get("second_stage")
-    if isinstance(sec, dict):
-        sec_metrics = sec.setdefault("metrics_report", {})
-        if isinstance(sec_metrics, dict):
-            merge_subdict_defaults(
-                sec_metrics, "quantification_config", copy.deepcopy(quant)
-            )
-        merge_subdict_defaults(sec, "quantification", copy.deepcopy(quant))
+    _inject_quant_into_downstream_sections(resolved, quant, rsf_tbl)
 
 
 def _inject_metrics_defaults(

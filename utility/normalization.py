@@ -8,6 +8,7 @@ import pandas as pd
 from utility.bundle import SpectralDataBundle
 from utility.contracts import NormalizationResult
 from utility.flux_and_intensity import compute_die_total_flux
+from utility.quantification import recompute_active_atomic_percentage_from_area
 
 _VALID_NORMALIZATION_MODES = (
     "by_total_flux_single_die",
@@ -193,5 +194,40 @@ def normalize_spectral_data(
         scales_record[idx] = scales.ravel()
 
     _assign_normalization_scale_column(df_meta, scales_record)
+    _sync_active_quantification_after_normalization(
+        df_meta, norm_mode, cfg
+    )
     bundle_out = SpectralDataBundle(ary_norm, ary_energy, df_meta).validate()
     return NormalizationResult(bundle=bundle_out, normalization_mode=norm_mode)
+
+
+def _sync_active_quantification_after_normalization(
+    df_meta: pd.DataFrame, norm_mode: str, cfg: dict[str, Any]
+) -> None:
+    """Scale active net_area/area by normalization_scale (keep *_raw intact)."""
+    scale_vec = df_meta["normalization_scale"].to_numpy(dtype=np.float64)
+    for col in ("net_area", "area"):
+        if col in df_meta.columns:
+            df_meta[col] = (
+                df_meta[col].to_numpy(dtype=np.float64) / scale_vec
+            )
+    per_region_modes = (
+        "by_regional_max_intensity",
+        "by_regional_max_intensity_of_source",
+    )
+    if (
+        norm_mode in per_region_modes
+        and "area" in df_meta.columns
+        and "atomic_percentage" in df_meta.columns
+    ):
+        rsf_table = cfg.get("rsf_table")
+        if not isinstance(rsf_table, dict) or not rsf_table:
+            raise ValueError(
+                f"normalization_mode '{norm_mode}' requires 'rsf_table' in "
+                "normalization config to resync active 'atomic_percentage'."
+            )
+        df_meta["atomic_percentage"] = (
+            recompute_active_atomic_percentage_from_area(
+                df_meta, rsf_table
+            ).to_numpy(dtype=np.float64)
+        )

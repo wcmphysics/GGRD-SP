@@ -4,15 +4,27 @@ import unittest
 import numpy as np
 import pandas as pd
 
+from models.prediction_metadata import EXTRA_PREDICTION_METRIC_COLS
+from utility.bundle import SpectralDataBundle
+from utility.normalization import normalize_spectral_data
 from utility.pseudo_measurement import generate_pseudo_measurements
 from utility.quantification import (
     calculate_atomic_percentage_split_statistics,
     calculate_atomic_percentages,
-    calculate_shirley_background,
-    determine_shirley_endpoints,
+    compare_denoised_atomic_percentages,
     format_side_by_side_atomic_percentages,
     get_default_quantification_config,
     load_rsf_table,
+    populate_bundle_quantification_columns,
+)
+from utility.shirley import (
+    calculate_shirley_background,
+    calculate_shirley_backgrounds_batch,
+    determine_shirley_endpoints,
+)
+from utility.standardize import (
+    inverse_standardize_spectral_intensity,
+    standardize_spectral_intensity,
 )
 
 _TEST_RSF_TABLE: dict[str, float] = {
@@ -460,6 +472,232 @@ class TestQuantificationVisualization(unittest.TestCase):
             with self.subTest(routine="mae", case=name):
                 with self.assertRaises(expected_err):
                     plot_atomic_percentage_mae(df)
+
+
+class TestPhase6QuantificationContract(unittest.TestCase):
+    """Tests for relative tol, 2D batch Shirley, and 3-tier df_meta sync."""
+
+    def test_shirley_relative_tol_1_homogeneity_and_warning(self) -> None:
+        """Verify B(c*I)=c*B(I), area(c*I)=c*area(I), and non-convergence."""
+        import warnings
+
+        energy = np.linspace(70.0, 80.0, 81)
+        base = 20.0 + 80.0 * np.exp(-0.5 * ((energy - 75.0) / 0.8) ** 2)
+        cfg = {"strategy": "edge", "average_width_ev": 0.5, "tol": 1e-6}
+        bg_1, area_1 = calculate_shirley_background(base, energy, config=cfg)
+        for scale in (1e-4, 1e-2, 1e2, 1e5):
+            with self.subTest(scale=scale):
+                bg_s, area_s = calculate_shirley_background(
+                    base * scale, energy, config=cfg
+                )
+                np.testing.assert_allclose(bg_s, bg_1 * scale, rtol=1e-12)
+                self.assertAlmostEqual(
+                    area_s / (area_1 * scale), 1.0, places=11
+                )
+
+        # Confirm relative effective_tol triggers warning when max_iter=1.
+        asym = base + np.linspace(0.0, 25.0, len(energy))
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            calculate_shirley_background(
+                asym * 100.0,
+                energy,
+                config={"strategy": "edge", "max_iter": 1, "tol": 1e-12},
+            )
+        self.assertTrue(
+            any("effective_tol=" in str(w.message) for w in caught)
+        )
+
+    def test_batch_shirley_matches_scalar_across_strategies(self) -> None:
+        """2D vectorized Shirley matches scalar solver within rtol < 1e-12."""
+        energy = np.linspace(70.0, 80.0, 61)
+        peak = 15.0 + 90.0 * np.exp(-0.5 * ((energy - 75.0) / 0.9) ** 2)
+        shoulder = peak.copy()
+        shoulder[:6] += 25.0
+        shoulder[-6:] += 20.0
+        flat = np.full_like(energy, 30.0)
+        ary_i = np.vstack([peak, shoulder, flat, peak * 1e3])
+        ary_e = np.vstack([energy, energy, energy, energy[::-1]])
+
+        cases = [
+            {"strategy": "minima", "average_width_ev": 1.0},
+            {"strategy": "edge", "average_width_ev": 0.5},
+            {
+                "strategy": "direct",
+                "energy_endpoints": (72.0, 78.0),
+                "average_width_ev": 0.0,
+            },
+        ]
+        for cfg in cases:
+            with self.subTest(strategy=cfg["strategy"]):
+                batch_areas = calculate_shirley_backgrounds_batch(
+                    ary_i, ary_e, config=cfg
+                )
+                scalar_areas = np.array(
+                    [
+                        calculate_shirley_background(
+                            ary_i[r], ary_e[r], config=cfg
+                        )[1]
+                        for r in range(len(ary_i))
+                    ]
+                )
+                np.testing.assert_allclose(
+                    batch_areas, scalar_areas, rtol=1e-12, atol=1e-12
+                )
+
+    def test_three_tier_lifecycle_and_zero_shirley_downstream(self) -> None:
+        """Verify raw->denoise->norm->std->inv->pred sync and 0-Shirley reuse."""
+        from unittest.mock import patch
+
+        from diagnostics.intensity_ratio import compute_paired_intensity_ratios
+        from utility.pairing import pair_source_target_spectra
+        from utility.splitting import split_measurement_sessions
+
+        bundle = generate_pseudo_measurements(
+            {
+                "materials": {"TiAlC": {"regions": ["Al2p", "Ti2p", "O1s"]}},
+                "recipes": {
+                    "RCP_A": {
+                        "Al2p": (70.0, 78.0),
+                        "Ti2p": (452.0, 470.0),
+                        "O1s": (526.0, 536.0),
+                    }
+                },
+                "material_recipes": {"TiAlC": {"RCP_A": {"J4": 2, "J5": 2}}},
+                "n_die": 2,
+                "n_points": 40,
+                "seed": 11,
+            }
+        )
+        paired = pair_source_target_spectra(
+            bundle,
+            {"source_tool": "J4", "target_tool": "J5", "material": "all"},
+        )
+        split_res = split_measurement_sessions(
+            paired,
+            {"mode": "random", "train_ratio": 0.5, "val_ratio": 0.0, "test_ratio": 0.5, "seed": 1},
+        )
+        quant_cfg = {"rsf_table": _TEST_RSF_TABLE}
+        b_raw = populate_bundle_quantification_columns(
+            split_res.bundle, quant_cfg, tier="raw"
+        )
+        for col in ("net_area_raw", "area_raw", "atomic_percentage_raw"):
+            self.assertIn(col, b_raw.df_meta.columns)
+        np.testing.assert_allclose(
+            b_raw.df_meta["area"], b_raw.df_meta["area_raw"]
+        )
+
+        # Stage 4b selective denoise: untouched rows reuse raw exactly.
+        ary_den = b_raw.ary_intensity.copy()
+        mod_mask = (b_raw.df_meta["region"] == "Ti2p").to_numpy()
+        ary_den[mod_mask] *= 1.1
+        b_den_in = SpectralDataBundle(ary_den, b_raw.ary_energy, b_raw.df_meta)
+        b_den_kept = populate_bundle_quantification_columns(
+            b_den_in,
+            quant_cfg,
+            tier="denoised",
+            activate=False,
+            base_bundle=b_raw,
+            modified_mask=mod_mask,
+        )
+        np.testing.assert_allclose(
+            b_den_kept.df_meta["area"], b_raw.df_meta["area_raw"]
+        )
+        b_den = populate_bundle_quantification_columns(
+            b_den_in,
+            quant_cfg,
+            tier="denoised",
+            activate=True,
+            base_bundle=b_raw,
+            modified_mask=mod_mask,
+        )
+        self.assertGreater(
+            float(
+                np.max(
+                    np.abs(
+                        b_den.df_meta["area_denoised"]
+                        - b_raw.df_meta["area_raw"]
+                    )
+                )
+            ),
+            0.0,
+        )
+        with patch(
+            "utility.quantification.calculate_shirley_backgrounds_batch",
+            side_effect=AssertionError("Unexpected Shirley call"),
+        ):
+            compare_denoised_atomic_percentages(
+                b_raw, b_den, {"rsf_table": _TEST_RSF_TABLE}
+            )
+
+        # Per-region normalization scales active area and resyncs active AT%.
+        norm_res = normalize_spectral_data(
+            b_den,
+            {
+                "normalization_mode": "by_regional_max_intensity",
+                "rsf_table": _TEST_RSF_TABLE,
+            },
+        )
+        np.testing.assert_allclose(
+            norm_res.bundle.df_meta["area_raw"], b_den.df_meta["area_raw"]
+        )
+        np.testing.assert_allclose(
+            norm_res.bundle.df_meta["area"],
+            b_den.df_meta["area"] / norm_res.bundle.df_meta["normalization_scale"],
+        )
+
+        # Standardize & inverse restore active area exactly.
+        std_res = standardize_spectral_intensity(
+            norm_res.bundle, {"enabled": True, "source_tool": "J4"}
+        )
+        inv_bundle = inverse_standardize_spectral_intensity(
+            std_res.bundle, rms=std_res.rms
+        )
+        np.testing.assert_allclose(
+            inv_bundle.df_meta["area"],
+            norm_res.bundle.df_meta["area"],
+            rtol=1e-12,
+        )
+
+        # Downstream Stage 12 & 13 make zero Shirley calls on pre-populated data.
+        pred_meta = inv_bundle.df_meta[inv_bundle.df_meta["tool"] == "J4"].copy()
+        pred_idx = pred_meta["spectrum_index"].to_numpy(dtype=int)
+        pred_meta["spectrum_index"] = np.arange(len(pred_meta))
+        pred_meta["source_measurement_id"] = pred_meta["measurement_id"]
+        pred_meta["measurement_id"] = pred_meta["measurement_id"] + "_PRED"
+        b_pred = populate_bundle_quantification_columns(
+            SpectralDataBundle(
+                inv_bundle.ary_intensity[pred_idx],
+                inv_bundle.ary_energy[pred_idx],
+                pred_meta,
+            ),
+            quant_cfg,
+            tier="active",
+        )
+        with patch(
+            "utility.quantification.calculate_shirley_backgrounds_batch",
+            side_effect=AssertionError("Stage 12 Shirley call"),
+        ), patch(
+            "diagnostics.intensity_ratio.calculate_shirley_backgrounds_batch",
+            side_effect=AssertionError("Stage 13 Shirley call"),
+        ):
+            df_s, _ = calculate_atomic_percentage_split_statistics(
+                inv_bundle,
+                b_pred,
+                config={"quantification_config": quant_cfg},
+            )
+            df_r = compute_paired_intensity_ratios(
+                inv_bundle, config={"source_tool": "J4"}
+            )
+        self.assertFalse(df_s.empty)
+        self.assertFalse(df_r.empty)
+
+    def test_prediction_metadata_excludes_quantification_columns(self) -> None:
+        """EXTRA_PREDICTION_METRIC_COLS must never copy quantification cols."""
+        for col in EXTRA_PREDICTION_METRIC_COLS:
+            self.assertFalse(col.startswith("net_area"))
+            self.assertFalse(col.startswith("area"))
+            self.assertFalse(col.startswith("atomic_percentage"))
 
 
 if __name__ == "__main__":

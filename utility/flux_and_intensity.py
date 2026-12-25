@@ -119,9 +119,14 @@ def _populate_hierarchical_flux_and_intensity(
     ).astype(np.float32)
 
     # 2. Integrated flux metrics across region, die, and measurement.
-    df_res["total_flux_single_region"] = integrate_spectral_flux(
-        sub_intensity, sub_energy, axis=-1
-    ).astype(np.float32)
+    if "net_area" in df_res.columns and df_res["net_area"].notna().all():
+        df_res["total_flux_single_region"] = df_res["net_area"].astype(
+            np.float32
+        )
+    else:
+        df_res["total_flux_single_region"] = integrate_spectral_flux(
+            sub_intensity, sub_energy, axis=-1
+        ).astype(np.float32)
     die_group_flux = df_res.groupby(["measurement_id", "die"])[
         "total_flux_single_region"
     ]

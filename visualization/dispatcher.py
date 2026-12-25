@@ -320,11 +320,13 @@ def _render_shirley_background(
     meas_id = _select_random_split_measurement_id(orig.df_meta, die=ctx.die)
     if meas_id is None:
         return []
+    quant_cfg = ctx.raw_config.get("quantification_config") or {}
     plot_shirley_background(
         orig.ary_intensity,
         orig.ary_energy,
         orig.df_meta,
         plot_config={
+            **quant_cfg,
             "measurement_id": meas_id,
             "die": ctx.die,
             "save_path": f"{ctx.output_dir}/shirley_background.png",

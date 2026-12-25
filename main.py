@@ -243,6 +243,32 @@ def _run_stage_4(
     denoise_res = denoise.denoise_regional_spectra(
         noise_res.bundle, config["denoise"]
     )
+    selected_den = denoise.select_denoise_rows(
+        denoise_res.bundle_denoised.df_meta, config["denoise"]
+    )
+    modified_mask = denoise_res.bundle_denoised.df_meta.index.isin(
+        selected_den.index
+    ).to_numpy(dtype=bool)
+    bundle_denoised_q = utility.populate_bundle_quantification_columns(
+        denoise_res.bundle_denoised,
+        config["quantification"],
+        tier="denoised",
+        activate=apply_denoise,
+        base_bundle=denoise_res.bundle_non_denoised,
+        modified_mask=modified_mask,
+    )
+    active_ary = (
+        denoise_res.bundle_active.ary_intensity
+    )
+    denoise_res = DenoiseResult(
+        bundle_active=SpectralDataBundle(
+            active_ary,
+            bundle_denoised_q.ary_energy,
+            bundle_denoised_q.df_meta,
+        ).validate(),
+        bundle_non_denoised=denoise_res.bundle_non_denoised,
+        bundle_denoised=bundle_denoised_q,
+    )
     df_den_samples, df_den_summary = (
         utility.compare_denoised_atomic_percentages(
             denoise_res.bundle_non_denoised,
@@ -335,6 +361,9 @@ def _run_stage_9b_second_stage_residual(
         bundle_pred,
         config=second_stage_cfg["prediction"],
         encoding_spec=encoding_spec,
+    )
+    bundle_pred_2nd = utility.populate_bundle_quantification_columns(
+        bundle_pred_2nd, second_stage_cfg["quantification"], tier="active"
     )
     eval_cfg_2nd = {
         **second_stage_cfg,
@@ -466,6 +495,9 @@ def _run_stages_6_to_10(
             bundle_pred_std.ary_energy,
             df_meta_pred,
         ).validate()
+    bundle_pred = utility.populate_bundle_quantification_columns(
+        bundle_pred, config["quantification"], tier="active"
+    )
     print(
         f"Predicted spectra shape: {bundle_pred.ary_intensity.shape} "
         f"(total: {len(bundle_pred.df_meta)})"
@@ -614,6 +646,7 @@ def _dispatch_stage_13_plots(
         ),
         "dataset_config": config.get("dataset"),
         "gp_flux_config": config.get("gp_flux"),
+        "quantification_config": config.get("quantification"),
         "denoise_comparison_config": config.get("denoise", {}).get(
             "denoise_comparison"
         ),
@@ -659,6 +692,9 @@ def _run_pipeline_stages(
         split_res_2nd.bundle
         if split_res_2nd is not None
         else split_res.bundle
+    )
+    stage3_bundle = utility.populate_bundle_quantification_columns(
+        stage3_bundle, config["quantification"], tier="raw"
     )
     stage4 = _run_stage_4(stage3_bundle, config, show_plots)
     active_bundle = (

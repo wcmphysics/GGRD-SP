@@ -187,6 +187,12 @@ def standardize_spectral_intensity(
     if idx.size > 0:
         ary_out[idx] /= np.float32(rms)
         df_out.loc[active_mask, _RMS_COLUMN] = np.float64(rms)
+        for col in ("net_area", "area"):
+            if col in df_out.columns:
+                df_out.loc[active_mask, col] = (
+                    df_out.loc[active_mask, col].to_numpy(dtype=np.float64)
+                    / np.float64(rms)
+                )
 
     bundle_out = SpectralDataBundle(ary_out, ary_energy, df_out).validate()
     return StandardizationResult(bundle=bundle_out, enabled=True, rms=rms)
@@ -233,5 +239,11 @@ def inverse_standardize_spectral_intensity(
     if idx.size > 0:
         ary_inv[idx] *= np.float32(rms_val)
         df_out.loc[active_mask, _RMS_COLUMN] = np.float64(rms_val)
+        for col in ("net_area", "area"):
+            if col in df_out.columns:
+                df_out.loc[active_mask, col] = (
+                    df_out.loc[active_mask, col].to_numpy(dtype=np.float64)
+                    * np.float64(rms_val)
+                )
 
     return SpectralDataBundle(ary_inv, ary_energy, df_out).validate()
