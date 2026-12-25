@@ -65,6 +65,7 @@ from utility.preprocessing import preprocess
 from utility.reporting import format_split_comparison_table
 from utility.shirley import (
     calculate_shirley_background,
+    calculate_shirley_backgrounds_batch,
     determine_shirley_endpoints,
 )
 from utility.splitting import split_measurement_sessions
@@ -92,6 +93,8 @@ from utility.quantification import (
     format_side_by_side_atomic_percentages,
     get_default_quantification_config,
     load_rsf_table,
+    populate_bundle_quantification_columns,
+    recompute_active_atomic_percentage_from_area,
 )
 
 __all__ = [
@@ -157,6 +160,7 @@ __all__ = [
     "format_split_comparison_table",
     # Quantification
     "calculate_shirley_background",
+    "calculate_shirley_backgrounds_batch",
     "determine_shirley_endpoints",
     "calculate_atomic_percentages",
     "calculate_atomic_percentage_split_statistics",
@@ -164,6 +168,8 @@ __all__ = [
     "format_side_by_side_atomic_percentages",
     "get_default_quantification_config",
     "load_rsf_table",
+    "populate_bundle_quantification_columns",
+    "recompute_active_atomic_percentage_from_area",
     # Patching
     "calculate_window_points",
     "extract_sliding_windows",
