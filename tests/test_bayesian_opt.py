@@ -564,9 +564,12 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
             wrapped(ds_pair, ds_pair, {"window_size": 8, "stride": 4})
             wrapped(ds_pair, ds_pair, {"window_size": 8, "stride": 4})
             wrapped(ds_pair, ds_pair, {"window_size": 8, "stride": 2})
+            wrapped(ds_pair, ds_pair, {"window_size_choice": 6, "stride": None})
         self.assertIs(seen_ds[0], seen_ds[1])
         self.assertIsNot(seen_ds[0], seen_ds[2])
-        self.assertEqual(spy_init.call_count, 2)
+        self.assertEqual(seen_ds[3].window_size, 6)
+        self.assertEqual(seen_ds[3].stride, 3)
+        self.assertEqual(spy_init.call_count, 3)
 
 
 if __name__ == "__main__":

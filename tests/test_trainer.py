@@ -650,6 +650,18 @@ class TestCPUExecution(unittest.TestCase):
         self.assertAlmostEqual(
             float(l2_fast.item()), float(l2_ref.item()), places=6
         )
+        # Verify unfreezing/freezing updates cached Conv1d L2 weights accurately.
+        conv_mod = next(m for m in wrapper.modules() if isinstance(m, nn.Conv1d))
+        for m in wrapper.modules():
+            if isinstance(m, nn.Conv1d):
+                m.weight.requires_grad_(False)
+        self.assertEqual(float(compute_conv1d_l2_reg(wrapper).item()), 0.0)
+        conv_mod.weight.requires_grad_(True)
+        self.assertAlmostEqual(
+            float(compute_conv1d_l2_reg(wrapper).item()),
+            float(torch.sum(conv_mod.weight**2).item()),
+            places=6,
+        )
         loader = DataLoader(
             ds_a, batch_size=2, collate_fn=default_spectrum_collate
         )

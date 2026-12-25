@@ -237,7 +237,7 @@ class TestNoiseVisualization(unittest.TestCase):
             self.assertEqual(saved, {"noise_vs_time.png", "snr_by_region.png"})
 
     def test_validate_spectrum_returns_named_tuple_in_canonical_order(self) -> None:
-        """ValidatedSpectrum exposes (intensity, energy, spacing, range, scale)."""
+        """ValidatedSpectrum exposes (intensity, energy, spacing, ...)."""
         from denoise.common import ValidatedSpectrum, validate_spectrum
 
         energy = np.linspace(100.0, 110.0, 11)

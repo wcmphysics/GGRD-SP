@@ -190,7 +190,7 @@ def _materialize_patches(
     device: torch.device,
     has_energy: bool,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
-    """Pre-slice all sliding-window patches into contiguous (N, 1, W) tensors."""
+    """Pre-slice sliding-window patches into contiguous (N, 1, W) tensors."""
     import bisect
 
     n_patches = len(dataset.patch_indices)

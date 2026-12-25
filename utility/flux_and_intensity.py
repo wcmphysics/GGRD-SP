@@ -442,7 +442,7 @@ def calculate_standardized_time(
 def _standardize_metadata_features_in_place(
     df_res: pd.DataFrame, config: dict[str, Any] | None = None
 ) -> pd.DataFrame:
-    """Standardize time and die-flux features directly on caller-owned df_res."""
+    """Standardize time and die-flux features directly on df_res."""
     if df_res.empty:
         return df_res
     if "split" not in df_res.columns:

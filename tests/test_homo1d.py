@@ -373,7 +373,7 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
             model(x, cond=None, energy=e)
 
     def test_uniform_grid_fast_path_autograd_and_nonuniform_fallback(self) -> None:
-        """Uniform fast path matches searchsorted, autograd, and 1-homogeneity."""
+        """Uniform path matches searchsorted, autograd, and 1-homogeneity."""
         from models.homo1d import _interpolate_1d_on_energy
 
         torch.manual_seed(7)
@@ -383,7 +383,7 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
         x_base = torch.randn(2, 41, requires_grad=True)
         q_base = (e_unif + torch.tensor([[0.13], [-0.27]])).unsqueeze(1).requires_grad_(True)
 
-        # Uniform fast path vs searchsorted reference (triggered by tiny jitter).
+        # Uniform fast path vs searchsorted reference.
         out_fast = _interpolate_1d_on_energy(
             x_base, e_unif, q_base, padding_mode="reflect", assume_ascending=True
         )

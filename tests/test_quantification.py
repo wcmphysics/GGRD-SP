@@ -659,7 +659,7 @@ class TestPhase6QuantificationContract(unittest.TestCase):
             rtol=1e-12,
         )
 
-        # Downstream Stage 12 & 13 make zero Shirley calls on pre-populated data.
+        # Downstream Stage 12 & 13 make zero Shirley calls when pre-populated.
         pred_meta = inv_bundle.df_meta[inv_bundle.df_meta["tool"] == "J4"].copy()
         pred_idx = pred_meta["spectrum_index"].to_numpy(dtype=int)
         pred_meta["spectrum_index"] = np.arange(len(pred_meta))
@@ -691,6 +691,20 @@ class TestPhase6QuantificationContract(unittest.TestCase):
             )
         self.assertFalse(df_s.empty)
         self.assertFalse(df_r.empty)
+
+        # Explicit Shirley override bypasses df_meta['area'] fast path.
+        with patch(
+            "diagnostics.intensity_ratio.calculate_shirley_backgrounds_batch",
+            side_effect=RuntimeError("override_used"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "override_used"):
+                compute_paired_intensity_ratios(
+                    inv_bundle,
+                    config={
+                        "source_tool": "J4",
+                        "quantification_config": {"strategy": "edge"},
+                    },
+                )
 
     def test_prediction_metadata_excludes_quantification_columns(self) -> None:
         """EXTRA_PREDICTION_METRIC_COLS must never copy quantification cols."""

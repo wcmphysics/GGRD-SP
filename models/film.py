@@ -682,7 +682,7 @@ class FiLMGenerator(nn.Module):
     def pack_condition(
         self, cond: dict[str, torch.Tensor] | torch.Tensor
     ) -> torch.Tensor:
-        """Pack active conditioning dict fields into one contiguous 2D tensor."""
+        """Pack active conditioning dict fields into one 2D tensor."""
         target_device = self.mlp[0].weight.device
         if isinstance(cond, torch.Tensor):
             return cond if cond.device == target_device else cond.to(target_device)

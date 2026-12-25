@@ -14,7 +14,7 @@ from utility.patching import calculate_window_points
 
 
 def _compute_window_starts(n_points: int, window_size: int, stride: int) -> list[int]:
-    """Compute right-edge-anchored sliding window start indices without slicing."""
+    """Compute right-anchored sliding window start indices without slicing."""
     if window_size < 1:
         raise ValueError(f"window_size must be >= 1, got {window_size}")
     if window_size > n_points:
