@@ -18,7 +18,6 @@ from models.residual_stage import (
 )
 from models.resnet import ResNet1D
 from utility.bundle import SpectralDataBundle
-from utility.config_loader import load_config
 from utility.splitting import split_measurement_sessions
 
 

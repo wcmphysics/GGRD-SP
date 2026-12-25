@@ -3,8 +3,7 @@
 import unittest
 import pandas as pd
 
-import numpy as np
-from utility.bundle import SpectralDataBundle
+from tests.helpers import wrap_meta_as_bundle
 from utility.splitting import split_measurement_sessions as _split_bundle
 
 
@@ -13,19 +12,11 @@ def split_measurement_sessions(
 ):
     """Wrap DataFrame into SpectralDataBundle for splitting unit tests."""
     df = df_meta.copy()
-    n = len(df)
     if "die" not in df.columns:
         df["die"] = 0
     if "region" not in df.columns:
         df["region"] = "Ti2p"
-    if "spectrum_index" not in df.columns:
-        df["spectrum_index"] = np.arange(n)
-    bundle = SpectralDataBundle(
-        np.ones((n, 4), dtype=np.float32),
-        np.tile(np.linspace(1.0, 4.0, 4, dtype=np.float32), (n, 1)),
-        df,
-    )
-    res = _split_bundle(bundle, config=config)
+    res = _split_bundle(wrap_meta_as_bundle(df, n_points=4), config=config)
     return res.bundle.df_meta, res.measurement_mapping, res.session_splits
 
 

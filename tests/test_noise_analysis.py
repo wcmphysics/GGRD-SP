@@ -174,10 +174,15 @@ class TestNoiseVisualization(unittest.TestCase):
         self.assertIn("loss", h)
         self.assertEqual(len(h["loss"]), 10)
 
+        with self.assertRaises(TypeError):
+            plot_gp_hyperparameter_convergence(
+                (self.ary_i, self.ary_e, self.df_meta),
+                {"measurement_id": "M0", "die": 0},
+            )
         with tempfile.TemporaryDirectory() as tmp:
             save_file = os.path.join(tmp, "convergence.png")
             fig = plot_gp_hyperparameter_convergence(
-                (self.ary_i, self.ary_e, self.df_meta),
+                SpectralDataBundle(self.ary_i, self.ary_e, self.df_meta),
                 {"measurement_id": "M0", "die": 0, "num_iterations": 10, "save_path": save_file},
             )
             self.assertIsInstance(fig, matplotlib.figure.Figure)

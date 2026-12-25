@@ -4,6 +4,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
+from utility.bundle import SpectralDataBundle
 from utility.evaluation import (
     calculate_prediction_metrics,
     format_side_by_side_metrics,
@@ -58,9 +59,14 @@ class TestEvaluationMetrics(unittest.TestCase):
         energy_pred = np.array([np.linspace(0, 10, self.n_points)])
 
         df_per_sample, df_summary = calculate_prediction_metrics(
-            (self.intensity_orig, self.energy_orig, self.meta_orig),
-            (intensity_pred, energy_pred, self.meta_pred),
+            SpectralDataBundle(self.intensity_orig, self.energy_orig, self.meta_orig),
+            SpectralDataBundle(intensity_pred, energy_pred, self.meta_pred),
         )
+        with self.assertRaises(TypeError):
+            calculate_prediction_metrics(
+                (self.intensity_orig, self.energy_orig, self.meta_orig),
+                (intensity_pred, energy_pred, self.meta_pred),
+            )
 
         self.assertEqual(len(df_per_sample), 1)
         self.assertEqual(df_per_sample["split"].iloc[0], "test")
@@ -86,8 +92,8 @@ class TestEvaluationMetrics(unittest.TestCase):
         energy_pred = np.array([np.linspace(0, 10, self.n_points)])
 
         df_per_sample, df_summary = calculate_prediction_metrics(
-            (self.intensity_orig, self.energy_orig, self.meta_orig),
-            (intensity_pred, energy_pred, self.meta_pred),
+            SpectralDataBundle(self.intensity_orig, self.energy_orig, self.meta_orig),
+            SpectralDataBundle(intensity_pred, energy_pred, self.meta_pred),
         )
 
         self.assertAlmostEqual(df_per_sample["MSE_normalized_by_target"].iloc[0], 0.25)
@@ -105,8 +111,8 @@ class TestEvaluationMetrics(unittest.TestCase):
         energy_pred = np.array([np.linspace(0, 10, self.n_points)])
 
         df_per_sample, df_summary = calculate_prediction_metrics(
-            (self.intensity_orig, self.energy_orig, self.meta_orig),
-            (intensity_pred, energy_pred, self.meta_pred),
+            SpectralDataBundle(self.intensity_orig, self.energy_orig, self.meta_orig),
+            SpectralDataBundle(intensity_pred, energy_pred, self.meta_pred),
             config={"normalized_by_target_max": False},
         )
         # Target is 20.0, pred is 10.0 -> (10.0 - 20.0)^2 = 100.0
@@ -127,8 +133,12 @@ class TestEvaluationMetrics(unittest.TestCase):
         y_pred[0] = 20.0
 
         df_per_sample, _ = calculate_prediction_metrics(
-            (np.array([y_true, y_true]), self.energy_orig, self.meta_orig),
-            (np.array([y_pred]), np.array([np.linspace(0, 10, self.n_points)]), self.meta_pred),
+            SpectralDataBundle(np.array([y_true, y_true]), self.energy_orig, self.meta_orig),
+            SpectralDataBundle(
+                np.array([y_pred]),
+                np.array([np.linspace(0, 10, self.n_points)]),
+                self.meta_pred,
+            ),
         )
         # Peak error is 0% because peak heights both equal 20.0
         self.assertAlmostEqual(df_per_sample["peak_error_percentage"].iloc[0], 0.0)
@@ -143,8 +153,8 @@ class TestEvaluationMetrics(unittest.TestCase):
         energy_pred = np.array([np.linspace(0, 10, self.n_points)])
 
         df_per_sample, df_summary = calculate_prediction_metrics(
-            (self.intensity_orig, self.energy_orig, self.meta_orig),
-            (intensity_pred, energy_pred, self.meta_pred),
+            SpectralDataBundle(self.intensity_orig, self.energy_orig, self.meta_orig),
+            SpectralDataBundle(intensity_pred, energy_pred, self.meta_pred),
             config={"regions": ["Ti2p"]},
         )
 
@@ -334,8 +344,8 @@ class TestEvaluationMetrics(unittest.TestCase):
 
         with self.assertWarns(UserWarning):
             df_per_sample, _ = calculate_prediction_metrics(
-                (intensity_zero, self.energy_orig, self.meta_orig),
-                (intensity_pred, energy_pred, self.meta_pred),
+                SpectralDataBundle(intensity_zero, self.energy_orig, self.meta_orig),
+                SpectralDataBundle(intensity_pred, energy_pred, self.meta_pred),
             )
         self.assertEqual(len(df_per_sample), 1)
         self.assertAlmostEqual(

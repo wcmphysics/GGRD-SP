@@ -2,27 +2,20 @@
 
 import unittest
 from unittest.mock import patch
-import numpy as np
-import pandas as pd
 
 from models.cost import SpectralLoss
 from models.dataset import create_regional_datasets
 from models.inference import predict_spectra
 from models.orchestration import perform_model_training_and_bayesian_optimization
 from models.resnet import ResNet1D
+from tests.helpers import make_resnet_test_config
+from utility.bundle import SpectralDataBundle
 from utility.normalization import normalize_spectral_data
 from utility.pairing import pair_source_target_spectra
 from utility.pseudo_measurement import generate_pseudo_measurements
 from utility.splitting import split_measurement_sessions
 
-_DEFAULT_RESNET_TEST_CONFIG = {
-    "resnet_channel": 8,
-    "kernel_size": 3,
-    "dropout": 0.0,
-    "use_batch_norm": True,
-    "padding_mode": "reflect",
-    "use_film": False,
-}
+_DEFAULT_RESNET_TEST_CONFIG = make_resnet_test_config()
 
 
 class TestOrchestrationPipeline(unittest.TestCase):
@@ -161,7 +154,9 @@ class TestOrchestrationPipeline(unittest.TestCase):
         df_al2p = self.df_meta[self.df_meta["region"] == "Al2p"]
         pred_i, pred_e, pred_df = predict_spectra(
             models=models,
-            data=(self.ary_intensity, self.ary_energy, df_al2p),
+            data=SpectralDataBundle(
+                self.ary_intensity, self.ary_energy, df_al2p
+            ),
             config={"source_tool": "J4", "target_tool": "H1"},
         )
         self.assertEqual(pred_i.shape[0], 54)

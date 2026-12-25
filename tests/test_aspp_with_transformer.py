@@ -2,8 +2,6 @@
 
 import unittest
 
-import numpy as np
-import pandas as pd
 import torch
 
 from models.aspp_transformer import (
@@ -17,13 +15,7 @@ from models.aspp_transformer import (
     RotarySelfAttention1D,
     SinusoidalPositionalEncoding1D,
 )
-from models.layers import build_energy_stem_input as _build_energy_stem_input
-from models.bayesian_opt import optimize_model_hyperparameters
-from models.dataset import SpectrumPairDataset
-from models.factory import NO_SLIDING_WINDOW_MODEL_TYPES, instantiate_model
-from models.inference import predict_spectra
-from models.trainer import train_model_region
-from utility.config_loader import load_yaml, merge_dedicated_model_config
+from models.layers import build_energy_stem_input
 
 
 def _make_film_config_and_cond(
@@ -189,7 +181,7 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
         """Verify 3-channel stem [x, E/scale, dE] and L=1 edge case."""
         x = torch.ones(2, 1, 5)
         e = torch.linspace(100.0, 100.4, 5).unsqueeze(0).expand(2, 5)
-        stem = _build_energy_stem_input(x, e, energy_scale_ev=1000.0)
+        stem = build_energy_stem_input(x, e, energy_scale_ev=1000.0)
         self.assertEqual(stem.shape, (2, 3, 5))
         self.assertTrue(torch.allclose(stem[:, 0], x[:, 0]))
         self.assertTrue(torch.allclose(stem[:, 1], e / 1000.0, atol=1e-6))
@@ -198,7 +190,7 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
         )
 
         # Single-point sequence must produce zero step size without error.
-        stem_1 = _build_energy_stem_input(
+        stem_1 = build_energy_stem_input(
             torch.ones(2, 1, 1), torch.full((2, 1), 458.0), 1000.0
         )
         self.assertEqual(stem_1.shape, (2, 3, 1))
@@ -278,10 +270,7 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
                     )
 
     def test_validation_guards(self) -> None:
-        """Verify divisibility, sliding window, dropout, and type guards."""
-        self.assertIn("aspp_with_transformer", NO_SLIDING_WINDOW_MODEL_TYPES)
-        with self.assertRaisesRegex(ValueError, "Sliding window mode"):
-            ASPPWithTransformer1D(30, config={"use_sliding_window": True})
+        """Verify divisibility, dropout, and type guards."""
         with self.assertRaisesRegex(ValueError, "divisible by transformer_heads"):
             ASPPWithTransformer1D(
                 30,

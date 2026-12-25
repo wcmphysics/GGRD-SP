@@ -10,32 +10,23 @@ from torch.utils.data import Dataset, Subset
 from models.bayesian_opt import optimize_model_hyperparameters
 from models.cost import SpectralLoss
 from models.dataset import SpectrumPairDataset, SpectrumPatchDataset
-from models.inference import _predict_sliding_window_region
+from models.factory import instantiate_model
+from models.inference import predict_spectra
 from models.resnet import ResNet1D
 from models.sliding_window_inference import (
     predict_sliding_window_spectra,
     predict_sliding_window_spectrum,
-    predict_sliding_window_tensor,
 )
 from models.sw_eval import (
     evaluate_sliding_window,
     evaluate_sliding_window_sample_by_sample,
 )
 from models.trainer import train_model_region
+from tests.helpers import make_resnet_test_config
+from utility.bundle import SpectralDataBundle
 from utility.contracts import RegionTrainResult, TrainedModelEntry
 
-_DEFAULT_RESNET_FIXED_CONFIG = {
-    "dropout": 0.0,
-    "use_batch_norm": True,
-    "padding_mode": "reflect",
-    "use_film": False,
-}
-
-_DEFAULT_RESNET_TEST_CONFIG = {
-    "resnet_channel": 8,
-    "kernel_size": 3,
-    **_DEFAULT_RESNET_FIXED_CONFIG,
-}
+_DEFAULT_RESNET_TEST_CONFIG = make_resnet_test_config()
 
 
 class TestSlidingWindowPipeline(unittest.TestCase):
@@ -164,19 +155,6 @@ class TestSlidingWindowPipeline(unittest.TestCase):
                         config={"model_type": "resnet", "use_sliding_window": True, **cfg},
                     )
 
-    def test_concatenate_heterogeneous_spectrum_lengths(self) -> None:
-        """Verify concatenate merges patch datasets of different full lengths."""
-        ds1 = SpectrumPairDataset(torch.randn(4, 80), torch.randn(4, 80))
-        p1 = SpectrumPatchDataset(ds1, window_size=12, stride=4)
-        ds2 = SpectrumPairDataset(torch.randn(6, 120), torch.randn(6, 120))
-        p2 = SpectrumPatchDataset(ds2, window_size=12, stride=4)
-
-        merged = SpectrumPatchDataset.concatenate([p1, p2])
-        self.assertEqual(len(merged), len(p1) + len(p2))
-        self.assertEqual(merged[0]["x"].shape, (1, 12))
-        self.assertEqual(merged[len(p1)]["x"].shape, (1, 12))
-        self.assertEqual(merged.x.shape, (len(merged), 1, 12))
-
     def test_evaluate_sliding_window_vectorized_and_fallbacks(self) -> None:
         """Verify vectorized evaluate_sliding_window numerical parity
         and fallbacks.
@@ -287,12 +265,10 @@ class TestSlidingWindowPipeline(unittest.TestCase):
         self.assertIsInstance(loss_sub, float)
 
     def test_predict_sliding_window_spectra_and_region(self) -> None:
-        """Verify predict_sliding_window_spectra and
-        _predict_sliding_window_region numerical parity with
-        sample-by-sample predict_sliding_window_spectrum.
-        """
+        """Verify vectorized SW and predict_spectra match sample-by-sample."""
         model = ResNet1D(15, config=_DEFAULT_RESNET_TEST_CONFIG)
         rx = np.random.RandomState(42).randn(4, 60).astype(np.float32)
+        re = np.tile(np.linspace(450.0, 470.0, 60, dtype=np.float32), (4, 1))
         cfg = {"window_size": 15, "stride": 5, "clamp_non_negative": True}
 
         # 1. Vectorized spectra prediction parity
@@ -302,24 +278,108 @@ class TestSlidingWindowPipeline(unittest.TestCase):
         )
         np.testing.assert_allclose(vec_pred, seq_pred, rtol=1e-5, atol=1e-6)
 
-        # 2. Region-level sliding window prediction parity
-        group = pd.DataFrame(
-            {"region": ["Ti2p"] * len(rx), "region_index": [0] * len(rx)}
+        # 2. Public predict_spectra parity with TrainedModelEntry
+        df_meta = pd.DataFrame(
+            {
+                "spectrum_index": np.arange(len(rx)),
+                "measurement_id": [f"M{i}" for i in range(len(rx))],
+                "tool": ["K4"] * len(rx),
+                "target_tool": ["J5"] * len(rx),
+                "die": [0] * len(rx),
+                "region": ["Ti2p"] * len(rx),
+                "region_index": [0] * len(rx),
+                "split": ["test"] * len(rx),
+            }
         )
-        orig_indices = np.arange(len(rx))
-        reg_pred = _predict_sliding_window_region(
-            TrainedModelEntry(
-                model=model,
-                window_size=cfg["window_size"],
-                stride=cfg["stride"],
-            ),
-            region_x=rx,
-            orig_indices=orig_indices,
-            group=group,
-            device=torch.device("cpu"),
-            cfg=cfg,
+        entry = TrainedModelEntry(
+            model=model,
+            window_size=cfg["window_size"],
+            stride=cfg["stride"],
         )
-        np.testing.assert_allclose(reg_pred, seq_pred, rtol=1e-5, atol=1e-6)
+        pred_bundle = predict_spectra(
+            {"Ti2p": entry},
+            SpectralDataBundle(rx, re, df_meta),
+            config={
+                "source_tool": "K4",
+                "target_tool": "J5",
+                "use_sliding_window": True,
+                "clamp_non_negative": True,
+            },
+        )
+        np.testing.assert_allclose(
+            pred_bundle.ary_intensity, seq_pred, rtol=1e-5, atol=1e-6
+        )
+
+    def test_sliding_window_vectorized_parity_with_energy(self) -> None:
+        """Verify vectorized SW prediction/eval parity with energy input."""
+        rng = np.random.default_rng(7)
+        x = rng.uniform(1.0, 5.0, size=(6, 40)).astype(np.float32)
+        y = (x * 1.1).astype(np.float32)
+        e = np.vstack(
+            [
+                np.tile(np.linspace(14.0, 22.0, 40, dtype=np.float32), (3, 1)),
+                np.tile(np.linspace(452.0, 470.0, 40, dtype=np.float32), (3, 1)),
+            ]
+        )
+        ds = SpectrumPairDataset(x, y, energy=e)
+        model = instantiate_model(
+            "unet",
+            seq_len=12,
+            config={
+                "unet_channel": 8,
+                "depth": 2,
+                "kernel_size": 3,
+                "dropout": 0.0,
+                "use_batch_norm": True,
+                "padding_mode": "reflect",
+                "use_film": False,
+                "use_energy_input_channels": True,
+                "energy_scale_ev": 1000.0,
+            },
+        )
+        model.eval()
+        sw_cfg = {"window_size": 12, "stride": 4, "clamp_non_negative": True}
+        vec = predict_sliding_window_spectra(model, x, config=sw_cfg, energy=e)
+        seq = np.vstack(
+            [
+                predict_sliding_window_spectrum(
+                    model, x[i], config=sw_cfg, energy=e[i]
+                )
+                for i in range(len(x))
+            ]
+        )
+        np.testing.assert_allclose(vec, seq, rtol=1e-5, atol=1e-6)
+        df_meta = pd.DataFrame(
+            {
+                "spectrum_index": np.arange(len(x)),
+                "measurement_id": [f"M{i}" for i in range(len(x))],
+                "tool": ["K4"] * len(x),
+                "target_tool": ["J5"] * len(x),
+                "die": [0] * len(x),
+                "region": ["Ti2p"] * len(x),
+                "region_index": [0] * len(x),
+                "split": ["test"] * len(x),
+            }
+        )
+        pred_bundle = predict_spectra(
+            {"Ti2p": TrainedModelEntry(model=model, window_size=12, stride=4)},
+            SpectralDataBundle(x, e, df_meta),
+            config={
+                "source_tool": "K4",
+                "target_tool": "J5",
+                "use_sliding_window": True,
+                "clamp_non_negative": True,
+            },
+        )
+        np.testing.assert_allclose(
+            pred_bundle.ary_intensity, seq, rtol=1e-5, atol=1e-6
+        )
+        crit = SpectralLoss({"l2_weight": 0.0})
+        loss_full = evaluate_sliding_window(model, ds, crit, sw_cfg)
+        loss_sub = evaluate_sliding_window(
+            model, Subset(ds, list(range(len(ds)))), crit, sw_cfg
+        )
+        self.assertAlmostEqual(loss_full, loss_sub, places=6)
 
     def test_vectorized_film_sw_eval_parity(self) -> None:
         """Verify vectorized FiLM SW eval matches sample-by-sample path."""

@@ -15,13 +15,7 @@ from utility.energy_shift import (
     compute_paired_energy_shifts,
     estimate_peak_energy,
 )
-from visualization.dispatcher import DEFAULT_PLOT_TOGGLES, dispatch_visualizations
-from visualization.plot_energy_shift import (
-    plot_energy_shift_diagnostics,
-    plot_energy_shift_vs_die,
-    plot_energy_shift_vs_time,
-    plot_target_vs_source_peak_energy,
-)
+from visualization.plot_energy_shift import plot_energy_shift_diagnostics
 
 
 class TestPeakEnergyEstimator(unittest.TestCase):

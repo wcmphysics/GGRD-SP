@@ -13,13 +13,14 @@ from torch.utils.data import DataLoader
 from models.cost import SpectralLoss
 from models.dataset import SpectrumPairDataset, SpectrumPatchDataset, default_spectrum_collate
 from models.epoch_runner import (
-    calculate_batch_loss as _calculate_batch_loss,
+    calculate_batch_loss,
     evaluate,
     train_one_epoch,
 )
 from models.inference import predict_spectra
 from models.sw_eval import evaluate_sliding_window
 from models.trainer import train_model_region
+from utility.bundle import SpectralDataBundle
 from utility.contracts import RegionTrainResult
 
 
@@ -234,7 +235,7 @@ class TestRegionalLossTraining(unittest.TestCase):
         model = nn.Linear(1, 1, bias=False)
         nn.init.constant_(model.weight, 2.0)
         self.criterion.l2_weight = 0.1
-        loss = _calculate_batch_loss(
+        loss = calculate_batch_loss(
             self.criterion, self.x, self.y, {"model": model, "meta": self.metadata}
         )
         self.assertAlmostEqual(loss.item(), 20.4, places=5)
@@ -243,7 +244,7 @@ class TestRegionalLossTraining(unittest.TestCase):
         for metadata in (None, [{}] * 4, [{"region": float("nan")}] * 4, [{"region": ""}] * 4):
             with self.subTest(metadata=metadata):
                 with self.assertRaisesRegex(ValueError, "Regional loss weighting"):
-                    _calculate_batch_loss(self.criterion, self.x, self.y, {"meta": metadata})
+                    calculate_batch_loss(self.criterion, self.x, self.y, {"meta": metadata})
 
     def test_sliding_window_patch_loss_and_reconstructed_weights(self) -> None:
         x_sw = torch.zeros(2, 1, 9)
@@ -285,9 +286,15 @@ class TestCPUExecution(unittest.TestCase):
             )
             predicted, _, _ = predict_spectra(
                 {"Al2p": result.model},
-                (self.intensity, self.energy, self.metadata),
+                SpectralDataBundle(self.intensity, self.energy, self.metadata),
                 config={"source_tool": "J4"},
             )
+            with self.assertRaises(TypeError):
+                predict_spectra(
+                    {"Al2p": result.model},
+                    (self.intensity, self.energy, self.metadata),
+                    config={"source_tool": "J4"},
+                )
         self.assertEqual(next(result.model.parameters()).device.type, "cpu")
         np.testing.assert_equal(predicted.shape, self.intensity.shape)
 
@@ -299,7 +306,9 @@ class TestCPUExecution(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "expected a CPU device"):
                     predict_spectra(
                         {"Al2p": self.model},
-                        (self.intensity, self.energy, self.metadata),
+                        SpectralDataBundle(
+                            self.intensity, self.energy, self.metadata
+                        ),
                         config={"device": device},
                     )
 
@@ -395,9 +404,9 @@ class TestCPUExecution(unittest.TestCase):
     def test_cached_epoch_parity_and_scoped_threads(self) -> None:
         """Verify cached epoch eval matches DataLoader and threads restore."""
         from models.epoch_runner import (
-            prepare_tensor_epoch_cache as _prepare_tensor_epoch_cache,
-            run_cached_epoch as _run_cached_epoch,
-            scoped_cpu_threads as _scoped_cpu_threads,
+            prepare_tensor_epoch_cache,
+            run_cached_epoch,
+            scoped_cpu_threads,
         )
         from models.resnet import ResNet1D
 
@@ -452,11 +461,11 @@ class TestCPUExecution(unittest.TestCase):
             ds, batch_size=2, collate_fn=default_spectrum_collate
         )
         loss_dl = evaluate(model, loader, crit)
-        cache = _prepare_tensor_epoch_cache(
+        cache = prepare_tensor_epoch_cache(
             ds, model, crit, torch.device("cpu")
         )
         self.assertIsNotNone(cache)
-        loss_cached = _run_cached_epoch(
+        loss_cached = run_cached_epoch(
             model,
             cache,
             crit,
@@ -467,18 +476,18 @@ class TestCPUExecution(unittest.TestCase):
         orig_threads = torch.get_num_threads()
         try:
             torch.set_num_threads(4)
-            with _scoped_cpu_threads(2):
+            with scoped_cpu_threads(2):
                 self.assertEqual(torch.get_num_threads(), 2)
             self.assertEqual(torch.get_num_threads(), 4)
 
             with self.assertRaises(RuntimeError):
-                with _scoped_cpu_threads(1):
+                with scoped_cpu_threads(1):
                     self.assertEqual(torch.get_num_threads(), 1)
                     raise RuntimeError("boom")
             self.assertEqual(torch.get_num_threads(), 4)
 
             torch.set_num_threads(2)
-            with _scoped_cpu_threads(4):
+            with scoped_cpu_threads(4):
                 self.assertEqual(torch.get_num_threads(), 2)
             self.assertEqual(torch.get_num_threads(), 2)
         finally:

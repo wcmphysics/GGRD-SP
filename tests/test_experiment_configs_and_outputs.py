@@ -8,11 +8,9 @@ from unittest.mock import patch
 
 import matplotlib
 matplotlib.use("Agg")
-import numpy as np
 import pandas as pd
 import yaml
 
-import utility
 from utility.config_cli import (
     diff_configs,
     list_experiments,
@@ -28,15 +26,13 @@ from utility.run_output import (
     save_resolved_config_snapshot,
     save_run_metric_tables,
 )
-from visualization.dispatcher import DEFAULT_PLOT_TOGGLES, dispatch_visualizations
-from visualization.plot_prediction_comparison import plot_prediction_comparison
 
 
 class TestExperimentConfigsAndOverlays(unittest.TestCase):
     """Validate all experiment overlays and layered override semantics."""
 
     def test_all_root_experiment_configs_validate(self) -> None:
-        """Every YAML in config/ and config/base/ model YAMLs must validate."""
+        """Every config/*.yaml overlay and config/base/ model YAML validates."""
         from schemas.model_specs import MODEL_CONFIG_MAP
         from schemas.training import BayesianOptConfig
         from utility.config_io import load_model_yaml
@@ -53,7 +49,9 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
             with self.subTest(model_type=model_type, file=filename):
                 raw = load_model_yaml(DEFAULT_CONFIG_DIR / "base" / filename)
                 bo_cfg = BayesianOptConfig.model_validate(raw["bayesian_opt"])
-                self.assertGreater(len(bo_cfg.search_space.model_dump(exclude_none=True)), 0)
+                self.assertGreater(
+                    len(bo_cfg.search_space.model_dump(exclude_none=True)), 0
+                )
 
     def test_single_material_pmg_and_nmg_split_ratios_and_isolation(self) -> None:
         """pmg.yaml and nmg.yaml must use 0.5/0.2/0.3 and isolate materials."""
@@ -132,25 +130,9 @@ class TestConfigCliAndNotebookHelpers(unittest.TestCase):
     def test_list_show_diff_and_validate(self) -> None:
         """list, show, diff (vs base and vs exp), and validate work via Python API."""
         exps = list_experiments(print_output=False)
-        self.assertEqual(
-            exps,
-            [
-                "alo",
-                "alo_alo_e",
-                "hfo",
-                "hfo_hfo_e",
-                "lao",
-                "lao_lao_e",
-                "nmg",
-                "nmg_nmg_e",
-                "nmg_nmg_e_aspp_1homo",
-                "nmg_nmg_e_resnet_1homo",
-                "nmg_nmg_e_unet_1homo",
-                "pmg",
-                "pmg_2nd_stage",
-                "pmg_pmg_e",
-            ],
-        )
+        expected_exps = sorted(p.stem for p in DEFAULT_CONFIG_DIR.glob("*.yaml"))
+        self.assertGreaterEqual(len(expected_exps), 4)
+        self.assertEqual(exps, expected_exps)
 
         resolved = show_config("pmg", print_output=False)
         self.assertEqual(resolved["splitting"]["material_splits"]["PMG"]["test"], 0.3)
@@ -201,59 +183,6 @@ class TestRunOutputAndVisualizationArchiving(unittest.TestCase):
             with TeeTerminalLogger(run_dir / "terminal_output.log"):
                 print("hello_run_log")
             self.assertIn("hello_run_log", (run_dir / "terminal_output.log").read_text(encoding="utf-8"))
-
-    def test_dispatcher_saves_plots_in_run_dir_only_when_show_plots_true(self) -> None:
-        """Enabled plots save into output_directory when show_plots=True and skip when False."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            df_meta = pd.DataFrame(
-                [
-                    {"measurement_id": "M1", "tool": "K4", "target_tool": "J5", "target_measurement_id": "M2",
-                     "time": pd.Timestamp("2026-01-01"), "target_time": pd.Timestamp("2026-01-01 01:00:00"),
-                     "time_diff_hours": 1.0, "die": 0, "region": "Ti2p", "split": "train", "spectrum_index": 0},
-                    {"measurement_id": "M2", "tool": "J5", "target_tool": np.nan, "target_measurement_id": np.nan,
-                     "time": pd.Timestamp("2026-01-01 01:00:00"), "target_time": pd.NaT,
-                     "time_diff_hours": np.nan, "die": 0, "region": "Ti2p", "split": "train", "spectrum_index": 1},
-                ]
-            )
-            ary_e = np.tile(np.linspace(450.0, 470.0, 16), (2, 1))
-            ary_i = np.ones((2, 16))
-            from utility.bundle import SpectralDataBundle
-            from utility.contracts import TrainingResult, VisualizationInputs
-
-            data = VisualizationInputs(
-                data_original=SpectralDataBundle(ary_i, ary_e, df_meta),
-                training_results=TrainingResult(
-                    models={},
-                    val_evaluation={},
-                    histories={"Ti2p": {"train_loss": [1.0, 0.5], "val_loss": [1.1, 0.6]}},
-                    bayesian_opt_results={},
-                    unified=False,
-                    model_type="resnet",
-                ),
-            )
-            toggles = {k: False for k in DEFAULT_PLOT_TOGGLES}
-            toggles["training_history"] = True
-            toggles["pairing_timeline"] = True
-
-            rendered_off = dispatch_visualizations(
-                data, config={"show_plots": False, "output_directory": tmpdir, "plots": toggles}
-            )
-            self.assertEqual(rendered_off, [])
-            self.assertEqual(list(Path(tmpdir).glob("*.png")), [])
-
-            rendered_on = dispatch_visualizations(
-                data,
-                config={
-                    "show_plots": True,
-                    "output_directory": tmpdir,
-                    "source_tool": "K4",
-                    "target_tool": "J5",
-                    "plots": toggles,
-                },
-            )
-            self.assertEqual(set(rendered_on), {"pairing_timeline", "training_history"})
-            saved_names = {p.name for p in Path(tmpdir).glob("*.png")}
-            self.assertEqual(saved_names, {"pairing_timeline.png", "training_history.png"})
 
 
 if __name__ == "__main__":

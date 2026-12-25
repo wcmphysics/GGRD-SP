@@ -10,11 +10,11 @@ from pydantic import ValidationError
 import yaml
 
 from schemas.common import GlobalConfig, strip_required_recursive
-from schemas.data import DataGenerationConfig, SplittingConfig, StandardizationConfig
+from schemas.data import DataGenerationConfig, SplittingConfig
 from schemas.denoise import DenoiseSavgolConfig
 from schemas.pipeline import PipelineConfig
+from schemas.reporting import PlotTogglesConfig, VisualizationConfig
 from schemas.training import (
-    BayesianOptConfig,
     BayesianSearchSpaceConfig,
     FiLMConfig,
     SecondStageConfig,
@@ -471,6 +471,21 @@ class TestConfigSchema(unittest.TestCase):
                 method="direct",
                 direct_assignment={"train": [" "], "val": ["M2"], "test": []},
             )
+
+    def test_plot_toggles_config_validation(self) -> None:
+        """PlotTogglesConfig rejects typos/bad modes and allows save_only."""
+        with self.assertRaises(ValidationError):
+            PlotTogglesConfig(train_history=True)  # typo
+        with self.assertRaises(ValidationError):
+            PlotTogglesConfig(training_history="yes")
+        with self.assertRaises(ValidationError):
+            VisualizationConfig(show_plots="always")
+        vis = VisualizationConfig(
+            show_plots="save_only",
+            plots=PlotTogglesConfig(denoise_comparison="save_only"),
+        )
+        self.assertEqual(vis.show_plots, "save_only")
+        self.assertEqual(vis.plots.denoise_comparison, "save_only")
 
 
 if __name__ == "__main__":

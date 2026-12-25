@@ -5,10 +5,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from utility.material_profiles import (
-    BUILTIN_MATERIAL_PROFILES,
-    resolve_material_region_profile,
-)
+from utility.material_profiles import resolve_material_region_profile
 from utility.pseudo_measurement import (
     _calculate_shirley_step,
     _synthesize_regional_spectrum,

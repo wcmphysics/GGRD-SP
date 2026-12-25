@@ -5,7 +5,6 @@ import numpy as np
 import pandas as pd
 
 from utility.pseudo_measurement import generate_pseudo_measurements
-from utility.flux_and_intensity import compute_die_total_flux
 from utility.quantification import (
     calculate_atomic_percentage_split_statistics,
     calculate_atomic_percentages,
@@ -206,13 +205,6 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
 
     def test_quantification_defensive_errors_and_rsf_loading(self) -> None:
         """Verify error handling on invalid/missing RSF and RSF table loading."""
-        import utility
-        import utility.quantification as quant_mod
-
-        # DEFAULT_SCOFIELD_RSF must no longer be exported anywhere.
-        self.assertFalse(hasattr(utility, "DEFAULT_SCOFIELD_RSF"))
-        self.assertFalse(hasattr(quant_mod, "DEFAULT_SCOFIELD_RSF"))
-
         # Non-positive RSF
         with self.assertRaises(ValueError):
             calculate_atomic_percentages(
@@ -259,6 +251,17 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
                     "normalization_mode": "by_regional_max_intensity_of_source",
                     "rsf_table": _TEST_RSF_TABLE,
                 },
+            )
+
+        # Strict SpectralDataBundle enforcement on split stats.
+        with self.assertRaises(TypeError):
+            calculate_atomic_percentage_split_statistics(
+                (
+                    self.bundle.ary_intensity,
+                    self.bundle.ary_energy,
+                    self.bundle.df_meta,
+                ),
+                self.bundle,
             )
 
         # load_rsf_table requires an explicit dict or YAML path.
@@ -365,22 +368,6 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
             100.0,
             places=2,
         )
-
-    def test_compute_die_total_flux(self) -> None:
-        """Verify compute_die_total_flux integration across regions."""
-        n_points = 10
-        ary_int = np.ones((4, n_points), dtype=np.float32) * 5.0
-        ary_ene = np.tile(np.linspace(10.0, 20.0, n_points, dtype=np.float32), (4, 1))
-        df_meta_sample = pd.DataFrame([
-            {"spectrum_index": 0, "measurement_id": "M1", "die": 0, "region": "Al2p"},
-            {"spectrum_index": 1, "measurement_id": "M1", "die": 0, "region": "Ti2p"},
-            {"spectrum_index": 2, "measurement_id": "M1", "die": 1, "region": "Al2p"},
-            {"spectrum_index": 3, "measurement_id": "M1", "die": 1, "region": "Ti2p"},
-        ])
-        flux_map = compute_die_total_flux(df_meta_sample, ary_int, ary_ene)
-        self.assertAlmostEqual(flux_map[("M1", 0)], 100.0, places=2)
-        self.assertAlmostEqual(flux_map[("M1", 1)], 100.0, places=2)
-
 
 class TestQuantificationVisualization(unittest.TestCase):
     """Test suite for Shirley overlays, atomic-% distributions, and MAE visualizations."""

@@ -4,20 +4,15 @@ import csv
 import io
 import json
 from pathlib import Path
-import re
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 from pydantic import ValidationError
-import torch
 
-from models.bayesian_opt import optimize_model_hyperparameters, run_ax_search
+from models.bayesian_opt import optimize_model_hyperparameters
 from models.dataset import SpectrumPairDataset
-from models.orchestration import perform_model_training_and_bayesian_optimization
-from models.cost import SpectralLoss
-from utility.config_loader import MODEL_CONFIG_MAP, load_yaml, merge_dedicated_model_config
 from schemas.training import BayesianOptConfig, BayesianSearchSpaceConfig
 
 
@@ -455,9 +450,14 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
             self.assertEqual(len(res_capped["trials_data"]), 2)
 
     def test_partition_search_space_warns_on_unsupported_key(self) -> None:
-        """Unsupported search_space keys for a model emit UserWarning."""
-        from models.bo_search_space import partition_search_space
+        """Unsupported keys warn and unknown model_type fails fast."""
+        from models.bo_search_space import (
+            partition_search_space,
+            resolve_active_search_keys,
+        )
 
+        with self.assertRaises(ValueError):
+            resolve_active_search_keys("nonexistent_arch", False)
         with self.assertWarnsRegex(
             UserWarning, "Ignoring unsupported search_space key 'unet_channel'"
         ):

@@ -17,43 +17,36 @@ from models.factory import (
 from models.layers import BaseSpectralModel1D, _extract_and_clamp_shortcut_gain
 from models.orchestration import perform_model_training_and_bayesian_optimization
 from models.trainer import train_model_region
-from models.dataset import SpectrumPairDataset
+from tests.helpers import make_energy_tensor, make_film_cond, make_film_config
+from utility.contracts import DatasetBundle
 from models.cost import SpectralLoss
+from models.dataset import SpectrumPairDataset
 
 
 def _hardware_film_cfg() -> dict[str, object]:
     """Return minimal hardware-only FiLM config compatible with all models."""
-    return {
-        "use_film": True,
-        "hidden_dim": 8,
-        "num_dies": 3,
-        "num_tools": 2,
-        "num_regions": 4,
-        "num_elements": 2,
-        "encode_die": True,
-        "encode_tool": True,
-        "encode_flux": False,
-        "encode_time": True,
-        "encode_energy": True,
-        "encode_region": True,
-        "encode_relative_intensity": False,
-        "encode_elements": True,
-    }
+    return make_film_config(
+        hardware_only=True,
+        use_film=True,
+        hidden_dim=8,
+        num_dies=3,
+        num_tools=2,
+        num_regions=4,
+        num_elements=2,
+        encode_region=True,
+        encode_elements=True,
+    )
 
 
 def _make_cond(batch_size: int = 2) -> dict[str, torch.Tensor]:
     """Return matching FiLM condition dictionary."""
-    return {
-        "die_one_hot": torch.eye(3)[:batch_size],
-        "source_tool_one_hot": torch.tensor([[1.0, 0.0]] * batch_size),
-        "target_tool_one_hot": torch.tensor([[0.0, 1.0]] * batch_size),
-        "region_one_hot": torch.eye(4)[:batch_size],
-        "element_multi_hot": torch.tensor([[1.0, 1.0]] * batch_size),
-        "time_standardized": torch.linspace(-0.5, 0.5, batch_size).unsqueeze(-1),
-        "total_flux_single_die_standardized": torch.linspace(0.1, 0.9, batch_size).unsqueeze(-1),
-        "relative_intensity_single_region": torch.full((batch_size, 1), 0.75),
-        "energy_bounds": torch.tensor([[0.45, 0.47]] * batch_size),
-    }
+    return make_film_cond(
+        batch_size=batch_size,
+        num_dies=3,
+        num_tools=2,
+        num_regions=4,
+        num_elements=2,
+    )
 
 
 def _model_cfg(model_type: str, *, use_film: bool = False) -> dict[str, object]:
@@ -129,11 +122,17 @@ def _forward(model: nn.Module, model_type: str, x: torch.Tensor, **kwargs: objec
 class TestModelContracts(unittest.TestCase):
     """Cross-architecture behavioral and scientific-invariant contracts."""
 
-    def test_registry_covers_expected_architectures(self) -> None:
-        """All 11 active architectures match MODEL_SPECS and capability sets."""
+    def test_registry_lockstep_and_custom_registration(self) -> None:
+        """MODEL_SPECS stays in lockstep with registry and register_model."""
+        import models.factory as factory_mod
         import schemas.model_specs as cio
+        from models.bo_search_space import resolve_active_search_keys
 
         self.assertEqual(set(cio.MODEL_SPECS.keys()), set(MODEL_REGISTRY.keys()))
+        self.assertEqual(
+            set(cio.MODEL_SPECS.keys()),
+            set(factory_mod.MODEL_REGISTRATIONS.keys()),
+        )
         self.assertEqual(
             cio.NO_SLIDING_WINDOW_MODEL_TYPES, NO_SLIDING_WINDOW_MODEL_TYPES
         )
@@ -144,8 +143,6 @@ class TestModelContracts(unittest.TestCase):
         with self.assertRaises(ValueError):
             instantiate_model("nonexistent_arch", seq_len=32)
 
-    def test_custom_model_registration(self) -> None:
-        """Custom BaseSpectralModel1D subclasses can be registered and instantiated."""
         class _DummyModel(BaseSpectralModel1D):
             def __init__(self, seq_len: int, config: dict | None = None) -> None:
                 super().__init__()
@@ -155,18 +152,18 @@ class TestModelContracts(unittest.TestCase):
                 self.validate_input(x)
                 return self.conv(x)
 
-        register_model("_test_dummy_spectral", _DummyModel)
+        name = "_test_dummy_spectral"
+        register_model(name, _DummyModel)
         try:
-            m = instantiate_model("_test_dummy_spectral", seq_len=24)
+            m = instantiate_model(name, seq_len=24)
             self.assertEqual(m(torch.randn(2, 1, 24)).shape, (2, 1, 24))
             self.assertGreater(m.get_l2_regularization().item(), 0.0)
             with self.assertRaises(ValueError):
                 m(torch.randn(2, 24))
+            self.assertIn("learning_rate", resolve_active_search_keys(name, False))
         finally:
-            from models.factory import MODEL_REGISTRATIONS
-
-            MODEL_REGISTRATIONS.pop("_test_dummy_spectral", None)
-            MODEL_REGISTRY.pop("_test_dummy_spectral", None)
+            factory_mod.MODEL_REGISTRATIONS.pop(name, None)
+            MODEL_REGISTRY.pop(name, None)
 
     def test_forward_shapes_l2_and_gradients_all_models(self) -> None:
         """Every registered model preserves (B, 1, L), rejects 2D, and backprops."""
@@ -321,38 +318,29 @@ class TestModelContracts(unittest.TestCase):
         self.assertEqual(len(aspp.atrous_branches), 3)
         self.assertEqual(aspp(torch.randn(2, 16, 40)).shape, (2, 16, 40))
 
-    def test_model_registry_lockstep_and_dynamic_registration(self) -> None:
-        """MODEL_SPECS matches MODEL_REGISTRATIONS and register_model works."""
-        import models.factory as factory_mod
-        from models.bo_search_space import resolve_active_search_keys
-        from schemas.model_specs import MODEL_SPECS
-
-        self.assertFalse(hasattr(factory_mod, "MODEL_CLASS_MAP"))
-        self.assertEqual(
-            set(MODEL_SPECS.keys()), set(factory_mod.MODEL_REGISTRATIONS.keys())
-        )
-
-        class _DummyCustomModel(nn.Module):
-            supports_sliding_window = False
-            supports_energy_input_channels = False
-
-            def __init__(self, seq_len: int, config: dict | None = None) -> None:
-                super().__init__()
-                self.seq_len = seq_len
-
-            def forward(self, x: torch.Tensor, **kwargs) -> torch.Tensor:
-                return x
-
-        name = "_test_dynamic_custom_arch"
-        try:
-            factory_mod.register_model(name, _DummyCustomModel)
-            inst = instantiate_model(name, 16, {})
-            self.assertIsInstance(inst, _DummyCustomModel)
-            keys = resolve_active_search_keys(name, False)
-            self.assertIn("learning_rate", keys)
-        finally:
-            factory_mod.MODEL_REGISTRATIONS.pop(name, None)
-            factory_mod.MODEL_REGISTRY.pop(name, None)
+    def test_region_disambiguation_without_film(self) -> None:
+        """Verify energy-channel models distinguish regions without FiLM."""
+        x = torch.randn(1, 1, 24)
+        e_hf = make_energy_tensor(1, 24, 14.0, 22.0)
+        e_ti = make_energy_tensor(1, 24, 452.0, 468.0)
+        for model_type in ("resnet", "unet", "aspp"):
+            for use_e in (False, True):
+                with self.subTest(model_type=model_type, use_energy_ch=use_e):
+                    torch.manual_seed(29)
+                    cfg = {
+                        **_model_cfg(model_type, use_film=False),
+                        "use_energy_input_channels": use_e,
+                        "energy_scale_ev": 1000.0,
+                    }
+                    model = instantiate_model(model_type, seq_len=24, config=cfg)
+                    model.eval()
+                    with torch.no_grad():
+                        y_hf = model(x, energy=e_hf)
+                        y_ti = model(x, energy=e_ti)
+                    if use_e:
+                        self.assertFalse(torch.allclose(y_hf, y_ti, atol=1e-5))
+                    else:
+                        self.assertTrue(torch.allclose(y_hf, y_ti, atol=1e-6))
 
 
 if __name__ == "__main__":

@@ -3,10 +3,9 @@
 import unittest
 from datetime import datetime, timedelta
 
-import numpy as np
 import pandas as pd
 
-from utility.bundle import SpectralDataBundle
+from tests.helpers import wrap_meta_as_bundle
 from utility.pairing import pair_source_target_spectra as _pair_bundle
 
 
@@ -14,16 +13,9 @@ def pair_source_target_spectra(
     df_meta: pd.DataFrame, config: dict | None = None
 ) -> pd.DataFrame:
     """Wrap DataFrame into SpectralDataBundle for pairing unit tests."""
-    n = len(df_meta)
-    df = df_meta.copy()
-    if "spectrum_index" not in df.columns:
-        df["spectrum_index"] = np.arange(n)
-    bundle = SpectralDataBundle(
-        np.ones((n, 4), dtype=np.float32),
-        np.tile(np.linspace(1.0, 4.0, 4, dtype=np.float32), (n, 1)),
-        df,
-    )
-    return _pair_bundle(bundle, config=config).df_meta
+    return _pair_bundle(
+        wrap_meta_as_bundle(df_meta, n_points=4), config=config
+    ).df_meta
 from utility.pseudo_measurement import generate_pseudo_measurements
 from visualization import plot_pairing_timeline
 

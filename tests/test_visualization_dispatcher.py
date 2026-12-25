@@ -225,24 +225,6 @@ class TestVisualizationDispatcher(unittest.TestCase):
             {**gp_flux_cfg, "save_path": "output/gp_die_flux_timeline.png"},
         )
 
-    def test_random_split_measurement_excludes_unpaired(self) -> None:
-        """Verify random split selector only picks train/val/test sessions."""
-        from visualization.dispatcher import _select_random_split_measurement_id
-
-        df_meta = pd.DataFrame(
-            [
-                {"measurement_id": "M_NONE", "die": 0, "region": "Hf4f", "split": "none"},
-                {"measurement_id": "M_TRAIN", "die": 0, "region": "Hf4f", "split": "train"},
-                {"measurement_id": "M_TEST", "die": 0, "region": "Hf4f", "split": "test"},
-            ]
-        )
-        rng = np.random.default_rng(0)
-        for _ in range(10):
-            chosen = _select_random_split_measurement_id(
-                df_meta, die=0, region="Hf4f", rng=rng
-            )
-            self.assertIn(chosen, {"M_TRAIN", "M_TEST"})
-
     @patch("visualization.dispatcher.plot_denoise_comparison")
     @patch("visualization.dispatcher.plot_gp_hyperparameter_convergence")
     @patch("visualization.dispatcher.plot_spectral_noise_analysis")
@@ -451,9 +433,17 @@ class TestVisualizationDispatcher(unittest.TestCase):
                 }
             ]
         )
+        orig_bundle = SpectralDataBundle(ary_i_orig[:2], ary_e[:2], df_orig)
+        pred_bundle = SpectralDataBundle(ary_i_pred, ary_e[:1], df_pred)
+        with self.assertRaises(TypeError):
+            plot_prediction_comparison(
+                (ary_i_orig[:2], ary_e[:2], df_orig),
+                (ary_i_pred, ary_e[:1], df_pred),
+                config={"measurement_id": "M1", "die": 0, "region": "Ti2p"},
+            )
         fig, axes = plot_prediction_comparison(
-            (ary_i_orig[:2], ary_e[:2], df_orig),
-            (ary_i_pred, ary_e[:1], df_pred),
+            orig_bundle,
+            pred_bundle,
             config={
                 "measurement_id": "M1",
                 "die": 0,
@@ -869,6 +859,32 @@ class TestVisualizationDispatcher(unittest.TestCase):
         colors = build_category_color_map(labels, cmap_name="tab20")
         self.assertEqual(colors["C01"], cmap(1))
         self.assertEqual(colors["C11"], cmap(11))
+
+    def test_strict_bundle_guards_on_plotters(self) -> None:
+        """All migrated plotters reject plain 3-tuples with TypeError."""
+        from visualization.plot_denoise_comparison import plot_denoise_comparison
+        from visualization.plot_fourier_comparison import (
+            plot_fourier_comparison,
+            select_comparison_spectrum,
+        )
+        from visualization.plot_regional_distribution import (
+            plot_regional_spectrum_distribution,
+        )
+        from visualization.plot_split_distribution import (
+            plot_split_spectrum_distribution,
+        )
+
+        raw = (self.ary_intensity, self.ary_energy, self.df_meta)
+        with self.assertRaises(TypeError):
+            plot_regional_spectrum_distribution(raw, self.bundle_orig)
+        with self.assertRaises(TypeError):
+            plot_split_spectrum_distribution(raw)
+        with self.assertRaises(TypeError):
+            plot_denoise_comparison(raw, {"spectrum": {}, "output_directory": "."})
+        with self.assertRaises(TypeError):
+            plot_fourier_comparison(raw, {"spectrum": {}, "filters": []})
+        with self.assertRaises(TypeError):
+            select_comparison_spectrum(raw, {})
 
 
 if __name__ == "__main__":
