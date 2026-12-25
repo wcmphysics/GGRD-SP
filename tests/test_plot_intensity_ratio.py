@@ -17,7 +17,7 @@ from diagnostics.intensity_ratio import (
 )
 from tests.helpers import make_gaussian_peak
 from utility.bundle import SpectralDataBundle
-from diagnostics.plot_intensity_ratio import (
+from visualization.plot_intensity_ratio import (
     plot_intensity_ratio_diagnostics,
     plot_ratio_calendar_timeline,
     plot_ratio_spatial_xy,
@@ -279,16 +279,18 @@ class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
 
     def test_all_six_plots_render_and_save(self) -> None:
         """End-to-end diagnostics write 5 multi-view + 3 overlay PNGs."""
+        df_r2 = compute_ratio_variance_decomposition(
+            self.df_ratios, config={"metric": "area"}
+        )
         with tempfile.TemporaryDirectory() as tmpdir:
             figs = plot_intensity_ratio_diagnostics(
-                self.ary_i,
-                self.ary_e,
-                self.df_meta,
+                SpectralDataBundle(self.ary_i, self.ary_e, self.df_meta),
+                self.df_ratios,
+                df_r2,
                 plot_config={
                     "source_tool": "K4",
                     "output_dir": tmpdir,
                     "metric": "area",
-                    "df_ratios": self.df_ratios,
                 },
             )
             # 5 multi-view figures + 3 non-anchor per-region spectral overlays.
