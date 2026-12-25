@@ -22,9 +22,9 @@ $$R_r = \frac{I_{\text{target}, r} / I_{\text{target}, a}}{I_{\text{source}, r} 
 They are the exact same formula $R_r$, computed with two different definitions of regional intensity $I$:
 
 1. **Peak-height double ratio (`peak_double_ratio`)**: uses `max(intensity)` for each regional spectrum (fast, but sensitive to continuum baseline shifts on weak peaks).
-2. **Shirley-subtracted net-area double ratio (`area_double_ratio`)**: uses the integrated net peak area returned by `calculate_shirley_background` (matches the area used in AT% quantification and is more robust to baseline offsets).
+2. **Shirley background-subtracted area double ratio (`area_double_ratio`)**: uses active `df_meta["area"]` when precomputed by the pipeline (or computes 2D vectorized Shirley via `calculate_shirley_backgrounds_batch` using unified `config["quantification"]` when called standalone — no separate `shirley_config`).
 
-Switch between them via `metric: "peak"` (default) or `metric: "net_area"`.
+Switch between them via `metric: "peak"` (default) or `metric: "area"`.
 
 ---
 

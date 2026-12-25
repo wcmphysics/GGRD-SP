@@ -30,6 +30,11 @@ Python 3.12 · PyTorch(CPU-only) · GPyTorch · Ax/BoTorch · Pydantic · NumPy 
 - **Regional spectrum**: the spectrum of a region (certain part in binding energy axis, generally designated by elemental orbital like Ti2p), containing `N_points` sampled intensity over binding energy.
 - `ary_intensity`, `ary_energy`: 2D NumPy arrays with shape (`N_rows`, `N_points`). Row *n* of `ary_intensity` is one regional spectrum from a die of a measurement of a material. The corresponding binding energy is located also at row *n* in `ary_energy` (in eV, ascending). `N_rows` = sum over measurements of `N_die × N_region`.
 - `df_meta`: a dataframe served as informatio carrier for spectra. One row per regional spectrum. It holds material, tool, measurement time, die, region, `N_points`, and `spectrum_index` (row in the intensity and energy arrays). Later stages add columns to it to enrich more information.
+- **Unified Shirley & 3-tier quantification columns in `df_meta`**: all Shirley background subtraction across the pipeline uses `config["quantification"]` (`QuantificationConfig`) as the sole source of truth with scale-invariant relative tolerance (`effective_tol = tol * max(max(|i_sub|), 1e-12)`):
+  - `net_area` (`net_area_raw`, `net_area_denoised`, active `net_area`): full unsubtracted integral ∫ I(E) dE.
+  - `area` (`area_raw`, `area_denoised`, active `area`): Shirley background-subtracted integral ∫ max(0, I(E) − B(E)) dE.
+  - `atomic_percentage` (`atomic_percentage_raw`, `atomic_percentage_denoised`, active `atomic_percentage`): per-die atomic percentage computed from `max(0, area) / RSF`.
+  - Stage 3 populates `*_raw` and initializes active columns; Stage 4b computes `*_denoised` only on modified rows (activating if `apply_denoise: true`); Stage 5 normalization/standardization scales active `net_area`/`area` (keeping `*_raw`/`*_denoised` in physical counts and resyncing active `atomic_percentage` for per-region normalization modes); Stages 9B/10 populate active columns on predicted bundles (never copying source quantification columns); Stages 12 & 13 read active `area`/`atomic_percentage` directly.
 
 ## Data Regimes & Generalization (QC vs. EXP)
 Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, or `NMG` vs. `NMG_E`):
