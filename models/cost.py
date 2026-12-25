@@ -87,8 +87,8 @@ class SpectralLoss(nn.Module):
             while raw_scale.dim() < y_pred.dim():
                 raw_scale = raw_scale.unsqueeze(-1)
 
-        raw_min, raw_max = torch.aminmax(raw_scale.abs())
-        scale_ref = float(raw_max.item())
+        raw_min, raw_max = torch.aminmax(raw_scale)
+        scale_ref = max(abs(float(raw_min.item())), abs(float(raw_max.item())))
         eps = max(self.eps, 1e-7 * scale_ref)
         if float(raw_min.item()) <= eps:
             warnings.warn(
