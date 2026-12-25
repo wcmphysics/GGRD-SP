@@ -20,12 +20,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from diagnostics.intensity_ratio import (
-    compute_paired_intensity_ratios,
-    compute_spot_distance_spread_summary,
-)
 from utility.bundle import SpectralDataBundle
-from diagnostics.plot_helpers import (
+from visualization.diagnostic_helpers import (
     draw_binned_median,
     draw_median_iqr_band,
     draw_spectral_overlay_column,
@@ -334,6 +330,7 @@ def _draw_binned_spread_row(
 
 def plot_overlap_binned_spread(
     df_ratios: pd.DataFrame,
+    spread_summaries: dict[str, pd.DataFrame],
     plot_config: dict[str, Any] | None = None,
 ) -> plt.Figure:
     """Plot binned std(log R_r), IQR, and sample counts vs. spot distance."""
@@ -343,23 +340,26 @@ def plot_overlap_binned_spread(
     _, anchor_reg = resolve_regions(df_ratios, cfg)
     plot_regions = resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
     threshold = float(cfg.get("distance_threshold_mm", 0.3))
+    missing_regions = [
+        region
+        for region in plot_regions
+        if not isinstance(spread_summaries.get(region), pd.DataFrame)
+    ]
+    if missing_regions:
+        raise KeyError(
+            f"spread_summaries missing DataFrame for region(s) "
+            f"{missing_regions}. Available keys: "
+            f"{sorted(spread_summaries.keys())}."
+        )
     n_rows = len(plot_regions)
 
     fig, axes = plt.subplots(
         n_rows, 2, figsize=(12.8, 3.8 * n_rows), squeeze=False
     )
-    pre_spread = cfg.get("df_spread_summary")
     for row_idx, region in enumerate(plot_regions):
-        if isinstance(pre_spread, dict) and isinstance(
-            pre_spread.get(region), pd.DataFrame
-        ):
-            df_sum = pre_spread[region]
-        else:
-            sum_cfg = {**cfg, "target_region": region, "metric": cols["metric"]}
-            df_sum = compute_spot_distance_spread_summary(
-                df_ratios, config=sum_cfg
-            )
-        _draw_binned_spread_row(axes[row_idx], df_sum, region, threshold)
+        _draw_binned_spread_row(
+            axes[row_idx], spread_summaries[region], region, threshold
+        )
 
     finish_fig(
         fig,
@@ -982,29 +982,16 @@ def plot_overlap_prior_shot_distance(
 
 
 def plot_spot_overlap_diagnostics(
-    ary_intensity: np.ndarray,
-    ary_energy: np.ndarray,
-    df_meta: pd.DataFrame,
+    bundle: SpectralDataBundle,
+    df_ratios: pd.DataFrame,
+    spread_summaries: dict[str, pd.DataFrame],
     plot_config: dict[str, Any] | None = None,
 ) -> list[plt.Figure]:
-    """Compute paired ratios (or reuse precomputed) and render 6 plots."""
-    cfg = plot_config or {}
-    metric = str(cfg.get("metric", "peak"))
-    ratio_cfg = {
-        **cfg,
-        "excursion_metric": str(cfg.get("excursion_metric", metric)),
-    }
-    precomputed = cfg.get("df_ratios")
-    df_ratios = (
-        precomputed
-        if isinstance(precomputed, pd.DataFrame)
-        else compute_paired_intensity_ratios(
-            SpectralDataBundle(ary_intensity, ary_energy, df_meta),
-            config=ratio_cfg,
-        )
-    )
+    """Render all 6 spot-overlap diagnostic figures from precomputed data."""
     if df_ratios.empty:
         return []
+    cfg = plot_config or {}
+    metric = str(cfg.get("metric", "peak"))
 
     # Render and optionally save all six spot-overlap diagnostic figures.
     out_dir = cfg.get("output_dir")
@@ -1015,7 +1002,9 @@ def plot_spot_overlap_diagnostics(
         ),
         (
             "spot_overlap_binned_spread.png",
-            lambda c: plot_overlap_binned_spread(df_ratios, c),
+            lambda c: plot_overlap_binned_spread(
+                df_ratios, spread_summaries, c
+            ),
         ),
         (
             "spot_overlap_distance_vs_time.png",
@@ -1028,7 +1017,7 @@ def plot_spot_overlap_diagnostics(
         (
             "spot_overlap_multiregion_and_shape.png",
             lambda c: plot_overlap_multiregion_and_shape(
-                ary_intensity, ary_energy, df_ratios, c
+                bundle.ary_intensity, bundle.ary_energy, df_ratios, c
             ),
         ),
         (

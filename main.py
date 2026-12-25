@@ -632,7 +632,7 @@ def _dispatch_stage_13_plots(
     split_res: SplitResult,
     split_res_2nd: SplitResult | None,
 ) -> None:
-    """Attach optional diagnostic ratios, dispatch plots, and show if open."""
+    """Run diagnostics explicitly, dispatch built-in plots, and show if open."""
     print("\n=== Stage 13: Diagnostic Visualization Dispatching ===")
     print("Generating demonstration plots via dispatcher...")
     dispatch_cfg = {
@@ -653,21 +653,23 @@ def _dispatch_stage_13_plots(
         **visualization.DEFAULT_PLOT_TOGGLES,
         **(config["visualization"].get("plots") or {}),
     }
-    run_ratio = is_plot_active(plots_cfg["intensity_ratio_diagnostics"])
-    run_overlap = is_plot_active(plots_cfg["spot_overlap_diagnostics"])
-    # Compute shared diagnostic ratios once before invoking the dispatcher.
-    shared_ratios = diagnostics.prepare_shared_diagnostic_ratios(
-        viz_inputs,
+    plots_active = is_plot_active(show_plots)
+    run_ratio = plots_active and is_plot_active(
+        plots_cfg["intensity_ratio_diagnostics"]
+    )
+    run_overlap = plots_active and is_plot_active(
+        plots_cfg["spot_overlap_diagnostics"]
+    )
+    # Compute diagnostic tables explicitly before invoking pure visualization.
+    viz_inputs.diagnostics_result = diagnostics.run_data_diagnostics(
+        viz_inputs.data_original,
         dispatch_cfg,
         run_ratio=run_ratio,
         run_overlap=run_overlap,
     )
-    if shared_ratios is not None:
-        viz_inputs.df_intensity_ratios = shared_ratios
     rendered = visualization.dispatch_visualizations(
         viz_inputs,
         config=dispatch_cfg,
-        extra_specs=diagnostics.get_diagnostic_plot_specs(),
     )
     if plt.get_fignums():
         print("Showing plots (close plot windows to finish execution)...")

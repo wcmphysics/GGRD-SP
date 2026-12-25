@@ -1,8 +1,15 @@
 """Visualization module for GGRD-SP spectral analysis and model diagnostics."""
 
+from visualization.diagnostic_specs import get_diagnostic_plot_specs
 from visualization.dispatcher import (
     DEFAULT_PLOT_TOGGLES,
     dispatch_visualizations,
+)
+from visualization.plot_delta_e_benchmark import (
+    generate_delta_e_benchmark_plots,
+    plot_film_ablation_heatmap,
+    plot_metric_vs_delta_e_ratio,
+    plot_per_region_error_vs_delta_e,
 )
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_energy_shift import (
@@ -18,6 +25,16 @@ from visualization.plot_fourier_comparison import (
 from visualization.plot_gp_flux import (
     plot_gp_die_flux_timeline,
     plot_gp_flux_kernel_contributions,
+)
+from visualization.plot_intensity_ratio import (
+    plot_all_ratio_spectral_overlays,
+    plot_intensity_ratio_diagnostics,
+    plot_ratio_calendar_timeline,
+    plot_ratio_spatial_xy,
+    plot_ratio_spectral_overlay,
+    plot_ratio_t7_reuse_and_residuals,
+    plot_ratio_variance_decomposition,
+    plot_ratio_vs_signed_time_diff,
 )
 from visualization.plot_intensity_timeline import (
     plot_flux_and_averaged_intensity_vs_time,
@@ -51,6 +68,15 @@ from visualization.plot_spectral import (
 from visualization.plot_split_distribution import (
     plot_split_spectrum_distribution,
 )
+from visualization.plot_spot_overlap import (
+    plot_overlap_binned_spread,
+    plot_overlap_delta_xy_map,
+    plot_overlap_distance_by_order,
+    plot_overlap_distance_vs_time,
+    plot_overlap_multiregion_and_shape,
+    plot_overlap_prior_shot_distance,
+    plot_spot_overlap_diagnostics,
+)
 from visualization.plot_training import plot_training_history
 from visualization.registry import (
     PLOT_REGISTRY,
@@ -66,8 +92,11 @@ __all__ = [
     "PLOT_REGISTRY",
     "PlotSpec",
     "dispatch_visualizations",
+    "generate_delta_e_benchmark_plots",
+    "get_diagnostic_plot_specs",
     "get_registered_plots",
     "has_paired_split_session",
+    "plot_all_ratio_spectral_overlays",
     "plot_atomic_percentage_distributions",
     "plot_atomic_percentage_mae",
     "plot_denoise_atomic_percentage_mae",
@@ -76,20 +105,37 @@ __all__ = [
     "plot_energy_shift_diagnostics",
     "plot_energy_shift_vs_die",
     "plot_energy_shift_vs_time",
+    "plot_film_ablation_heatmap",
     "plot_flux_and_averaged_intensity_vs_time",
     "plot_fourier_comparison",
     "plot_gp_die_flux_timeline",
     "plot_gp_flux_kernel_contributions",
     "plot_gp_hyperparameter_convergence",
+    "plot_intensity_ratio_diagnostics",
     "plot_max_intensity_vs_time",
+    "plot_metric_vs_delta_e_ratio",
     "plot_normalized_max_intensity_vs_time",
+    "plot_overlap_binned_spread",
+    "plot_overlap_delta_xy_map",
+    "plot_overlap_distance_by_order",
+    "plot_overlap_distance_vs_time",
+    "plot_overlap_multiregion_and_shape",
+    "plot_overlap_prior_shot_distance",
     "plot_pairing_timeline",
+    "plot_per_region_error_vs_delta_e",
     "plot_prediction_comparison",
+    "plot_ratio_calendar_timeline",
+    "plot_ratio_spatial_xy",
+    "plot_ratio_spectral_overlay",
+    "plot_ratio_t7_reuse_and_residuals",
+    "plot_ratio_variance_decomposition",
+    "plot_ratio_vs_signed_time_diff",
     "plot_regional_spectra",
     "plot_regional_spectrum_distribution",
     "plot_shirley_background",
     "plot_sliding_window_slices",
     "plot_split_spectrum_distribution",
+    "plot_spot_overlap_diagnostics",
     "plot_target_vs_source_peak_energy",
     "plot_tool_comparison",
     "plot_training_history",

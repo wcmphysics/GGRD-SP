@@ -17,12 +17,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from diagnostics.intensity_ratio import (
-    compute_paired_intensity_ratios,
-    compute_ratio_variance_decomposition,
-)
 from utility.bundle import SpectralDataBundle
-from diagnostics.plot_helpers import (
+from visualization.diagnostic_helpers import (
     draw_binned_median,
     draw_spectral_overlay_column,
     mean_anchor_normalized_curve,
@@ -976,48 +972,17 @@ def plot_ratio_variance_decomposition(
 
 
 def plot_intensity_ratio_diagnostics(
-    ary_intensity: np.ndarray,
-    ary_energy: np.ndarray,
-    df_meta: pd.DataFrame,
+    bundle: SpectralDataBundle,
+    df_ratios: pd.DataFrame,
+    df_r2: pd.DataFrame,
     plot_config: dict[str, Any] | None = None,
 ) -> list[plt.Figure]:
-    """Compute paired intensity ratios and render all 6 diagnostic figures."""
-    cfg = plot_config or {}
-    metric = str(cfg.get("metric", "peak"))
-
-    # Compute paired double ratios with excursion_metric aligned to metric.
-    ratio_cfg = {
-        **cfg,
-        "excursion_metric": str(cfg.get("excursion_metric", metric)),
-    }
-    precomputed = cfg.get("df_ratios")
-    df_ratios = (
-        precomputed
-        if isinstance(precomputed, pd.DataFrame)
-        else compute_paired_intensity_ratios(
-            SpectralDataBundle(ary_intensity, ary_energy, df_meta),
-            config=ratio_cfg,
-        )
-    )
+    """Render all 6 intensity-ratio diagnostic figures from precomputed data."""
     if df_ratios.empty:
         return []
-
-    # Reuse precomputed R^2 variance table when provided; else compute once.
+    cfg = plot_config or {}
+    metric = str(cfg.get("metric", "peak"))
     target_reg, _ = resolve_regions(df_ratios, cfg)
-    pre_r2 = cfg.get("df_r2")
-    df_r2 = (
-        pre_r2
-        if isinstance(pre_r2, pd.DataFrame)
-        else compute_ratio_variance_decomposition(
-            df_ratios,
-            config={
-                "target_region": target_reg,
-                "metric": metric,
-                "ridge_alpha": float(cfg.get("ridge_alpha", 1.0)),
-                "n_splits": int(cfg.get("n_splits", 5)),
-            },
-        )
-    )
 
     # Render and optionally save all diagnostic figures (per-region overlays).
     out_dir = cfg.get("output_dir")
@@ -1052,7 +1017,7 @@ def plot_intensity_ratio_diagnostics(
     overlay_cfg = {**cfg, "metric": metric}
     figs.extend(
         plot_all_ratio_spectral_overlays(
-            ary_intensity, ary_energy, df_ratios, overlay_cfg
+            bundle.ary_intensity, bundle.ary_energy, df_ratios, overlay_cfg
         )
     )
     return figs

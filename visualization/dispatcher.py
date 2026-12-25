@@ -17,6 +17,7 @@ from schemas.reporting import (
 )
 from utility.bundle import SpectralDataBundle
 from utility.contracts import VisualizationInputs
+from visualization.diagnostic_specs import get_diagnostic_plot_specs
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_energy_shift import plot_energy_shift_diagnostics
 from visualization.plot_gp_flux import (
@@ -694,6 +695,8 @@ def _register_builtin_plots() -> None:
     )
     for name, fn, order in builtins:
         register_plot(PlotSpec(name=name, render_fn=fn, order=order))
+    for spec in get_diagnostic_plot_specs():
+        register_plot(spec)
 
 
 _register_builtin_plots()

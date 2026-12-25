@@ -8,6 +8,7 @@ import pandas as pd
 
 __all__ = [
     "draw_binned_median",
+    "draw_median_iqr_band",
     "draw_spectral_overlay_column",
     "mean_anchor_normalized_curve",
     "render_spatial_placeholder",
