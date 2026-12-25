@@ -37,7 +37,7 @@ from benchmarks.plot_delta_e_benchmark import (
 
 def _load_tin_rcp() -> dict[str, list[float]]:
     """Load original TiN_RCP regional energy bounds from base config."""
-    base_dg = load_yaml(Path("config/base/data_generation.yaml"))
+    base_dg = load_yaml(Path("config/data_generation.yaml"))
     return dict(base_dg["data_generation"]["recipes"]["TiN_RCP"])
 
 

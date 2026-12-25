@@ -756,7 +756,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
         from schemas.reporting import PlotTogglesConfig
 
         base_yaml = yaml.safe_load(
-            Path("config/base/config.yaml").read_text(encoding="utf-8")
+            Path("config/config.yaml").read_text(encoding="utf-8")
         )
         schema_defaults = PlotTogglesConfig().model_dump()
         self.assertEqual(DEFAULT_PLOT_TOGGLES, schema_defaults)

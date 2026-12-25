@@ -29,7 +29,7 @@ class TestConfigSchema(unittest.TestCase):
 
     def test_pipeline_config_from_default_yaml(self) -> None:
         """Verify default config.yaml passes full Pydantic validation."""
-        config_path = "config/base/config.yaml"
+        config_path = "config/config.yaml"
         cfg = PipelineConfig.from_yaml(config_path)
 
         self.assertIsInstance(cfg, PipelineConfig)
@@ -256,7 +256,7 @@ class TestConfigSchema(unittest.TestCase):
                     use_energy_input_channels=False,
                 )
 
-        with open("config/base/config.yaml", "r", encoding="utf-8") as f:
+        with open("config/config.yaml", "r", encoding="utf-8") as f:
             raw_data: dict[str, Any] = yaml.safe_load(f)
         raw_data["global"]["model_type"] = "tcn"
         raw_data["global"]["use_energy_input_channels"] = False
@@ -270,7 +270,7 @@ class TestConfigSchema(unittest.TestCase):
 
     def test_load_config_validation_failure_on_corrupted_data(self) -> None:
         """Verify load_config raises ValidationError on invalid data."""
-        with open("config/base/config.yaml", "r", encoding="utf-8") as f:
+        with open("config/config.yaml", "r", encoding="utf-8") as f:
             raw_data: dict[str, Any] = yaml.safe_load(f)
 
         raw_data.setdefault("training", {}).setdefault("train_config", {})["kernel_size"] = 4  # Even number!
@@ -332,7 +332,7 @@ class TestConfigSchema(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "Unknown global.model_type"):
             GlobalConfig(model_type="nonexistent_arch")
 
-        with open("config/base/config.yaml", "r", encoding="utf-8") as f:
+        with open("config/config.yaml", "r", encoding="utf-8") as f:
             raw_data: dict[str, Any] = yaml.safe_load(f)
         raw_data["global"]["model_type"] = "1homo"
         raw_data["global"]["use_sliding_window"] = False
@@ -368,7 +368,7 @@ class TestConfigSchema(unittest.TestCase):
         self.assertEqual(sec_film.die_position_scale_mm, 150.0)
         self.assertEqual(sec_film.num_hidden_layers, 2)
 
-        loaded = PipelineConfig.from_yaml("config/base/config.yaml")
+        loaded = PipelineConfig.from_yaml("config/config.yaml")
         self.assertTrue(loaded.film.encode_die_position)
         self.assertFalse(loaded.second_stage.film.encode_die_position)
         self.assertEqual(loaded.film.num_hidden_layers, 2)
@@ -410,9 +410,9 @@ class TestConfigSchema(unittest.TestCase):
         self.assertEqual(committed_exp, expected_exp)
 
     def test_global_default_source_tool_matches_base_yaml(self) -> None:
-        """GlobalConfig default source_tool must match config/base/config.yaml."""
+        """GlobalConfig default source_tool must match config/config.yaml."""
         base_raw = yaml.safe_load(
-            Path("config/base/config.yaml").read_text(encoding="utf-8")
+            Path("config/config.yaml").read_text(encoding="utf-8")
         )
         self.assertEqual(
             GlobalConfig().source_tool, base_raw["global"]["source_tool"]
@@ -420,7 +420,7 @@ class TestConfigSchema(unittest.TestCase):
 
     def test_load_model_yaml_extends_and_errors(self) -> None:
         """load_model_yaml resolves extends and rejects missing/cyclic parents."""
-        resolved = load_model_yaml("config/base/resnet_1homo.yaml")
+        resolved = load_model_yaml("config/resnet_1homo.yaml")
         self.assertNotIn("extends", resolved)
         self.assertFalse(resolved["train_config"]["use_batch_norm"])
         self.assertEqual(resolved["train_config"]["kernel_size"], 9)
@@ -441,7 +441,7 @@ class TestConfigSchema(unittest.TestCase):
                 load_model_yaml(cyc_a)
 
             abs_child = tmp / "abs.yaml"
-            abs_parent = Path("config/base/resnet.yaml").resolve()
+            abs_parent = Path("config/resnet.yaml").resolve()
             abs_child.write_text(f"extends: '{abs_parent}'\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "must be relative"):
                 load_model_yaml(abs_child)

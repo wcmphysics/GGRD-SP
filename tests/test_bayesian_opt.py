@@ -494,7 +494,7 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
         self.assertNotEqual(k_bool, k_int)
 
         # 1homo.yaml collapses unused poly degrees in mlp mode -> 7,119 valid.
-        cfg = load_yaml("config/base/1homo.yaml")
+        cfg = load_yaml("config/1homo.yaml")
         fixed, searched = partition_search_space(
             cfg["bayesian_opt"]["search_space"], "1homo", False
         )

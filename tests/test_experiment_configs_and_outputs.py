@@ -17,7 +17,12 @@ from utility.config_cli import (
     show_config,
     validate_experiments,
 )
-from utility.config_loader import DEFAULT_CONFIG_DIR, load_config, resolve_experiment_path
+from utility.config_loader import (
+    DEFAULT_CONFIG_DIR,
+    DEFAULT_EXPERIMENTS_DIR,
+    load_config,
+    resolve_experiment_path,
+)
 from utility.run_output import (
     TeeTerminalLogger,
     bind_run_output_directory,
@@ -32,12 +37,12 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
     """Validate all experiment overlays and layered override semantics."""
 
     def test_all_root_experiment_configs_validate(self) -> None:
-        """Every config/*.yaml overlay and config/base/ model YAML validates."""
+        """Every experiments/*.yaml overlay and config/ model YAML validates."""
         from schemas.model_specs import MODEL_CONFIG_MAP
         from schemas.training import BayesianOptConfig
         from utility.config_io import load_model_yaml
 
-        exp_files = sorted(DEFAULT_CONFIG_DIR.glob("*.yaml"))
+        exp_files = sorted(DEFAULT_EXPERIMENTS_DIR.glob("*.yaml"))
         self.assertGreaterEqual(len(exp_files), 4)
         for exp_path in exp_files:
             with self.subTest(experiment=exp_path.name):
@@ -47,7 +52,7 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
 
         for model_type, filename in MODEL_CONFIG_MAP.items():
             with self.subTest(model_type=model_type, file=filename):
-                raw = load_model_yaml(DEFAULT_CONFIG_DIR / "base" / filename)
+                raw = load_model_yaml(DEFAULT_CONFIG_DIR / filename)
                 bo_cfg = BayesianOptConfig.model_validate(raw["bayesian_opt"])
                 self.assertGreater(
                     len(bo_cfg.search_space.model_dump(exclude_none=True)), 0
@@ -55,7 +60,7 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
 
     def test_single_material_pmg_and_nmg_split_ratios_and_isolation(self) -> None:
         """pmg.yaml and nmg.yaml must use 0.5/0.2/0.3 and isolate materials."""
-        pmg_cfg = load_config("config/pmg.yaml", validate=True)
+        pmg_cfg = load_config("experiments/pmg.yaml", validate=True)
         self.assertEqual(
             pmg_cfg["splitting"]["material_splits"],
             {"PMG": {"train": 0.5, "val": 0.2, "test": 0.3}},
@@ -67,7 +72,7 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
             pmg_cfg["film"]["element_vocab"], ["Cl", "N", "O", "Si", "Ti"]
         )
 
-        nmg_cfg = load_config("config/nmg.yaml", validate=True)
+        nmg_cfg = load_config("experiments/nmg.yaml", validate=True)
         self.assertEqual(
             nmg_cfg["splitting"]["material_splits"],
             {"NMG": {"train": 0.5, "val": 0.2, "test": 0.3}},
@@ -101,7 +106,7 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
                 },
             }
             exp_path.write_text(yaml.safe_dump(overlay), encoding="utf-8")
-            cfg = load_config(exp_path, base_dir="config/base", validate=True)
+            cfg = load_config(exp_path, base_dir="config", validate=True)
             self.assertEqual(cfg["training"]["model_type"], "unet")
             self.assertEqual(cfg["training"]["train_config"]["kernel_size"], 7)
             self.assertEqual(cfg["training"]["train_config"]["unet_channel"], 48)
@@ -111,17 +116,138 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
 
     def test_resolve_experiment_path_cli_override_and_default(self) -> None:
         """resolve_experiment_path uses explicit default unless --experiment is set."""
-        default_p = resolve_experiment_path("config/pmg_pmg_e.yaml", cli_args=["--headless"])
-        self.assertEqual(default_p, Path("config/pmg_pmg_e.yaml"))
+        default_p = resolve_experiment_path(
+            "experiments/pmg_pmg_e.yaml", cli_args=["--headless"]
+        )
+        self.assertEqual(default_p, Path("experiments/pmg_pmg_e.yaml"))
 
-        cli_p = resolve_experiment_path("config/pmg_pmg_e.yaml", cli_args=["--experiment", "nmg"])
-        self.assertEqual(cli_p, Path("config/nmg.yaml"))
+        cli_p = resolve_experiment_path(
+            "experiments/pmg_pmg_e.yaml", cli_args=["--experiment", "nmg"]
+        )
+        self.assertEqual(cli_p, Path("experiments/nmg.yaml"))
 
-        eq_p = resolve_experiment_path("config/pmg_pmg_e.yaml", cli_args=["--experiment=pmg"])
-        self.assertEqual(eq_p, Path("config/pmg.yaml"))
+        yaml_p = resolve_experiment_path(
+            "experiments/pmg_pmg_e.yaml", cli_args=["--experiment", "nmg.yaml"]
+        )
+        self.assertEqual(yaml_p, Path("experiments/nmg.yaml"))
+
+        eq_p = resolve_experiment_path(
+            "experiments/pmg_pmg_e.yaml", cli_args=["--experiment=pmg"]
+        )
+        self.assertEqual(eq_p, Path("experiments/pmg.yaml"))
+
+        eq_yaml_p = resolve_experiment_path(
+            "experiments/pmg_pmg_e.yaml", cli_args=["--experiment=pmg.yaml"]
+        )
+        self.assertEqual(eq_yaml_p, Path("experiments/pmg.yaml"))
+
+        full_p = resolve_experiment_path(
+            "experiments/pmg_pmg_e.yaml",
+            cli_args=["--experiment", "experiments/pmg_pmg_e.yaml"],
+        )
+        self.assertEqual(full_p, Path("experiments/pmg_pmg_e.yaml"))
 
         with self.assertRaises(FileNotFoundError):
-            resolve_experiment_path("config/pmg_pmg_e.yaml", cli_args=["--experiment", "nonexistent_exp"])
+            resolve_experiment_path(
+                "experiments/pmg_pmg_e.yaml",
+                cli_args=["--experiment", "nonexistent_exp"],
+            )
+
+    def test_experiment_template_validates_and_covers_all_schema_fields(
+        self,
+    ) -> None:
+        """Template YAML validates standalone and lists every schema field."""
+        from types import UnionType
+        from typing import Union, get_args, get_origin
+        from pydantic import BaseModel
+        from schemas.data import MaterialGenerationSpec, SplittingConfig
+        from schemas.pipeline import PipelineConfig
+
+        def _unwrap_model(annotation: object) -> type[BaseModel] | None:
+            if isinstance(annotation, type) and issubclass(
+                annotation, BaseModel
+            ):
+                return annotation
+            origin = get_origin(annotation)
+            if origin in (Union, UnionType):
+                for arg in get_args(annotation):
+                    found = _unwrap_model(arg)
+                    if found is not None:
+                        return found
+            return None
+
+        def _unwrap_list_item_model(
+            annotation: object,
+        ) -> type[BaseModel] | None:
+            origin = get_origin(annotation)
+            if origin is list:
+                args = get_args(annotation)
+                return _unwrap_model(args[0]) if args else None
+            if origin in (Union, UnionType):
+                for arg in get_args(annotation):
+                    found = _unwrap_list_item_model(arg)
+                    if found is not None:
+                        return found
+            return None
+
+        def _check_single_field(
+            field: object,
+            val: object,
+            path: str,
+            missing: list[str],
+        ) -> None:
+            sub_model = _unwrap_model(field.annotation)
+            if sub_model is not None and isinstance(val, dict):
+                _check_model_fields(sub_model, val, path, missing)
+            item_model = _unwrap_list_item_model(field.annotation)
+            if item_model is not None and isinstance(val, list) and val:
+                if isinstance(val[0], dict):
+                    _check_model_fields(
+                        item_model, val[0], f"{path}[0]", missing
+                    )
+
+        def _check_model_fields(
+            model_cls: type[BaseModel],
+            data: dict[str, object],
+            prefix: str,
+            missing: list[str],
+        ) -> None:
+            for name, field in model_cls.model_fields.items():
+                key = field.alias or name
+                path = f"{prefix}.{key}" if prefix else key
+                if key not in data:
+                    missing.append(path)
+                else:
+                    _check_single_field(field, data[key], path, missing)
+
+        template_path = Path("config/experiment_template.yaml")
+        raw = yaml.safe_load(template_path.read_text(encoding="utf-8"))
+        # Validate standalone without relying on base-config backfill.
+        PipelineConfig.model_validate(
+            raw, context={"stage_configs_merged": True}
+        )
+        cfg = load_config(template_path, validate=True)
+        self.assertEqual(cfg["global"]["model_type"], "1homo")
+        self.assertEqual(
+            set(cfg["data_generation"]["materials"].keys()), {"PMG", "PMG_E"}
+        )
+
+        missing: list[str] = []
+        _check_model_fields(PipelineConfig, raw, "", missing)
+        for mat_name in ("PMG", "PMG_E"):
+            _check_model_fields(
+                MaterialGenerationSpec,
+                raw["data_generation"]["materials"][mat_name],
+                f"data_generation.materials.{mat_name}",
+                missing,
+            )
+        _check_model_fields(
+            SplittingConfig,
+            raw["second_stage"]["splitting"],
+            "second_stage.splitting",
+            missing,
+        )
+        self.assertEqual(missing, [], f"Missing template keys: {missing}")
 
 
 class TestConfigCliAndNotebookHelpers(unittest.TestCase):
@@ -130,7 +256,7 @@ class TestConfigCliAndNotebookHelpers(unittest.TestCase):
     def test_list_show_diff_and_validate(self) -> None:
         """list, show, diff (vs base and vs exp), and validate work via Python API."""
         exps = list_experiments(print_output=False)
-        expected_exps = sorted(p.stem for p in DEFAULT_CONFIG_DIR.glob("*.yaml"))
+        expected_exps = sorted(p.stem for p in DEFAULT_EXPERIMENTS_DIR.glob("*.yaml"))
         self.assertGreaterEqual(len(expected_exps), 4)
         self.assertEqual(exps, expected_exps)
 
@@ -148,7 +274,7 @@ class TestConfigCliAndNotebookHelpers(unittest.TestCase):
         with patch("sys.stdout", buf):
             val_res = validate_experiments(all_experiments=True, print_output=True)
         self.assertTrue(all(val_res.values()))
-        self.assertIn("[OK] config/nmg.yaml", buf.getvalue())
+        self.assertIn("[OK] experiments/nmg.yaml", buf.getvalue())
 
 
 class TestRunOutputAndVisualizationArchiving(unittest.TestCase):
@@ -157,7 +283,7 @@ class TestRunOutputAndVisualizationArchiving(unittest.TestCase):
     def test_run_output_directory_snapshot_tables_and_tee_logger(self) -> None:
         """Verify run dir creation, resolved_config.yaml, CSVs, and terminal log."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            run_dir, ts_label = create_run_output_directory(tmpdir, "config/nmg.yaml")
+            run_dir, ts_label = create_run_output_directory(tmpdir, "experiments/nmg.yaml")
             self.assertTrue(run_dir.is_dir())
             self.assertTrue(run_dir.name.startswith(f"{ts_label}_nmg"))
 

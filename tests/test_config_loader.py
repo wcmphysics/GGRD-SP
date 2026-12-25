@@ -45,7 +45,7 @@ class TestConfigLoader(unittest.TestCase):
 
     def test_load_config_pipeline(self) -> None:
         """Verify config.yaml loads with all required stages."""
-        cfg = load_config("config/base/config.yaml")
+        cfg = load_config("config/config.yaml")
         required_stages = [
             "global",
             "data_generation",
@@ -144,7 +144,7 @@ class TestConfigLoader(unittest.TestCase):
 
     def test_quantification_settings_reach_metrics_report(self) -> None:
         """Forward nondefault quantification settings and preserve overrides."""
-        raw = load_yaml("config/base/config.yaml")
+        raw = load_yaml("config/config.yaml")
         raw["global"]["material"] = "PMG"
         raw["quantification"].update({
             "default_endpoint_strategy": "direct",
@@ -170,7 +170,7 @@ class TestConfigLoader(unittest.TestCase):
 
     def test_single_source_of_truth_propagation(self) -> None:
         """Verify train_config.use_film, global.material, and cost.l2_weight."""
-        raw = load_yaml("config/base/config.yaml")
+        raw = load_yaml("config/config.yaml")
         raw["training"] = {"train_config": {"use_film": True}}
         raw["global"]["apply_denoise"] = True
         raw["global"]["material"] = "PMG"
@@ -201,7 +201,7 @@ class TestConfigLoader(unittest.TestCase):
 
     def test_second_stage_nested_film_and_quantification_propagation(self) -> None:
         """Stage 9B receives isolated film_config and quantification copies."""
-        cfg = load_config("config/pmg_2nd_stage.yaml", validate=True)
+        cfg = load_config("experiments/pmg_2nd_stage.yaml", validate=True)
         sec = cfg["second_stage"]
         self.assertIn("film_config", sec)
         self.assertIsNot(sec["film_config"], sec["film"])
