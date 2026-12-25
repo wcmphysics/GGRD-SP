@@ -509,28 +509,28 @@ class TestSpectralVisualization(unittest.TestCase):
     def test_plot_regional_spectra_and_tool_comparison(self) -> None:
         """Verify regional spectra and tool comparison plots render correct line counts."""
         fig_r, ax_r = plot_regional_spectra(
-            self.ary_ene,
             self.ary_int,
+            self.ary_ene,
             self.meta_df,
             plot_config={"filters": {"tool": "J4", "region": "Al2p"}},
         )
         self.assertEqual(len(ax_r.lines), 2)
 
         fig_t, ax_t = plot_tool_comparison(
-            self.ary_ene,
             self.ary_int,
+            self.ary_ene,
             self.meta_df,
-            compare_config={"region": "Al2p", "die": 0, "tools": ["J4", "J5"]},
+            plot_config={"region": "Al2p", "die": 0, "tools": ["J4", "J5"]},
         )
         self.assertEqual(len(ax_t.lines), 2)
 
         with self.assertRaises(ValueError):
             plot_tool_comparison(
-                self.ary_ene, self.ary_int, self.meta_df, compare_config={"tools": ["J4"]}
+                self.ary_int, self.ary_ene, self.meta_df, plot_config={"tools": ["J4"]}
             )
         with self.assertRaises(ValueError):
             plot_regional_spectra(
-                self.ary_ene, self.ary_int, self.meta_df, plot_config={"filters": {"tool": "BAD"}}
+                self.ary_int, self.ary_ene, self.meta_df, plot_config={"filters": {"tool": "BAD"}}
             )
 
 

@@ -1,5 +1,6 @@
 """Unit tests for spot-overlap metrics, 6 diagnostic plots, and dispatcher."""
 
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 from typing import Any
@@ -15,6 +16,10 @@ import pandas as pd
 from diagnostics.intensity_ratio import (
     compute_paired_intensity_ratios,
     compute_spot_distance_spread_summary,
+)
+from diagnostics.plot_specs import (
+    get_diagnostic_plot_specs,
+    prepare_shared_diagnostic_ratios,
 )
 from utility.bundle import SpectralDataBundle
 from utility.contracts import VisualizationInputs
@@ -401,6 +406,7 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
             "spot_overlap_multiregion_and_shape.png",
             "spot_overlap_prior_shot_distance.png",
         }
+        diag_specs = get_diagnostic_plot_specs()
         with tempfile.TemporaryDirectory() as tmpdir_off:
             rendered_off = dispatch_visualizations(
                 VisualizationInputs(
@@ -412,27 +418,48 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
                     "source_tool": "K4",
                     "plots": toggles,
                 },
+                extra_specs=diag_specs,
             )
             self.assertEqual(rendered_off, [])
             self.assertEqual(list(Path(tmpdir_off).glob("*.png")), [])
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            with patch(
-                "visualization.dispatcher.compute_paired_intensity_ratios",
-                wraps=compute_paired_intensity_ratios,
-            ) as mock_compute:
+            base_inputs = VisualizationInputs(
+                data_original=SpectralDataBundle(ary_i, ary_e, df_meta)
+            )
+            cfg = {
+                "show_plots": True,
+                "output_directory": tmpdir,
+                "source_tool": "K4",
+                "plots": toggles,
+            }
+            with (
+                patch(
+                    "diagnostics.plot_specs.compute_paired_intensity_ratios",
+                    wraps=compute_paired_intensity_ratios,
+                ) as mock_compute,
+                patch(
+                    "diagnostics.plot_intensity_ratio."
+                    "compute_paired_intensity_ratios",
+                    wraps=compute_paired_intensity_ratios,
+                ) as mock_ratio_compute,
+                patch(
+                    "diagnostics.plot_spot_overlap."
+                    "compute_paired_intensity_ratios",
+                    wraps=compute_paired_intensity_ratios,
+                ) as mock_overlap_compute,
+            ):
+                shared_ratios = prepare_shared_diagnostic_ratios(
+                    base_inputs, cfg, run_ratio=True, run_overlap=True
+                )
                 rendered = dispatch_visualizations(
-                    VisualizationInputs(
-                        data_original=SpectralDataBundle(ary_i, ary_e, df_meta)
-                    ),
-                    config={
-                        "show_plots": True,
-                        "output_directory": tmpdir,
-                        "source_tool": "K4",
-                        "plots": toggles,
-                    },
+                    replace(base_inputs, df_intensity_ratios=shared_ratios),
+                    config=cfg,
+                    extra_specs=diag_specs,
                 )
             self.assertEqual(mock_compute.call_count, 1)
+            self.assertEqual(mock_ratio_compute.call_count, 0)
+            self.assertEqual(mock_overlap_compute.call_count, 0)
             self.assertEqual(
                 set(rendered),
                 {"intensity_ratio_diagnostics", "spot_overlap_diagnostics"},

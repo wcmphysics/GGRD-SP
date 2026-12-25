@@ -211,14 +211,35 @@ class TestConfigLoader(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve_active_search_keys("nonexistent_arch", False)
 
-    def test_dispatcher_denoise_comparison_enabled_not_shadowed(self) -> None:
-        """Verify denoise_comparison.enabled triggers when plots omits key."""
+    def test_plot_toggles_single_source_and_validation(self) -> None:
+        """PlotTogglesConfig rejects typos/invalid modes and drives denoise_comparison."""
         from unittest.mock import patch
         import numpy as np
         import pandas as pd
+        from pydantic import ValidationError
+        from schemas.reporting import PlotTogglesConfig, VisualizationConfig
         from utility.bundle import SpectralDataBundle
         from utility.contracts import VisualizationInputs
-        from visualization.dispatcher import dispatch_visualizations
+        from visualization.dispatcher import (
+            DEFAULT_PLOT_TOGGLES,
+            dispatch_visualizations,
+        )
+
+        # Unknown toggle key and invalid mode string must fail validation.
+        with self.assertRaises(ValidationError):
+            PlotTogglesConfig(train_history=True)  # typo
+        with self.assertRaises(ValidationError):
+            PlotTogglesConfig(training_history="yes")
+        with self.assertRaises(ValidationError):
+            VisualizationConfig(show_plots="always")
+
+        # Valid 'save_only' mode accepted both globally and per plot.
+        vis = VisualizationConfig(
+            show_plots="save_only",
+            plots=PlotTogglesConfig(denoise_comparison="save_only"),
+        )
+        self.assertEqual(vis.show_plots, "save_only")
+        self.assertEqual(vis.plots.denoise_comparison, "save_only")
 
         df_meta = pd.DataFrame(
             [{"measurement_id": "M1", "die": 0, "region": "Ti2p", "spectrum_index": 0}]
@@ -230,29 +251,24 @@ class TestConfigLoader(unittest.TestCase):
                 df_meta,
             )
         )
-        disabled_keys = (
-            "pairing_timeline",
-            "spectral_noise_analysis",
-            "gp_hyperparameter_convergence",
-            "training_history",
-            "prediction_comparison",
-            "regional_spectrum_distribution",
-            "split_spectrum_distribution",
-            "atomic_percentage_distributions",
-            "atomic_percentage_mae",
-            "sliding_window_slices",
-            "denoise_spectrum_comparison",
-            "denoise_atomic_percentage_mae",
-        )
+        plots = {k: False for k in DEFAULT_PLOT_TOGGLES}
+        plots["denoise_comparison"] = "save_only"
         cfg = {
             "show_plots": True,
-            "plots": {k: False for k in disabled_keys},
-            "denoise_comparison_config": {"enabled": True},
+            "plots": plots,
+            "denoise_comparison_config": {"spectrum": {"die": 0, "region": "Ti2p"}},
         }
         with patch("visualization.dispatcher.plot_denoise_comparison") as mock_plot:
             rendered = dispatch_visualizations(data, config=cfg)
-        self.assertIn("denoise_comparison", rendered)
+        self.assertEqual(rendered, ["denoise_comparison"])
         mock_plot.assert_called_once()
+
+        # Without visualization.plots.denoise_comparison enabled, it stays off.
+        plots["denoise_comparison"] = False
+        with patch("visualization.dispatcher.plot_denoise_comparison") as mock_plot:
+            rendered = dispatch_visualizations(data, config={**cfg, "plots": plots})
+        self.assertEqual(rendered, [])
+        mock_plot.assert_not_called()
 
     def test_second_stage_nested_film_and_quantification_propagation(self) -> None:
         """Stage 9B receives isolated film_config and quantification copies."""

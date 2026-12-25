@@ -29,7 +29,7 @@ from utility.run_output import (
     save_run_metric_tables,
 )
 from visualization.dispatcher import DEFAULT_PLOT_TOGGLES, dispatch_visualizations
-from visualization.plot_evaluation import plot_prediction_comparison
+from visualization.plot_prediction_comparison import plot_prediction_comparison
 
 
 class TestExperimentConfigsAndOverlays(unittest.TestCase):

@@ -14,6 +14,7 @@ from diagnostics.intensity_ratio import (
     compute_paired_intensity_ratios,
     compute_ratio_variance_decomposition,
 )
+from diagnostics.plot_specs import get_diagnostic_plot_specs
 from utility.bundle import SpectralDataBundle
 from utility.contracts import VisualizationInputs
 from visualization.dispatcher import DEFAULT_PLOT_TOGGLES, dispatch_visualizations
@@ -367,6 +368,7 @@ class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
                         for k in DEFAULT_PLOT_TOGGLES
                     },
                 },
+                extra_specs=get_diagnostic_plot_specs(),
             )
             self.assertEqual(rendered, ["intensity_ratio_diagnostics"])
             self.assertTrue(

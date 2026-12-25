@@ -437,12 +437,12 @@ class TestQuantificationVisualization(unittest.TestCase):
     def test_plot_shirley_background(self) -> None:
         """Verify single region and multi-region grid Shirley plots render lines."""
         fig_single, ax_single = plot_shirley_background(
-            self.ary_ene, self.ary_int, self.meta_df, plot_config={"region": "Ti2p", "die": 0, "show": False}
+            self.ary_int, self.ary_ene, self.meta_df, plot_config={"region": "Ti2p", "die": 0, "show": False}
         )
         self.assertEqual(len(ax_single.lines), 2)
 
         fig_multi, axes_multi = plot_shirley_background(
-            self.ary_ene, self.ary_int, self.meta_df, plot_config={"die": 0, "show": False}
+            self.ary_int, self.ary_ene, self.meta_df, plot_config={"die": 0, "show": False}
         )
         self.assertIsNotNone(axes_multi)
 

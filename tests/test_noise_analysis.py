@@ -192,7 +192,7 @@ class TestNoiseVisualization(unittest.TestCase):
         ary_raw = den_res.bundle_non_denoised.ary_intensity
         ary_den = den_res.bundle_denoised.ary_intensity
         fig_spec, axes = plot_denoise_spectrum_comparison(
-            self.ary_e, (ary_raw, ary_den), self.df_meta, {"die": 0}
+            (ary_raw, ary_den), self.ary_e, self.df_meta, {"die": 0}
         )
         self.assertIsInstance(fig_spec, matplotlib.figure.Figure)
         lines = axes.ravel()[0].get_lines()
@@ -206,6 +206,30 @@ class TestNoiseVisualization(unittest.TestCase):
         fig_box, ax_box = plot_denoise_atomic_percentage_mae(df_samples)
         self.assertIsInstance(fig_box, matplotlib.figure.Figure)
         self.assertIsNotNone(ax_box)
+
+    def test_plot_spectral_noise_analysis_save_dir(self) -> None:
+        """Regression test: save_dir saves noise PNGs without NameError."""
+        import tempfile
+        from pathlib import Path
+        from visualization.plot_noise_analysis import (
+            plot_spectral_noise_analysis,
+        )
+
+        df_meta = self.df_meta.copy()
+        df_meta["noise_analysis_index"] = np.arange(len(df_meta))
+        df_meta["gp_noise_sigma"] = 0.05
+        df_meta["gp_snr"] = 20.0
+        with tempfile.TemporaryDirectory() as tmpdir:
+            figs = plot_spectral_noise_analysis(
+                (self.ary_i, self.ary_e, df_meta, self.ary_i, self.ary_i * 0.05),
+                {
+                    "plots": ["noise_vs_time", "snr_by_region"],
+                    "save_dir": tmpdir,
+                },
+            )
+            self.assertEqual(set(figs.keys()), {"noise_vs_time", "snr_by_region"})
+            saved = {p.name for p in Path(tmpdir).glob("*.png")}
+            self.assertEqual(saved, {"noise_vs_time.png", "snr_by_region.png"})
 
 
 if __name__ == "__main__":

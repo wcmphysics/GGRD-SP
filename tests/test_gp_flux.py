@@ -29,8 +29,10 @@ from utility.flux_and_intensity import calculate_flux_and_intensity
 from utility.pairing import pair_source_target_spectra
 from utility.pseudo_measurement import generate_pseudo_measurements
 from utility.splitting import split_measurement_sessions
-from visualization.plot_timeline import plot_gp_die_flux_timeline
-from visualization.plot_gp_flux_components import plot_gp_flux_kernel_contributions
+from visualization.plot_gp_flux import (
+    plot_gp_die_flux_timeline,
+    plot_gp_flux_kernel_contributions,
+)
 
 
 class TestSigmoidStepKernel(unittest.TestCase):
@@ -390,6 +392,26 @@ class TestGPFluxPipeline(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "explicit 'source_tool'"):
             run_gp_flux_pipeline(single_tool_meta, {})
+
+    def test_gp_plot_precomputation_gating(self) -> None:
+        """Skipping GP plot precomputation returns empty plot_data."""
+        cfg = {"training": {"num_iterations": 5, "learning_rate": 0.05}}
+        gp_none = run_gp_flux_pipeline(
+            self.df_meta,
+            cfg,
+            precompute_timeline=False,
+            precompute_kernel_contributions=False,
+        )
+        self.assertEqual(gp_none.plot_data, {})
+
+        gp_tl_only = run_gp_flux_pipeline(
+            self.df_meta,
+            cfg,
+            precompute_timeline=True,
+            precompute_kernel_contributions=False,
+        )
+        self.assertIn("timeline", gp_tl_only.plot_data[0])
+        self.assertNotIn("kernel_contributions", gp_tl_only.plot_data[0])
 
     def test_multi_material_recipe_separate_gp_models(self) -> None:
         """Verify separate GP models are trained per (tool, material, recipe)."""
