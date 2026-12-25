@@ -29,7 +29,9 @@ import pandas as pd
 import torch
 
 import denoise
+import diagnostics
 import models
+from schemas.reporting import PlotMode, is_plot_active
 import utility
 from utility import (
     DatasetEncodingSpec,
@@ -76,9 +78,9 @@ def main() -> None:
     )
     config = utility.load_config(experiment_path)
     cli_allows_plots = "--no-plots" not in sys.argv and "--headless" not in sys.argv
-    show_plots = cli_allows_plots and bool(
-        config["visualization"]["show_plots"]
-    )
+    raw_show_plots = config["visualization"]["show_plots"]
+    is_plot_active(raw_show_plots)
+    show_plots: PlotMode = raw_show_plots if cli_allows_plots else False
 
     if hasattr(torch.sparse, "check_sparse_tensor_invariants"):
         torch.sparse.check_sparse_tensor_invariants.enable()
@@ -109,24 +111,44 @@ def main() -> None:
 
 
 def _is_denoise_comparison_plot_active(
-    config: dict[str, Any], show_plots: bool
+    config: dict[str, Any], show_plots: PlotMode
 ) -> bool:
     """Return True when plotting needs raw-vs-denoised Stage 4b artifacts."""
-    if not show_plots:
+    if not is_plot_active(show_plots):
         return False
     plots_cfg = config.get("visualization", {}).get("plots", {}) or {}
     defaults = visualization.DEFAULT_PLOT_TOGGLES
-    return bool(
+    return is_plot_active(
         plots_cfg.get(
             "denoise_spectrum_comparison",
             defaults["denoise_spectrum_comparison"],
         )
-    ) or bool(
+    ) or is_plot_active(
         plots_cfg.get(
             "denoise_atomic_percentage_mae",
             defaults["denoise_atomic_percentage_mae"],
         )
     )
+
+
+def _active_gp_flux_plot_flags(
+    config: dict[str, Any], show_plots: PlotMode
+) -> tuple[bool, bool]:
+    """Return (precompute_timeline, precompute_kernel_contributions) flags."""
+    if not is_plot_active(show_plots):
+        return False, False
+    plots_cfg = config.get("visualization", {}).get("plots", {}) or {}
+    defaults = visualization.DEFAULT_PLOT_TOGGLES
+    want_tl = is_plot_active(
+        plots_cfg.get("gp_die_flux_timeline", defaults["gp_die_flux_timeline"])
+    )
+    want_kc = is_plot_active(
+        plots_cfg.get(
+            "gp_die_flux_kernel_contributions",
+            defaults["gp_die_flux_kernel_contributions"],
+        )
+    )
+    return want_tl, want_kc
 
 
 def _run_stages_1_to_3(
@@ -362,6 +384,8 @@ def _run_stages_6_to_10(
     std_res: StandardizationResult,
     encoding_spec: DatasetEncodingSpec,
     session_splits: dict[str, set[str]],
+    *,
+    show_plots: PlotMode = True,
 ) -> tuple[
     GPFluxResult,
     TrainingResult,
@@ -369,11 +393,20 @@ def _run_stages_6_to_10(
     _SecondStageArtifacts,
 ]:
     """Execute Stages 6-10 (GP flux, dataset, loss, train, predict, 9B)."""
-    # Stage 6: GP die-flux drift modeling.
+    # Stage 6: GP die-flux drift modeling (gate plot precompute on toggles).
     print("\n=== Stage 6: Die Flux Prediction ===")
+    want_tl, want_kc = _active_gp_flux_plot_flags(config, show_plots)
     gp_result = models.run_gp_flux_pipeline(
-        bundle_norm.df_meta, config["gp_flux"]
+        bundle_norm.df_meta,
+        config["gp_flux"],
+        precompute_timeline=want_tl,
+        precompute_kernel_contributions=want_kc,
     )
+    if not want_tl and not want_kc:
+        print(
+            "Skipped GP die-flux plot precomputation "
+            "(show_plots=False or GP plots disabled)."
+        )
     print("\nDie Flux Error Performance Summary:")
     print(gp_result.df_metrics.to_string(index=False))
 
@@ -562,10 +595,62 @@ def _run_stages_11_to_12(
     )
 
 
+def _dispatch_stage_13_plots(
+    config: dict[str, Any],
+    show_plots: PlotMode,
+    viz_inputs: VisualizationInputs,
+    split_res: SplitResult,
+    split_res_2nd: SplitResult | None,
+) -> None:
+    """Attach optional diagnostic ratios, dispatch plots, and show if open."""
+    print("\n=== Stage 13: Diagnostic Visualization Dispatching ===")
+    print("Generating demonstration plots via dispatcher...")
+    dispatch_cfg = {
+        **config["visualization"],
+        "show_plots": show_plots,
+        "session_splits": split_res.session_splits,
+        "session_splits_2nd": (
+            split_res_2nd.session_splits if split_res_2nd is not None else None
+        ),
+        "dataset_config": config.get("dataset"),
+        "gp_flux_config": config.get("gp_flux"),
+        "denoise_comparison_config": config.get("denoise", {}).get(
+            "denoise_comparison"
+        ),
+    }
+    plots_cfg = {
+        **visualization.DEFAULT_PLOT_TOGGLES,
+        **(config["visualization"].get("plots") or {}),
+    }
+    run_ratio = is_plot_active(plots_cfg["intensity_ratio_diagnostics"])
+    run_overlap = is_plot_active(plots_cfg["spot_overlap_diagnostics"])
+    # Compute shared diagnostic ratios once before invoking the dispatcher.
+    shared_ratios = diagnostics.prepare_shared_diagnostic_ratios(
+        viz_inputs,
+        dispatch_cfg,
+        run_ratio=run_ratio,
+        run_overlap=run_overlap,
+    )
+    if shared_ratios is not None:
+        viz_inputs.df_intensity_ratios = shared_ratios
+    rendered = visualization.dispatch_visualizations(
+        viz_inputs,
+        config=dispatch_cfg,
+        extra_specs=diagnostics.get_diagnostic_plot_specs(),
+    )
+    if plt.get_fignums():
+        print("Showing plots (close plot windows to finish execution)...")
+        plt.show()
+    elif not rendered:
+        print("No active plots produced figures.")
+    else:
+        print("All active plots were saved without display (save_only mode).")
+
+
 def _run_pipeline_stages(
     config: dict[str, Any],
     run_dir: Path,
-    show_plots: bool,
+    show_plots: PlotMode,
 ) -> None:
     """Execute pipeline stages 1-13 with explicit typed data flow."""
     # Stages 1-12: execute modeling, evaluation, and quantification pipeline.
@@ -589,6 +674,7 @@ def _run_pipeline_stages(
         std_res,
         prep_res.encoding_spec,
         split_res.session_splits,
+        show_plots=show_plots,
     )
     (
         bundle_2nd_eval,
@@ -607,12 +693,10 @@ def _run_pipeline_stages(
         gp_result.df_metrics,
         stage9b,
     )
-    if not show_plots:
+    if not is_plot_active(show_plots):
         return
 
-    # Stage 13: pack typed VisualizationInputs and dispatch enabled plots.
-    print("\n=== Stage 13: Diagnostic Visualization Dispatching ===")
-    print("Generating demonstration plots via dispatcher...")
+    # Stage 13: pack typed VisualizationInputs and dispatch active plots.
     denoise_pair = (
         (
             stage4.denoise_res.bundle_non_denoised.ary_intensity,
@@ -639,22 +723,9 @@ def _run_pipeline_stages(
         df_denoise_atomic_samples=stage4.df_denoise_atomic_samples,
         df_peak_energy_shifts=df_peak_energy_shifts,
     )
-    dispatch_cfg = {
-        **config["visualization"],
-        "show_plots": show_plots,
-        "session_splits": split_res.session_splits,
-        "session_splits_2nd": (
-            split_res_2nd.session_splits if split_res_2nd is not None else None
-        ),
-        "dataset_config": config.get("dataset"),
-        "gp_flux_config": config.get("gp_flux"),
-        "denoise_comparison_config": config.get("denoise", {}).get(
-            "denoise_comparison"
-        ),
-    }
-    visualization.dispatch_visualizations(viz_inputs, config=dispatch_cfg)
-    print("Showing plots (close plot windows to finish execution)...")
-    plt.show()
+    _dispatch_stage_13_plots(
+        config, show_plots, viz_inputs, split_res, split_res_2nd
+    )
 
 
 if __name__ == "__main__":

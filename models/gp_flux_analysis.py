@@ -301,8 +301,13 @@ def precompute_gp_plot_data(
     datasets_dict: dict[Any, dict[str, Any]],
     cfg: dict[str, Any],
     df_metrics: pd.DataFrame,
+    *,
+    precompute_timeline: bool = True,
+    precompute_kernel_contributions: bool = True,
 ) -> dict[int, dict[str, Any]]:
-    """Precompute NumPy plot arrays for the configured GP plot_die."""
+    """Precompute requested NumPy plot arrays for the configured plot_die."""
+    if not precompute_timeline and not precompute_kernel_contributions:
+        return {}
     plot_sec = cfg.get("plot") if isinstance(cfg.get("plot"), dict) else {}
     raw_die = plot_sec.get("plot_die")
     if raw_die is None:
@@ -315,11 +320,13 @@ def precompute_gp_plot_data(
         plot_data={},
         df_metrics=df_metrics,
     )
-    return {
-        plot_die: {
-            "timeline": compute_gp_die_flux_timeline_data(temp_res, plot_die),
-            "kernel_contributions": compute_gp_kernel_contributions(
-                temp_res, plot_die
-            ),
-        }
-    }
+    entry: dict[str, Any] = {}
+    if precompute_timeline:
+        entry["timeline"] = compute_gp_die_flux_timeline_data(
+            temp_res, plot_die
+        )
+    if precompute_kernel_contributions:
+        entry["kernel_contributions"] = compute_gp_kernel_contributions(
+            temp_res, plot_die
+        )
+    return {plot_die: entry}

@@ -292,6 +292,9 @@ def _resolve_gp_tools(df_meta: pd.DataFrame, cfg: dict[str, Any]) -> list[str]:
 def run_gp_flux_pipeline(
     df_meta: pd.DataFrame,
     config: dict[str, Any] | None = None,
+    *,
+    precompute_timeline: bool = True,
+    precompute_kernel_contributions: bool = True,
 ) -> GPFluxResult:
     """Train GP models per (tool, material, recipe) group and evaluate metrics."""
     cfg = resolve_subconfig(GPFluxConfig, config)
@@ -343,7 +346,12 @@ def run_gp_flux_pipeline(
 
     df_metrics = evaluate_gp_die_flux_models(models_dict, datasets_dict)
     plot_data = precompute_gp_plot_data(
-        models_dict, datasets_dict, cfg, df_metrics
+        models_dict,
+        datasets_dict,
+        cfg,
+        df_metrics,
+        precompute_timeline=precompute_timeline,
+        precompute_kernel_contributions=precompute_kernel_contributions,
     )
     return GPFluxResult(
         models=models_dict,
