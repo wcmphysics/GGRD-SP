@@ -166,7 +166,7 @@ class SpectrumPatchDataset(Dataset):
         return len(self.patch_indices)
 
     def _get_full_spectrum_item(self, global_spec_idx: int) -> dict[str, Any]:
-        """Retrieve full spectrum item across single or concatenated datasets."""
+        """Retrieve full spectrum across single or concatenated datasets."""
         if len(self.full_datasets) == 1:
             return self.full_datasets[0][global_spec_idx]
         import bisect
@@ -183,7 +183,7 @@ class SpectrumPatchDataset(Dataset):
 
     @property
     def y(self) -> torch.Tensor:
-        """Dynamic stacked view of target patches for backwards compatibility."""
+        """Dynamic stacked view of target patches for compatibility."""
         return torch.stack([self[i]["y"] for i in range(len(self))], dim=0)
 
     @staticmethod

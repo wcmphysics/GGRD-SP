@@ -200,7 +200,7 @@ def train_second_stage_models(
     config: dict[str, Any] | None = None,
     encoding_spec: DatasetEncodingSpec | None = None,
 ) -> SecondStageResult:
-    """Train Stage 9B residual correction models without Bayesian optimization."""
+    """Train Stage 9B residual correction models without Bayesian opt."""
     cfg = config or {}
     base_train_cfg = dict(cfg.get("train_config") or cfg)
     raw_film_cfg = cfg.get("film_config")

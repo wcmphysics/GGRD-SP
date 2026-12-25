@@ -6,7 +6,7 @@ import numpy as np
 from scipy.signal import savgol_filter
 
 from denoise.common import (
-    _validate_spectrum,
+    validate_spectrum,
     run_batch_denoise,
     summarize_denoised_spectrum,
 )
@@ -25,7 +25,7 @@ def get_default_savgol_config() -> dict[str, Any]:
     return resolve_subconfig(DenoiseSavgolConfig)
 
 
-def _resolve_savgol_config(config: dict[str, Any] | None) -> dict[str, Any]:
+def resolve_savgol_config(config: dict[str, Any] | None) -> dict[str, Any]:
     """Validate and merge user Savitzky-Golay configuration with defaults."""
     return resolve_subconfig(DenoiseSavgolConfig, config)
 
@@ -85,9 +85,9 @@ def denoise_spectrum_savgol(
         Tuple of (denoised_signal, confidence_curve,
         (noise_sigma, snr, effective_window_ev)).
     """
-    cfg = _resolve_savgol_config(config)
+    cfg = resolve_savgol_config(config)
     label = f"spectrum meta={dict(meta)}" if meta is not None else "spectrum"
-    energy_arr, intensity_arr, point_spacing, _, _ = _validate_spectrum(
+    energy_arr, intensity_arr, point_spacing, _, _ = validate_spectrum(
         intensity, energy, label
     )
     window_points = _compute_odd_window_points(
@@ -138,7 +138,7 @@ def denoise_batch_savgol(
         Tuple of (signal_curves (B, N), confidence_curves (B, N),
         summary_metrics (B, 3)).
     """
-    cfg = _resolve_savgol_config(config)
+    cfg = resolve_savgol_config(config)
     return run_batch_denoise(
         denoise_spectrum_savgol, intensities, energies, metas, cfg
     )

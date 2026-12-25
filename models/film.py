@@ -35,22 +35,25 @@ def _parse_required_float(val: Any, field_name: str) -> float:
         ) from err
 
 
+def _extract_dict_column(meta: dict[str, Any], key: str, n: int) -> list[Any]:
+    """Extract a length-n list for a metadata key stored in a dict."""
+    val = meta.get(key)
+    is_seq = (
+        isinstance(val, (list, tuple, np.ndarray, torch.Tensor))
+        and not isinstance(val, (str, bytes))
+        and getattr(val, "ndim", 1) >= 1
+    )
+    if is_seq and len(val) == n:
+        return list(val)
+    if n == 1:
+        return [val]
+    return list(val) if is_seq else [val] * n
+
+
 def _extract_meta_column(meta: Any, key: str, n: int) -> list[Any]:
     """Extract a list of length n for a metadata key from dict or list."""
     if isinstance(meta, dict):
-        val = meta.get(key)
-        is_seq = (
-            isinstance(val, (list, tuple, np.ndarray, torch.Tensor))
-            and not isinstance(val, (str, bytes))
-            and getattr(val, "ndim", 1) >= 1
-        )
-        if is_seq and len(val) == n:
-            return list(val)
-        if n == 1:
-            return [val]
-        if is_seq:
-            return list(val)
-        return [val] * n
+        return _extract_dict_column(meta, key, n)
     if isinstance(meta, list) and meta:
         return [m.get(key) if isinstance(m, dict) else None for m in meta]
     return [None] * n
@@ -436,7 +439,7 @@ REQUIRED_FILM_ENCODE_KEYS = (
 
 
 def _validate_film_config_keys(cfg: dict[str, Any]) -> None:
-    """Strictly validate that required encode_* flags are present without fallbacks."""
+    """Validate required encode_* flags are present without fallbacks."""
     missing = [k for k in REQUIRED_FILM_ENCODE_KEYS if k not in cfg]
     if missing:
         raise KeyError(
@@ -452,7 +455,7 @@ def prepare_film_condition_tensor(
     device: torch.device | None = None,
     energy_bounds: torch.Tensor | np.ndarray | None = None,
 ) -> dict[str, torch.Tensor]:
-    """Extract and pack conditioning features from metadata directly without fallbacks.
+    """Extract and pack metadata conditioning features without fallbacks.
 
     Guarantees zero target leakage: only source measurements, die one-hot,
     and explicit tool one-hot are used.
@@ -701,7 +704,7 @@ class FiLMGenerator(nn.Module):
         energy_scale_ev: float = 1000.0,
         extra_config: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Export canonical conditioning configuration matching this generator."""
+        """Export canonical conditioning config matching this generator."""
         base: dict[str, Any] = {
             **self.config,
             "num_samples": num_samples,

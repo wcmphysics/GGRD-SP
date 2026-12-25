@@ -553,7 +553,7 @@ class TrainConfig(BaseModel):
     )
     @classmethod
     def validate_kernel_size_odd(cls, val: int, info: Any) -> int:
-        """Ensure convolutional/stencil kernel size is a positive odd integer."""
+        """Ensure conv/stencil kernel size is a positive odd integer."""
         if val % 2 == 0:
             raise ValueError(
                 f"{info.field_name} must be an odd integer, got {val}"

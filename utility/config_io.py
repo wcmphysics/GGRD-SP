@@ -77,7 +77,7 @@ def deep_merge_override(
     override: dict[str, Any],
     path: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Recursively merge override onto base, replacing lists and map sections."""
+    """Recursively merge override onto base, replacing lists and maps."""
     merged = copy.deepcopy(base)
     for key, val in override.items():
         next_path = (*path, str(key))
@@ -97,7 +97,7 @@ def load_model_yaml(
     *,
     _seen: tuple[Path, ...] = (),
 ) -> dict[str, Any]:
-    """Load a dedicated model YAML, recursively resolving any 'extends' parent."""
+    """Load a dedicated model YAML, recursively resolving 'extends'."""
     path = Path(file_path).resolve()
     if path in _seen:
         cycle_nodes = (*_seen[_seen.index(path) :], path)
@@ -138,7 +138,7 @@ def load_model_yaml(
 def _resolve_candidate_file(
     file_name: str, config_dir: str | Path | None = None
 ) -> Path | None:
-    """Find first existing file across config_dir and DEFAULT_BASE_CONFIG_DIR."""
+    """Find first existing file in config_dir or DEFAULT_BASE_CONFIG_DIR."""
     candidates: list[Path] = []
     if config_dir is not None:
         cfg_path = Path(config_dir)
@@ -321,7 +321,7 @@ def load_layered_raw_config(
     file_path: str | Path,
     base_dir: str | Path | None = None,
 ) -> tuple[dict[str, Any], Path]:
-    """Load base + model defaults + optional experiment overlay into raw dict."""
+    """Load base + model defaults + optional experiment overlay as dict."""
     target_path = Path(file_path)
     raw_target = load_yaml(target_path)
 

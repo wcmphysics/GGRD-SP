@@ -41,7 +41,7 @@ def _csv_cell_value(value: Any) -> str:
 def _allocate_run_paths(
     output_dir: Path, model_token: str, region_token: str
 ) -> tuple[str, Path, Path]:
-    """Allocate non-colliding BO JSON and CSV paths without filename timestamp."""
+    """Allocate non-colliding BO JSON/CSV paths without filename timestamp."""
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     suffix_name = f"{model_token}_{region_token}"
     counter = 0

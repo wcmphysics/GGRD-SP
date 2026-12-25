@@ -129,7 +129,7 @@ def _build_homo1d_canonical_defaults(
 
 @dataclass(frozen=True)
 class ModelRegistration:
-    """Unified registration binding a ModelSpec, class, and optional BO hooks."""
+    """Unified registration binding ModelSpec, class, and optional BO hooks."""
 
     spec: ModelSpec
     model_class: type[nn.Module]

@@ -1,6 +1,7 @@
 """Search-space partitioning, Ax hierarchy, and valid-grid utilities."""
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 import itertools
 import json
 import math
@@ -676,15 +677,21 @@ def enumerate_valid_combinations(
     return valid_pool, len(valid_pool), total_combos
 
 
+@dataclass(frozen=True)
+class SearchSpaceContext:
+    """Canonical key metadata for unseen valid combo selection."""
+
+    tracked_keys: Sequence[str]
+    fixed_keys: frozenset[str] | set[str] | None = None
+    canon_defaults: dict[str, Any] | None = None
+    model_type: str | None = None
+
+
 def pick_unseen_valid_combo(
     valid_pool: list[dict[str, Any]],
     seen_keys: set[str],
-    tracked_keys: Sequence[str],
     rng: random.Random,
-    fixed_keys: frozenset[str] | set[str] | None = None,
-    canon_defaults: dict[str, Any] | None = None,
-    *,
-    model_type: str | None = None,
+    space_ctx: SearchSpaceContext,
 ) -> dict[str, Any] | None:
     """Select a random unseen valid parameter dict, or None if exhausted."""
     unseen = [
@@ -692,10 +699,10 @@ def pick_unseen_valid_combo(
         for p in valid_pool
         if canonical_param_key(
             p,
-            tracked_keys,
-            fixed_keys=fixed_keys,
-            canon_defaults=canon_defaults,
-            model_type=model_type,
+            space_ctx.tracked_keys,
+            fixed_keys=space_ctx.fixed_keys,
+            canon_defaults=space_ctx.canon_defaults,
+            model_type=space_ctx.model_type,
         )
         not in seen_keys
     ]

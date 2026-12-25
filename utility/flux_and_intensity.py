@@ -253,7 +253,7 @@ def _standardize_feature_per_tool(
     unit_label: str,
     is_datetime: bool = False,
 ) -> None:
-    """Standardize a numerical or datetime feature per tool based on fit_split."""
+    """Standardize a numeric or datetime feature per tool using fit_split."""
     has_tool = "tool" in df_res.columns
     tools = (
         sorted(df_res["tool"].dropna().unique())

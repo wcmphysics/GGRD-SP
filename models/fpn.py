@@ -174,7 +174,7 @@ class FPN1D(BaseSpectralModel1D):
     def _build_fusion_head(
         self, cfg: dict[str, Any], act_name: str
     ) -> None:
-        """Construct multi-scale fusion head, FiLM generator, and output conv."""
+        """Construct multi-scale fusion head, FiLM generator, output conv."""
         fused_in_channels = self.depth * self.fpn_pyramid_channel
         self.fuse_conv = build_conv1d_layer(
             (fused_in_channels, self.fpn_pyramid_channel),

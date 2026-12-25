@@ -7,7 +7,7 @@ from scipy.fft import dct, idct
 from scipy.signal import butter, sosfiltfilt
 
 from denoise.common import (
-    _validate_spectrum,
+    validate_spectrum,
     run_batch_denoise,
     summarize_denoised_spectrum,
 )
@@ -26,7 +26,7 @@ def get_default_fourier_config() -> dict[str, Any]:
     return resolve_subconfig(DenoiseFourierConfig)
 
 
-def _resolve_fourier_config(config: dict[str, Any] | None) -> dict[str, Any]:
+def resolve_fourier_config(config: dict[str, Any] | None) -> dict[str, Any]:
     """Validate and merge user Fourier/low-pass configuration with defaults."""
     return resolve_subconfig(DenoiseFourierConfig, config)
 
@@ -111,9 +111,9 @@ def denoise_spectrum_fourier(
         Tuple of (denoised_signal, confidence_curve,
         (noise_sigma, snr, cutoff_wavelength_ev)).
     """
-    cfg = _resolve_fourier_config(config)
+    cfg = resolve_fourier_config(config)
     label = f"spectrum meta={dict(meta)}" if meta is not None else "spectrum"
-    _, intensity_arr, point_spacing, _, _ = _validate_spectrum(
+    _, intensity_arr, point_spacing, _, _ = validate_spectrum(
         intensity, energy, label
     )
 
@@ -181,7 +181,7 @@ def denoise_batch_fourier(
         Tuple of (signal_curves (B, N), confidence_curves (B, N),
         summary_metrics (B, 3)).
     """
-    cfg = _resolve_fourier_config(config)
+    cfg = resolve_fourier_config(config)
     return run_batch_denoise(
         denoise_spectrum_fourier, intensities, energies, metas, cfg
     )

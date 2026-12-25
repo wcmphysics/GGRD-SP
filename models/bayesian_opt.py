@@ -16,6 +16,7 @@ from torch.utils.data import Dataset
 
 from models.bo_recorder import BayesianOptTrialRecorder
 from models.bo_search_space import (
+    SearchSpaceContext,
     build_ax_search_space,
     build_canonical_defaults,
     canonical_param_key,
@@ -374,11 +375,13 @@ def _acquire_unique_valid_trial(
     fallback = pick_unseen_valid_combo(
         valid_pool,
         seen_keys,
-        tracked_keys,
         ctx["rng"],
-        fixed_keys=fixed_keys,
-        canon_defaults=canon_defaults,
-        model_type=model_type,
+        SearchSpaceContext(
+            tracked_keys=tracked_keys,
+            fixed_keys=fixed_keys,
+            canon_defaults=canon_defaults,
+            model_type=model_type,
+        ),
     )
     if fallback is None:
         return None

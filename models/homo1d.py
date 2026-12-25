@@ -260,7 +260,7 @@ class EnergyCalibrationWarp1D(nn.Module):
 
 
 class PhysicalResolutionKernel1D(nn.Module):
-    """Block 2: Unit-sum physical-eV stencil kernel for differential resolution."""
+    """Block 2: Unit-sum physical-eV stencil kernel for differential FWHM."""
 
     def __init__(
         self,
@@ -664,7 +664,7 @@ class Homo1D(BaseSpectralModel1D):
         Full regional spectrum length in data points.
     config : dict[str, Any] | None, optional
         Model hyperparameters (curve mode, polynomial degrees, resolution kernel
-        points/span, inelastic tail, optional micro-refinement, and hardware FiLM).
+        points/span, inelastic tail, optional micro-CNN, and hardware FiLM).
     """
 
     supports_sliding_window = False

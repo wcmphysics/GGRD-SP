@@ -87,7 +87,7 @@ def _partition_session_group(
             f"session(s), need >= {len(eligible_splits)} for splits {eligible_splits}."
         )
 
-    # Shuffle and slice sessions using renormalized ratios for 2- or 3-way splits.
+    # Shuffle and slice sessions using renormalized 2- or 3-way ratios.
     shuffled = [str(s) for s in rng.permutation(sessions)]
     total = sum(active_ratios)
     if len(eligible_splits) == 2:
@@ -172,7 +172,7 @@ def _execute_code_name_split(
 def _filter_paired_source_rows(
     df_meta: pd.DataFrame, cfg: dict[str, Any]
 ) -> pd.DataFrame:
-    """Return paired source rows matching optional source/target tool filters."""
+    """Return paired source rows matching optional tool filters."""
     source_tool = cfg.get("source_tool")
     target_tool = cfg.get("target_tool")
     condition = df_meta["target_measurement_id"].notna()

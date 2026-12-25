@@ -1,6 +1,6 @@
 """1D ASPP neural network architecture for spectral transformation.
 
-Adapts 1D Atrous Spatial Pyramid Pooling (ASPP) principles to sequence-to-sequence
+Adapts 1D Atrous Spatial Pyramid Pooling (ASPP) principles to seq2seq
 spectral modeling:
 1. Multi-Grid 1D ResNet backbone with customizable dilation rates.
 2. 1D Atrous Spatial Pyramid Pooling (ASPP) with multiple dilations.

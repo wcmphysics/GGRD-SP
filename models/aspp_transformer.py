@@ -577,7 +577,7 @@ class ChannelAttentionGate1D(nn.Module):
         nn.init.zeros_(self.fc2.bias)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Recalibrate (B, C, L) multi-FOV features via dynamic channel gates."""
+        """Recalibrate (B, C, L) multi-FOV features via channel gating."""
         if x.dim() != 3 or x.size(1) != self.channels:
             raise ValueError(
                 f"ChannelAttentionGate1D expected 3D tensor of shape "

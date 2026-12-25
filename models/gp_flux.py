@@ -296,7 +296,7 @@ def run_gp_flux_pipeline(
     precompute_timeline: bool = True,
     precompute_kernel_contributions: bool = True,
 ) -> GPFluxResult:
-    """Train GP models per (tool, material, recipe) group and evaluate metrics."""
+    """Train GP models per (tool, material, recipe) group and score metrics."""
     cfg = resolve_subconfig(GPFluxConfig, config)
     tools_to_run = _resolve_gp_tools(df_meta, cfg)
     groups = _discover_material_recipe_groups(df_meta)

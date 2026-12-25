@@ -11,26 +11,26 @@ import torch
 from tqdm.auto import tqdm
 
 from denoise.common import (
-    _select_denoise_rows,
-    _select_spectra,
+    select_denoise_rows,
+    select_spectra,
 )
 from denoise.fourier import (
-    _resolve_fourier_config,
+    resolve_fourier_config,
     denoise_batch_fourier,
     get_default_fourier_config,
 )
 from denoise.gp import (
-    _resolve_gp_config,
+    resolve_gp_config,
     denoise_batch_gp,
     get_default_gp_denoise_config,
 )
 from denoise.savgol import (
-    _resolve_savgol_config,
+    resolve_savgol_config,
     denoise_batch_savgol,
     get_default_savgol_config,
 )
 from denoise.wavelet import (
-    _resolve_wavelet_config,
+    resolve_wavelet_config,
     denoise_batch_wavelet,
     get_default_wavelet_config,
 )
@@ -47,10 +47,10 @@ _BATCH_DENOISE_REGISTRY = {
 }
 
 _METHOD_RESOLVERS = {
-    "savgol": _resolve_savgol_config,
-    "wavelet": _resolve_wavelet_config,
-    "fourier": _resolve_fourier_config,
-    "gp": _resolve_gp_config,
+    "savgol": resolve_savgol_config,
+    "wavelet": resolve_wavelet_config,
+    "fourier": resolve_fourier_config,
+    "gp": resolve_gp_config,
 }
 
 _NEW_META_COLUMNS: tuple[str, ...] = (
@@ -112,7 +112,7 @@ def _resolve_noise_analysis_config(
 
     merged = {**cfg, **user_cfg}
     validated = resolve_subconfig(NoiseAnalysisConfig, merged)
-    return _resolve_gp_config(validated)
+    return resolve_gp_config(validated)
 
 
 def _init_worker() -> None:
@@ -217,7 +217,7 @@ def perform_spectral_noise_analysis(
     Returns
     -------
     NoiseAnalysisResult
-        Typed result with enriched ``bundle``, ``ary_signal``, and ``ary_noise``.
+        Typed result with enriched ``bundle``, ``ary_signal``, ``ary_noise``.
     """
     ary_intensity, ary_energy, df_meta = (
         data.ary_intensity,
@@ -230,7 +230,7 @@ def perform_spectral_noise_analysis(
             f"ary_intensity {ary_intensity.shape} and ary_energy "
             f"{ary_energy.shape} must be 2D arrays of the same shape."
         )
-    selected = _select_spectra(df_meta, cfg)
+    selected = select_spectra(df_meta, cfg)
     spectrum_indices = selected["spectrum_index"].to_numpy()
     if (
         spectrum_indices.min() < 0
@@ -433,7 +433,7 @@ def denoise_regional_spectra(
 
     ary_non_denoised = copy.deepcopy(ary_intensity)
     ary_denoised = copy.deepcopy(ary_intensity)
-    selected = _select_denoise_rows(df_meta, cfg)
+    selected = select_denoise_rows(df_meta, cfg)
     if selected.empty:
         b_raw = SpectralDataBundle(ary_non_denoised, ary_energy, df_meta).validate()
         b_den = SpectralDataBundle(ary_denoised, ary_energy, df_meta).validate()

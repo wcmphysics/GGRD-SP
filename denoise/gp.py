@@ -10,7 +10,7 @@ import torch
 from linear_operator.operators import DiagLinearOperator
 
 from denoise.common import (
-    _validate_spectrum,
+    validate_spectrum,
     run_batch_denoise,
 )
 from schemas.common import resolve_subconfig
@@ -97,7 +97,7 @@ def get_default_gp_denoise_config() -> dict[str, Any]:
     return resolve_subconfig(DenoiseGPConfig)
 
 
-def _resolve_gp_config(config: dict[str, Any] | None) -> dict[str, Any]:
+def resolve_gp_config(config: dict[str, Any] | None) -> dict[str, Any]:
     """Merge user GP configuration over defaults and validate via schema."""
     return resolve_subconfig(DenoiseGPConfig, config)
 
@@ -184,10 +184,10 @@ def _run_single_spectrum_gp_fit(
     record_history: bool = False,
 ) -> tuple[SpectrumExactGPModel, dict[str, list[float]]]:
     """Fit an exact GP to one spectrum and optionally record history."""
-    cfg = _resolve_gp_config(config)
+    cfg = resolve_gp_config(config)
     label = f"spectrum meta={dict(meta)}" if meta is not None else "spectrum"
     energy_arr, intensity_arr, spacing, energy_range, intensity_scale = (
-        _validate_spectrum(intensity, energy, label)
+        validate_spectrum(intensity, energy, label)
     )
 
     energy_center = float(energy_arr.mean())
@@ -328,7 +328,7 @@ def create_mean_and_confidence_curves(
     tuple[np.ndarray, np.ndarray]
         ``(mean_curve, confidence_interval_curve)`` in intensity units.
     """
-    cfg = _resolve_gp_config(config)
+    cfg = resolve_gp_config(config)
     energy_arr = np.asarray(energy, dtype=np.float64)
     if energy_arr.ndim != 1 or not np.isfinite(energy_arr).all():
         raise ValueError("energy must be a finite 1D array.")
@@ -414,7 +414,7 @@ def denoise_spectrum_gp(
         Tuple of (mean_curve, confidence_curve,
         (noise_sigma, snr, lengthscale_ev)).
     """
-    cfg = _resolve_gp_config(config)
+    cfg = resolve_gp_config(config)
     gp_model = fit_regional_spectrum_by_gp(intensity, energy, cfg, meta=meta)
     mean_curve, confidence_curve = create_mean_and_confidence_curves(
         gp_model, energy, cfg
@@ -441,7 +441,7 @@ def _build_batched_gp_model(
     """Validate batch spectra and construct a batched exact GP model."""
     batch_size = len(labels)
     prepared = [
-        _validate_spectrum(i, e, lbl)
+        validate_spectrum(i, e, lbl)
         for i, e, lbl in zip(intensities, energies, labels)
     ]
     energies_arr = np.stack([p[0] for p in prepared])
@@ -624,7 +624,7 @@ def denoise_batch_gp(
         Tuple of (signal_curves (B, N), confidence_curves (B, N),
         summary_metrics (B, 3)).
     """
-    cfg = _resolve_gp_config(config)
+    cfg = resolve_gp_config(config)
     if cfg["batch_size"] == 1:
         return _analyse_sequential_gp(intensities, energies, metas, cfg)
     try:

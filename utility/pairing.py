@@ -400,7 +400,7 @@ def _prepare_pairing_setup(
     merged_config = resolve_subconfig(PairingConfig, config)
     _validate_runtime_pairing_config(merged_config)
 
-    # Validate metadata DataFrame required columns and normalize measurement time.
+    # Validate metadata required columns and normalize measurement time.
     required_cols = {
         "tool",
         "measurement_id",

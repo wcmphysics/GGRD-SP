@@ -4,7 +4,7 @@ Provides ``ResNet1Homo1D``, ``UNet1Homo1D``, and ``ASPP1Homo1D``, which enforce
 positive 1-homogeneity ``f(c * x) == c * f(x)`` for all ``c > 0`` by:
 1. Disabling all ``Conv1d`` biases (``bias=False``).
 2. Strictly rejecting ``use_batch_norm=True``.
-3. Using multiplicative (scale-only) inter-layer FiLM modulation (ignoring beta).
+3. Using multiplicative (scale-only) inter-layer FiLM (ignoring beta).
 4. Strictly rejecting ``use_energy_input_channels=True``.
 5. Strictly rejecting intensity-coupled FiLM encodings (``encode_flux`` and
    ``encode_relative_intensity``) when ``use_film=True``.

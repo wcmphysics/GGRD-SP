@@ -12,7 +12,7 @@ _VALID_METHODS: tuple[str, ...] = ("savgol", "wavelet", "fourier", "gp")
 _VALID_APPLY_TO: tuple[str, ...] = ("both", "source", "target")
 
 
-def _validate_spectrum(
+def validate_spectrum(
     intensity: np.ndarray,
     energy: np.ndarray,
     label: str = "spectrum",
@@ -199,7 +199,7 @@ def _filter_by_dies_and_regions(
     return selected
 
 
-def _select_spectra(
+def select_spectra(
     df_meta: pd.DataFrame,
     cfg: dict[str, Any],
 ) -> pd.DataFrame:
@@ -244,7 +244,7 @@ def resolve_allowed_denoise_tools(cfg: dict[str, Any]) -> set[str]:
     return {source_tool, target_tool}
 
 
-def _select_denoise_rows(
+def select_denoise_rows(
     df_meta: pd.DataFrame,
     cfg: dict[str, Any],
 ) -> pd.DataFrame:

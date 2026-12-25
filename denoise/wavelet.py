@@ -7,7 +7,7 @@ import numpy as np
 import pywt
 
 from denoise.common import (
-    _validate_spectrum,
+    validate_spectrum,
     run_batch_denoise,
     summarize_denoised_spectrum,
 )
@@ -26,7 +26,7 @@ def get_default_wavelet_config() -> dict[str, Any]:
     return resolve_subconfig(DenoiseWaveletConfig)
 
 
-def _resolve_wavelet_config(config: dict[str, Any] | None) -> dict[str, Any]:
+def resolve_wavelet_config(config: dict[str, Any] | None) -> dict[str, Any]:
     """Validate and merge user wavelet configuration with defaults."""
     cfg = resolve_subconfig(DenoiseWaveletConfig, config)
     try:
@@ -191,9 +191,9 @@ def denoise_spectrum_wavelet(
         Tuple of (denoised_signal, confidence_curve,
         (noise_sigma, snr, coarse_scale_ev)).
     """
-    cfg = _resolve_wavelet_config(config)
+    cfg = resolve_wavelet_config(config)
     label = f"spectrum meta={dict(meta)}" if meta is not None else "spectrum"
-    energy_arr, intensity_arr, point_spacing, _, _ = _validate_spectrum(
+    energy_arr, intensity_arr, point_spacing, _, _ = validate_spectrum(
         intensity, energy, label
     )
     wavelet_object = pywt.Wavelet(str(cfg["wavelet_name"]))
@@ -243,7 +243,7 @@ def denoise_batch_wavelet(
         Tuple of (signal_curves (B, N), confidence_curves (B, N),
         summary_metrics (B, 3)).
     """
-    cfg = _resolve_wavelet_config(config)
+    cfg = resolve_wavelet_config(config)
     return run_batch_denoise(
         denoise_spectrum_wavelet, intensities, energies, metas, cfg
     )
