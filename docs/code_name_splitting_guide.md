@@ -10,7 +10,7 @@ Legacy underscore-delimited IDs (e.g., `PMGA_M_J4_00001` → `PMGA`) remain supp
 
 ## Configuration
 
-In `config/config.yaml`, set `splitting.method` to `code_name` and provide `code_name_assignment`:
+In your experiment overlay `config/<experiment>.yaml` (or `config/base/config.yaml`), set `splitting.method` to `code_name` and provide `code_name_assignment`:
 
 ```yaml
 splitting:

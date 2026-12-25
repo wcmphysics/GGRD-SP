@@ -139,7 +139,7 @@ In real cross-tool XPS data (e.g., ALD $\text{Al}_2\text{O}_3$ on blanket wafers
 
 ## 5. Multi-Material & Multi-Region Layout Updates (Existing Plots)
 
-The implemented intensity-ratio suite (`visualization/plot_intensity_ratio.py`) uses multi-material and multi-region views so patterns are not obscured by pooling materials or inspecting only a single region:
+The implemented intensity-ratio suite (`diagnostics/plot_intensity_ratio.py`) uses multi-material and multi-region views so patterns are not obscured by pooling materials or inspecting only a single region:
 
 - **`intensity_ratio_calendar_timeline.png` (`plot_ratio_calendar_timeline`):** `3 rows × M cols` separating all unique `material` values (e.g., 6 panels for 2 materials), with per-material `t7_code` swap markers.
 - **`intensity_ratio_spatial_xy.png` (`plot_ratio_spatial_xy`):** `N_non_anchor rows × 3 cols` (one row per non-anchor spectral region).
@@ -151,7 +151,7 @@ The implemented intensity-ratio suite (`visualization/plot_intensity_ratio.py`) 
 
 ## 6. Follow-Up Spot-Overlap & Beam-Footprint Diagnostic Plots
 
-When elevated double-ratio fluctuation appears at small inter-tool spot distance ($d < 0.3\text{ mm}$) while marginal `R_r vs. signed Δt` shows little correlation, enable `spot_overlap_diagnostics: true` (`visualization/plot_spot_overlap.py`) to render six follow-up figures. Plots 1–4 and 6 render **one row per non-anchor spectral region**; Plot 5 compares all non-anchor regions side-by-side alongside the target-region shape overlay inside $d < 0.3\text{ mm}$.
+When elevated double-ratio fluctuation appears at small inter-tool spot distance ($d < 0.3\text{ mm}$) while marginal `R_r vs. signed Δt` shows little correlation, enable `spot_overlap_diagnostics: true` (`diagnostics/plot_spot_overlap.py`) to render six follow-up figures. Plots 1–4 and 6 render **one row per non-anchor spectral region**; Plot 5 compares all non-anchor regions side-by-side alongside the target-region shape overlay inside $d < 0.3\text{ mm}$.
 
 1. **`spot_overlap_distance_by_order.png` (`plot_overlap_distance_by_order`):**
    - Panel A: zoomed `R_r` vs. `inter_tool_spot_distance` (`0–0.8 mm`) split into `Source first (Δt ≥ 0)` vs. `Target first (Δt < 0)` with separate binned medians and shaded IQR bands (`d = 0.3 mm` dashed line).

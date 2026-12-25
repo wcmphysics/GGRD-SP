@@ -8,14 +8,17 @@ GGRD-SP is a sequence-to-sequence machine-learning project for **cross-tool XPS 
 |------|----------|
 | `main.py` | End-to-end pipeline orchestration (stages 1–13 below) |
 | `main_notebook.ipynb` | Exploration |
-| `config/*.yaml` | Experiment overlays (`pmg_pmg_e.yaml`, `nmg_nmg_e.yaml`, `pmg.yaml`, `nmg.yaml`) |
+| `config/*.yaml` | Experiment overlays (`pmg_pmg_e.yaml`, `nmg_nmg_e.yaml`, `pmg.yaml`, `nmg.yaml`, `pmg_2nd_stage.yaml`, etc.) |
 | `config/base/` | Shared pipeline defaults, stage configs (`data_generation`, `denoise`, `gp_flux`), and per-model YAMLs |
 | `config/config.schema.json` | JSON schema for editor autocomplete/hover docs |
-| `models/` | Datasets, loss, networks, FiLM, training, Bayesian optimization, GP flux, inference |
+| `schemas/` | Pydantic v2 validation schemas (`common`, `data`, `denoise`, `model_specs`, `pipeline`, `reporting`, `training`) |
+| `models/` | Datasets, loss, networks, FiLM, training, Bayesian optimization, GP flux, Stage 9B residual models, inference |
 | `denoise/` | Noise analysis and de-noising (`savgol`, `wavelet`, `fourier`, `gp`) |
-| `utility/` | Config loading/schema, pairing, splitting, preprocessing, normalization, patching, quantification, evaluation, reporting |
-| `visualization/` | Plotting modules and the config-driven dispatcher |
-| `tests/` | `unittest` test suite (`test_*.py`) |
+| `utility/` | Config loading/IO, `SpectralDataBundle` & contracts, pairing, splitting, preprocessing, normalization, standardization, patching, quantification, evaluation, reporting |
+| `diagnostics/` | Data diagnostic metrics, intensity-ratio/spot-overlap plots, and `PlotSpec` adapters |
+| `benchmarks/` | Standalone ΔE benchmark scripts and benchmark plotting utilities |
+| `visualization/` | Plotting modules, declarative `registry.py`, and 3-state `save_only` dispatcher |
+| `tests/` | `unittest` test suite (`test_*.py`) and shared `helpers.py` |
 | `docs/` | Documentation |
 
 ## Tech Stack
@@ -35,7 +38,7 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
 - **1-Homogeneity (`f(c·x) = c·f(x)` for `c > 0`):** essential for generalizing from QC-only training to unseen EXP conditions. Models that rely on additive biases, QC-frozen BatchNorm statistics, or stoichiometry-coupled FiLM features (`encode_relative_intensity`, raw `encode_flux`) memorize QC templates and fail on large EXP shifts. Prefer strictly 1-homogeneous operators (e.g., `model_type: 1homo`, bias-free/BatchNorm-free layers, and hardware-only conditioning) when targeting QC-to-EXP transfer.
 
 ## Pipeline Stages
-Each stage has its own config section in `config/config.yaml`.
+Each stage has its own config section in `config/base/config.yaml` (overridden by `config/<experiment>.yaml`).
 
 ### 1. Data reading / generation 
 Build `ary_intensity`, `ary_energy`, and `df_meta` as defined above.
@@ -127,19 +130,27 @@ Build `ary_intensity`, `ary_energy`, and `df_meta` as defined above.
   | Key | Architecture |
   |-----|--------------|
   | `resnet` | `num_layers` conv layers (default 3) + shortcut; reflection padding keeps the length; kernel size and stride are tunable; supports `film_shortcut: true` |
+  | `resnet_1homo` | Bias-free, BatchNorm-free strictly 1-homogeneous 1-D ResNet with multiplicative-only FiLM |
   | `unet` | `y = x + UNet(x)` when `shortcut: true` (default) or `y = UNet(x)` when `shortcut: false`, depth 3 by default |
+  | `unet_1homo` | Bias-free, BatchNorm-free strictly 1-homogeneous 1-D UNet |
   | `aspp` | 1-D ASPP (parallel dilated convolutions) |
-  | `1homo` | Strictly 1-homogeneous physical operator (energy warp, physical-eV resolution stencil, smooth IERF gain + inelastic tail, optional bias-free micro-CNN) |
+  | `aspp_1homo` | Bias-free, BatchNorm-free strictly 1-homogeneous 1-D ASPP |
+  | `aspp_with_transformer` | Multi-FOV ASPP backbone with RoPE transformer cross-FOV fusion (requires energy input; no sliding window) |
+  | `inception_time` | Multi-scale 1-D InceptionTime residual blocks |
+  | `tcn` | Temporal Convolutional Network with dilated causal/padded blocks (no early energy input channels) |
+  | `fpn` | 1-D Feature Pyramid Network with multi-scale fusion head |
+  | `1homo` | Strictly 1-homogeneous physical operator (energy warp, physical-eV resolution stencil, smooth IERF gain + inelastic tail, optional bias-free micro-CNN/UNet) |
 
+- **Stage 9B (`second_stage`)**: optional residual correction model trained on top of Stage 9 predictions (`models/residual_stage.py`) with isolated nested `film_config` and `quantification` configs.
 - **FiLM** (`train_config.use_film`): `h' = γ(c)·h + β(c)`.
-  - The condition `c` contains: die index, source/target tool index, `time_standardized`, standardized source die flux, region index, relative intensity, energy bounds / `energy_scale_ev`, and a material element multi-hot vector. None of these may leak target information.
+  - The condition `c` contains: scalar categorical indices (`die_index`, `source_tool_index`, `target_tool_index`, `region_index`) and `element_bitmask`, `time_standardized`, standardized source die flux, relative intensity, and energy bounds / `energy_scale_ev`. None of these may leak target information.
   - Energy bounds: conv blocks encode the window bounds when sliding window is on and the regional bounds when it's off. The scaled-shortcut FiLM always encodes the regional energy bounds of the fed spectrum, remaining fixed across moving sliding windows.
-- **Search space (`bayesian_opt.search_space`):** each `config/<model>.yaml` lists all searchable parameters as candidate lists (`[val]` = fixed override, `[v1, v2, ...]` = searched via Ax discrete `ChoiceParameter`, supporting scalars and list-of-lists; omitted parameters use `train_config`). Per-trial results are written after every trial to timestamped JSON/CSV files in `bayesian_opt.output_directory` (`output/`).
+- **Search space (`bayesian_opt.search_space`):** each `config/base/<model>.yaml` lists all searchable parameters as candidate lists (`[val]` = fixed override, `[v1, v2, ...]` = searched via Ax discrete `ChoiceParameter`, supporting scalars and list-of-lists; omitted parameters use `train_config`). Per-trial results are written after every trial to timestamped JSON/CSV files in `bayesian_opt.output_directory` (`output/`).
 
 ### 10. Prediction
 - Predicts target spectra for train, val, and test. Sliding-window models predict per patch (conditioned on patch energy bounds) and then reconstruct the full spectrum.
 - `clamp_non_negative: true` clamps predictions at 0 to ensure non-negativity of a spectrum.
-- Returns `(ary_intensity_pred, ary_energy_pred, df_meta_pred)`, keeping the energy grids and source metadata.
+- Returns `SpectralDataBundle(ary_intensity_pred, ary_energy_pred, df_meta_pred)`, keeping the energy grids and source metadata (unpacks identically as a `NamedTuple`).
 
 ### 11. Evaluation
 - Computed per sample and aggregated per region:
@@ -158,7 +169,7 @@ Build `ary_intensity`, `ary_energy`, and `df_meta` as defined above.
 - Reports MAE and base MAE across `source_atomic_percentage`, `target_atomic_percentage`, and `predicted_atomic_percentage`, per split and element.
 
 ### 13. Visualization
-Plots should go here and controlled by the dispatcher with one boolean toggle per plot:
+Controlled by the declarative `visualization/registry.py` (`PlotSpec`) and `visualization/dispatcher.py` (`dispatch_visualizations`) with single-source `PlotTogglesConfig` (`extra="forbid"`, 23 toggles in `config/base/config.yaml:visualization.plots`). Both `visualization.show_plots` and every per-plot toggle support 3 states: `True` (save + display), `False` (skip), and `"save_only"` (save + immediately close figure):
 - GP flux timeline with maintenance steps
 - Pairing timeline
 - Flux and mean intensity vs. time

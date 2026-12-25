@@ -1,12 +1,12 @@
 # Intensity Ratio Diagnostics — FAQ
 
-Answers regarding the implementation of the intensity-ratio diagnostic metrics and plots in `utility/intensity_ratio.py` and `visualization/plot_intensity_ratio.py`.
+Answers regarding the implementation of the intensity-ratio diagnostic metrics and plots in `diagnostics/intensity_ratio.py` and `diagnostics/plot_intensity_ratio.py`.
 
 ---
 
 ## 1. How is the double ratio defined?
 
-For a paired `(source, target)` spectrum of region $r$ on the same `(measurement_id, die)` and an anchor region $a$ (default `"O1s"`, or the first sorted region if `"O1s"` is absent), we first normalize each tool's signal by its own anchor signal, then divide target by source (`utility/intensity_ratio.py`):
+For a paired `(source, target)` spectrum of region $r$ on the same `(measurement_id, die)` and an anchor region $a$ (default `"O1s"`, or the first sorted region if `"O1s"` is absent), we first normalize each tool's signal by its own anchor signal, then divide target by source (`diagnostics/intensity_ratio.py`):
 
 $$R_r = \frac{I_{\text{target}, r} / I_{\text{target}, a}}{I_{\text{source}, r} / I_{\text{source}, a}}$$
 
@@ -30,7 +30,7 @@ Switch between them via `metric: "peak"` (default) or `metric: "net_area"`.
 
 ## 3. How is the excursion determined in the current code?
 
-In `_flag_excursion_rows` (`utility/intensity_ratio.py`):
+In `_flag_excursion_rows` (`diagnostics/intensity_ratio.py`):
 
 1. **Explicit window (if configured):** if `excursion_window: [start, end]` is provided, every row with `start <= time <= end` is flagged `is_excursion = True`.
 2. **Automatic MAD outlier detection (default):** on the `target_region` rows (default `"C1s"` if present, else `example_region`), it computes the median and scaled Median Absolute Deviation (MAD) of $\log(R_r)$:
@@ -49,7 +49,7 @@ It measures **how much of the variation in $\log(R_r)$** (for `target_region`) c
 
 $$R^2 = 1 - \frac{\sum (y_i - \hat{y}_i)^2}{\sum (y_i - \bar{y})^2}$$
 
-What each element in `plot_ratio_variance_decomposition` (`visualization/plot_intensity_ratio.py`) means:
+What each element in `plot_ratio_variance_decomposition` (`diagnostics/plot_intensity_ratio.py`) means:
 
 - **6 cumulative x-axis bars** (each bar includes all previous feature groups):
   1. `smooth(time)` — cubic spline of calendar date
