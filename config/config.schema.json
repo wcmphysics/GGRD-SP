@@ -1253,10 +1253,6 @@
     "DenoiseComparisonConfig": {
       "description": "Settings for the standalone denoising comparison.",
       "properties": {
-        "enabled": {
-          "title": "Enabled",
-          "type": "boolean"
-        },
         "spectrum": {
           "$ref": "#/$defs/ComparisonSpectrumConfig"
         },
@@ -1290,7 +1286,6 @@
         }
       },
       "required": [
-        "enabled",
         "spectrum",
         "output_directory",
         "fourier",
@@ -2522,6 +2517,313 @@
       "title": "PairingConfig",
       "type": "object"
     },
+    "PlotTogglesConfig": {
+      "additionalProperties": false,
+      "description": "Canonical per-plot mode switches (True, False, or 'save_only').",
+      "properties": {
+        "atomic_percentage_distributions": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Atomic Percentage Distributions"
+        },
+        "atomic_percentage_mae": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": true,
+          "title": "Atomic Percentage Mae"
+        },
+        "denoise_atomic_percentage_mae": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Denoise Atomic Percentage Mae"
+        },
+        "denoise_comparison": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Denoise Comparison"
+        },
+        "denoise_spectrum_comparison": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Denoise Spectrum Comparison"
+        },
+        "energy_shift_diagnostics": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": true,
+          "title": "Energy Shift Diagnostics"
+        },
+        "flux_and_averaged_intensity": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Flux And Averaged Intensity"
+        },
+        "gp_die_flux_kernel_contributions": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Gp Die Flux Kernel Contributions"
+        },
+        "gp_die_flux_timeline": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Gp Die Flux Timeline"
+        },
+        "gp_hyperparameter_convergence": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Gp Hyperparameter Convergence"
+        },
+        "intensity_ratio_diagnostics": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": true,
+          "title": "Intensity Ratio Diagnostics"
+        },
+        "max_intensity": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Max Intensity"
+        },
+        "normalized_max_intensity": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Normalized Max Intensity"
+        },
+        "pairing_timeline": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Pairing Timeline"
+        },
+        "prediction_comparison": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": true,
+          "title": "Prediction Comparison"
+        },
+        "regional_spectrum_distribution": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Regional Spectrum Distribution"
+        },
+        "shirley_background": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Shirley Background"
+        },
+        "sliding_window_slices": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": true,
+          "title": "Sliding Window Slices"
+        },
+        "spectral_noise_analysis": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Spectral Noise Analysis"
+        },
+        "split_spectrum_distribution": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Split Spectrum Distribution"
+        },
+        "spot_overlap_diagnostics": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": true,
+          "title": "Spot Overlap Diagnostics"
+        },
+        "tool_comparison": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Tool Comparison"
+        },
+        "training_history": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": true,
+          "title": "Training History"
+        }
+      },
+      "title": "PlotTogglesConfig",
+      "type": "object"
+    },
     "PredictionComparisonPlotConfig": {
       "additionalProperties": true,
       "description": "Session and die selection for prediction_comparison plots.",
@@ -3455,16 +3757,20 @@
       "description": "Diagnostic plotting switches and global display options.",
       "properties": {
         "show_plots": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
           "default": true,
-          "title": "Show Plots",
-          "type": "boolean"
+          "title": "Show Plots"
         },
         "plots": {
-          "additionalProperties": {
-            "type": "boolean"
-          },
-          "title": "Plots",
-          "type": "object"
+          "$ref": "#/$defs/PlotTogglesConfig"
         },
         "atomic_percentage": {
           "$ref": "#/$defs/AtomicPercentagePlotConfig"

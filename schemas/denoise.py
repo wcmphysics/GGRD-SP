@@ -166,7 +166,6 @@ class ComparisonWaveletConfig(BaseModel):
 class DenoiseComparisonConfig(BaseModel):
     """Settings for the standalone denoising comparison."""
 
-    enabled: bool
     spectrum: ComparisonSpectrumConfig
     output_directory: str
     fourier: list[FourierComparisonFilterConfig] = Field(min_length=1)

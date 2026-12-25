@@ -5,7 +5,6 @@ denoise:
     - "Cl2p"
   apply_to: "both"
   denoise_comparison:
-    enabled: true
     spectrum:
       die: 0
       region: "Si2p"

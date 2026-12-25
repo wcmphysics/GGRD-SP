@@ -1,8 +1,57 @@
 """Evaluation, quantification, and visualization schemas (Stages 11-13)."""
 
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+
+PlotMode = StrictBool | Literal["save_only"]
+
+
+def is_plot_active(mode: Any) -> bool:
+    """Return True when a plot mode renders output (True or 'save_only')."""
+    if isinstance(mode, bool):
+        return mode
+    if mode == "save_only":
+        return True
+    raise ValueError(
+        f"Invalid plot mode {mode!r}. Expected True, False, or 'save_only'."
+    )
+
+
+def is_save_only_mode(global_mode: Any, plot_mode: Any) -> bool:
+    """Return True when a plot must be saved and closed without showing."""
+    is_plot_active(global_mode)
+    is_plot_active(plot_mode)
+    return global_mode == "save_only" or plot_mode == "save_only"
+
+
+class PlotTogglesConfig(BaseModel):
+    """Canonical per-plot mode switches (True, False, or 'save_only')."""
+
+    atomic_percentage_distributions: PlotMode = False
+    atomic_percentage_mae: PlotMode = True
+    denoise_atomic_percentage_mae: PlotMode = False
+    denoise_comparison: PlotMode = False
+    denoise_spectrum_comparison: PlotMode = False
+    energy_shift_diagnostics: PlotMode = True
+    flux_and_averaged_intensity: PlotMode = False
+    gp_die_flux_kernel_contributions: PlotMode = False
+    gp_die_flux_timeline: PlotMode = False
+    gp_hyperparameter_convergence: PlotMode = False
+    intensity_ratio_diagnostics: PlotMode = True
+    max_intensity: PlotMode = False
+    normalized_max_intensity: PlotMode = False
+    pairing_timeline: PlotMode = False
+    prediction_comparison: PlotMode = True
+    regional_spectrum_distribution: PlotMode = False
+    shirley_background: PlotMode = False
+    sliding_window_slices: PlotMode = True
+    spectral_noise_analysis: PlotMode = False
+    split_spectrum_distribution: PlotMode = False
+    spot_overlap_diagnostics: PlotMode = True
+    tool_comparison: PlotMode = False
+    training_history: PlotMode = True
+    model_config = ConfigDict(extra="forbid")
 
 
 class MetricsReportConfig(BaseModel):
@@ -56,8 +105,8 @@ class AtomicPercentagePlotConfig(BaseModel):
 class VisualizationConfig(BaseModel):
     """Diagnostic plotting switches and global display options."""
 
-    show_plots: bool = True
-    plots: dict[str, bool] = Field(default_factory=dict)
+    show_plots: PlotMode = True
+    plots: PlotTogglesConfig = Field(default_factory=PlotTogglesConfig)
     atomic_percentage: AtomicPercentagePlotConfig = Field(
         default_factory=AtomicPercentagePlotConfig
     )

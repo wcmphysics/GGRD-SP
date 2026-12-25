@@ -206,6 +206,7 @@ visualization:
     atomic_percentage_distributions: false
     atomic_percentage_mae: true
     denoise_atomic_percentage_mae: false
+    denoise_comparison: false
     denoise_spectrum_comparison: false
     energy_shift_diagnostics: true
     flux_and_averaged_intensity: false
