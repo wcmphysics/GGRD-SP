@@ -12,6 +12,7 @@ import pandas as pd
 
 from utility.bundle import SpectralDataBundle
 from utility.energy_shift import (
+    _estimate_peak_energies_batch,
     compute_paired_energy_shifts,
     estimate_peak_energy,
 )
@@ -53,6 +54,33 @@ class TestPeakEnergyEstimator(unittest.TestCase):
             estimate_peak_energy(np.array([]), np.array([]))
         with self.assertRaises(ValueError):
             estimate_peak_energy(np.ones(5), np.ones(6))
+
+    def test_batch_peak_energy_matches_scalar_exact(self) -> None:
+        """Batched savgol peak estimator matches scalar on all edge cases."""
+        e_asc_1 = np.linspace(450.0, 466.0, 161)  # 0.1 eV step
+        e_asc_2 = np.linspace(525.0, 535.0, 161)  # 0.0625 eV step (diff win)
+        e_desc = e_asc_1[::-1].copy()
+        y_1 = 10.0 + 90.0 * np.exp(-0.5 * ((e_asc_1 - 458.34) / 0.8) ** 2)
+        y_2 = 5.0 + 70.0 * np.exp(-0.5 * ((e_asc_2 - 530.12) / 0.6) ** 2)
+        y_desc = 10.0 + 90.0 * np.exp(-0.5 * ((e_desc - 457.61) / 0.9) ** 2)
+        y_flat = np.full_like(e_asc_1, 20.0)
+        y_nan = y_1.copy()
+        y_nan[5] = np.nan
+        ary_y = np.vstack([y_1, y_2, y_desc, y_flat, y_nan])
+        ary_e = np.vstack([e_asc_1, e_asc_2, e_desc, e_asc_1, e_asc_1])
+
+        batch_res = _estimate_peak_energies_batch(
+            ary_y, ary_e, smooth_window_ev=0.8, top_fraction=0.85
+        )
+        scalar_res = np.array(
+            [
+                estimate_peak_energy(
+                    ary_y[i], ary_e[i], smooth_window_ev=0.8, top_fraction=0.85
+                )
+                for i in range(len(ary_y))
+            ]
+        )
+        np.testing.assert_array_equal(batch_res, scalar_res)
 
 
 class TestEnergyShiftPlots(unittest.TestCase):

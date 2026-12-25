@@ -122,6 +122,109 @@ def _extract_optional_shift_metadata(
     return extra
 
 
+def _peak_centroid_from_smoothed(
+    y_smooth: np.ndarray, e_work: np.ndarray, top_fraction: float
+) -> float:
+    """Compute weighted centroid around max of a smoothed 1D spectrum."""
+    y_min = float(np.min(y_smooth))
+    peak_idx = int(np.argmax(y_smooth))
+    prominence = float(y_smooth[peak_idx] - y_min)
+    if prominence <= 0.0:
+        return float(e_work[peak_idx])
+    thresh = y_min + float(top_fraction) * prominence
+    peak_slice = _contiguous_peak_slice(y_smooth >= thresh, peak_idx)
+    weights = np.maximum(y_smooth[peak_slice] - thresh, 0.0)
+    w_sum = float(np.sum(weights))
+    if w_sum <= 0.0:
+        return float(e_work[peak_idx])
+    return float(np.sum(e_work[peak_slice] * weights) / w_sum)
+
+
+def _compute_savgol_window_lengths(
+    e_work: np.ndarray, smooth_window_ev: float
+) -> np.ndarray:
+    """Compute per-row odd Savitzky-Golay window lengths (0 = skip)."""
+    n_rows, n_pts = e_work.shape
+    if n_pts < 5 or smooth_window_ev <= 0.0:
+        return np.zeros(n_rows, dtype=np.int64)
+    de = np.median(np.abs(np.diff(e_work, axis=1)), axis=1)
+    valid_de = np.isfinite(de) & (de > 0.0)
+    safe_de = np.where(valid_de, de, 1.0)
+    wins = np.rint(smooth_window_ev / safe_de).astype(np.int64)
+    wins = np.where(wins % 2 == 0, wins + 1, wins)
+    max_odd = n_pts if n_pts % 2 == 1 else n_pts - 1
+    wins = np.clip(wins, 5, max_odd)
+    return np.where(valid_de & (wins >= 5), wins, 0)
+
+
+def _estimate_peak_energies_batch(
+    ary_y: np.ndarray,
+    ary_e: np.ndarray,
+    *,
+    smooth_window_ev: float,
+    top_fraction: float,
+) -> np.ndarray:
+    """Estimate sub-grid peak energies across a 2D batch with batched SavGol."""
+    y_arr = np.asarray(ary_y, dtype=np.float64)
+    e_arr = np.asarray(ary_e, dtype=np.float64)
+    n_rows, n_pts = y_arr.shape
+    out = np.full(n_rows, np.nan, dtype=np.float64)
+    if n_rows == 0:
+        return out
+
+    # Route non-finite, short, or non-monotonic rows to scalar estimator.
+    finite = np.all(np.isfinite(y_arr), axis=1) & np.all(
+        np.isfinite(e_arr), axis=1
+    )
+    if n_pts >= 5:
+        diffs = np.diff(e_arr, axis=1)
+        asc = np.all(diffs >= 0.0, axis=1)
+        desc = np.all(diffs <= 0.0, axis=1) & (e_arr[:, 1] < e_arr[:, 0])
+        fast_mask = finite & (asc | desc)
+    else:
+        desc = np.zeros(n_rows, dtype=bool)
+        fast_mask = np.zeros(n_rows, dtype=bool)
+
+    for r_i in np.flatnonzero(~fast_mask):
+        out[r_i] = estimate_peak_energy(
+            y_arr[r_i],
+            e_arr[r_i],
+            smooth_window_ev=smooth_window_ev,
+            top_fraction=top_fraction,
+        )
+    if not np.any(fast_mask):
+        return out
+
+    # Flip strictly descending rows and batch savgol_filter by window length.
+    f_idx = np.flatnonzero(fast_mask)
+    y_work = y_arr[f_idx].copy()
+    e_work = e_arr[f_idx].copy()
+    flip = desc[f_idx]
+    if np.any(flip):
+        y_work[flip] = y_work[flip, ::-1]
+        e_work[flip] = e_work[flip, ::-1]
+
+    wins = _compute_savgol_window_lengths(e_work, smooth_window_ev)
+    y_smooth = y_work.copy()
+    for win in np.unique(wins):
+        if win < 5:
+            continue
+        grp = np.flatnonzero(wins == win)
+        y_smooth[grp] = savgol_filter(
+            y_work[grp],
+            window_length=int(win),
+            polyorder=2,
+            mode="interp",
+            axis=-1,
+        )
+
+    for local_i, global_i in enumerate(f_idx):
+        out[global_i] = _peak_centroid_from_smoothed(
+            y_smooth[local_i], e_work[local_i], top_fraction
+        )
+    return out
+
+
 def compute_paired_energy_shifts(
     data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
@@ -148,24 +251,29 @@ def compute_paired_energy_shifts(
     if paired.empty:
         return pd.DataFrame()
 
-    # Estimate sub-grid peak energies for each paired source/target spectrum.
+    # Batch-estimate sub-grid peak energies for source and target spectra.
+    src_indices = paired["spectrum_index"].to_numpy(dtype=int)
+    tgt_indices = paired["target_spectrum_index"].to_numpy(dtype=int)
+    e_src_all = _estimate_peak_energies_batch(
+        ary_intensity[src_indices],
+        ary_energy[src_indices],
+        smooth_window_ev=smooth_ev,
+        top_fraction=top_frac,
+    )
+    e_tgt_all = _estimate_peak_energies_batch(
+        ary_intensity[tgt_indices],
+        ary_energy[tgt_indices],
+        smooth_window_ev=smooth_ev,
+        top_fraction=top_frac,
+    )
+
     cols = set(paired.columns)
     rows: list[dict[str, Any]] = []
-    for row in paired.itertuples(index=False):
-        src_idx = int(row.spectrum_index)
-        tgt_idx = int(row.target_spectrum_index)
-        e_src = estimate_peak_energy(
-            ary_intensity[src_idx],
-            ary_energy[src_idx],
-            smooth_window_ev=smooth_ev,
-            top_fraction=top_frac,
-        )
-        e_tgt = estimate_peak_energy(
-            ary_intensity[tgt_idx],
-            ary_energy[tgt_idx],
-            smooth_window_ev=smooth_ev,
-            top_fraction=top_frac,
-        )
+    for row, e_src, e_tgt in zip(
+        paired.itertuples(index=False),
+        e_src_all.tolist(),
+        e_tgt_all.tolist(),
+    ):
         mat_val = getattr(row, "material", None)
         code = str(mat_val) if pd.notna(mat_val) and str(mat_val) else "Unknown"
         rows.append(

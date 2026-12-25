@@ -322,6 +322,120 @@ def _require_spectral_bundle(
     return value
 
 
+def _compute_region_metrics_batch(
+    ary_orig: np.ndarray,
+    ary_pred: np.ndarray,
+    region: str,
+    triplets: list[tuple[int, int, int]],
+    lookups: tuple[dict[int, Any], dict[int, Any]],
+    metric_opts: tuple[str, bool, float],
+) -> list[dict[str, Any]]:
+    """Vectorize per-sample evaluation metrics for one region batch."""
+    pred_lookup, orig_lookup = lookups
+    mse_col, norm_by_tgt_max, eps = metric_opts
+    tgt_idx = np.array([t for _, t, _ in triplets], dtype=int)
+    pred_idx = np.array([p for _, _, p in triplets], dtype=int)
+    y_true = ary_orig[tgt_idx]
+    y_pred = ary_pred[pred_idx]
+    diff = y_pred - y_true
+
+    # Guard near-zero target peak intensities before computing relative errors.
+    raw_max_true = np.max(np.abs(y_true), axis=1)
+    low_mask = raw_max_true < eps
+    if np.any(low_mask):
+        for r_val in raw_max_true[low_mask]:
+            warnings.warn(
+                f"Target spectrum max intensity {float(r_val)} is smaller "
+                f"than {eps}; flooring denominator to {eps} to prevent "
+                "division by zero.",
+                UserWarning,
+                stacklevel=3,
+            )
+    max_true = np.where(low_mask, eps, raw_max_true)
+    max_pred = np.max(y_pred, axis=1)
+    mean_sq = np.mean(diff**2, axis=1)
+    mse_vals = mean_sq / (max_true**2) if norm_by_tgt_max else mean_sq
+    rmse_vals = np.sqrt(mean_sq)
+    peak_err = np.abs(max_pred - max_true) / max_true * 100.0
+    cheb_err = np.max(np.abs(diff), axis=1) / max_true * 100.0
+
+    records: list[dict[str, Any]] = []
+    for k, (src_i, tgt_i, pred_i) in enumerate(triplets):
+        p_row = pred_lookup[pred_i]
+        s_row = orig_lookup.get(src_i)
+        t_row = orig_lookup.get(tgt_i)
+        die_raw = p_row.die
+        try:
+            die: int | str = int(die_raw)
+        except (ValueError, TypeError):
+            die = str(die_raw)
+        records.append(
+            {
+                "source_measurement_id": str(
+                    getattr(
+                        p_row,
+                        "source_measurement_id",
+                        s_row.measurement_id if s_row else "",
+                    )
+                ),
+                "target_measurement_id": str(t_row.measurement_id) if t_row else "",
+                "region": region,
+                "die": die,
+                "split": str(getattr(p_row, "split", "all")),
+                mse_col: float(mse_vals[k]),
+                "rmse": float(rmse_vals[k]),
+                "peak_error_percentage": float(peak_err[k]),
+                "chebyshev_error_peak_normalized_percentage": float(cheb_err[k]),
+            }
+        )
+    return records
+
+
+def _build_orig_lookups_and_row_map(
+    df_meta_orig: pd.DataFrame,
+) -> tuple[
+    tuple[
+        dict[tuple[str, str, str], int],
+        set[int],
+        dict[int, tuple[str | None, int | None]],
+        dict[tuple[str, str, str], tuple[str | None, int | None]],
+    ],
+    dict[int, Any],
+]:
+    """Build target matching indices and row lookup in a single pass."""
+    meas_die_reg_to_spec: dict[tuple[str, str, str], int] = {}
+    valid_orig_indices: set[int] = set()
+    src_idx_to_tgt: dict[int, tuple[str | None, int | None]] = {}
+    meas_die_reg_to_tgt: dict[
+        tuple[str, str, str], tuple[str | None, int | None]
+    ] = {}
+    orig_lookup: dict[int, Any] = {}
+
+    for row in df_meta_orig.itertuples():
+        s_idx = int(row.spectrum_index)
+        orig_lookup[s_idx] = row
+        valid_orig_indices.add(s_idx)
+        key = (str(row.measurement_id), _normalize_die_str(row.die), str(row.region))
+        meas_die_reg_to_spec[key] = s_idx
+        tgt_m = getattr(row, "target_measurement_id", None)
+        tgt_s = getattr(row, "target_spectrum_index", None)
+        tgt_m_str = str(tgt_m) if pd.notna(tgt_m) else None
+        tgt_s_int = int(tgt_s) if pd.notna(tgt_s) else None
+        if tgt_m_str is not None or tgt_s_int is not None:
+            src_idx_to_tgt[s_idx] = (tgt_m_str, tgt_s_int)
+            meas_die_reg_to_tgt[key] = (tgt_m_str, tgt_s_int)
+
+    return (
+        (
+            meas_die_reg_to_spec,
+            valid_orig_indices,
+            src_idx_to_tgt,
+            meas_die_reg_to_tgt,
+        ),
+        orig_lookup,
+    )
+
+
 def calculate_prediction_metrics(
     data_original: SpectralDataBundle,
     data_predicted: SpectralDataBundle,
@@ -363,28 +477,32 @@ def calculate_prediction_metrics(
     norm_by_tgt_max = bool(cfg.get("normalized_by_target_max", True))
     mse_col = "MSE_normalized_by_target" if norm_by_tgt_max else "MSE"
 
-    # Match prediction rows against original source/target indices.
-    matched_by_region = match_prediction_source_target_indices(
-        df_meta_orig, df_meta_pred, regions_filter=cfg.get("regions")
+    # Match prediction rows against original source/target indices in one pass.
+    regions_set = (
+        set(cfg["regions"]) if cfg.get("regions") is not None else None
     )
-    pred_lookup = {int(r.spectrum_index): r for r in df_meta_pred.itertuples()}
-    orig_lookup = {int(r.spectrum_index): r for r in df_meta_orig.itertuples()}
+    lookups, orig_lookup = _build_orig_lookups_and_row_map(df_meta_orig)
+    matched_by_region: dict[str, list[tuple[int, int, int]]] = {}
+    pred_lookup: dict[int, Any] = {}
+    for pred_row in df_meta_pred.itertuples():
+        pred_lookup[int(pred_row.spectrum_index)] = pred_row
+        res = _match_single_prediction_row(pred_row, regions_set, None, lookups)
+        if res is not None:
+            reg, triplet = res
+            matched_by_region.setdefault(reg, []).append(triplet)
 
-    records = [
-        _evaluate_matched_triplet(
-            ary_intensity_orig[tgt_idx],
-            ary_intensity_pred[pred_idx],
-            region,
-            pred_lookup[pred_idx],
-            orig_lookup.get(src_idx),
-            orig_lookup.get(tgt_idx),
-            mse_col,
-            norm_by_tgt_max,
-            eps,
+    records: list[dict[str, Any]] = []
+    for region, triplets in matched_by_region.items():
+        records.extend(
+            _compute_region_metrics_batch(
+                ary_intensity_orig,
+                ary_intensity_pred,
+                region,
+                triplets,
+                (pred_lookup, orig_lookup),
+                (mse_col, norm_by_tgt_max, eps),
+            )
         )
-        for region, triplets in matched_by_region.items()
-        for src_idx, tgt_idx, pred_idx in triplets
-    ]
     df_per_sample = pd.DataFrame(records)
     if df_per_sample.empty:
         if not df_meta_pred.empty:
