@@ -1,6 +1,6 @@
 # Intensity Ratio Diagnostics — FAQ
 
-Answers regarding the implementation of the intensity-ratio diagnostic metrics and plots in `diagnostics/intensity_ratio.py` and `diagnostics/plot_intensity_ratio.py`.
+Answers regarding the implementation of the intensity-ratio diagnostic metrics and plots in `diagnostics/intensity_ratio.py` and `visualization/plot_intensity_ratio.py`.
 
 ---
 
@@ -49,7 +49,7 @@ It measures **how much of the variation in $\log(R_r)$** (for `target_region`) c
 
 $$R^2 = 1 - \frac{\sum (y_i - \hat{y}_i)^2}{\sum (y_i - \bar{y})^2}$$
 
-What each element in `plot_ratio_variance_decomposition` (`diagnostics/plot_intensity_ratio.py`) means:
+What each element in `plot_ratio_variance_decomposition` (`visualization/plot_intensity_ratio.py`) means:
 
 - **6 cumulative x-axis bars** (each bar includes all previous feature groups):
   1. `smooth(time)` — cubic spline of calendar date
