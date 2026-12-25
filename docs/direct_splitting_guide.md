@@ -4,7 +4,7 @@ GGRD-SP supports explicit assignment of paired measurement sessions into `train`
 
 ## Configuration
 
-In your experiment overlay `config/<experiment>.yaml` (or `config/base/config.yaml`), set `splitting.method` to `direct` and provide a `direct_assignment` mapping of paired source `measurement_id`s:
+In your experiment overlay `experiments/<experiment>.yaml` (or `config/config.yaml`), set `splitting.method` to `direct` and provide a `direct_assignment` mapping of paired source `measurement_id`s:
 
 ```yaml
 splitting:

@@ -1,7 +1,7 @@
 This pipeline stage is outdated!!!
 
 ## Pipeline Stages
-Each stage has its own config section in `config/base/config.yaml` (overridden by `config/<experiment>.yaml`).
+Each stage has its own config section in `config/config.yaml` (overridden by `experiments/<experiment>.yaml`).
 
 ### 1. Data reading / generation 
 Build `ary_intensity`, `ary_energy`, and `df_meta` as defined above.
@@ -108,7 +108,7 @@ Build `ary_intensity`, `ary_energy`, and `df_meta` as defined above.
 - **FiLM** (`train_config.use_film`): `h' = γ(c)·h + β(c)`.
   - The condition `c` contains: scalar categorical indices (`die_index`, `source_tool_index`, `target_tool_index`, `region_index`) and `element_bitmask`, `time_standardized`, standardized source die flux, relative intensity, and energy bounds / `energy_scale_ev`. None of these may leak target information.
   - Energy bounds: conv blocks encode the window bounds when sliding window is on and the regional bounds when it's off. The scaled-shortcut FiLM always encodes the regional energy bounds of the fed spectrum, remaining fixed across moving sliding windows.
-- **Search space (`bayesian_opt.search_space`):** each `config/base/<model>.yaml` lists all searchable parameters as candidate lists (`[val]` = fixed override, `[v1, v2, ...]` = searched via Ax discrete `ChoiceParameter`, supporting scalars and list-of-lists; omitted parameters use `train_config`). Per-trial results are written after every trial to timestamped JSON/CSV files in `bayesian_opt.output_directory` (`output/`).
+- **Search space (`bayesian_opt.search_space`):** each `config/<model>.yaml` lists all searchable parameters as candidate lists (`[val]` = fixed override, `[v1, v2, ...]` = searched via Ax discrete `ChoiceParameter`, supporting scalars and list-of-lists; omitted parameters use `train_config`). Per-trial results are written after every trial to timestamped JSON/CSV files in `bayesian_opt.output_directory` (`output/`).
 
 ### 10. Prediction
 - Predicts target spectra for train, val, and test. Sliding-window models predict per patch (conditioned on patch energy bounds) and then reconstruct the full spectrum.
@@ -132,7 +132,7 @@ Build `ary_intensity`, `ary_energy`, and `df_meta` as defined above.
 - Reports MAE and base MAE across `source_atomic_percentage`, `target_atomic_percentage`, and `predicted_atomic_percentage`, per split and element.
 
 ### 13. Visualization
-Controlled by the declarative `visualization/registry.py` (`PlotSpec`) and `visualization/dispatcher.py` (`dispatch_visualizations`) with single-source `PlotTogglesConfig` (`extra="forbid"`, 23 toggles in `config/base/config.yaml:visualization.plots`). Both `visualization.show_plots` and every per-plot toggle support 3 states: `True` (save + display), `False` (skip), and `"save_only"` (save + immediately close figure):
+Controlled by the declarative `visualization/registry.py` (`PlotSpec`) and `visualization/dispatcher.py` (`dispatch_visualizations`) with single-source `PlotTogglesConfig` (`extra="forbid"`, 23 toggles in `config/config.yaml:visualization.plots`). Both `visualization.show_plots` and every per-plot toggle support 3 states: `True` (save + display), `False` (skip), and `"save_only"` (save + immediately close figure):
 - GP flux timeline with maintenance steps
 - Pairing timeline
 - Flux and mean intensity vs. time

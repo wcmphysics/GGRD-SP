@@ -8,7 +8,7 @@ This guide details how to use a trained model (after pipeline Stage 12) to trans
 
 Ensure that:
 1. The model training pipeline has completed through Stage 9 (or Stage 12), yielding a `TrainingResult` object with trained models in `training_results.models`.
-2. The pipeline configuration dictionary `config` (as loaded by `utility.load_config("config/pmg_pmg_e.yaml")` or `utility.load_config("config/base/config.yaml")`) is available.
+2. The pipeline configuration dictionary `config` (as loaded by `utility.load_config("experiments/pmg_pmg_e.yaml")` or `utility.load_config("config/config.yaml")`) is available.
 3. The new dataset is wrapped in `utility.SpectralDataBundle(ary_intensity_new, ary_energy_new, df_meta_new)`:
    - `ary_intensity_new`: 2D array of shape `(N_rows, N_points)`.
    - `ary_energy_new`: 2D array of shape `(N_rows, N_points)` in eV ascending.
