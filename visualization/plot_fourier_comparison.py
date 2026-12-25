@@ -1,31 +1,42 @@
 """Standalone comparison of Fourier denoising settings."""
 
-from pathlib import Path
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 from scipy.fft import dct
 from scipy.signal import butter, freqz
 
 from denoise.fourier import denoise_spectrum_fourier
+from visualization.common import save_figure
 
 
-def plot_fourier_comparison(data: tuple, config: dict) -> None:
-    """Save a comparison of filter responses and smoothed spectra."""
+def select_comparison_spectrum(
+    data: tuple[np.ndarray, np.ndarray, pd.DataFrame],
+    selector: dict[str, Any],
+    label: str = "Comparison",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Select exactly one spectrum (raw, energies) and strip padding."""
     intensity, energy, metadata = data
-    selector = config["spectrum"]
     matches = metadata
     for key in ("measurement_id", "die", "region"):
         matches = matches[matches[key] == selector[key]]
     if len(matches) != 1:
         raise ValueError(
-            f"Fourier plot spectrum {selector} matched {len(matches)} rows; "
+            f"{label} plot spectrum {selector} matched {len(matches)} rows; "
             "expected exactly one."
         )
-    index = matches.iloc[0]["spectrum_index"]
-    num_points = matches.iloc[0]["n_points"]
-    raw = intensity[index, :num_points]
-    energies = energy[index, :num_points]
+    row = matches.iloc[0]
+    index, num_points = int(row["spectrum_index"]), int(row["n_points"])
+    return intensity[index, :num_points], energy[index, :num_points]
+
+
+def plot_fourier_comparison(data: tuple, config: dict) -> None:
+    """Save a comparison of filter responses and smoothed spectra."""
+    raw, energies = select_comparison_spectrum(
+        data, config["spectrum"], label="Fourier"
+    )
     frequencies = np.arange(len(raw)) / max(len(raw) - 1, 1)
     physical_frequencies = np.arange(len(raw)) / len(raw)
     coefficients = np.abs(dct(raw, type=2, norm="ortho"))
@@ -60,7 +71,7 @@ def plot_fourier_comparison(data: tuple, config: dict) -> None:
     axes[0].legend()
     coefficient_axis.legend(loc="lower right")
     axes[1].legend()
-    output = Path(config["output_path"])
-    output.parent.mkdir(parents=True, exist_ok=True)
-    figure.savefig(output, dpi=150)
+    save_figure(
+        figure, {"save_path": config["output_path"]}, default_dpi=150
+    )
     plt.close(figure)

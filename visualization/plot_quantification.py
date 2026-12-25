@@ -10,15 +10,14 @@ import seaborn as sns
 from utility.shirley import calculate_shirley_background
 from visualization.common import (
     check_meta,
-    _finalize_plot,
+    finalize_plot,
     finish_fig,
-    _prepare_canvas,
+    prepare_canvas,
     setup_subplot_grid,
 )
 
 __all__ = [
     "plot_shirley_background",
-    "_filter_atomic_df",
     "plot_atomic_percentage_distributions",
     "plot_atomic_percentage_mae",
 ]
@@ -85,7 +84,7 @@ def _render_shirley_panel(
         label=f"{'Net Area' if is_single else 'Area'}: {net_area:.1f}",
     )
     ax.legend(loc="best", fontsize="small" if is_single else "x-small")
-    _finalize_plot(
+    finalize_plot(
         ax,
         title=f"{meas_id} | Region: {reg} (Die {die})"
         if is_single
@@ -98,8 +97,8 @@ def _render_shirley_panel(
 
 
 def plot_shirley_background(
-    ary_energy: np.ndarray,
     ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
     df_meta: pd.DataFrame,
     plot_config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, Any]:
@@ -107,10 +106,10 @@ def plot_shirley_background(
 
     Parameters
     ----------
-    ary_energy : np.ndarray
-        2D array of binding energies.
     ary_intensity : np.ndarray
         2D array of measured intensities.
+    ary_energy : np.ndarray
+        2D array of binding energies.
     df_meta : pd.DataFrame
         Metadata DataFrame.
     plot_config : dict[str, Any] | None, optional
@@ -146,7 +145,7 @@ def plot_shirley_background(
         else list(subset["region"].unique())
     )
     if is_single:
-        fig, ax = _prepare_canvas(cfg.get("ax"), (7, 4.5))
+        fig, ax = prepare_canvas(cfg.get("ax"), (7, 4.5))
         axes, axes_flat = ax, [ax]
     else:
         fig, axes, axes_flat = setup_subplot_grid(
@@ -262,7 +261,7 @@ def _render_atomic_distribution_panel(
         fontsize=8,
         loc="upper right",
     )
-    _finalize_plot(
+    finalize_plot(
         ax,
         title=spec["title"],
         xlabel="Element",
@@ -319,7 +318,7 @@ def plot_atomic_percentage_distributions(
     df = _add_material_recipe_element_labels(
         _filter_atomic_df(df_at_samples.copy(), cfg, "df_at_samples")
     )
-    fig, (ax_abs, ax_diff) = _prepare_canvas(
+    fig, (ax_abs, ax_diff) = prepare_canvas(
         cfg.get("ax"), cfg.get("figsize", (14, 5.5)), 1, 2
     )
     # Reshape target/predicted columns and render both distribution panels.
@@ -508,7 +507,7 @@ def _render_atomic_percentage_strip_panel(
         for s in present_splits
     ]
     ax.legend(handles=sh_h, title="Split", fontsize=8.5, loc="upper right")
-    _finalize_plot(
+    finalize_plot(
         ax,
         title="Sample Absolute Errors & Mean (MAE)",
         xlabel="Element",
@@ -587,7 +586,7 @@ def _render_atomic_percentage_ecdf_panel(
     )
     ax.set(ylim=(0, 103), xlim=(0.0, max_x * 1.05 + 0.05))
     ax.legend(fontsize=8, loc="lower right", ncol=max(1, len(active_ecdf)))
-    _finalize_plot(
+    finalize_plot(
         ax,
         title="Empirical Cumulative Error (ECDF)",
         xlabel="Absolute Error |Pred - Target| (at. %)",
@@ -686,7 +685,7 @@ def plot_atomic_percentage_mae(
     """
     cfg = plot_config or {}
     df = _prepare_atomic_diff_dataframe(df_at_data, cfg)
-    fig, (ax_strip, ax_ecdf) = _prepare_canvas(
+    fig, (ax_strip, ax_ecdf) = prepare_canvas(
         cfg.get("ax"), cfg.get("figsize", (14, 5.5)), 1, 2
     )
 

@@ -13,23 +13,11 @@ from denoise.wavelet import (
     denoise_spectrum_wavelet,
     estimate_mad_noise_sigma,
 )
-from visualization.plot_fourier_comparison import plot_fourier_comparison
-
-
-def _select_spectrum(data: tuple, selector: dict) -> tuple:
-    """Select exactly one spectrum and discard unused array padding."""
-    intensity, energy, metadata = data
-    selected = metadata
-    for key in ("measurement_id", "die", "region"):
-        selected = selected[selected[key] == selector[key]]
-    if len(selected) != 1:
-        raise ValueError(
-            f"Denoise plot spectrum {selector} matched {len(selected)} rows; "
-            "expected exactly one."
-        )
-    row = selected.iloc[0]
-    index, length = row["spectrum_index"], row["n_points"]
-    return energy[index, :length], intensity[index, :length]
+from visualization.common import save_figure
+from visualization.plot_fourier_comparison import (
+    plot_fourier_comparison,
+    select_comparison_spectrum,
+)
 
 
 def _plot_savgol(energy: np.ndarray, raw: np.ndarray, config: dict, path: Path) -> None:
@@ -61,7 +49,7 @@ def _plot_savgol(energy: np.ndarray, raw: np.ndarray, config: dict, path: Path) 
     axes[1].set(title="Smoothed spectrum", xlabel="Binding energy (eV)", ylabel="Intensity")
     for axis in axes:
         axis.legend()
-    figure.savefig(path, dpi=150)
+    save_figure(figure, {"save_path": str(path)}, default_dpi=150)
     plt.close(figure)
 
 
@@ -106,7 +94,7 @@ def _plot_wavelet(energy: np.ndarray, raw: np.ndarray, config: list, path: Path)
         axis.legend(loc="upper right")
     spectrum_axis.set(title="Smoothed spectrum", xlabel="Binding energy (eV)", ylabel="Intensity")
     spectrum_axis.legend()
-    figure.savefig(path, dpi=150)
+    save_figure(figure, {"save_path": str(path)}, default_dpi=150)
     plt.close(figure)
 
 
@@ -139,7 +127,7 @@ def _resolve_comparison_selector(
 def plot_denoise_comparison(data: tuple, config: dict) -> None:
     """Save separate figures comparing three denoising methods."""
     selector = _resolve_comparison_selector(data[2], config["spectrum"])
-    energy, raw = _select_spectrum(data, selector)
+    raw, energy = select_comparison_spectrum(data, selector, label="Denoise")
     output = Path(config["output_directory"])
     output.mkdir(parents=True, exist_ok=True)
     plot_fourier_comparison(data, {"spectrum": selector,

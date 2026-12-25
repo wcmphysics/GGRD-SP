@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from visualization.common import (
-    _finalize_plot,
+    finalize_plot,
     finish_fig,
     setup_subplot_grid,
 )
@@ -64,7 +64,7 @@ def plot_training_history(
         if log_scale:
             ax.set_yscale("log")
         ax.legend(loc="upper right", fontsize="small")
-        _finalize_plot(
+        finalize_plot(
             ax,
             title=f"Region: {reg}",
             xlabel="Epoch",

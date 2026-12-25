@@ -1,5 +1,6 @@
 """Plots for spectral noise analysis and denoising comparisons."""
 
+from pathlib import Path
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -10,9 +11,9 @@ from matplotlib.figure import Figure
 
 from denoise import trace_gp_hyperparameter_convergence
 from visualization.common import (
-    _finalize_plot,
+    finalize_plot,
     finish_fig,
-    _prepare_canvas,
+    prepare_canvas,
     save_figure,
     setup_subplot_grid,
 )
@@ -178,9 +179,13 @@ def plot_spectral_noise_analysis(
     }
     figures = {name: builders[name]() for name in cfg["plots"]}
     if cfg["save_dir"] is not None:
-        os.makedirs(cfg["save_dir"], exist_ok=True)
+        save_dir = Path(str(cfg["save_dir"]))
         for name, fig in figures.items():
-            fig.savefig(os.path.join(cfg["save_dir"], f"{name}.png"), dpi=150)
+            save_figure(
+                fig,
+                {"save_path": str(save_dir / f"{name}.png")},
+                default_dpi=150,
+            )
     return figures
 
 
@@ -298,6 +303,26 @@ def _trace_session_gp_histories(
     return history_data, num_iterations
 
 
+def _resolve_gp_histories(
+    matching_df: pd.DataFrame,
+    regions: list[str],
+    ary_energy: np.ndarray,
+    ary_intensity: np.ndarray,
+    cfg: dict[str, Any],
+) -> tuple[dict[str, dict[str, list[float]]], int]:
+    """Return precomputed convergence traces or execute GP tracing."""
+    precomputed = cfg.get("traces")
+    if isinstance(precomputed, dict) and precomputed:
+        first_trace = next(iter(precomputed.values()))
+        num_iterations = int(
+            cfg.get("num_iterations") or len(first_trace.get("loss", []))
+        )
+        return precomputed, num_iterations
+    return _trace_session_gp_histories(
+        matching_df, regions, ary_energy, ary_intensity, cfg
+    )
+
+
 def plot_gp_hyperparameter_convergence(
     data: tuple[np.ndarray, np.ndarray, pd.DataFrame],
     plot_config: dict[str, Any] | None = None,
@@ -327,8 +352,7 @@ def plot_gp_hyperparameter_convergence(
         - 'learning_rate' (float): Adam learning rate (default: 0.1).
         - 'kernel' (dict[str, Any] | None): GP kernel configuration.
         - 'noise_model' (str): Noise model (default: 'homoscedastic').
-        - 'save_path' (str | None): Path to save the PNG file (default:
-          'gp_hyperparameter_convergence.png').
+        - 'save_path' (str | None): Path to save the PNG file (default: None).
         - 'show' (bool): Whether to display the plot with plt.show()
           (default: False).
 
@@ -347,7 +371,7 @@ def plot_gp_hyperparameter_convergence(
 
     cfg = plot_config or {}
     matching_df, _, regions = _select_convergence_session_rows(df_meta, cfg)
-    history_data, num_iterations = _trace_session_gp_histories(
+    history_data, num_iterations = _resolve_gp_histories(
         matching_df, regions, ary_energy, ary_intensity, cfg
     )
 
@@ -379,11 +403,7 @@ def plot_gp_hyperparameter_convergence(
         axes[1, 1], iters, history_data, colors, num_iterations
     )
     fig.tight_layout()
-    save_cfg = {
-        "save_path": cfg.get("save_path", "gp_hyperparameter_convergence.png"),
-        "dpi": cfg.get("dpi", 300),
-    }
-    save_figure(fig, save_cfg, default_dpi=300)
+    save_figure(fig, cfg, default_dpi=300)
     if bool(cfg.get("show", False)):
         plt.show()
     return fig
@@ -415,8 +435,8 @@ def _select_denoise_comparison_rows(
 
 
 def plot_denoise_spectrum_comparison(
-    ary_energy: np.ndarray,
     intensity_pair: tuple[np.ndarray, np.ndarray],
+    ary_energy: np.ndarray,
     df_meta: pd.DataFrame,
     plot_config: dict[str, Any] | None = None,
 ) -> tuple[Figure, Any]:
@@ -428,10 +448,10 @@ def plot_denoise_spectrum_comparison(
 
     Parameters
     ----------
-    ary_energy : np.ndarray
-        2D array of binding energies in eV of shape (N_total, N_points).
     intensity_pair : tuple[np.ndarray, np.ndarray]
         Tuple of (ary_intensity_non_denoised, ary_intensity_denoised).
+    ary_energy : np.ndarray
+        2D array of binding energies in eV of shape (N_total, N_points).
     df_meta : pd.DataFrame
         Metadata DataFrame containing 'spectrum_index', 'measurement_id',
         'die', and 'region'.
@@ -489,7 +509,7 @@ def plot_denoise_spectrum_comparison(
             label="Denoised",
         )
         ax.legend(loc="best", fontsize="x-small")
-        _finalize_plot(
+        finalize_plot(
             ax,
             title=f"Region: {region_name}",
             xlabel="Binding Energy (eV)",
@@ -548,7 +568,7 @@ def plot_denoise_atomic_percentage_mae(
     cfg = plot_config or {}
     df = df_denoise_atomic_samples.copy()
     regions = list(df["region"].unique())
-    fig, ax = _prepare_canvas(
+    fig, ax = prepare_canvas(
         cfg.get("ax"), cfg.get("figsize", (9.0, 5.5)), 1, 1
     )
 
@@ -619,7 +639,7 @@ def plot_denoise_atomic_percentage_mae(
         "title",
         "Atomic % MAE by Region (Denoised vs. Non-Denoised Spectra)",
     )
-    _finalize_plot(
+    finalize_plot(
         ax,
         title=plot_title,
         xlabel="Region",

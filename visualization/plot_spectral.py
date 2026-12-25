@@ -5,12 +5,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from schemas.common import GlobalConfig
 from utility.patching import calculate_window_points, extract_sliding_windows
 from visualization.common import (
     check_meta,
-    _finalize_plot,
+    finalize_plot,
     finish_fig,
-    _prepare_canvas,
+    prepare_canvas,
 )
 
 __all__ = [
@@ -42,8 +43,8 @@ def _filter_regional_spectra_df(
 
 
 def plot_regional_spectra(
-    ary_energy: np.ndarray,
     ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
     df_meta: pd.DataFrame,
     plot_config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, plt.Axes]:
@@ -51,10 +52,10 @@ def plot_regional_spectra(
 
     Parameters
     ----------
-    ary_energy : np.ndarray
-        2D array of binding energies, shape (N_total, N_points).
     ary_intensity : np.ndarray
         2D array of intensities, shape (N_total, N_points).
+    ary_energy : np.ndarray
+        2D array of binding energies, shape (N_total, N_points).
     df_meta : pd.DataFrame
         Metadata DataFrame containing spectrum details and 'spectrum_index'.
     plot_config : dict[str, Any] | None, optional
@@ -86,7 +87,7 @@ def plot_regional_spectra(
     df = _filter_regional_spectra_df(df_meta, cfg).iloc[
         : cfg.get("max_spectra", 10)
     ]
-    fig, ax = _prepare_canvas(cfg.get("ax"), figsize=(8, 5))
+    fig, ax = prepare_canvas(cfg.get("ax"), figsize=(8, 5))
     for _, row in df.iterrows():
         lbl = (
             f"{row.get('tool', 'Tool')} | {row.get('region', 'Region')} | "
@@ -100,7 +101,7 @@ def plot_regional_spectra(
         f"XPS Spectra - Region: {', '.join(map(str, df['region'].unique()))} | "
         f"Tool: {', '.join(map(str, df['tool'].unique()))}"
     )
-    _finalize_plot(
+    finalize_plot(
         ax,
         cfg,
         fig=fig,
@@ -113,22 +114,22 @@ def plot_regional_spectra(
 
 
 def plot_tool_comparison(
-    ary_energy: np.ndarray,
     ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
     df_meta: pd.DataFrame,
-    compare_config: dict[str, Any] | None = None,
+    plot_config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, plt.Axes]:
     """Plot an overlay comparison of spectra between two tools.
 
     Parameters
     ----------
-    ary_energy : np.ndarray
-        2D array of binding energies.
     ary_intensity : np.ndarray
         2D array of intensities.
+    ary_energy : np.ndarray
+        2D array of binding energies.
     df_meta : pd.DataFrame
         Metadata DataFrame.
-    compare_config : dict[str, Any] | None, optional
+    plot_config : dict[str, Any] | None, optional
         Dictionary bundling comparison options:
         - 'region' (str): Target spectral region (default 'Al2p').
         - 'die' (int): Target die index (default 0).
@@ -152,10 +153,8 @@ def plot_tool_comparison(
         If df_meta is empty, fewer than 2 tools given, or no spectra match.
     """
     check_meta(df_meta, {"region", "die", "tool", "spectrum_index"})
-    from schemas.common import GlobalConfig
-
     global_defaults = GlobalConfig()
-    cfg = compare_config or {}
+    cfg = plot_config or {}
     region = cfg.get("region", global_defaults.example_region)
     die = int(cfg.get("die", 0))
     tools = list(
@@ -169,7 +168,7 @@ def plot_tool_comparison(
             f"At least 2 tools required for comparison, got {len(tools)}: {tools}"
         )
     sub = df_meta[(df_meta["region"] == region) & (df_meta["die"] == die)]
-    fig, ax = _prepare_canvas(cfg.get("ax"), figsize=(8, 5))
+    fig, ax = prepare_canvas(cfg.get("ax"), figsize=(8, 5))
     plotted = 0
     for t in tools:
         if not (t_sub := sub[sub["tool"] == t]).empty:
@@ -186,7 +185,7 @@ def plot_tool_comparison(
             f"No spectra found for tools {tools} at region='{region}', die={die}"
         )
     ax.legend(loc="best", fontsize="small")
-    _finalize_plot(
+    finalize_plot(
         ax,
         cfg,
         fig=fig,
@@ -291,7 +290,7 @@ def _finalize_sliding_window_axes(
     reg_tag = f"({summary['region']}) " if summary["region"] else ""
     e1d = summary["e1d"]
     de_str = rf", $\Delta E$={abs(e1d[-1] - e1d[0]):.2f} eV" if e1d is not None else ""
-    _finalize_plot(
+    finalize_plot(
         ax_top,
         title=f"Original Spectrum {reg_tag}[N={summary['n_pts']} pts{de_str}]",
         ylabel="Intensity (counts / a.u.)",
@@ -305,7 +304,7 @@ def _finalize_sliding_window_axes(
         f"S={summary['s_step']} pts, Total Patches={summary['n_win']}{anch_tag})"
     )
     wf_tag = " (Waterfall Offset)" if cfg.get("offset_patches", False) else ""
-    _finalize_plot(
+    finalize_plot(
         ax_bot,
         title=t_bot,
         xlabel=summary["x_lbl"],
@@ -371,7 +370,7 @@ def plot_sliding_window_slices(
         and n_win > 1
         and starts[-1] == len(s1d) - w_size
     )
-    fig, (ax_top, ax_bot) = _prepare_canvas(
+    fig, (ax_top, ax_bot) = prepare_canvas(
         cfg.get("axes"),
         (10, 7),
         2,

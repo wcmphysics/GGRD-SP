@@ -16,7 +16,12 @@ import pandas as pd
 
 from utility.bundle import SpectralDataBundle
 from utility.energy_shift import compute_paired_energy_shifts
-from visualization.common import check_meta, finish_fig, setup_subplot_grid
+from visualization.common import (
+    build_category_color_map,
+    check_meta,
+    finish_fig,
+    setup_subplot_grid,
+)
 
 __all__ = [
     "plot_energy_shift_vs_time",
@@ -28,8 +33,9 @@ __all__ = [
 
 def _code_color_map(codes: list[str]) -> dict[str, Any]:
     """Assign distinct tab10/tab20 colors to sorted measurement codes."""
-    cmap = plt.get_cmap("tab10" if len(codes) <= 10 else "tab20")
-    return {code: cmap(i % cmap.N) for i, code in enumerate(codes)}
+    return build_category_color_map(
+        codes, cmap_name="tab10" if len(codes) <= 10 else "tab20"
+    )
 
 
 def _add_shared_code_legend(
