@@ -1,0 +1,1011 @@
+# yaml-language-server: $schema=experiment.schema.json
+# Full reference experiment template for GGRD-SP (model_type: 1homo, PMG/PMG_E).
+# Lists EVERY configurable variable defined in schemas/ with brief comments.
+# Copy to experiments/<name>.yaml (trimming unchanged keys if desired),
+# update line 1 to $schema=../config/experiment.schema.json, and run:
+#   .\.venv\Scripts\python.exe main.py --experiment '<name>.yaml'
+
+# ==============================================================================
+# Stage 0: Global pipeline settings
+# ==============================================================================
+global:
+  # Material filter ("all" uses all scheduled materials, or e.g. "PMG")
+  material: "all"
+  # Architecture key: resnet, resnet_1homo, unet, unet_1homo, aspp, aspp_1homo,
+  # inception_time, tcn, fpn, aspp_with_transformer, or 1homo
+  model_type: "1homo"
+  # Patch-based sliding window (must be false for model_type: 1homo)
+  use_sliding_window: false
+  # Feed [I, E/1000, dE] channels into layer 0 (must be false for 1homo)
+  use_energy_input_channels: false
+  # Apply Stage 4b de-noising before preprocessing and modeling
+  apply_denoise: false
+  # Single shared model across all regions (false trains one model per region)
+  unified_model: true
+  # Source instrument identifier (must not contain '-' or '_')
+  source_tool: "K4"
+  # Target instrument identifier (must differ from source_tool)
+  target_tool: "J5"
+  # Default orbital region shown in diagnostic plots
+  example_region: "Ti2p"
+  # Root folder where timestamped run output directories are created
+  output_directory: "output"
+
+# ==============================================================================
+# Stage 1: Synthetic data generation (PMG and PMG_E)
+# ==============================================================================
+data_generation:
+  # Per-material orbital regions, relative strengths, peaks, and wafer ranges
+  materials:
+    PMG:
+      # Ordered core-level regions measured on PMG (QC recipe)
+      regions: ["Ti2p", "N1s", "O1s", "Cl2p", "Si2p"]
+      # Relative signal intensity scaling per region
+      relative_strengths:
+        Ti2p: 8.5
+        N1s: 6.5
+        O1s: 5.5
+        Cl2p: 0.8
+        Si2p: 2.0
+      # Optional per-material wafer property range override (min <= max)
+      wafer_properties:
+        # Film thickness range in nm (must satisfy 0 < min <= max)
+        thickness_range: [3.0, 3.0]
+        # Deposition temperature range in deg C (finite min <= max)
+        temperature_range: [350.0, 350.0]
+      # Pseudo-Voigt peak models and baseline per region
+      region_profiles:
+        Ti2p:
+          baseline: 24.0
+          # Optional per-region Shirley generation override (bool)
+          shirley_enabled: true
+          # Optional per-region Shirley step ratio override in [0.0, 1.0]
+          shirley_step_ratio: 0.10
+          peaks:
+            - {center: 455.2, amplitude: 260.0, fwhm: 1.2, eta: 0.35}
+            - {center: 461.1, amplitude: 130.0, fwhm: 1.7, eta: 0.35}
+            - {center: 456.9, amplitude: 110.0, fwhm: 1.5, eta: 0.4}
+            - {center: 462.6, amplitude: 55.0, fwhm: 1.9, eta: 0.4}
+            - {center: 458.5, amplitude: 95.0, fwhm: 1.4, eta: 0.35}
+            - {center: 464.2, amplitude: 47.5, fwhm: 2.0, eta: 0.35}
+        N1s:
+          baseline: 18.0
+          peaks:
+            - {center: 396.2, amplitude: 75.0, fwhm: 1.2, eta: 0.3}
+            - {center: 397.2, amplitude: 240.0, fwhm: 1.1, eta: 0.3}
+            - {center: 399.5, amplitude: 35.0, fwhm: 1.5, eta: 0.3}
+        O1s:
+          baseline: 20.0
+          peaks:
+            - {center: 530.1, amplitude: 175.0, fwhm: 1.3, eta: 0.3}
+            - {center: 531.4, amplitude: 95.0, fwhm: 1.5, eta: 0.3}
+            - {center: 532.6, amplitude: 70.0, fwhm: 1.6, eta: 0.3}
+        Cl2p:
+          baseline: 12.0
+          peaks:
+            - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+            - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+        Si2p:
+          baseline: 14.0
+          peaks:
+            - {center: 99.3, amplitude: 100.0, fwhm: 0.9, eta: 0.25}
+            - {center: 99.9, amplitude: 50.0, fwhm: 0.9, eta: 0.25}
+            - {center: 102.8, amplitude: 50.0, fwhm: 1.5, eta: 0.3}
+    PMG_E:
+      # Ordered core-level regions measured on PMG_E (EXP shifted composition)
+      regions: ["Ti2p", "N1s", "O1s", "Cl2p", "Si2p"]
+      # Relative signal intensity scaling per region
+      relative_strengths:
+        Ti2p: 8.5
+        N1s: 5.5
+        O1s: 7.0
+        Cl2p: 0.8
+        Si2p: 2.0
+      # EXP wafer process variation overrides (thickness nm, temperature C)
+      wafer_properties:
+        thickness_range: [0.5, 6.0]
+        temperature_range: [250.0, 500.0]
+      # Pseudo-Voigt peak models and baseline per region
+      region_profiles:
+        Ti2p:
+          baseline: 24.0
+          peaks:
+            - {center: 455.2, amplitude: 190.0, fwhm: 1.2, eta: 0.35}
+            - {center: 461.1, amplitude: 95.0, fwhm: 1.7, eta: 0.35}
+            - {center: 456.9, amplitude: 140.0, fwhm: 1.5, eta: 0.4}
+            - {center: 462.6, amplitude: 70.0, fwhm: 1.9, eta: 0.4}
+            - {center: 458.5, amplitude: 165.0, fwhm: 1.4, eta: 0.35}
+            - {center: 464.2, amplitude: 82.5, fwhm: 2.0, eta: 0.35}
+        N1s:
+          baseline: 18.0
+          peaks:
+            - {center: 396.2, amplitude: 110.0, fwhm: 1.2, eta: 0.3}
+            - {center: 397.2, amplitude: 180.0, fwhm: 1.1, eta: 0.3}
+            - {center: 399.5, amplitude: 50.0, fwhm: 1.5, eta: 0.3}
+        O1s:
+          baseline: 20.0
+          peaks:
+            - {center: 530.1, amplitude: 240.0, fwhm: 1.3, eta: 0.3}
+            - {center: 531.4, amplitude: 130.0, fwhm: 1.5, eta: 0.3}
+            - {center: 532.6, amplitude: 85.0, fwhm: 1.6, eta: 0.3}
+        Cl2p:
+          baseline: 12.0
+          peaks:
+            - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+            - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+        Si2p:
+          baseline: 14.0
+          peaks:
+            - {center: 99.3, amplitude: 90.0, fwhm: 0.9, eta: 0.25}
+            - {center: 99.9, amplitude: 45.0, fwhm: 0.9, eta: 0.25}
+            - {center: 102.8, amplitude: 75.0, fwhm: 1.5, eta: 0.3}
+  # Recipe definitions mapping each region to [e_min, e_max] in eV
+  recipes:
+    TiN_RCP:
+      Ti2p: [452.0, 470.0]
+      N1s: [394.0, 404.0]
+      O1s: [526.0, 536.0]
+      Cl2p: [196.0, 206.0]
+      Si2p: [97.0, 107.0]
+  # Measurement schedule: material -> recipe -> {tool: session_count}
+  material_recipes:
+    PMG:
+      TiN_RCP:
+        K4: 30
+        J5: 28
+    PMG_E:
+      TiN_RCP:
+        K4: 16
+        J5: 14
+  # Number of wafer dies per measurement session (>= 1)
+  n_die: 9
+  # Number of binding-energy points sampled per regional spectrum (> 1)
+  n_points: 100
+  # Measurements grouped under each T7 code batch (> 0)
+  measurements_per_t7_code: 8
+  # Inter-session time interval bounds [min, max] in hours (0 <= min < max)
+  interval_hours_range: [4.0, 8.0]
+  # Relative standard deviation of die-to-die intensity variation (>= 0)
+  die_variation_std: 0.03
+  # Relative standard deviation of synthetic additive spectral noise (>= 0)
+  noise_relative_std: 0.015
+  # Global scaling factor for synthetic baseline background (> 0)
+  background_relative_strength: 0.5
+  # Optional RNG seed for reproducible synthesis (null = non-deterministic)
+  seed: null
+  # Per-tool energy shift (eV) and multiplicative intensity scale (> 0)
+  tool_offsets:
+    K4:
+      shift_ev: 1.1
+      scale: 14000.0
+    J5:
+      shift_ev: 0.2
+      scale: 11000.0
+  # Global synthetic Shirley inelastic-step background settings
+  shirley_background:
+    # Add Shirley background step to generated regional spectra
+    enabled: true
+    # Step height fraction relative to peak integral in [0.0, 1.0]
+    step_ratio: 0.10
+  # Default wafer property ranges when not overridden per material
+  wafer_properties:
+    # Default film thickness range [min, max] in nm (min > 0)
+    thickness_range: [3.0, 3.0]
+    # Default deposition temperature range [min, max] in deg C
+    temperature_range: [350.0, 350.0]
+
+# ==============================================================================
+# Stage 2: Source-to-target temporal pairing
+# ==============================================================================
+pairing:
+  # Default maximum time gap between paired source/target sessions (hours)
+  time_threshold_hours: 12.0
+  # Per-material pairing time threshold overrides (hours, > 0)
+  material_time_threshold_hours:
+    PMG: 12.0
+    PMG_E: 12.0
+  # Bipartite matching strategy: "optimal" or "greedy"
+  method: "optimal"
+  # Optional source tool override (null inherits global.source_tool)
+  source_tool: null
+  # Optional target tool override (null inherits global.target_tool)
+  target_tool: null
+  # Optional material override (null inherits global.material)
+  material: null
+  # Require paired sessions to share the same T7 code
+  match_t7_code: true
+  # Require paired sessions to share the same recipe
+  match_recipe: true
+
+# ==============================================================================
+# Stage 3 & 5: Spectral normalization and RMS standardization
+# ==============================================================================
+normalization:
+  # Mode: by_total_flux_single_die, by_regional_max_intensity,
+  # by_regional_max_intensity_of_source, by_mean_intensity_single_die,
+  # or no_normalization
+  normalization_mode: "by_mean_intensity_single_die"
+  # Small positive floor to avoid division by zero
+  eps: 1.0e-06
+
+standardization:
+  # Enable train-only source-tool RMS intensity standardization
+  enabled: true
+  # Small positive floor for RMS denominator
+  eps: 1.0e-06
+  # Optional source tool override (null inherits global.source_tool)
+  source_tool: null
+
+# ==============================================================================
+# Stage 5b: Session-level train / val / test splitting
+# ==============================================================================
+splitting:
+  # Split strategy: "random", "direct", "code_name", or "material"
+  method: "material"
+  # Global train fraction (used when method="random" or multi-split groups)
+  train_ratio: 0.5
+  # Global val fraction (used when method="random" or multi-split groups)
+  val_ratio: 0.2
+  # Global test fraction (used when method="random" or multi-split groups)
+  test_ratio: 0.3
+  # Optional random seed for splitting (null = non-deterministic)
+  seed: null
+  # Optional source tool override (null inherits global.source_tool)
+  source_tool: null
+  # Optional target tool override (null inherits global.target_tool)
+  target_tool: null
+  # Allow paired sessions to remain unassigned to any split
+  allow_unassigned: false
+  # Column name in df_meta storing split labels
+  split_column: "split"
+  # Explicit ID mapping for method="direct" (keys: train, val, test)
+  direct_assignment: null
+  # Grouping level for method="code_name": material_recipe, material, recipe
+  code_name_level: "material_recipe"
+  # Explicit group mapping for method="code_name" (keys: train, val, test)
+  code_name_assignment: null
+  # Per-material split ratios for method="material" (each sums to 1.0)
+  material_splits:
+    PMG:
+      train: 0.7
+      val: 0.3
+      test: 0.0
+    PMG_E:
+      train: 0.0
+      val: 0.0
+      test: 1.0
+
+# ==============================================================================
+# Stage 6: Gaussian Process die flux drift modeling
+# ==============================================================================
+gp_flux:
+  # Reference ISO date (YYYY-MM-DD) for relative time axis
+  reference_date: "2026-01-01"
+  # Split used to fit unpaired sessions
+  unpaired_split: "train"
+  # Target flux column in df_meta
+  target_column: "total_flux_single_die"
+  # Composite covariance kernel over time and die index
+  kernel:
+    # Continuous smooth drift kernels (type: rbf, matern32, etc.)
+    time_continuous:
+      - type: "rbf"
+        initial_lengthscale: 5.0
+      - type: "rbf"
+        initial_lengthscale: 10.0
+    # Learnable sigmoid maintenance step-jump kernels
+    time_jump:
+      - initial_step_time_days: 10.0
+        initial_steepness: 2.0
+        learn_step_time: true
+      - initial_step_time_days: 20.0
+        initial_steepness: 4.0
+        learn_step_time: true
+    # Low-rank die index covariance component
+    die:
+      type: "index"
+      num_dies: 9
+      rank: 2
+    # Kernel combination: "product", "product_with_jump", or "additive"
+    composition: "product_with_jump"
+  # Optimization settings for exact GP marginal likelihood fitting
+  training:
+    num_iterations: 150
+    learning_rate: 0.05
+    convergence_tolerance: 1.0e-4
+    convergence_patience: 10
+  # Diagnostic timeline plot die index
+  plot:
+    plot_die: 0
+
+# ==============================================================================
+# Stage 7: Dataset assembly & sliding window patch slicing
+# ==============================================================================
+dataset:
+  # Per-region sliding window width in eV (> 0)
+  window_size_ev: 6.0
+  # Per-region sliding window stride in eV (> 0)
+  sliding_stride_ev: 2.0
+  # Unified-model sliding window width in eV (> 0)
+  unified_window_size_ev: 6.0
+  # Unified-model sliding window stride in eV (> 0)
+  unified_window_stride_ev: 2.0
+  # Optional per-region overrides (e.g. {Al2p: {window_size_ev: 6.0}})
+  region_configs: {}
+  # Optional source tool override (null inherits global.source_tool)
+  source_tool: null
+  # Optional target tool override (null inherits global.target_tool)
+  target_tool: null
+  # Optional sliding window override (null inherits global.use_sliding_window)
+  use_sliding_window: null
+  # Optional active region list override (null uses active recipe regions)
+  regions: null
+  # Optional unified flag override (null inherits global.unified_model)
+  unified_model: null
+
+# ==============================================================================
+# Loss function weights
+# ==============================================================================
+cost:
+  # Weight on MSE intensity loss (>= 0)
+  w_mse: 1.0
+  # Weight on spectral shape/cosine loss (>= 0)
+  w_shape: 0.0
+  # Weight on first-derivative gradient loss (>= 0)
+  w_gradient: 0.0
+  # L2 weight decay regularization coefficient (>= 0)
+  l2_weight: 1.0e-06
+  # Normalize spectrum error by target peak intensity before averaging
+  normalized_by_target_max: true
+
+# ==============================================================================
+# Stage 4: Noise analysis, spectral de-noising, and diagnostic noise plots
+# ==============================================================================
+noise_analysis:
+  # Estimation method: "gp", "savgol", "wavelet", or "fourier"
+  method: "gp"
+  # Optional split filter list (null = all splits; non-empty if set)
+  splits: null
+  # Optional die index filter list (null = all dies)
+  dies: [0]
+  # Optional region filter list (null = all regions)
+  regions: null
+  # Batch size for batched noise estimation (> 0)
+  batch_size: 64
+  # Split label assigned to unpaired sessions
+  unpaired_split: "train"
+  # GP kernel settings (type: rbf, matern12, matern32, matern52)
+  kernel:
+    type: "matern52"
+    initial_lengthscale_ev: 1.0
+    min_lengthscale_ev: null
+    min_lengthscale_points: 3.0
+    max_lengthscale_ev: null
+  # Noise variance model: "homoscedastic" or "poisson_scaled"
+  noise_model: "homoscedastic"
+  # Uncertainty band type: "observation" or "latent"
+  confidence_type: "observation"
+  # GP hyperparameter optimization loop settings
+  training:
+    num_iterations: 50
+    learning_rate: 0.2
+
+denoise:
+  # Master switch (normally synced from global.apply_denoise)
+  apply_denoise: false
+  # Default filter method: "savgol", "wavelet", "fourier", or "gp"
+  method: "savgol"
+  # Regions targeted for de-noising
+  regions: ["Cl2p"]
+  # Target streams: "both", "source", or "target"
+  apply_to: "both"
+  # Optional source tool override (null inherits global.source_tool)
+  source_tool: null
+  # Optional target tool override (null inherits global.target_tool)
+  target_tool: null
+  # Optional material override (null inherits global.material)
+  material: null
+  # SNR signal definition: "range" or "std"
+  snr_definition: "range"
+  # Gaussian z-multiplier for confidence bands (> 0)
+  confidence_z: 1.96
+  # Savitzky-Golay polynomial filter hyperparameters
+  savgol:
+    # Odd window size in points (> polynomial_order if window_length_ev=null)
+    window_length: 11
+    # Polynomial degree (>= 1)
+    polynomial_order: 3
+    # Padding mode: interp, mirror, nearest, constant, or wrap
+    boundary_mode: "interp"
+    # Optional physical window width in eV (null uses window_length points)
+    window_length_ev: null
+    snr_definition: "range"
+    confidence_z: 1.96
+  # Wavelet shrinkage hyperparameters
+  wavelet:
+    # Transform: "stationary" or "discrete"
+    transform_type: "stationary"
+    # PyWavelets basis name (e.g. sym4, db4)
+    wavelet_name: "sym4"
+    # Decomposition depth (>= 1)
+    decomposition_level: 2
+    # Shrinkage mode: "soft" or "hard"
+    threshold_mode: "soft"
+    # Threshold estimator: "universal" or "bayes"
+    threshold_rule: "universal"
+    # Multiplicative threshold scale (> 0)
+    threshold_scale: 1.0
+    # Signal extension mode passed to PyWavelets
+    boundary_mode: "symmetric"
+    snr_definition: "range"
+    confidence_z: 1.96
+  # Frequency-domain filtering hyperparameters
+  fourier:
+    # Filter type: "dct" or "butterworth"
+    filter_type: "dct"
+    # Normalized cutoff frequency in (0, 1)
+    cutoff_ratio: 0.25
+    # Optional physical cutoff width in eV (null uses cutoff_ratio)
+    cutoff_ev: null
+    # Butterworth filter order (>= 1)
+    filter_order: 4
+    # Rolloff shape: "butterworth", "gaussian", or "brickwall"
+    rolloff_type: "butterworth"
+    # Padding symmetry: "even", "odd", or "constant"
+    padding_mode: "even"
+    snr_definition: "range"
+    confidence_z: 1.96
+  # Gaussian Process smoothing hyperparameters
+  gp:
+    kernel:
+      type: "matern52"
+      initial_lengthscale_ev: 1.0
+      min_lengthscale_ev: null
+      min_lengthscale_points: 3.0
+      max_lengthscale_ev: null
+    noise_model: "homoscedastic"
+    # Minimum relative variance weight for poisson_scaled model (> 0)
+    poisson_weight_floor: 0.01
+    training:
+      num_iterations: 50
+      learning_rate: 0.2
+    confidence_type: "observation"
+    confidence_z: 1.96
+    snr_definition: "range"
+    # Execution device (keep "cpu"; CUDA is disabled)
+    device: "cpu"
+    # Display progress bar during GP smoothing
+    show_progress: true
+    # Batch size for batched GP inference (> 0)
+    batch_size: 64
+    # DataLoader worker processes (>= 0)
+    num_workers: 0
+    # Optional rtol for batched vs single-spectrum parity check
+    batch_verify_rtol: null
+  # Standalone multi-filter comparison plot settings (null disables)
+  denoise_comparison:
+    spectrum:
+      # Optional specific measurement ID (null selects automatically)
+      measurement_id: null
+      die: 0
+      region: "Si2p"
+    output_directory: "output"
+    fourier:
+      - {filter_type: "butterworth", cutoff_ratio: 0.10, filter_order: 2}
+      - {filter_type: "butterworth", cutoff_ratio: 0.15, filter_order: 4}
+    savgol:
+      - {window_length: 11, polynomial_order: 3}
+      - {window_length: 21, polynomial_order: 3}
+    wavelet:
+      - wavelet_name: "sym4"
+        decomposition_level: 2
+        threshold_mode: "soft"
+        threshold_rule: "universal"
+        threshold_scale: 1.0
+      - wavelet_name: "sym4"
+        decomposition_level: 2
+        threshold_mode: "soft"
+        threshold_rule: "universal"
+        threshold_scale: 0.5
+  # Per-region de-noising method/parameter overrides
+  region_configs:
+    Ti2p:
+      method: "savgol"
+      savgol:
+        window_length: 9
+        polynomial_order: 3
+  # Optional runtime quantification override (null inherits root section)
+  quantification: null
+  # Optional runtime RSF table override (null inherits quantification.rsf_table)
+  rsf_table: null
+
+noise_plot:
+  # Enabled noise diagnostic plots
+  plots:
+    - "noise_vs_time"
+    - "snr_by_region"
+    - "noise_heatmap"
+    - "example_spectrum"
+
+# ==============================================================================
+# FiLM conditioning (1-homogeneous safe defaults for model_type: 1homo)
+# ==============================================================================
+film:
+  # Encode discrete die index into FiLM conditioning vector
+  encode_die: true
+  # Encode wafer (x, y) die coordinates normalized by die_position_scale_mm
+  encode_die_position: true
+  # Encode source/target tool identity
+  encode_tool: true
+  # Encode total die flux (MUST be false for 1homo with use_film=true)
+  encode_flux: false
+  # Encode standardized measurement timestamp
+  encode_time: true
+  # Encode regional binding-energy bounds [E_min, E_max]
+  encode_energy: true
+  # Encode orbital region indicator
+  encode_region: true
+  # Encode relative regional intensity (MUST be false for 1homo with use_film)
+  encode_relative_intensity: false
+  # Encode material element vocabulary vector
+  encode_elements: true
+  # Encode film thickness metadata (nm)
+  encode_thickness: false
+  # Encode deposition temperature metadata (deg C)
+  encode_temperature: false
+  # Wafer radius divisor (mm) for die coordinate scaling (> 0)
+  die_position_scale_mm: 150.0
+  # Thickness scaling divisor (nm) (> 0)
+  thickness_scale_nm: 10.0
+  # Temperature centering offset (deg C)
+  temperature_offset_c: 400.0
+  # Temperature scaling divisor (deg C) (> 0)
+  temperature_scale_c: 1000.0
+  # Binding energy scaling divisor (eV) (> 0)
+  energy_scale_ev: 1000.0
+  # Hidden width of the FiLM conditioning MLP (> 0)
+  hidden_dim: 32
+  # Number of hidden layers in the FiLM MLP (>= 1)
+  num_hidden_layers: 2
+  # Optimizer learning rate multiplier for FiLM parameters (> 0)
+  relative_learning_rate: 0.1
+
+# ==============================================================================
+# Stage 8: Ax Bayesian hyperparameter optimization
+# ==============================================================================
+bayesian_opt:
+  # Enable Bayesian optimization search before final model training
+  use_bayesian_opt: false
+  # Total BO trials to evaluate (> 0)
+  num_trials: 100
+  # Optional hard cap on generation attempts (null = automatic)
+  max_attempts: null
+  # Training epochs per BO trial (> 0)
+  epochs_per_trial: 20
+  # Early stopping patience per trial (null = disabled, >= 1)
+  early_stopping_patience: 20
+  # Optional BO RNG seed (null = non-deterministic)
+  seed: null
+  # Print per-trial optimization logs
+  verbose: true
+  # Directory for trial CSV/JSON artifacts (bound to run_dir in main.py)
+  output_directory: "output"
+  # Candidate lists per key ([v] = fixed override, [v1, v2] = searched).
+  # Non-1homo keys MUST stay null under model_type: 1homo to avoid warnings.
+  search_space:
+    # --- Active 1homo & shared keys ---
+    # Optimizer learning rate candidates (> 0)
+    learning_rate: [0.005]
+    # L2 weight decay candidates (>= 0)
+    l2_weight: [0.0]
+    # Mini-batch size candidates (>= 1)
+    batch_size: [16]
+    # Toggle FiLM conditioning (bool list)
+    use_film: [false]
+    # Energy curve parameterization: "chebyshev" or "mlp"
+    energy_curve_mode: ["chebyshev", "mlp"]
+    # Energy-shift polynomial degree candidates in [0, 8]
+    shift_polynomial_degree: [1, 2]
+    # Gain polynomial degree candidates in [0, 12]
+    gain_polynomial_degree: [2, 3, 4]
+    # MLP hidden width for energy_curve_mode="mlp" (e.g. [8, 16, 32])
+    energy_mlp_hidden_dim: null
+    # Max allowable binding-energy shift in eV (e.g. [1.5, 2.5])
+    max_shift_ev: null
+    # Odd convolution stencil points for resolution kernel (>= 3)
+    resolution_kernel_points: [3, 7, 11]
+    # Physical span of resolution kernel in eV (> 0)
+    resolution_span_ev: [0.4, 1.2, 2.2]
+    # Toggle inelastic loss tail operator (bool list)
+    use_inelastic_tail: [true]
+    # Post-operator micro-refinement: "none", "cnn", or "unet"
+    micro_refinement_type: ["none", "cnn", "unet"]
+    # Micro-refinement channel width candidates (>= 1)
+    micro_refinement_channels: [8, 16, 32, 64]
+    # Micro-refinement CNN layer count candidates (>= 2)
+    micro_refinement_layers: [2, 3, 4, 5]
+    # Micro-refinement U-Net depth candidates (>= 1)
+    micro_refinement_depth: [1, 2, 3]
+    # Micro-refinement odd kernel size candidates (>= 3)
+    micro_refinement_kernel_size: [3, 5, 7, 9]
+    # --- Inactive keys for other architectures (keep null for 1homo) ---
+    # Dropout probability in [0, 1] (CNN/Transformer models)
+    dropout: null
+    # Sliding-window size in points >= 3 (SW-capable CNN models)
+    window_size: null
+    # Sliding-window stride in points >= 1 (SW-capable CNN models)
+    stride: null
+    # Residual skip connection toggle (CNN models)
+    shortcut: null
+    # FiLM modulation on shortcut path (CNN models)
+    film_shortcut: null
+    # Odd conv kernel size >= 1 (ResNet, U-Net, ASPP, FPN, TCN)
+    kernel_size: null
+    # List of odd kernel sizes (InceptionTime, e.g. [[3, 7, 15, 31]])
+    kernel_sizes: null
+    # Encoder/pyramid depth >= 1 (U-Net, FPN)
+    depth: null
+    # Layer count >= 2 (ResNet)
+    num_layers: null
+    # Base channel width (ResNet)
+    resnet_channel: null
+    # Apply FiLM inside internal conv blocks (CNN models)
+    film_internal_layers: null
+    # Base channel width (U-Net)
+    unet_channel: null
+    # Backbone channel width (ASPP, ASPP-Transformer)
+    aspp_backbone_channel: null
+    # ASPP branch channel width (ASPP, ASPP-Transformer)
+    aspp_channel: null
+    # Multi-grid dilation multipliers (ASPP, e.g. [[1, 2, 4]])
+    multi_grid: null
+    # Three-element ASPP dilation rates (e.g. [[2, 4, 6]])
+    aspp_rates: null
+    # Base channel width (FPN)
+    fpn_base_channel: null
+    # Lateral pyramid channel width (FPN)
+    fpn_pyramid_channel: null
+    # Branch channel width (InceptionTime)
+    inception_channel: null
+    # Bottleneck channel width (InceptionTime)
+    bottleneck_channels: null
+    # Residual block count (InceptionTime)
+    num_blocks: null
+    # Inception modules per block (InceptionTime)
+    modules_per_block: null
+    # Enable 1x1 bottleneck conv (InceptionTime)
+    use_bottleneck: null
+    # Channel width (TCN)
+    tcn_channel: null
+    # Dilation schedule list (TCN, e.g. [[1, 2, 4, 8, 16]])
+    dilations: null
+    # FOV transformer layer count (ASPP-Transformer)
+    fov_transformer_layers: null
+    # Energy transformer layer count (ASPP-Transformer)
+    energy_transformer_layers: null
+    # Multi-head attention head count (ASPP-Transformer)
+    transformer_heads: null
+    # Transformer FFN expansion factor (ASPP-Transformer)
+    transformer_feedforward_multiplier: null
+    # Transformer dropout in [0, 1] (ASPP-Transformer)
+    transformer_dropout: null
+    # Enable squeeze-excitation channel attention (ASPP-Transformer)
+    use_channel_attention: null
+    # Channel attention reduction ratio (ASPP-Transformer)
+    channel_attention_reduction: null
+
+# ==============================================================================
+# Stage 9: Primary model training hyperparameters
+# ==============================================================================
+training:
+  train_config:
+    # --- Shared training loop settings ---
+    # Maximum training epochs (> 0)
+    epochs: 80
+    # Mini-batch size (> 0)
+    batch_size: 16
+    # Max RAM cache (MB) for sliding-window patch tensors (> 0)
+    sw_patch_cache_max_mb: 512.0
+    # Initial optimizer learning rate (> 0)
+    learning_rate: 0.005
+    # Lower bound for learning rate scheduler (> 0)
+    min_learning_rate: 1.0e-06
+    # Enable ReduceLROnPlateau learning rate scheduler
+    use_learning_rate_scheduler: true
+    # Multiplicative LR decay factor in (0, 1)
+    learning_rate_reduce_factor: 0.9
+    # Epochs without improvement before reducing LR (>= 1)
+    learning_rate_scheduler_patience: 10
+    # Epochs without improvement before stopping early (>= 1)
+    early_stopping_patience: 20
+    # Print epoch progress logs
+    verbose: true
+    # Dropout probability in [0, 1]
+    dropout: 0.0
+    # BatchNorm toggle (must be false for *_1homo CNNs)
+    use_batch_norm: false
+    # Convolution padding mode (e.g. "reflect", "zeros")
+    padding_mode: "reflect"
+    # Binding energy scaling divisor (eV) (> 0)
+    energy_scale_ev: 1000.0
+    # Activation function name (e.g. "relu", "gelu", "silu")
+    activation: "relu"
+    # Optional override (null inherits global.use_energy_input_channels)
+    use_energy_input_channels: null
+    # --- Shared residual & FiLM flags ---
+    # Enable residual skip connection
+    shortcut: true
+    # Apply FiLM modulation on shortcut connection
+    film_shortcut: false
+    # Enable FiLM conditioning vector injection
+    use_film: false
+    # Apply FiLM modulation inside internal conv layers
+    film_internal_layers: true
+    # --- 1Homo physical operator parameters ---
+    # Energy curve parameterization: "chebyshev" or "mlp"
+    energy_curve_mode: "mlp"
+    # Polynomial degree for binding-energy shift curve in [0, 8]
+    shift_polynomial_degree: 1
+    # Polynomial degree for transmission gain curve in [0, 12]
+    gain_polynomial_degree: 3
+    # Hidden width when energy_curve_mode="mlp" (> 0)
+    energy_mlp_hidden_dim: 16
+    # Maximum shift clamp in eV (> 0)
+    max_shift_ev: 2.5
+    # Odd stencil point count for resolution broadening kernel (>= 3)
+    resolution_kernel_points: 7
+    # Physical width of resolution broadening kernel in eV (> 0)
+    resolution_span_ev: 1.2
+    # Enable causal inelastic background tail operator
+    use_inelastic_tail: true
+    # Characteristic energy scale for inelastic tail in eV (> 0)
+    inelastic_scale_ev: 10.0
+    # Residual micro-refinement head: "none", "cnn", or "unet"
+    micro_refinement_type: "none"
+    # Channel width of micro-refinement module (> 0)
+    micro_refinement_channels: 16
+    # Layer count for CNN micro-refinement (>= 2)
+    micro_refinement_layers: 2
+    # Depth for U-Net micro-refinement (>= 1)
+    micro_refinement_depth: 2
+    # Odd kernel size for micro-refinement conv layers (>= 3)
+    micro_refinement_kernel_size: 5
+    # --- ResNet & U-Net parameters ---
+    # Odd convolution kernel size (> 0)
+    kernel_size: 9
+    # Encoder/pyramid depth (U-Net, FPN) (> 0)
+    depth: 3
+    # Number of residual layers (ResNet) (>= 2)
+    num_layers: 3
+    # Channel width (ResNet) (> 0)
+    resnet_channel: 32
+    # Base channel width (U-Net) (> 0)
+    unet_channel: 16
+    # --- ASPP parameters ---
+    # Backbone channel width (ASPP, ASPP-Transformer) (> 0)
+    aspp_backbone_channel: 32
+    # Branch channel width (ASPP, ASPP-Transformer) (> 0)
+    aspp_channel: 32
+    # Multi-grid dilation multipliers
+    multi_grid: [1, 2, 4]
+    # Parallel ASPP dilation rates
+    aspp_rates: [2, 4, 6]
+    # --- InceptionTime parameters ---
+    # Branch output channel width (> 0)
+    inception_channel: 16
+    # 1x1 bottleneck channel width (> 0)
+    bottleneck_channels: 16
+    # Parallel odd kernel sizes
+    kernel_sizes: [3, 7, 15, 31]
+    # Number of Inception blocks (> 0)
+    num_blocks: 3
+    # Inception modules per block (> 0)
+    modules_per_block: 2
+    # Enable 1x1 bottleneck projection
+    use_bottleneck: true
+    # --- TCN parameters ---
+    # Dilated conv channel width (> 0)
+    tcn_channel: 32
+    # Dilation factor progression per block
+    dilations: [1, 2, 4, 8, 16]
+    # --- FPN parameters ---
+    # Encoder base channel width (> 0)
+    fpn_base_channel: 16
+    # Lateral pyramid channel width (> 0)
+    fpn_pyramid_channel: 32
+    # --- ASPP-Transformer parameters ---
+    # Number of FOV transformer encoder layers (> 0)
+    fov_transformer_layers: 1
+    # Number of binding-energy transformer encoder layers (> 0)
+    energy_transformer_layers: 2
+    # Multi-head attention head count (> 0)
+    transformer_heads: 4
+    # Feed-forward hidden dimension multiplier (> 0)
+    transformer_feedforward_multiplier: 2
+    # Transformer attention/FFN dropout in [0, 1]
+    transformer_dropout: 0.1
+    # Enable channel attention module
+    use_channel_attention: false
+    # Channel attention bottleneck reduction ratio (> 0)
+    channel_attention_reduction: 4
+    # Energy positional encoding: "rope_and_macro" or "grid"
+    energy_pos_encoding_mode: "rope_and_macro"
+    # RoPE wavelength bounds [min_ev, max_ev] (0 < min < max)
+    rope_wavelength_bounds_ev: [0.2, 50.0]
+    # Macro energy wavelength bounds [min_ev, max_ev] (0 < min < max)
+    macro_wavelength_bounds_ev: [50.0, 4000.0]
+  # Optional per-region train_config overrides (e.g. {Ti2p: {epochs: 50}})
+  region_configs: {}
+
+# ==============================================================================
+# Stage 10-12: Inference, metrics reporting, and Shirley quantification
+# ==============================================================================
+prediction:
+  # Clamp predicted intensities to be >= 0.0
+  clamp_non_negative: true
+
+metrics_report:
+  # Dataset splits included in quantitative metric tables
+  splits: ["train", "test"]
+  # Evaluation metric identifiers reported per split and region
+  metrics:
+    - "peak_error_percentage"
+    - "chebyshev_error_peak_normalized_percentage"
+
+quantification:
+  # Optional material filter (null inherits global.material)
+  material: null
+  # Optional single measurement ID filter (null = all sessions)
+  measurement_id: null
+  # Relative Sensitivity Factors (RSF) for atomic percentage computation
+  rsf_table:
+    Al2p: 0.537
+    C1s: 1.0
+    Cl2p: 2.285
+    Hf4f: 2.639
+    La3d: 45.8
+    N1s: 1.8
+    O1s: 2.93
+    Si2p: 0.817
+    Si2s: 0.955
+    Ti2p: 7.91
+  # Default Shirley endpoint selection strategy (e.g. "minima", "direct")
+  default_endpoint_strategy: "minima"
+  # Averaging window around Shirley endpoints in eV (> 0)
+  default_endpoint_average_ev: 1.0
+  # Optional per-region endpoint overrides (null uses default strategy)
+  region_endpoint_config: null
+  # Smooth spectrum prior to searching Shirley endpoint minima
+  smooth_search: false
+  # Maximum Shirley fixed-point iterations (> 0)
+  max_iter: 50
+  # Scale-invariant relative convergence tolerance (> 0)
+  tol: 1.0e-05
+
+# ==============================================================================
+# Stage 9B: Optional 2nd-stage residual correction model
+# ==============================================================================
+second_stage:
+  # Enable 2nd-stage residual CNN correction after primary predictions
+  enabled: false
+  # Optional unified-model override (null inherits global.unified_model)
+  unified_model: null
+  # Splitting settings for Stage 9B (validated when enabled=true)
+  splitting:
+    method: "material"
+    train_ratio: 0.5
+    val_ratio: 0.2
+    test_ratio: 0.3
+    seed: null
+    source_tool: null
+    target_tool: null
+    allow_unassigned: false
+    split_column: "split"
+    direct_assignment: null
+    code_name_level: "material_recipe"
+    code_name_assignment: null
+    # Example when enabled: {PMG: {train: 0.7, val: 0.3, test: 0.0}}
+    material_splits: {}
+  # Training hyperparameters for the Stage 9B residual CNN
+  train_config:
+    resnet_channel: 16
+    # Number of conv layers in [1, 3] (must be >= 2 when use_film=true)
+    num_layers: 2
+    # Odd conv kernel size (> 0)
+    kernel_size: 5
+    # Dropout probability in [0, 1)
+    dropout: 0.0
+    use_batch_norm: false
+    # Padding mode: "reflect" or "zeros"
+    padding_mode: "reflect"
+    use_film: true
+    use_energy_input_channels: false
+    learning_rate: 0.001
+    epochs: 100
+    batch_size: 32
+    patience: 20
+    # LR scheduler type: "plateau" or "cosine"
+    scheduler_type: "plateau"
+    verbose: true
+  # Stage 9B FiLM conditioning (defaults to thickness & temperature only)
+  film:
+    encode_die: false
+    encode_die_position: false
+    encode_tool: false
+    encode_flux: false
+    encode_time: false
+    encode_energy: false
+    encode_region: false
+    encode_relative_intensity: false
+    encode_elements: false
+    encode_thickness: true
+    encode_temperature: true
+    die_position_scale_mm: 150.0
+    thickness_scale_nm: 10.0
+    temperature_offset_c: 400.0
+    temperature_scale_c: 1000.0
+    energy_scale_ev: 1000.0
+    hidden_dim: 16
+    num_hidden_layers: 2
+    relative_learning_rate: 0.1
+  # Loss function weights for Stage 9B residual training
+  cost:
+    w_mse: 1.0
+    w_shape: 0.0
+    w_gradient: 0.0
+    l2_weight: 1.0e-05
+    normalized_by_target_max: true
+  # Inference settings for Stage 9B
+  prediction:
+    clamp_non_negative: true
+  # Evaluation report configuration for Stage 9B
+  metrics_report:
+    splits: ["train", "val", "test"]
+    metrics:
+      - "peak_error_percentage"
+      - "chebyshev_error_peak_normalized_percentage"
+
+# ==============================================================================
+# Stage 13: Diagnostic visualizations
+# ==============================================================================
+visualization:
+  # Global plot mode: true (show+save), false (skip), or "save_only"
+  show_plots: true
+  # Per-plot mode toggles (true, false, or "save_only")
+  plots:
+    atomic_percentage_distributions: false
+    atomic_percentage_mae: true
+    denoise_atomic_percentage_mae: false
+    denoise_comparison: false
+    denoise_spectrum_comparison: false
+    energy_shift_diagnostics: true
+    flux_and_averaged_intensity: false
+    gp_die_flux_kernel_contributions: false
+    gp_die_flux_timeline: false
+    gp_hyperparameter_convergence: false
+    intensity_ratio_diagnostics: true
+    max_intensity: false
+    normalized_max_intensity: false
+    pairing_timeline: false
+    prediction_comparison: true
+    regional_spectrum_distribution: false
+    shirley_background: false
+    sliding_window_slices: true
+    spectral_noise_analysis: false
+    split_spectrum_distribution: false
+    spot_overlap_diagnostics: true
+    tool_comparison: false
+    training_history: true
+  # Split selection for atomic percentage diagnostic plots
+  atomic_percentage:
+    splits: ["train", "test"]
+  # Session and die selection for prediction_comparison plots
+  prediction_comparison:
+    die: 0
+    error_ylim_min: 10.0
+    measurement_id: null
+    measurement_ids:
+      train: null
+      val: null
+      test: null
+    use_original_intensity: false
