@@ -374,10 +374,12 @@ def _build_session_mapping(
         paired_df[["measurement_id", "target_measurement_id"]]
         .drop_duplicates()
     )
-    mapping: dict[str, str] = {
-        str(row["measurement_id"]): str(row["target_measurement_id"])
-        for _, row in meas_pairs.iterrows()
-    }
+    mapping: dict[str, str] = dict(
+        zip(
+            meas_pairs["measurement_id"].astype(str).tolist(),
+            meas_pairs["target_measurement_id"].astype(str).tolist(),
+        )
+    )
     return mapping, np.array(sorted(mapping.keys()))
 
 

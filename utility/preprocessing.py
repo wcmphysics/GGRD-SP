@@ -148,7 +148,7 @@ def _standardize_if_split_present(
         or "train"
     )
     return standardize_metadata_features(
-        df_res, config={"fit_split": fit_split}
+        df_res, config={"fit_split": fit_split}, copy=False
     )
 
 
@@ -171,12 +171,13 @@ def preprocess(
             f"df_meta missing required columns for preprocessing: {missing_cols}"
         )
 
-    # Calculate physical flux and intensity metrics on a metadata copy.
+    # Calculate physical flux and intensity metrics on a single metadata copy.
     df_res = calculate_flux_and_intensity(
         data.ary_intensity,
         data.ary_energy,
         data.df_meta.copy(),
         config={"standardize_die_flux": False},
+        copy=False,
     )
 
     # Assign scalar categorical index mappings and element bitmask.

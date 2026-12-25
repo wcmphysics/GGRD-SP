@@ -48,6 +48,14 @@ def _compute_unpaired_mode_raw_scales(
 ) -> np.ndarray:
     """Compute raw per-spectrum normalization scales for non-paired modes."""
     if norm_mode == "by_total_flux_single_die":
+        if "total_flux_single_die" in df_meta.columns:
+            col_vals = df_meta["total_flux_single_die"].to_numpy(
+                dtype=np.float64
+            )
+            if np.all(np.isfinite(col_vals)):
+                return valid_df["total_flux_single_die"].to_numpy(
+                    dtype=np.float64
+                )
         flux_map = compute_die_total_flux(df_meta, ary_intensity, ary_energy)
         return np.array(
             [

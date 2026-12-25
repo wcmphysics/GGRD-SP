@@ -98,26 +98,16 @@ def _populate_hierarchical_flux_and_intensity(
             "spectrum_index in df_meta contains out-of-bounds values: "
             f"[{indices.min()}, {indices.max()}] for array length {n_total}."
         )
-    sub_intensity = ary_intensity[indices]
-    sub_energy = ary_energy[indices]
+    is_identity = len(indices) == n_total and np.array_equal(
+        indices, np.arange(n_total)
+    )
+    sub_intensity = ary_intensity if is_identity else ary_intensity[indices]
+    sub_energy = ary_energy if is_identity else ary_energy[indices]
 
     # 1. Mean and relative intensity metrics.
     df_res["mean_intensity_single_region"] = np.mean(
         sub_intensity, axis=-1
     ).astype(np.float32)
-    die_group_int = df_res.groupby(["measurement_id", "die"])[
-        "mean_intensity_single_region"
-    ]
-    df_res["mean_intensity_single_die"] = die_group_int.transform(
-        "mean"
-    ).astype(np.float32)
-    denom_intensity = np.maximum(
-        df_res["mean_intensity_single_die"].to_numpy(dtype=np.float32), 1e-12
-    )
-    df_res["relative_intensity_single_region"] = (
-        df_res["mean_intensity_single_region"] / denom_intensity
-    ).astype(np.float32)
-
     # 2. Integrated flux metrics across region, die, and measurement.
     if "net_area" in df_res.columns and df_res["net_area"].notna().all():
         df_res["total_flux_single_region"] = df_res["net_area"].astype(
@@ -127,15 +117,23 @@ def _populate_hierarchical_flux_and_intensity(
         df_res["total_flux_single_region"] = integrate_spectral_flux(
             sub_intensity, sub_energy, axis=-1
         ).astype(np.float32)
-    die_group_flux = df_res.groupby(["measurement_id", "die"])[
-        "total_flux_single_region"
-    ]
-    df_res["mean_flux_across_regions_single_die"] = die_group_flux.transform(
-        "mean"
-    ).astype(np.float32)
-    df_res["total_flux_single_die"] = die_group_flux.transform("sum").astype(
-        np.float32
+
+    die_grp = df_res.groupby(["measurement_id", "die"], sort=False)
+    df_res["mean_intensity_single_die"] = die_grp[
+        "mean_intensity_single_region"
+    ].transform("mean").astype(np.float32)
+    denom_intensity = np.maximum(
+        df_res["mean_intensity_single_die"].to_numpy(dtype=np.float32), 1e-12
     )
+    df_res["relative_intensity_single_region"] = (
+        df_res["mean_intensity_single_region"] / denom_intensity
+    ).astype(np.float32)
+    df_res["mean_flux_across_regions_single_die"] = die_grp[
+        "total_flux_single_region"
+    ].transform("mean").astype(np.float32)
+    df_res["total_flux_single_die"] = die_grp[
+        "total_flux_single_region"
+    ].transform("sum").astype(np.float32)
     die_summary = df_res.drop_duplicates(subset=["measurement_id", "die"])
     meas_grp = die_summary.groupby("measurement_id")["total_flux_single_die"]
     df_res["mean_flux_across_dies_single_measurement"] = (
@@ -176,11 +174,42 @@ def _apply_optional_die_flux_standardization(
         )
 
 
+def _calculate_flux_and_intensity_in_place(
+    df_res: pd.DataFrame,
+    ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
+    config: dict[str, Any] | None = None,
+) -> pd.DataFrame:
+    """Populate flux and intensity columns directly on caller-owned df_res."""
+    _validate_flux_inputs(ary_intensity, ary_energy, df_res)
+    appended_cols = [
+        "mean_intensity_single_region",
+        "mean_intensity_single_die",
+        "relative_intensity_single_region",
+        "total_flux_single_region",
+        "mean_flux_across_regions_single_die",
+        "total_flux_single_die",
+        "mean_flux_across_dies_single_measurement",
+        "total_flux_single_measurement",
+        "total_flux_single_die_standardized",
+    ]
+    if df_res.empty:
+        for col in appended_cols:
+            df_res[col] = pd.Series(dtype=np.float32)
+        return df_res
+
+    _populate_hierarchical_flux_and_intensity(df_res, ary_intensity, ary_energy)
+    _apply_optional_die_flux_standardization(df_res, config or {})
+    return df_res
+
+
 def calculate_flux_and_intensity(
     ary_intensity: np.ndarray,
     ary_energy: np.ndarray,
     df_meta: pd.DataFrame,
     config: dict[str, Any] | None = None,
+    *,
+    copy: bool = True,
 ) -> pd.DataFrame:
     """Compute hierarchical spectral fluxes and mean intensities.
 
@@ -226,27 +255,12 @@ def calculate_flux_and_intensity(
         If inputs have mismatched lengths, out-of-bounds indices, missing
         required columns, or specified fit_split is not found.
     """
-    _validate_flux_inputs(ary_intensity, ary_energy, df_meta)
-    df_res = df_meta.copy()
-    appended_cols = [
-        "mean_intensity_single_region",
-        "mean_intensity_single_die",
-        "relative_intensity_single_region",
-        "total_flux_single_region",
-        "mean_flux_across_regions_single_die",
-        "total_flux_single_die",
-        "mean_flux_across_dies_single_measurement",
-        "total_flux_single_measurement",
-        "total_flux_single_die_standardized",
-    ]
-    if df_res.empty:
-        for col in appended_cols:
-            df_res[col] = pd.Series(dtype=np.float32)
-        return df_res
-
-    _populate_hierarchical_flux_and_intensity(df_res, ary_intensity, ary_energy)
-    _apply_optional_die_flux_standardization(df_res, config or {})
-    return df_res
+    return _calculate_flux_and_intensity_in_place(
+        df_meta.copy() if copy else df_meta,
+        ary_intensity,
+        ary_energy,
+        config=config,
+    )
 
 
 def _standardize_feature_per_tool(
@@ -257,6 +271,7 @@ def _standardize_feature_per_tool(
     fit_split: str,
     unit_label: str,
     is_datetime: bool = False,
+    parsed_times: pd.Series | None = None,
 ) -> None:
     """Standardize a numeric or datetime feature per tool using fit_split."""
     has_tool = "tool" in df_res.columns
@@ -266,6 +281,11 @@ def _standardize_feature_per_tool(
         else [None]
     )
     df_res[target_column] = np.float32(0.0)
+    all_ts = (
+        parsed_times
+        if parsed_times is not None
+        else (pd.to_datetime(df_res[source_column]) if is_datetime else None)
+    )
 
     for tool_val in tools:
         tool_mask = (
@@ -280,11 +300,12 @@ def _standardize_feature_per_tool(
             continue
 
         if is_datetime:
-            fit_ts = pd.to_datetime(fit_items[source_column])
+            assert all_ts is not None
+            fit_ts = all_ts.loc[fit_items.index]
             mean_val = fit_ts.mean()
             fit_diff = (fit_ts - mean_val).dt.total_seconds().to_numpy(dtype=np.float64)
             all_diff = (
-                (pd.to_datetime(sub_df[source_column]) - mean_val)
+                (all_ts.loc[sub_df.index] - mean_val)
                 .dt.total_seconds()
                 .to_numpy(dtype=np.float64)
             )
@@ -330,7 +351,7 @@ def _standardize_die_flux_in_place(
 
 def _validate_time_standardization_inputs(
     df_res: pd.DataFrame, fit_split: str
-) -> None:
+) -> pd.Series:
     """Validate split column, fit_split presence, and parseable timestamps."""
     if "split" not in df_res.columns:
         raise KeyError(
@@ -350,11 +371,41 @@ def _validate_time_standardization_inputs(
             "null values when computing time_standardized."
         )
     try:
-        pd.to_datetime(df_res["time"])
+        return pd.to_datetime(df_res["time"])
     except (ValueError, TypeError) as err:
         raise ValueError(
             f"Failed to parse timestamps in df_meta['time']: {err}"
         ) from err
+
+
+def _calculate_standardized_time_in_place(
+    df_res: pd.DataFrame, config: dict[str, Any] | None = None
+) -> pd.DataFrame:
+    """Standardize measurement time directly on caller-owned df_res."""
+    missing_cols = [
+        c for c in ("measurement_id", "time") if c not in df_res.columns
+    ]
+    if missing_cols:
+        raise ValueError(
+            "df_meta missing required columns for time standardization: "
+            f"{missing_cols}"
+        )
+    if df_res.empty:
+        df_res["time_standardized"] = pd.Series(dtype=np.float32)
+        return df_res
+    fit_split = (config or {}).get("fit_split", "train")
+    parsed_times = _validate_time_standardization_inputs(df_res, fit_split)
+    _standardize_feature_per_tool(
+        df_res,
+        source_column="time",
+        target_column="time_standardized",
+        dedup_subset=["measurement_id"],
+        fit_split=fit_split,
+        unit_label="sessions",
+        is_datetime=True,
+        parsed_times=parsed_times,
+    )
+    return df_res
 
 
 def calculate_standardized_time(
@@ -385,37 +436,42 @@ def calculate_standardized_time(
         If required columns are missing, fit_split is not found, or timestamps
         are null/invalid.
     """
-    missing_cols = [
-        c for c in ("measurement_id", "time") if c not in df_meta.columns
-    ]
-    if missing_cols:
-        raise ValueError(
-            "df_meta missing required columns for time standardization: "
-            f"{missing_cols}"
-        )
+    return _calculate_standardized_time_in_place(df_meta.copy(), config=config)
 
-    df_res = df_meta.copy()
+
+def _standardize_metadata_features_in_place(
+    df_res: pd.DataFrame, config: dict[str, Any] | None = None
+) -> pd.DataFrame:
+    """Standardize time and die-flux features directly on caller-owned df_res."""
     if df_res.empty:
-        df_res["time_standardized"] = pd.Series(dtype=np.float32)
         return df_res
-
+    if "split" not in df_res.columns:
+        raise KeyError(
+            "df_meta must contain 'split' column to standardize metadata features. "
+            "Please run split_measurement_sessions before standardizing metadata features."
+        )
     fit_split = (config or {}).get("fit_split", "train")
-    _validate_time_standardization_inputs(df_res, fit_split)
-    _standardize_feature_per_tool(
-        df_res,
-        source_column="time",
-        target_column="time_standardized",
-        dedup_subset=["measurement_id"],
-        fit_split=fit_split,
-        unit_label="sessions",
-        is_datetime=True,
-    )
+    if not (df_res["split"] == fit_split).any():
+        raise ValueError(
+            f"Specified fit_split '{fit_split}' was not found in df_meta['split']. "
+            f"Available splits: {list(df_res['split'].dropna().unique())}."
+        )
+    if "time" in df_res.columns:
+        _calculate_standardized_time_in_place(
+            df_res, config={"fit_split": fit_split}
+        )
+    if {"total_flux_single_die", "die", "measurement_id"}.issubset(
+        df_res.columns
+    ):
+        _standardize_die_flux_in_place(df_res, str(fit_split))
     return df_res
 
 
 def standardize_metadata_features(
     df_meta: pd.DataFrame,
     config: dict[str, Any] | None = None,
+    *,
+    copy: bool = True,
 ) -> pd.DataFrame:
     """Standardize metadata features ('time_standardized' and
     'total_flux_single_die_standardized') on train split without data leakage.
@@ -443,35 +499,9 @@ def standardize_metadata_features(
     ValueError
         If fit_split is not found in df_meta['split'].
     """
-    df_res = df_meta.copy()
-    if df_res.empty:
-        return df_res
-
-    if "split" not in df_res.columns:
-        raise KeyError(
-            "df_meta must contain 'split' column to standardize metadata features. "
-            "Please run split_measurement_sessions before standardizing metadata features."
-        )
-
-    cfg = config or {}
-    fit_split = cfg.get("fit_split", "train")
-    if not (df_res["split"] == fit_split).any():
-        raise ValueError(
-            f"Specified fit_split '{fit_split}' was not found in df_meta['split']. "
-            f"Available splits: {list(df_res['split'].dropna().unique())}."
-        )
-
-    if "time" in df_res.columns:
-        df_res = calculate_standardized_time(
-            df_res, config={"fit_split": fit_split}
-        )
-
-    if {"total_flux_single_die", "die", "measurement_id"}.issubset(
-        df_res.columns
-    ):
-        _standardize_die_flux_in_place(df_res, str(fit_split))
-
-    return df_res
+    return _standardize_metadata_features_in_place(
+        df_meta.copy() if copy else df_meta, config=config
+    )
 
 
 def _read_existing_die_total_flux(
