@@ -87,9 +87,10 @@ class SpectralLoss(nn.Module):
             while raw_scale.dim() < y_pred.dim():
                 raw_scale = raw_scale.unsqueeze(-1)
 
-        scale_ref = float(torch.amax(torch.abs(raw_scale)).item())
-        eps = max(self.eps, 1e-7 * float(scale_ref))
-        if bool((raw_scale <= eps).any()):
+        raw_min, raw_max = torch.aminmax(raw_scale.abs())
+        scale_ref = float(raw_max.item())
+        eps = max(self.eps, 1e-7 * scale_ref)
+        if float(raw_min.item()) <= eps:
             warnings.warn(
                 f"Denominator scale <= eps ({eps:.4e}) encountered in loss "
                 "normalization; denominator is tiny/near-zero and dynamic "
@@ -104,9 +105,9 @@ class SpectralLoss(nn.Module):
         self, norm_pred: torch.Tensor, norm_true: torch.Tensor
     ) -> torch.Tensor:
         """Sum weighted MSE, cosine shape, and central-difference gradient."""
-        total = 0.0 * torch.sum(norm_pred)
+        total: torch.Tensor | None = None
         if self.w_mse > 0.0:
-            total = total + self.w_mse * torch.mean((norm_pred - norm_true) ** 2)
+            total = self.w_mse * torch.mean((norm_pred - norm_true) ** 2)
         if self.w_shape > 0.0:
             p_norm = torch.linalg.vector_norm(
                 norm_pred, dim=-1, keepdim=True
@@ -117,12 +118,14 @@ class SpectralLoss(nn.Module):
             cos_sim = torch.sum(
                 (norm_pred / p_norm) * (norm_true / t_norm), dim=-1
             ).clamp(-1.0, 1.0)
-            total = total + self.w_shape * torch.mean(1.0 - cos_sim)
+            term = self.w_shape * torch.mean(1.0 - cos_sim)
+            total = term if total is None else total + term
         if self.w_gradient > 0.0 and norm_pred.shape[-1] >= 2:
             g_pred = torch.gradient(norm_pred, dim=-1)[0]
             g_true = torch.gradient(norm_true, dim=-1)[0]
-            total = total + self.w_gradient * torch.mean((g_pred - g_true) ** 2)
-        return total
+            term = self.w_gradient * torch.mean((g_pred - g_true) ** 2)
+            total = term if total is None else total + term
+        return total if total is not None else 0.0 * torch.sum(norm_pred)
 
     @staticmethod
     def _compute_model_l2(model: nn.Module) -> torch.Tensor:

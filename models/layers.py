@@ -118,7 +118,7 @@ class BaseSpectralModel1D(nn.Module):
         x: torch.Tensor,
         delta: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
-        shortcut_cond: dict[str, torch.Tensor] | None = None,
+        shortcut_cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Apply disabled, identity, or FiLM-scaled global shortcut."""
         if not getattr(self, "shortcut", True):
@@ -126,15 +126,14 @@ class BaseSpectralModel1D(nn.Module):
         shortcut_gen = getattr(self, "shortcut_film_gen", None)
         if not getattr(self, "film_shortcut", False) or shortcut_gen is None:
             return x + delta
-        if cond is None or not isinstance(cond, dict):
+        if shortcut_cond is not None:
+            eff_cond: dict[str, torch.Tensor] | torch.Tensor = shortcut_cond
+        elif cond is None or not isinstance(cond, dict):
             got_type = type(cond).__name__ if cond is not None else "None"
             raise ValueError(
                 f"{type(self).__name__} with film_shortcut=True requires a "
                 f"metadata conditioning dictionary 'cond', got {got_type}."
             )
-
-        if shortcut_cond is not None:
-            eff_cond = shortcut_cond
         elif "region_energy_bounds" in cond and shortcut_gen.encode_energy:
             eff_cond = dict(cond)
             eff_cond["energy_bounds"] = cond["region_energy_bounds"]
@@ -237,17 +236,30 @@ def build_conv1d_layer(
     )
 
 
+def _get_cached_conv1d_weights(module: nn.Module) -> tuple[torch.Tensor, ...]:
+    """Return cached tuple of trainable Conv1d weight tensors on module."""
+    cached = getattr(module, "_cached_conv1d_l2_weights", None)
+    if cached is not None and all(w.requires_grad for w in cached):
+        return cached
+    weights = tuple(
+        m.weight
+        for m in module.modules()
+        if isinstance(m, nn.Conv1d) and m.weight.requires_grad
+    )
+    object.__setattr__(module, "_cached_conv1d_l2_weights", weights)
+    return weights
+
+
 def compute_conv1d_l2_reg(module: nn.Module) -> torch.Tensor:
     """Compute sum of squared Conv1d weights for L2 regularization."""
-    device = next((p.device for p in module.parameters()), torch.device("cpu"))
-    return sum(
-        (
-            torch.sum(m.weight**2)
-            for m in module.modules()
-            if isinstance(m, nn.Conv1d) and m.weight.requires_grad
-        ),
-        torch.tensor(0.0, device=device),
-    )
+    weights = _get_cached_conv1d_weights(module)
+    if not weights:
+        device = next(
+            (p.device for p in module.parameters()), torch.device("cpu")
+        )
+        return torch.tensor(0.0, device=device)
+    norms = torch._foreach_norm(weights)
+    return torch.stack([n * n for n in norms]).sum()
 
 
 def resolve_optional_bool(

@@ -678,21 +678,35 @@ class FiLMGenerator(nn.Module):
                 feat_list.append(val)
         return feat_list
 
+    def pack_condition(
+        self, cond: dict[str, torch.Tensor] | torch.Tensor
+    ) -> torch.Tensor:
+        """Pack active conditioning dict fields into one contiguous 2D tensor."""
+        target_device = self.mlp[0].weight.device
+        if isinstance(cond, torch.Tensor):
+            return cond if cond.device == target_device else cond.to(target_device)
+        if any(
+            isinstance(v, torch.Tensor) and v.device != target_device
+            for v in cond.values()
+        ):
+            cond_dev = {
+                k: (
+                    v.to(target_device)
+                    if isinstance(v, torch.Tensor) and v.device != target_device
+                    else v
+                )
+                for k, v in cond.items()
+            }
+        else:
+            cond_dev = cond
+        feat_list = self._collect_conditioning_features(cond_dev)
+        return torch.cat(feat_list, dim=-1)
+
     def forward(
-        self, cond: dict[str, torch.Tensor]
+        self, cond: dict[str, torch.Tensor] | torch.Tensor
     ) -> list[tuple[torch.Tensor, torch.Tensor]]:
         """Compute affine (gamma, beta) modulation parameters per layer."""
-        target_device = self.mlp[0].weight.device
-        cond_dev = {
-            k: (
-                v.to(target_device)
-                if isinstance(v, torch.Tensor) and v.device != target_device
-                else v
-            )
-            for k, v in cond.items()
-        }
-        feat_list = self._collect_conditioning_features(cond_dev)
-        h = self.mlp(torch.cat(feat_list, dim=-1))
+        h = self.mlp(self.pack_condition(cond))
         return [
             (1.0 + gamma_proj(h), beta_proj(h))
             for gamma_proj, beta_proj in zip(self.gamma_projs, self.beta_projs)
