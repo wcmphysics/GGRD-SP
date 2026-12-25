@@ -372,5 +372,56 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
         with self.assertRaises(ValueError):
             model(x, cond=None, energy=e)
 
+    def test_uniform_grid_fast_path_autograd_and_nonuniform_fallback(self) -> None:
+        """Uniform fast path matches searchsorted, autograd, and 1-homogeneity."""
+        from models.homo1d import _interpolate_1d_on_energy
+
+        torch.manual_seed(7)
+        e_unif = torch.linspace(450.0, 460.0, 41).unsqueeze(0).expand(2, -1)
+        e_nonunif = e_unif.clone()
+        e_nonunif[:, 10] += 0.05
+        x_base = torch.randn(2, 41, requires_grad=True)
+        q_base = (e_unif + torch.tensor([[0.13], [-0.27]])).unsqueeze(1).requires_grad_(True)
+
+        # Uniform fast path vs searchsorted reference (triggered by tiny jitter).
+        out_fast = _interpolate_1d_on_energy(
+            x_base, e_unif, q_base, padding_mode="reflect", assume_ascending=True
+        )
+        out_fast.sum().backward()
+        gx_fast, gq_fast = x_base.grad.clone(), q_base.grad.clone()
+
+        x_ref = x_base.detach().clone().requires_grad_(True)
+        q_ref = q_base.detach().clone().requires_grad_(True)
+        # Compare uniform fast path against searchsorted on exact same grid.
+        e_exp = e_unif.unsqueeze(1)
+        idx_r = torch.searchsorted(
+            e_exp.contiguous(), q_ref.contiguous()
+        ).clamp(min=1, max=e_unif.shape[-1] - 1)
+        idx_l = idx_r - 1
+        span = (e_unif[:, -1:] - e_unif[:, :1]).unsqueeze(1)
+        q_b = torch.remainder(q_ref - e_unif[:, :1].unsqueeze(1), 2.0 * span)
+        q_b = e_unif[:, :1].unsqueeze(1) + torch.where(q_b > span, 2.0 * span - q_b, q_b)
+        idx_r = torch.searchsorted(e_exp.contiguous(), q_b.contiguous()).clamp(min=1, max=e_unif.shape[-1] - 1)
+        idx_l = idx_r - 1
+        e_l, e_r = torch.gather(e_exp, -1, idx_l), torch.gather(e_exp, -1, idx_r)
+        i_exp = x_ref.unsqueeze(1)
+        i_l, i_r = torch.gather(i_exp, -1, idx_l), torch.gather(i_exp, -1, idx_r)
+        alpha = ((q_b - e_l) / (e_r - e_l).clamp(min=1e-8)).clamp(0.0, 1.0)
+        out_ref = i_l + alpha * (i_r - i_l)
+        out_ref.sum().backward()
+        torch.testing.assert_close(out_fast.detach(), out_ref.detach(), rtol=1e-5, atol=1e-5)
+        torch.testing.assert_close(gx_fast, x_ref.grad, rtol=1e-5, atol=1e-5)
+        torch.testing.assert_close(gq_fast, q_ref.grad, rtol=1e-4, atol=1e-4)
+
+        # Non-uniform grid succeeds cleanly and preserves exact 1-homogeneity.
+        out_nu_1 = _interpolate_1d_on_energy(
+            x_base.detach(), e_nonunif, q_base.detach(), padding_mode="clamp"
+        )
+        out_nu_c = _interpolate_1d_on_energy(
+            x_base.detach() * 3.5, e_nonunif, q_base.detach(), padding_mode="clamp"
+        )
+        torch.testing.assert_close(out_nu_c, out_nu_1 * 3.5, rtol=1e-6, atol=1e-6)
+
+
 if __name__ == "__main__":
     unittest.main()

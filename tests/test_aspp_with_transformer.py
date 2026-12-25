@@ -377,6 +377,44 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ASPPWithTransformer1D(n_points=32, config=bad_cfg)
 
+    def test_shared_rope_matches_per_layer_rope(self) -> None:
+        """Shared RoPE (cos, sin) matches per-layer RoPE computation."""
+        cfg: dict[str, object] = {
+            "aspp_backbone_channel": 8,
+            "aspp_channel": 8,
+            "transformer_heads": 2,
+            "fov_transformer_layers": 1,
+            "energy_transformer_layers": 3,
+            "transformer_dropout": 0.0,
+            "dropout": 0.0,
+        }
+        model = ASPPWithTransformer1D(n_points=32, config=cfg).eval()
+        x = torch.randn(2, 1, 32)
+        energy = _make_energy(2, 32)
+        energy_2d = energy.squeeze(1) if energy.dim() == 3 else energy
+        with torch.no_grad():
+            out_shared = model(x, energy=energy)
+            fused = model.fov_fusion(
+                model.aspp_branches(
+                    model.backbone(
+                        torch.cat(
+                            [
+                                x,
+                                (energy_2d / model.energy_scale_ev).unsqueeze(1),
+                                torch.gradient(energy_2d, dim=-1)[0].unsqueeze(1),
+                            ],
+                            dim=1,
+                        )
+                    )
+                )
+            )
+            tokens = fused.transpose(1, 2) + model.pos_encoding(energy_2d)
+            for layer in model.energy_layers:
+                tokens = layer(tokens, energy_2d=energy_2d)
+            delta = model.head(model.energy_norm(tokens).transpose(1, 2))
+            out_ref = x + delta
+        torch.testing.assert_close(out_shared, out_ref, rtol=0.0, atol=0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

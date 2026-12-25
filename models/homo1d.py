@@ -72,38 +72,47 @@ def _validate_homo_padding_mode(padding_mode: str) -> str:
     return padding_mode
 
 
+def _interpolate_uniform_grid(
+    i_asc: torch.Tensor,
+    e_asc: torch.Tensor,
+    q_bounded: torch.Tensor,
+    step: torch.Tensor,
+) -> torch.Tensor:
+    """Closed-form linear interpolation on uniformly spaced ascending grids."""
+    seq_len = e_asc.shape[-1]
+    e_low = e_asc[:, :1].unsqueeze(1)
+    step_3d = step.unsqueeze(1)
+    pos = ((q_bounded - e_low) / step_3d).clamp(0.0, float(seq_len - 1))
+    idx_left = pos.floor().to(torch.long).clamp(0, seq_len - 2)
+    idx_right = idx_left + 1
+    alpha = (pos - idx_left.to(q_bounded.dtype)).clamp(0.0, 1.0)
+    i_exp = i_asc.unsqueeze(1).expand(q_bounded.shape[0], q_bounded.shape[1], seq_len)
+    i_left = torch.gather(i_exp, -1, idx_left)
+    i_right = torch.gather(i_exp, -1, idx_right)
+    return i_left + alpha * (i_right - i_left)
+
+
 def _interpolate_1d_on_energy(
     intensity_2d: torch.Tensor,
     energy_2d: torch.Tensor,
     query_energy_3d: torch.Tensor,
     padding_mode: str = "reflect",
+    *,
+    assume_ascending: bool = False,
 ) -> torch.Tensor:
     """Differentiable 1D linear interpolation on per-sample energy grids.
 
     Strictly linear in intensity_2d:
         Interp(c * I, E, Q) == c * Interp(I, E, Q).
-
-    Parameters
-    ----------
-    intensity_2d : torch.Tensor
-        Source intensity tensor of shape (B, L).
-    energy_2d : torch.Tensor
-        Strictly monotonic binding energy grid of shape (B, L).
-    query_energy_3d : torch.Tensor
-        Query binding energy coordinates of shape (B, M, L).
-    padding_mode : str, optional
-        Boundary mode outside [E_min, E_max]: 'reflect', 'clamp', or 'zeros'.
-
-    Returns
-    -------
-    torch.Tensor
-        Interpolated intensities of shape (B, M, L).
     """
     mode = _validate_homo_padding_mode(padding_mode)
     if intensity_2d.shape[-1] == 1:
         return intensity_2d.unsqueeze(1).expand_as(query_energy_3d)
 
-    i_asc, e_asc = _prepare_monotonic_ascending(intensity_2d, energy_2d)
+    if assume_ascending:
+        i_asc, e_asc = intensity_2d, energy_2d
+    else:
+        i_asc, e_asc = _prepare_monotonic_ascending(intensity_2d, energy_2d)
     e_low = e_asc[:, :1].unsqueeze(1)
     e_high = e_asc[:, -1:].unsqueeze(1)
 
@@ -112,25 +121,29 @@ def _interpolate_1d_on_energy(
     else:
         q_bounded = torch.clamp(query_energy_3d, min=e_low, max=e_high)
 
-    # Locate bracketing grid indices and compute linear interpolation weights.
-    b_size = q_bounded.shape[0]
-    n_queries = q_bounded.shape[1]
-    seq_len = e_asc.shape[-1]
-    e_exp = e_asc.unsqueeze(1).expand(b_size, n_queries, seq_len)
-    i_exp = i_asc.unsqueeze(1).expand(b_size, n_queries, seq_len)
+    # Fast closed-form path for uniformly spaced grids; searchsorted otherwise.
+    diffs = e_asc[:, 1:] - e_asc[:, :-1]
+    step = diffs[:, :1]
+    tol = 1e-6 * step.abs().clamp(min=1e-8)
+    if bool(((diffs - step).abs() <= tol).all()):
+        out = _interpolate_uniform_grid(i_asc, e_asc, q_bounded, step)
+    else:
+        b_size, n_queries, _ = q_bounded.shape
+        seq_len = e_asc.shape[-1]
+        e_exp = e_asc.unsqueeze(1).expand(b_size, n_queries, seq_len)
+        i_exp = i_asc.unsqueeze(1).expand(b_size, n_queries, seq_len)
+        idx_right = torch.searchsorted(
+            e_exp.contiguous(), q_bounded.contiguous()
+        ).clamp(min=1, max=seq_len - 1)
+        idx_left = idx_right - 1
+        e_left = torch.gather(e_exp, -1, idx_left)
+        e_right = torch.gather(e_exp, -1, idx_right)
+        i_left = torch.gather(i_exp, -1, idx_left)
+        i_right = torch.gather(i_exp, -1, idx_right)
+        denom = (e_right - e_left).clamp(min=1e-8)
+        alpha = ((q_bounded - e_left) / denom).clamp(0.0, 1.0)
+        out = i_left + alpha * (i_right - i_left)
 
-    idx_right = torch.searchsorted(e_exp.contiguous(), q_bounded.contiguous())
-    idx_right = idx_right.clamp(min=1, max=seq_len - 1)
-    idx_left = idx_right - 1
-
-    e_left = torch.gather(e_exp, -1, idx_left)
-    e_right = torch.gather(e_exp, -1, idx_right)
-    i_left = torch.gather(i_exp, -1, idx_left)
-    i_right = torch.gather(i_exp, -1, idx_right)
-
-    denom = (e_right - e_left).clamp(min=1e-8)
-    alpha = ((q_bounded - e_left) / denom).clamp(0.0, 1.0)
-    out = i_left + alpha * (i_right - i_left)
     if mode == "zeros":
         in_bounds = (query_energy_3d >= e_low) & (query_energy_3d <= e_high)
         out = torch.where(in_bounds, out, torch.zeros_like(out))
@@ -192,12 +205,21 @@ class EnergyCurveEvaluator1D(nn.Module):
             nn.init.zeros_(self.net[-1].bias)
             self.proj = None
 
-    def forward(self, energy_2d: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        energy_2d: torch.Tensor,
+        *,
+        precomputed_basis: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Evaluate smooth (B, L) curve at binding energies energy_2d."""
-        norm_e = 2.0 * (energy_2d / self.energy_scale_ev) - 1.0
         if self.mode == "chebyshev":
-            basis = _chebyshev_basis(norm_e, self.degree)
+            if precomputed_basis is not None:
+                basis = precomputed_basis[..., : self.degree + 1]
+            else:
+                norm_e = 2.0 * (energy_2d / self.energy_scale_ev) - 1.0
+                basis = _chebyshev_basis(norm_e, self.degree)
             return self.proj(basis).squeeze(-1)  # type: ignore[misc]
+        norm_e = 2.0 * (energy_2d / self.energy_scale_ev) - 1.0
         return self.net(norm_e.unsqueeze(-1)).squeeze(-1)  # type: ignore[misc]
 
     def get_l2_regularization(self) -> torch.Tensor:
@@ -247,15 +269,24 @@ class EnergyCalibrationWarp1D(nn.Module):
         x_2d: torch.Tensor,
         energy_2d: torch.Tensor,
         cond_shift: torch.Tensor | None = None,
+        *,
+        assume_ascending: bool = False,
+        precomputed_basis: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Warp source intensity along binding-energy axis by bounded dE(E)."""
-        raw_shift = self.shift_curve(energy_2d)
+        raw_shift = self.shift_curve(
+            energy_2d, precomputed_basis=precomputed_basis
+        )
         if cond_shift is not None:
             raw_shift = raw_shift + cond_shift
         delta_e = self.max_shift_ev * torch.tanh(raw_shift / self.max_shift_ev)
         query = (energy_2d + delta_e).unsqueeze(1)
         return _interpolate_1d_on_energy(
-            x_2d, energy_2d, query, padding_mode=self.padding_mode
+            x_2d,
+            energy_2d,
+            query,
+            padding_mode=self.padding_mode,
+            assume_ascending=assume_ascending,
         ).squeeze(1)
 
 
@@ -291,13 +322,21 @@ class PhysicalResolutionKernel1D(nn.Module):
         return self.delta_center + centered
 
     def forward(
-        self, x_2d: torch.Tensor, energy_2d: torch.Tensor
+        self,
+        x_2d: torch.Tensor,
+        energy_2d: torch.Tensor,
+        *,
+        assume_ascending: bool = False,
     ) -> torch.Tensor:
         """Convolve x_2d with physical-eV stencil via 1D interpolation."""
         offsets = self.offsets_ev.to(device=energy_2d.device, dtype=energy_2d.dtype)
         query_grid = energy_2d.unsqueeze(1) + offsets.view(1, self.kernel_points, 1)
         sampled = _interpolate_1d_on_energy(
-            x_2d, energy_2d, query_grid, padding_mode=self.padding_mode
+            x_2d,
+            energy_2d,
+            query_grid,
+            padding_mode=self.padding_mode,
+            assume_ascending=assume_ascending,
         )
         weights = self.kernel_weights().to(device=x_2d.device, dtype=x_2d.dtype)
         return torch.einsum("k,bkl->bl", weights, sampled)
@@ -334,12 +373,20 @@ class TransmissionAndInelasticBlock1D(nn.Module):
         )
 
     def _compute_inelastic_tail(
-        self, x_2d: torch.Tensor, energy_2d: torch.Tensor
+        self,
+        x_2d: torch.Tensor,
+        energy_2d: torch.Tensor,
+        *,
+        assume_ascending: bool = False,
     ) -> torch.Tensor:
         """Compute low-to-high BE cumulative trapezoidal integral."""
         if not self.use_inelastic_tail or x_2d.shape[-1] < 2:
             return torch.zeros_like(x_2d)
-        is_desc = bool((energy_2d[:, 1:] < energy_2d[:, :-1]).all())
+        is_desc = (
+            False
+            if assume_ascending
+            else bool((energy_2d[:, 1:] < energy_2d[:, :-1]).all())
+        )
         x_w = x_2d.flip(-1) if is_desc else x_2d
         e_w = energy_2d.flip(-1) if is_desc else energy_2d
         de = e_w[:, 1:] - e_w[:, :-1]
@@ -356,17 +403,24 @@ class TransmissionAndInelasticBlock1D(nn.Module):
         cond_gain_scale: torch.Tensor | None = None,
         cond_gain_shift: torch.Tensor | None = None,
         cond_tail_scale: torch.Tensor | None = None,
+        *,
+        assume_ascending: bool = False,
+        precomputed_basis: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Apply cumulative inelastic tail and smooth multiplicative gain."""
         signal = x_2d
         if self.use_inelastic_tail and self.inelastic_coef is not None:
-            tail = self._compute_inelastic_tail(x_2d, energy_2d)
+            tail = self._compute_inelastic_tail(
+                x_2d, energy_2d, assume_ascending=assume_ascending
+            )
             coef = self.inelastic_coef.view(1, 1)
             if cond_tail_scale is not None:
                 coef = coef * cond_tail_scale
             signal = signal + coef * tail
 
-        log_gain = self.gain_curve(energy_2d)
+        log_gain = self.gain_curve(
+            energy_2d, precomputed_basis=precomputed_basis
+        )
         if cond_gain_scale is not None:
             log_gain = log_gain * cond_gain_scale
         if cond_gain_shift is not None:
@@ -749,6 +803,37 @@ class Homo1D(BaseSpectralModel1D):
         else:
             self.film_gen = None
 
+    def _canonicalize_energy(
+        self, x_raw: torch.Tensor, energy_2d: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, bool]:
+        """Ensure energy is strictly ascending once per forward pass."""
+        if energy_2d.shape[-1] <= 1:
+            return x_raw, energy_2d, False
+        diffs = energy_2d[:, 1:] - energy_2d[:, :-1]
+        is_asc = bool((diffs > 0.0).all())
+        is_desc = bool((diffs < 0.0).all())
+        if not (is_asc or is_desc):
+            raise ValueError(
+                "Binding energy grid must be strictly monotonic along the "
+                "sequence dimension for 1D energy interpolation."
+            )
+        if is_desc:
+            return x_raw.flip(-1), energy_2d.flip(-1), True
+        return x_raw, energy_2d, False
+
+    def _shared_chebyshev_basis(
+        self, e_asc: torch.Tensor
+    ) -> torch.Tensor | None:
+        """Build shared Chebyshev basis up to max(shift_deg, gain_deg)."""
+        shift_curve = self.energy_warp.shift_curve
+        gain_curve = self.transmission_block.gain_curve
+        if shift_curve.mode != "chebyshev" or gain_curve.mode != "chebyshev":
+            return None
+        norm_e = 2.0 * (e_asc / self.energy_scale_ev) - 1.0
+        return _chebyshev_basis(
+            norm_e, max(shift_curve.degree, gain_curve.degree)
+        )
+
     def forward(
         self,
         x: torch.Tensor,
@@ -763,30 +848,40 @@ class Homo1D(BaseSpectralModel1D):
             energy, x, type(self).__name__, "requires_energy=True"
         )
         if self.use_film and self.film_gen is not None:
-            if not isinstance(cond, dict):
+            if not isinstance(cond, (dict, torch.Tensor)):
                 got_type = type(cond).__name__ if cond is not None else "None"
                 raise ValueError(
                     f"{type(self).__name__} with use_film=True requires a "
-                    f"metadata conditioning dict 'cond', got {got_type}."
+                    f"metadata conditioning dict or tensor 'cond', got {got_type}."
                 )
             film_mods = self.film_gen(cond)
         else:
             film_mods = None
         f_params = _extract_homo_film_params(film_mods)
 
-        # Execute physical 3-block pipeline in eV coordinates.
-        x_2d = x.squeeze(1)
+        # Canonicalize ascending energy and share Chebyshev basis across blocks.
+        x_2d, e_asc, is_desc = self._canonicalize_energy(x.squeeze(1), energy_2d)
+        shared_basis = self._shared_chebyshev_basis(e_asc)
+
+        # Execute physical 3-block pipeline in ascending eV coordinates.
         x_warped = self.energy_warp(
-            x_2d, energy_2d, cond_shift=f_params["cond_shift"]
+            x_2d,
+            e_asc,
+            cond_shift=f_params["cond_shift"],
+            assume_ascending=True,
+            precomputed_basis=shared_basis,
         )
-        x_res = self.resolution_kernel(x_warped, energy_2d)
-        y_phys = self.transmission_block(
+        x_res = self.resolution_kernel(x_warped, e_asc, assume_ascending=True)
+        y_asc = self.transmission_block(
             x_res,
-            energy_2d,
+            e_asc,
             cond_gain_scale=f_params["cond_gain_scale"],
             cond_gain_shift=f_params["cond_gain_shift"],
             cond_tail_scale=f_params["cond_tail_scale"],
-        ).unsqueeze(1)
+            assume_ascending=True,
+            precomputed_basis=shared_basis,
+        )
+        y_phys = (y_asc.flip(-1) if is_desc else y_asc).unsqueeze(1)
 
         if self.micro_refinement is not None:
             return y_phys + self.micro_refinement(

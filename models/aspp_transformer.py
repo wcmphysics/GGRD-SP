@@ -232,7 +232,11 @@ class RotarySelfAttention1D(nn.Module):
         self.rope = RotaryPositionEmbedding1D(head_dim, wavelength_bounds_ev)
 
     def forward(
-        self, x: torch.Tensor, energy_2d: torch.Tensor
+        self,
+        x: torch.Tensor,
+        energy_2d: torch.Tensor,
+        *,
+        rope_cos_sin: tuple[torch.Tensor, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """Apply RoPE-modulated multi-head self-attention to (B, L, d_model)."""
         b_size, seq_len, _ = x.shape
@@ -241,7 +245,11 @@ class RotarySelfAttention1D(nn.Module):
         )
         qkv = qkv.permute(2, 0, 3, 1, 4)
         q, k, v = qkv[0], qkv[1], qkv[2]
-        cos, sin = self.rope(energy_2d)
+        cos, sin = (
+            rope_cos_sin
+            if rope_cos_sin is not None
+            else self.rope(energy_2d)
+        )
         q = _apply_rotary_pos_emb(q, cos, sin)
         k = _apply_rotary_pos_emb(k, cos, sin)
         attn_p = self.dropout if self.training else 0.0
@@ -348,7 +356,11 @@ class PreNormTransformerBlock(nn.Module):
         )
 
     def forward(
-        self, x: torch.Tensor, energy_2d: torch.Tensor | None = None
+        self,
+        x: torch.Tensor,
+        energy_2d: torch.Tensor | None = None,
+        *,
+        rope_cos_sin: tuple[torch.Tensor, torch.Tensor] | None = None,
     ) -> torch.Tensor:
         """Apply Pre-LN self-attention and feedforward residual sublayers."""
         normed = self.norm1(x)
@@ -358,7 +370,9 @@ class PreNormTransformerBlock(nn.Module):
                     "PreNormTransformerBlock with RoPE requires energy_2d, "
                     "got None."
                 )
-            attn_out = self.attn(normed, energy_2d)
+            attn_out = self.attn(
+                normed, energy_2d, rope_cos_sin=rope_cos_sin
+            )
         else:
             attn_out, _ = self.attn(normed, normed, normed, need_weights=False)
         x = x + self.attn_dropout(attn_out)
@@ -867,8 +881,15 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
         tokens = fused.transpose(1, 2)
         if self.energy_pos_encoding_mode == "rope_and_macro":
             tokens = tokens + self.pos_encoding(energy_2d)
+            shared_rope = (
+                self.energy_layers[0].attn.rope(energy_2d)
+                if len(self.energy_layers) > 0
+                else None
+            )
             for layer in self.energy_layers:
-                tokens = layer(tokens, energy_2d=energy_2d)
+                tokens = layer(
+                    tokens, energy_2d=energy_2d, rope_cos_sin=shared_rope
+                )
         else:
             pe = self.pos_encoding(tokens.shape[1], tokens.device, tokens.dtype)
             tokens = tokens + pe
