@@ -458,6 +458,17 @@ class TestFiLMModulation(unittest.TestCase):
                 y_scaled, 3.5 * y_base, rtol=1e-4, atol=1e-5
             )
 
+    def test_parse_required_int_index_rejects_lossy_float(self) -> None:
+        """Floats with |val| >= 2**53 must fail instead of truncating."""
+        from models.film import _parse_required_int_index
+
+        self.assertEqual(_parse_required_int_index(float(2**52), "mask"), 2**52)
+        self.assertEqual(_parse_required_int_index(2**53, "mask"), 2**53)
+        with self.assertRaises(ValueError):
+            _parse_required_int_index(float(2**53), "mask")
+        with self.assertRaises(ValueError):
+            _parse_required_int_index(-float(2**53), "mask")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -113,9 +113,9 @@ def denoise_spectrum_fourier(
     """
     cfg = resolve_fourier_config(config)
     label = f"spectrum meta={dict(meta)}" if meta is not None else "spectrum"
-    _, intensity_arr, point_spacing, _, _ = validate_spectrum(
-        intensity, energy, label
-    )
+    spec = validate_spectrum(intensity, energy, label)
+    intensity_arr = spec.intensity
+    point_spacing = spec.point_spacing
 
     effective_cfg = cfg
     if cfg.get("cutoff_ev") is not None:

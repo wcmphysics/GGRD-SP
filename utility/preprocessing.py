@@ -113,6 +113,12 @@ def _compute_element_mappings(
     for elems in mat_elem_map.values():
         elem_set.update(elems)
     unique_elements = sorted(elem_set)
+    if len(unique_elements) > 53:
+        raise ValueError(
+            f"Found {len(unique_elements)} unique elements, exceeding the "
+            "53-element limit required for lossless IEEE-754 float64 "
+            "representation of element_bitmask."
+        )
     element_index_mapping = {
         elem_name: idx for idx, elem_name in enumerate(unique_elements)
     }

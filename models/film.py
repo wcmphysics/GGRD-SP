@@ -88,8 +88,9 @@ def _parse_required_int_index(val: Any, field_name: str) -> int:
     if isinstance(raw_val, (int, np.integer)):
         return int(raw_val)
     if isinstance(raw_val, (float, np.floating)):
-        if np.isfinite(raw_val) and float(raw_val).is_integer():
-            return int(raw_val)
+        f_val = float(raw_val)
+        if np.isfinite(f_val) and f_val.is_integer() and abs(f_val) < (1 << 53):
+            return int(f_val)
     raise ValueError(
         f"Invalid integer value {val!r} in metadata field '{field_name}'."
     )

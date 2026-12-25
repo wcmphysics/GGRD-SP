@@ -186,9 +186,12 @@ def _run_single_spectrum_gp_fit(
     """Fit an exact GP to one spectrum and optionally record history."""
     cfg = resolve_gp_config(config)
     label = f"spectrum meta={dict(meta)}" if meta is not None else "spectrum"
-    energy_arr, intensity_arr, spacing, energy_range, intensity_scale = (
-        validate_spectrum(intensity, energy, label)
-    )
+    spec = validate_spectrum(intensity, energy, label)
+    energy_arr = spec.energy
+    intensity_arr = spec.intensity
+    spacing = spec.point_spacing
+    energy_range = spec.energy_range
+    intensity_scale = spec.intensity_scale
 
     energy_center = float(energy_arr.mean())
     device = torch.device(cfg["device"])
@@ -444,11 +447,11 @@ def _build_batched_gp_model(
         validate_spectrum(i, e, lbl)
         for i, e, lbl in zip(intensities, energies, labels)
     ]
-    energies_arr = np.stack([p[0] for p in prepared])
-    intensities_arr = np.stack([p[1] for p in prepared])
-    spacing = np.array([p[2] for p in prepared])
-    energy_range = np.array([p[3] for p in prepared])
-    scales = np.array([p[4] for p in prepared])
+    energies_arr = np.stack([p.energy for p in prepared])
+    intensities_arr = np.stack([p.intensity for p in prepared])
+    spacing = np.array([p.point_spacing for p in prepared])
+    energy_range = np.array([p.energy_range for p in prepared])
+    scales = np.array([p.intensity_scale for p in prepared])
 
     # Center energies and normalize intensities before initializing GP model.
     device = torch.device(cfg["device"])

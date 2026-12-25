@@ -236,6 +236,24 @@ class TestNoiseVisualization(unittest.TestCase):
             saved = {p.name for p in Path(tmpdir).glob("*.png")}
             self.assertEqual(saved, {"noise_vs_time.png", "snr_by_region.png"})
 
+    def test_validate_spectrum_returns_named_tuple_in_canonical_order(self) -> None:
+        """ValidatedSpectrum exposes (intensity, energy, spacing, range, scale)."""
+        from denoise.common import ValidatedSpectrum, validate_spectrum
+
+        energy = np.linspace(100.0, 110.0, 11)
+        intensity = np.linspace(1.0, 5.0, 11)
+        spec = validate_spectrum(intensity, energy, "test_spec")
+        self.assertIsInstance(spec, ValidatedSpectrum)
+        self.assertEqual(
+            ValidatedSpectrum._fields,
+            ("intensity", "energy", "point_spacing", "energy_range", "intensity_scale"),
+        )
+        np.testing.assert_array_equal(spec.intensity, intensity)
+        np.testing.assert_array_equal(spec.energy, energy)
+        self.assertAlmostEqual(spec.point_spacing, 1.0)
+        self.assertAlmostEqual(spec.energy_range, 10.0)
+        self.assertAlmostEqual(spec.intensity_scale, 5.0)
+
 
 if __name__ == "__main__":
     unittest.main()

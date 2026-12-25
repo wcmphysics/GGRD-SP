@@ -193,9 +193,9 @@ def denoise_spectrum_wavelet(
     """
     cfg = resolve_wavelet_config(config)
     label = f"spectrum meta={dict(meta)}" if meta is not None else "spectrum"
-    energy_arr, intensity_arr, point_spacing, _, _ = validate_spectrum(
-        intensity, energy, label
-    )
+    spec = validate_spectrum(intensity, energy, label)
+    intensity_arr = spec.intensity
+    point_spacing = spec.point_spacing
     wavelet_object = pywt.Wavelet(str(cfg["wavelet_name"]))
 
     if cfg["transform_type"] == "stationary":

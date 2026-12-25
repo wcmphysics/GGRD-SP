@@ -1,7 +1,7 @@
 """Shared validation, SNR calculation, and selection utilities for denoise."""
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -12,11 +12,21 @@ _VALID_METHODS: tuple[str, ...] = ("savgol", "wavelet", "fourier", "gp")
 _VALID_APPLY_TO: tuple[str, ...] = ("both", "source", "target")
 
 
+class ValidatedSpectrum(NamedTuple):
+    """Validated 1D regional spectrum arrays and scale statistics."""
+
+    intensity: np.ndarray
+    energy: np.ndarray
+    point_spacing: float
+    energy_range: float
+    intensity_scale: float
+
+
 def validate_spectrum(
     intensity: np.ndarray,
     energy: np.ndarray,
     label: str = "spectrum",
-) -> tuple[np.ndarray, np.ndarray, float, float, float]:
+) -> ValidatedSpectrum:
     """Validate one 1D regional spectrum and return array and scale statistics.
 
     Parameters
@@ -30,8 +40,8 @@ def validate_spectrum(
 
     Returns
     -------
-    tuple[np.ndarray, np.ndarray, float, float, float]
-        Tuple of (energy, intensity, point_spacing, energy_range,
+    ValidatedSpectrum
+        Named tuple of (intensity, energy, point_spacing, energy_range,
         intensity_scale).
     """
     energy_arr = np.asarray(energy, dtype=np.float64)
@@ -59,12 +69,12 @@ def validate_spectrum(
             f"{label}: degenerate spectrum (point spacing={point_spacing}, "
             f"energy range={energy_range}, max |intensity|={intensity_scale})."
         )
-    return (
-        energy_arr,
-        intensity_arr,
-        point_spacing,
-        energy_range,
-        intensity_scale,
+    return ValidatedSpectrum(
+        intensity=intensity_arr,
+        energy=energy_arr,
+        point_spacing=point_spacing,
+        energy_range=energy_range,
+        intensity_scale=intensity_scale,
     )
 
 

@@ -176,6 +176,30 @@ class TestPreprocessing(unittest.TestCase):
                 self.ary_intensity, np.ones((2, 3)), self.df_meta
             ).validate()
 
+    def test_element_bitmask_53_element_precision_guard(self) -> None:
+        """Enforce <= 53 unique elements for lossless float64 bitmask."""
+        from utility.preprocessing import _compute_element_mappings
+
+        elems_53 = [f"E{i:02d}" for i in range(52)] + ["O"]
+        df_53 = pd.DataFrame(
+            {"measurement_id": ["M1"], "material": ["M"], "region": ["O1s"]}
+        )
+        mapping, count = _compute_element_mappings(
+            df_53,
+            ["O1s"],
+            cfg={"film": {"material_elements": {"M": elems_53}}},
+        )
+        self.assertEqual(count, 53)
+        self.assertEqual(len(mapping), 53)
+
+        elems_54 = elems_53 + ["X"]
+        with self.assertRaises(ValueError):
+            _compute_element_mappings(
+                df_53,
+                ["O1s"],
+                cfg={"film": {"material_elements": {"M": elems_54}}},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

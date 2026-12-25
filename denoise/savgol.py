@@ -87,9 +87,10 @@ def denoise_spectrum_savgol(
     """
     cfg = resolve_savgol_config(config)
     label = f"spectrum meta={dict(meta)}" if meta is not None else "spectrum"
-    energy_arr, intensity_arr, point_spacing, _, _ = validate_spectrum(
-        intensity, energy, label
-    )
+    spec = validate_spectrum(intensity, energy, label)
+    energy_arr = spec.energy
+    intensity_arr = spec.intensity
+    point_spacing = spec.point_spacing
     window_points = _compute_odd_window_points(
         energy_arr.size, point_spacing, cfg
     )
