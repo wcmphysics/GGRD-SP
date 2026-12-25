@@ -450,6 +450,7 @@ class TrainConfig(BaseModel):
 
     epochs: int = Field(100, gt=0)
     batch_size: int = Field(16, gt=0)
+    sw_patch_cache_max_mb: float = Field(512.0, gt=0.0)
     learning_rate: float = Field(0.0001, gt=0.0)
     min_learning_rate: float = Field(1e-6, gt=0.0)
     depth: int = Field(3, gt=0)

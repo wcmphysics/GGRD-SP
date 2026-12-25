@@ -3322,6 +3322,12 @@
           "title": "Batch Size",
           "type": "integer"
         },
+        "sw_patch_cache_max_mb": {
+          "default": 512.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Sw Patch Cache Max Mb",
+          "type": "number"
+        },
         "learning_rate": {
           "default": 0.0001,
           "exclusiveMinimum": 0.0,
