@@ -14,6 +14,8 @@ from models.layers import model_encodes_energy, resolve_model_device
 from models.sliding_window_inference import (
     predict_sliding_window_spectrum,
     predict_sliding_window_tensor,
+    predict_sw_from_precomputed,
+    prepare_sw_precomputed_patches,
     resolve_window_and_stride,
 )
 
@@ -270,7 +272,7 @@ def prepare_sw_val_cache(
     criterion: SpectralLoss,
     eval_cfg: dict[str, Any],
 ) -> dict[str, Any] | None:
-    """Precompute tensors and FiLM cond once for vectorized SW validation."""
+    """Precompute static patches and packed FiLM cond for SW validation."""
     if val_dataset is None or len(val_dataset) == 0:
         return None
     device: torch.device = eval_cfg["device"]
@@ -280,16 +282,17 @@ def prepare_sw_val_cache(
     if prepared is None:
         return None
     val_x, val_y, val_energy, val_cond = prepared
+    precomputed = prepare_sw_precomputed_patches(
+        model, val_x, eval_cfg, energy=val_energy, cond=val_cond
+    )
     metadata = (
         extract_dataset_metadata(val_dataset)
         if criterion.region_weights
         else None
     )
     return {
-        "val_x": val_x,
+        "precomputed": precomputed,
         "val_y": val_y.to(device=device),
-        "val_energy": val_energy,
-        "val_cond": val_cond,
         "metadata": metadata,
     }
 
@@ -300,22 +303,8 @@ def evaluate_sw_from_cache(
     criterion: SpectralLoss,
     eval_cfg: dict[str, Any],
 ) -> float:
-    """Evaluate reconstructed sliding-window loss using cached val tensors."""
-    model.eval()
-    p_cfg = {
-        "window_size": int(eval_cfg["window_size"]),
-        "stride": int(eval_cfg["stride"]),
-        "device": eval_cfg["device"],
-        "clamp_non_negative": bool(eval_cfg.get("clamp_non_negative", True)),
-        "batch_size": int(eval_cfg.get("batch_size", 64)),
-    }
-    recon = predict_sliding_window_tensor(
-        model,
-        cache["val_x"],
-        config=p_cfg,
-        energy=cache["val_energy"],
-        cond=cache["val_cond"],
-    )
+    """Evaluate reconstructed sliding-window loss using cached val patches."""
+    recon = predict_sw_from_precomputed(model, cache["precomputed"], eval_cfg)
     val_y_dev = cache["val_y"].to(dtype=recon.dtype)
     return float(
         calculate_batch_loss(

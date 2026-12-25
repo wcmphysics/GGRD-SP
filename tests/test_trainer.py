@@ -557,16 +557,23 @@ class TestCPUExecution(unittest.TestCase):
         self.assertEqual(len(res.history["val_loss"]), 2)
         self.assertTrue(np.all(np.isfinite(res.history["val_loss"])))
 
-    def test_multi_backed_patch_cache_returns_none_and_cached_l2_parity(self) -> None:
-        """Verify multi-backed patch fallback and cached epoch L2 parity."""
+    def test_multi_backed_patch_cache_and_cached_l2_parity(self) -> None:
+        """Verify multi-backed materialized cache, gather cap, and L2 parity."""
         from models.epoch_runner import (
             prepare_tensor_epoch_cache,
             run_cached_epoch,
             run_dataloader_epoch,
         )
+        from models.layers import compute_conv1d_l2_reg
         from models.residual_stage import ResidualCorrectionWrapper
+        from schemas.training import TrainConfig
 
-        # Concatenated multi-backed SpectrumPatchDataset must fall back to DataLoader.
+        # Schema validates positive sw_patch_cache_max_mb.
+        self.assertEqual(TrainConfig().sw_patch_cache_max_mb, 512.0)
+        with self.assertRaises(Exception):
+            TrainConfig(sw_patch_cache_max_mb=0.0)
+
+        # Concatenated multi-backed SpectrumPatchDataset materializes cleanly.
         ds_a = SpectrumPairDataset(torch.randn(2, 12), torch.randn(2, 12))
         ds_b = SpectrumPairDataset(torch.randn(2, 16), torch.randn(2, 16))
         merged = SpectrumPatchDataset.concatenate(
@@ -576,13 +583,52 @@ class TestCPUExecution(unittest.TestCase):
             ]
         )
         crit = SpectralLoss({"l2_weight": 0.1})
+        model_1 = nn.Conv1d(1, 1, 1)
+        m_cache = prepare_tensor_epoch_cache(
+            merged, model_1, crit, torch.device("cpu")
+        )
+        self.assertIsNotNone(m_cache)
+        self.assertEqual(m_cache["kind"], "patch_materialized")
+        merged_loader = DataLoader(
+            merged, batch_size=4, collate_fn=default_spectrum_collate
+        )
+        loss_m_loader = run_dataloader_epoch(
+            model_1, merged_loader, crit, {"device": torch.device("cpu")}
+        )
+        loss_m_cached = run_cached_epoch(
+            model_1,
+            m_cache,
+            crit,
+            {"device": torch.device("cpu"), "batch_size": 4},
+        )
+        self.assertAlmostEqual(loss_m_cached, loss_m_loader, places=5)
+
+        # Tiny memory cap triggers gather fallback on same-length patches and
+        # matches materialized cache loss exactly.
+        ds_same = SpectrumPatchDataset(ds_a, window_size=6, stride=3)
+        c_mat = prepare_tensor_epoch_cache(
+            ds_same, model_1, crit, torch.device("cpu"), sw_patch_cache_max_mb=512.0
+        )
+        c_gat = prepare_tensor_epoch_cache(
+            ds_same, model_1, crit, torch.device("cpu"), sw_patch_cache_max_mb=1e-6
+        )
+        self.assertEqual(c_gat["kind"], "patch_gather")
+        l_mat = run_cached_epoch(
+            model_1, c_mat, crit, {"device": torch.device("cpu"), "batch_size": 4}
+        )
+        l_gat = run_cached_epoch(
+            model_1, c_gat, crit, {"device": torch.device("cpu"), "batch_size": 4}
+        )
+        self.assertAlmostEqual(l_mat, l_gat, places=6)
+
+        # Differing lengths above cap safely return None (DataLoader fallback).
         self.assertIsNone(
             prepare_tensor_epoch_cache(
-                merged, nn.Conv1d(1, 1, 1), crit, torch.device("cpu")
+                merged, model_1, crit, torch.device("cpu"), sw_patch_cache_max_mb=1e-6
             )
         )
 
-        # Cached eval without L2 (Option B default) matches run_dataloader_epoch.
+        # Cached Conv1d L2 (_foreach_norm) matches reference value & gradients.
         wrapper = ResidualCorrectionWrapper(
             12,
             {
@@ -594,6 +640,15 @@ class TestCPUExecution(unittest.TestCase):
                 "padding_mode": "reflect",
                 "use_film": False,
             },
+        )
+        l2_fast = compute_conv1d_l2_reg(wrapper)
+        l2_ref = sum(
+            torch.sum(m.weight**2)
+            for m in wrapper.modules()
+            if isinstance(m, nn.Conv1d) and m.weight.requires_grad
+        )
+        self.assertAlmostEqual(
+            float(l2_fast.item()), float(l2_ref.item()), places=6
         )
         loader = DataLoader(
             ds_a, batch_size=2, collate_fn=default_spectrum_collate
@@ -616,6 +671,93 @@ class TestCPUExecution(unittest.TestCase):
             },
         )
         self.assertAlmostEqual(loss_cached, loss_loader, places=5)
+
+    def test_prepacked_film_and_batched_sw_film_inference_parity(self) -> None:
+        """Pre-packed FiLM and vectorized SW FiLM inference match scalar."""
+        from models.film import FiLMGenerator
+        from models.inference import _predict_sw_region_with_film
+        from models.resnet import ResNet1D
+        from models.sliding_window_inference import predict_sliding_window_spectrum
+
+        film_cfg = {
+            "encode_die": False,
+            "encode_die_position": False,
+            "encode_tool": False,
+            "encode_flux": True,
+            "encode_time": True,
+            "encode_energy": True,
+            "encode_region": False,
+            "encode_relative_intensity": False,
+            "encode_elements": False,
+            "hidden_dim": 8,
+            "num_hidden_layers": 1,
+            "energy_scale_ev": 100.0,
+        }
+        gen = FiLMGenerator([4, 4], config=film_cfg)
+        meta = [
+            {"total_flux_single_die_standardized": 0.2, "time_standardized": -0.5},
+            {"total_flux_single_die_standardized": -0.3, "time_standardized": 0.7},
+        ]
+        bounds = np.array([[70.0, 80.0], [72.0, 82.0]], dtype=np.float32)
+        cond_dict = gen.prepare_condition_tensor(
+            meta, energy_bounds=bounds, energy_scale_ev=100.0
+        )
+        packed = gen.pack_condition(cond_dict)
+        out_dict = gen(cond_dict)
+        out_packed = gen(packed)
+        for (g1, b1), (g2, b2) in zip(out_dict, out_packed):
+            torch.testing.assert_close(g1, g2, rtol=0.0, atol=0.0)
+            torch.testing.assert_close(b1, b2, rtol=0.0, atol=0.0)
+
+        model = ResNet1D(
+            8,
+            {
+                **film_cfg,
+                "use_film": True,
+                "resnet_channel": 4,
+                "num_layers": 2,
+                "kernel_size": 3,
+                "dropout": 0.0,
+                "padding_mode": "reflect",
+                "use_batch_norm": False,
+            },
+        ).eval()
+        ary_x = np.random.default_rng(0).random((2, 16)).astype(np.float32)
+        ary_e = np.vstack(
+            [np.linspace(70.0, 85.0, 16), np.linspace(72.0, 87.0, 16)]
+        ).astype(np.float32)
+        df_g = pd.DataFrame(meta)
+        sw_cfg = {
+            "window_size": 8,
+            "stride": 4,
+            "device": torch.device("cpu"),
+            "clamp_non_negative": False,
+            "batch_size": 4,
+        }
+        vec_out = _predict_sw_region_with_film(
+            model,
+            ary_x,
+            np.array([0, 1]),
+            df_g,
+            torch.device("cpu"),
+            sw_cfg,
+            {"ary_energy": ary_e, "target_tool": "J5"},
+        )
+        scalar_rows = []
+        for i in range(2):
+            c_i = model.film_gen.prepare_condition_tensor(
+                [meta[i]],
+                energy_bounds=np.array([[ary_e[i, 0], ary_e[i, -1]]]),
+                energy_scale_ev=100.0,
+            )
+            scalar_rows.append(
+                predict_sliding_window_spectrum(
+                    model, ary_x[i], config=sw_cfg, cond=c_i, energy=ary_e[i]
+                )
+            )
+        np.testing.assert_allclose(
+            vec_out, np.vstack(scalar_rows), rtol=1e-5, atol=1e-6
+        )
 
     def test_patch_dataset_auto_enables_sliding_window(self) -> None:
         """SpectrumPatchDataset enables SW even when flag is omitted."""

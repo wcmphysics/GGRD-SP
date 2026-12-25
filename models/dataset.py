@@ -10,7 +10,29 @@ from torch.utils.data import DataLoader, Dataset
 
 from utility.bundle import SpectralDataBundle
 from utility.contracts import DatasetBundle
-from utility.patching import calculate_window_points, extract_sliding_windows
+from utility.patching import calculate_window_points
+
+
+def _compute_window_starts(n_points: int, window_size: int, stride: int) -> list[int]:
+    """Compute right-edge-anchored sliding window start indices without slicing."""
+    if window_size < 1:
+        raise ValueError(f"window_size must be >= 1, got {window_size}")
+    if window_size > n_points:
+        raise ValueError(
+            f"window_size ({window_size}) cannot exceed spectrum length ({n_points})"
+        )
+    if stride < 1:
+        raise ValueError(f"stride must be >= 1, got {stride}")
+    if stride > window_size:
+        raise ValueError(
+            f"stride ({stride}) cannot exceed window_size ({window_size}) "
+            "as it creates reconstruction gaps."
+        )
+    starts = list(range(0, n_points - window_size + 1, stride))
+    last_possible = n_points - window_size
+    if starts and starts[-1] < last_possible:
+        starts.append(last_possible)
+    return starts
 
 
 def _as_3d_tensor(arr: np.ndarray | torch.Tensor) -> torch.Tensor:
@@ -112,17 +134,17 @@ class SpectrumPatchDataset(Dataset):
 
         for idx in range(len(full_dataset)):
             item = full_dataset[idx]
-            x_np = item["x"].cpu().numpy()
-            y_np = item["y"].cpu().numpy()
-            _, start_indices = extract_sliding_windows(
-                x_np, window_size, stride
+            x_t = item["x"]
+            y_t = item["y"]
+            start_indices = _compute_window_starts(
+                int(x_t.shape[-1]), window_size, stride
             )
             n_win = len(start_indices)
 
             for s in start_indices:
                 patch_indices.append((idx, s, s + window_size))
 
-            scale_ref = float(np.max(np.abs(y_np)))
+            scale_ref = float(torch.amax(torch.abs(y_t)).item())
             max_val = max(scale_ref, 1e-12)
             max_vals_list.extend([max_val] * n_win)
 

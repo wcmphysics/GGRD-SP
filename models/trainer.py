@@ -380,7 +380,7 @@ def train_model_region(
         "window_size": w_size,
         "stride": s_step,
         "clamp_non_negative": bool(cfg.get("clamp_non_negative", True)),
-        "batch_size": batch_size,
+        "batch_size": max(batch_size, 256),
     }
     val_eval_fn = (
         _build_sw_val_eval_fn(model, val_dataset, criterion, eval_cfg, has_val)
@@ -395,6 +395,11 @@ def train_model_region(
         "device": device,
         "verbose": bool(cfg.get("verbose", train_defaults.verbose)),
         "batch_size": batch_size,
+        "sw_patch_cache_max_mb": float(
+            cfg.get(
+                "sw_patch_cache_max_mb", train_defaults.sw_patch_cache_max_mb
+            )
+        ),
         "train_dataset": train_loader.dataset,
         "val_dataset": val_dataset,
         "val_eval_fn": val_eval_fn,

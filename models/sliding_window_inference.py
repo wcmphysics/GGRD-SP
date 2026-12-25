@@ -279,20 +279,23 @@ def _predict_patch_batches(
     flat_patches: torch.Tensor,
     flat_e_patches: torch.Tensor | None,
     batch_size: int,
-    flat_cond: dict[str, torch.Tensor] | None = None,
+    flat_cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Evaluate flattened sliding-window patches in mini-batches."""
 
     def _call_batch(start: int, end: int) -> torch.Tensor:
         eb = flat_e_patches[start:end] if flat_e_patches is not None else None
-        bc = (
-            {
+        if isinstance(flat_cond, torch.Tensor):
+            bc: dict[str, torch.Tensor] | torch.Tensor | None = flat_cond[
+                start:end
+            ]
+        elif flat_cond is not None:
+            bc = {
                 k: (v[start:end] if isinstance(v, torch.Tensor) else v)
                 for k, v in flat_cond.items()
             }
-            if flat_cond is not None
-            else None
-        )
+        else:
+            bc = None
         return forward_spectral_model(
             model, flat_patches[start:end], cond=bc, energy=eb
         )
@@ -305,6 +308,86 @@ def _predict_patch_batches(
             for i in range(0, flat_patches.shape[0], batch_size)
         ],
         dim=0,
+    )
+
+
+def prepare_sw_precomputed_patches(
+    model: nn.Module,
+    x: torch.Tensor,
+    config: dict[str, Any] | None = None,
+    *,
+    energy: torch.Tensor | np.ndarray | None = None,
+    cond: dict[str, torch.Tensor] | None = None,
+) -> dict[str, Any]:
+    """Pre-slice static sliding-window patches and pack expanded FiLM cond."""
+    cfg = config or {}
+    w_size, s_step = resolve_window_and_stride(cfg, seq_len=None)
+    x_tensor, n_samples, seq_len = _validate_batched_sw_input(x, w_size)
+    device = resolve_model_device(model, cfg)
+    model_dtype = next((p.dtype for p in model.parameters()), torch.float32)
+    x_dev = x_tensor.to(device=device, dtype=model_dtype)
+    start_indices = _right_anchored_starts(seq_len, w_size, s_step)
+    patches = torch.stack(
+        [x_dev[:, :, s : s + w_size] for s in start_indices], dim=1
+    )
+    raw_energy = energy if energy is not None else cfg.get("energy")
+    e_dev = _resolve_batched_energy(
+        model, raw_energy, (n_samples, 1, seq_len), device, model_dtype
+    )
+    flat_e_patches = _slice_energy_patches(e_dev, model, start_indices, w_size)
+    raw_flat_cond = _expand_cond_for_patches(
+        model, cond, e_dev, start_indices, w_size, device
+    )
+    film_gen = getattr(model, "film_gen", None)
+    flat_cond: dict[str, torch.Tensor] | torch.Tensor | None = (
+        film_gen.pack_condition(raw_flat_cond)
+        if raw_flat_cond is not None
+        and film_gen is not None
+        and getattr(model, "shortcut_film_gen", None) is None
+        else raw_flat_cond
+    )
+    return {
+        "n_samples": n_samples,
+        "seq_len": seq_len,
+        "window_size": w_size,
+        "start_indices": start_indices,
+        "device": device,
+        "flat_patches": patches.view(-1, 1, w_size),
+        "flat_e_patches": flat_e_patches,
+        "flat_cond": flat_cond,
+    }
+
+
+def predict_sw_from_precomputed(
+    model: nn.Module,
+    precomputed: dict[str, Any],
+    config: dict[str, Any] | None = None,
+) -> torch.Tensor:
+    """Run sliding-window inference directly on precomputed patch tensors."""
+    cfg = config or {}
+    clamp_non_negative = bool(cfg.get("clamp_non_negative", True))
+    batch_size = int(cfg.get("batch_size", 256))
+    model.eval()
+    with torch.no_grad():
+        flat_preds = _predict_patch_batches(
+            model,
+            precomputed["flat_patches"],
+            precomputed["flat_e_patches"],
+            batch_size,
+            flat_cond=precomputed["flat_cond"],
+        )
+    start_indices = precomputed["start_indices"]
+    w_size = precomputed["window_size"]
+    preds = flat_preds.view(
+        precomputed["n_samples"], len(start_indices), 1, w_size
+    )
+    return _accumulate_overlapping_patches(
+        preds,
+        start_indices,
+        precomputed["seq_len"],
+        w_size,
+        precomputed["device"],
+        clamp_non_negative,
     )
 
 

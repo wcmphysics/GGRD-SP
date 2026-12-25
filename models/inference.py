@@ -19,7 +19,7 @@ from models.prediction_metadata import (
 )
 from models.sliding_window_inference import (
     predict_sliding_window_spectra,
-    predict_sliding_window_spectrum,
+    predict_sliding_window_tensor,
 )
 from schemas.common import GlobalConfig
 from utility.bundle import SpectralDataBundle
@@ -162,32 +162,33 @@ def _predict_sw_region_with_film(
     sw_cfg: dict[str, Any],
     cfg: dict[str, Any],
 ) -> np.ndarray:
-    """Predict sliding-window spectra sample-by-sample with FiLM cond."""
+    """Predict sliding-window spectra vectorized across region with FiLM."""
     _, default_tgt = _default_tools()
     target_tool = str(cfg.get("target_tool", default_tgt))
     energy_arr = cfg.get("ary_energy")
-    rows = []
-    for i, x_s in enumerate(region_x):
-        cur_e = energy_arr[orig_indices[i]] if energy_arr is not None else None
-        sample_bounds = (
-            np.array([[float(cur_e[0]), float(cur_e[-1])]], dtype=np.float32)
-            if cur_e is not None
-            else None
-        )
-        cond = _extract_film_condition(
-            m_obj,
-            group.iloc[i : i + 1],
-            target_tool,
-            m_dev,
-            cfg,
-            energy_bounds=sample_bounds,
-        )
-        rows.append(
-            predict_sliding_window_spectrum(
-                m_obj, x_s, config=sw_cfg, cond=cond, energy=cur_e
-            )
-        )
-    return np.vstack(rows)
+    region_e = energy_arr[orig_indices] if energy_arr is not None else None
+    sample_bounds = (
+        np.column_stack([region_e[:, 0], region_e[:, -1]])
+        if region_e is not None
+        else None
+    )
+    cond = _extract_film_condition(
+        m_obj,
+        group,
+        target_tool,
+        m_dev,
+        cfg,
+        energy_bounds=sample_bounds,
+    )
+    vec_cfg = {**sw_cfg, "batch_size": max(int(sw_cfg["batch_size"]), 256)}
+    recon = predict_sliding_window_tensor(
+        m_obj,
+        torch.as_tensor(region_x, dtype=torch.float32),
+        config=vec_cfg,
+        energy=region_e,
+        cond=cond,
+    )
+    return recon.squeeze(1).cpu().numpy()
 
 
 def _predict_sliding_window_region(
