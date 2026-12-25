@@ -23,6 +23,7 @@ DEFAULT_EXPERIMENTS_DIR: Path = Path("experiments")
 
 REPLACE_DICT_PATHS: frozenset[tuple[str, ...]] = frozenset(
     {
+        ("dataset", "region_configs"),
         ("pairing", "material_time_threshold_hours"),
         ("splitting", "material_splits"),
         ("splitting", "direct_assignment"),
@@ -321,12 +322,16 @@ def load_layered_raw_config(
     target_path = Path(file_path)
     raw_target = load_yaml(target_path)
 
+    in_experiments_dir = target_path.resolve().is_relative_to(
+        DEFAULT_EXPERIMENTS_DIR.resolve()
+    )
     resolved_base_dir: Path | None = (
         Path(base_dir)
         if base_dir is not None
         else (
             DEFAULT_CONFIG_DIR
-            if (DEFAULT_CONFIG_DIR / "config.yaml").is_file()
+            if in_experiments_dir
+            and (DEFAULT_CONFIG_DIR / "config.yaml").is_file()
             else None
         )
     )

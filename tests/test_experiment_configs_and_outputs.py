@@ -220,7 +220,7 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
                 else:
                     _check_single_field(field, data[key], path, missing)
 
-        template_path = Path("config/experiment_template.yaml")
+        template_path = Path("experiments/experiment_template.yaml")
         raw = yaml.safe_load(template_path.read_text(encoding="utf-8"))
         # Validate standalone without relying on base-config backfill.
         PipelineConfig.model_validate(
@@ -231,6 +231,7 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
         self.assertEqual(
             set(cfg["data_generation"]["materials"].keys()), {"PMG", "PMG_E"}
         )
+        self.assertEqual(cfg["dataset"]["region_configs"], {})
 
         missing: list[str] = []
         _check_model_fields(PipelineConfig, raw, "", missing)
@@ -248,6 +249,19 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
             missing,
         )
         self.assertEqual(missing, [], f"Missing template keys: {missing}")
+
+    def test_standalone_temp_yaml_does_not_backfill_base_config(self) -> None:
+        """Temp YAML outside experiments/ must not silently load base config."""
+        from pydantic import ValidationError
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir) / "incomplete.yaml"
+            tmp_path.write_text(
+                yaml.safe_dump({"global": {"model_type": "1homo"}}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValidationError):
+                load_config(tmp_path, validate=True)
 
 
 class TestConfigCliAndNotebookHelpers(unittest.TestCase):

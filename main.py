@@ -76,7 +76,7 @@ def main() -> None:
     experiment_path = utility.resolve_experiment_path(
         experiment_config, cli_args=sys.argv[1:]
     )
-    config = utility.load_config(experiment_path)
+    config = utility.load_config(experiment_path, base_dir="config")
     cli_allows_plots = "--no-plots" not in sys.argv and "--headless" not in sys.argv
     raw_show_plots = config["visualization"]["show_plots"]
     is_plot_active(raw_show_plots)

@@ -1,8 +1,7 @@
-# yaml-language-server: $schema=experiment.schema.json
+# yaml-language-server: $schema=../config/experiment.schema.json
 # Full reference experiment template for GGRD-SP (model_type: 1homo, PMG/PMG_E).
 # Lists EVERY configurable variable defined in schemas/ with brief comments.
-# Copy to experiments/<name>.yaml (trimming unchanged keys if desired),
-# update line 1 to $schema=../config/experiment.schema.json, and run:
+# Copy to experiments/<name>.yaml (trimming unchanged keys if desired) and run:
 #   .\.venv\Scripts\python.exe main.py --experiment '<name>.yaml'
 
 # ==============================================================================
