@@ -374,16 +374,12 @@ def _render_spectral_noise_analysis(
 def _render_gp_hyperparameter_convergence(
     inputs: VisualizationInputs, ctx: DispatchContext
 ) -> list[str]:
-    """Render GP noise hyperparameter convergence figure."""
-    orig = inputs.data_original
-    meas_id = _select_random_split_measurement_id(orig.df_meta, die=ctx.die)
-    if meas_id is None:
+    """Render GP noise hyperparameter convergence figure when precomputed."""
+    if inputs.gp_hyperparameter_convergence is None:
         return []
     plot_gp_hyperparameter_convergence(
-        orig,
+        inputs.gp_hyperparameter_convergence,
         plot_config={
-            "measurement_id": meas_id,
-            "die": ctx.die,
             "save_path": f"{ctx.output_dir}/gp_hyperparameter_convergence.png",
         },
     )
@@ -476,32 +472,16 @@ def _render_denoise_atomic_mae(
     return ["denoise_atomic_percentage_mae"]
 
 
-def _resolve_denoise_comparison_config(
-    denoise_comp_cfg: dict[str, Any], df_meta: pd.DataFrame
-) -> dict[str, Any]:
-    """Resolve missing spectrum.measurement_id from a valid split session."""
-    resolved = dict(denoise_comp_cfg)
-    spec = resolved.get("spectrum")
-    if isinstance(spec, dict) and spec.get("measurement_id") is None:
-        meas_id = _select_random_split_measurement_id(
-            df_meta, die=spec.get("die"), region=spec.get("region")
-        )
-        if meas_id is not None:
-            resolved["spectrum"] = {**spec, "measurement_id": meas_id}
-    return resolved
-
-
 def _render_denoise_comparison(
     inputs: VisualizationInputs, ctx: DispatchContext
 ) -> list[str]:
     """Render multi-method Fourier/Savgol/Wavelet sweep comparison."""
-    denoise_comp_cfg = ctx.raw_config.get("denoise_comparison_config")
-    if not isinstance(denoise_comp_cfg, dict) or not denoise_comp_cfg:
+    if inputs.denoise_comparison is None:
         return []
-    orig = inputs.data_original
-    resolved = _resolve_denoise_comparison_config(denoise_comp_cfg, orig.df_meta)
-    resolved["output_directory"] = ctx.output_dir
-    plot_denoise_comparison(orig, resolved)
+    plot_denoise_comparison(
+        inputs.denoise_comparison,
+        {"output_directory": ctx.output_dir},
+    )
     return ["denoise_comparison"]
 
 

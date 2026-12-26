@@ -12,10 +12,7 @@ from visualization.plot_energy_shift import (
     plot_energy_shift_vs_time,
     plot_target_vs_source_peak_energy,
 )
-from visualization.plot_fourier_comparison import (
-    plot_fourier_comparison,
-    select_comparison_spectrum,
-)
+from visualization.plot_fourier_comparison import plot_fourier_comparison
 from visualization.plot_gp_flux import (
     plot_gp_die_flux_timeline,
     plot_gp_flux_kernel_contributions,
@@ -130,5 +127,4 @@ __all__ = [
     "plot_tool_comparison",
     "plot_training_history",
     "register_plot",
-    "select_comparison_spectrum",
 ]

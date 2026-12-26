@@ -10,10 +10,15 @@ import pandas as pd
 
 from utility.bundle import SpectralDataBundle
 from utility.contracts import (
+    DenoiseComparisonResult,
+    FourierComparisonData,
     GPFluxResult,
+    GPHyperparameterConvergenceResult,
+    SavgolComparisonData,
     SecondStageResult,
     TrainingResult,
     VisualizationInputs,
+    WaveletComparisonData,
 )
 from visualization.dispatcher import (
     DEFAULT_PLOT_TOGGLES,
@@ -258,11 +263,44 @@ class TestVisualizationDispatcher(unittest.TestCase):
             ]
         )
         ary = np.ones((2, 10))
+        dummy_conv = GPHyperparameterConvergenceResult(
+            measurement_id="M_VAL",
+            die=0,
+            regions=("Hf4f",),
+            traces={"Hf4f": {"loss": [1.0], "noise_sigma": [0.1], "lengthscale": [1.0]}},
+            num_iterations=1,
+        )
+        dummy_comp = DenoiseComparisonResult(
+            selector={"measurement_id": "M_VAL", "die": 0, "region": "Hf4f"},
+            fourier=FourierComparisonData(
+                selector={"measurement_id": "M_VAL", "die": 0, "region": "Hf4f"},
+                energy=np.linspace(13, 23, 10),
+                raw=np.ones(10),
+                physical_frequencies=np.linspace(0, 1, 10),
+                dct_magnitude=np.ones(10),
+                entries=(),
+            ),
+            savgol=SavgolComparisonData(
+                energy=np.linspace(13, 23, 10),
+                raw=np.ones(10),
+                center_index=5,
+                window_energy=np.linspace(13, 23, 5),
+                window_raw=np.ones(5),
+                entries=(),
+            ),
+            wavelet=WaveletComparisonData(
+                energy=np.linspace(13, 23, 10),
+                raw=np.ones(10),
+                entries=(),
+            ),
+        )
         data = VisualizationInputs(
             data_original=SpectralDataBundle(
                 ary, np.tile(np.linspace(13, 23, 10), (2, 1)), df_meta
             ),
             noise_analysis=(ary, ary * 0.1),
+            gp_hyperparameter_convergence=dummy_conv,
+            denoise_comparison=dummy_comp,
         )
         enabled = {
             "shirley_background",
@@ -275,9 +313,6 @@ class TestVisualizationDispatcher(unittest.TestCase):
             "die": 0,
             "plots": {k: k in enabled for k in DEFAULT_PLOT_TOGGLES},
             "noise_plot_config": {"example": {"region": "Hf4f"}},
-            "denoise_comparison_config": {
-                "spectrum": {"die": 0, "region": "Hf4f"},
-            },
         }
         rendered = dispatch_visualizations(data, config=cfg)
         self.assertEqual(set(rendered), enabled)
@@ -285,18 +320,28 @@ class TestVisualizationDispatcher(unittest.TestCase):
             mock_shirley.call_args.kwargs["plot_config"]["measurement_id"],
             "M_VAL",
         )
-        self.assertEqual(
-            mock_gp_conv.call_args.kwargs["plot_config"]["measurement_id"],
-            "M_VAL",
-        )
+        self.assertIs(mock_gp_conv.call_args.args[0], dummy_conv)
         self.assertEqual(
             mock_noise.call_args.args[1]["example"]["measurement_id"],
             "M_VAL",
         )
-        self.assertEqual(
-            mock_denoise_comp.call_args.args[1]["spectrum"]["measurement_id"],
-            "M_VAL",
+        self.assertIs(mock_denoise_comp.call_args.args[0], dummy_comp)
+
+        # Missing precomputed contracts must skip cleanly without rendering.
+        mock_gp_conv.reset_mock()
+        mock_denoise_comp.reset_mock()
+        data_none = replace(
+            data,
+            gp_hyperparameter_convergence=None,
+            denoise_comparison=None,
         )
+        rendered_none = dispatch_visualizations(data_none, config=cfg)
+        self.assertEqual(
+            set(rendered_none),
+            {"shirley_background", "spectral_noise_analysis"},
+        )
+        mock_gp_conv.assert_not_called()
+        mock_denoise_comp.assert_not_called()
 
     @patch("visualization.dispatcher.plot_prediction_comparison")
     def test_prediction_comparison_dispatches_all_splits_to_output(
@@ -861,11 +906,11 @@ class TestVisualizationDispatcher(unittest.TestCase):
         self.assertEqual(colors["C11"], cmap(11))
 
     def test_strict_bundle_guards_on_plotters(self) -> None:
-        """All migrated plotters reject plain 3-tuples with TypeError."""
+        """All migrated plotters and helpers reject wrong input types."""
+        from denoise.comparison import select_comparison_spectrum
         from visualization.plot_denoise_comparison import plot_denoise_comparison
         from visualization.plot_fourier_comparison import (
             plot_fourier_comparison,
-            select_comparison_spectrum,
         )
         from visualization.plot_regional_distribution import (
             plot_regional_spectrum_distribution,
@@ -880,9 +925,9 @@ class TestVisualizationDispatcher(unittest.TestCase):
         with self.assertRaises(TypeError):
             plot_split_spectrum_distribution(raw)
         with self.assertRaises(TypeError):
-            plot_denoise_comparison(raw, {"spectrum": {}, "output_directory": "."})
+            plot_denoise_comparison(raw, {"output_directory": "."})
         with self.assertRaises(TypeError):
-            plot_fourier_comparison(raw, {"spectrum": {}, "filters": []})
+            plot_fourier_comparison(raw, {"output_path": "."})
         with self.assertRaises(TypeError):
             select_comparison_spectrum(raw, {})
 

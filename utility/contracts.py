@@ -11,19 +11,27 @@ from utility.bundle import SpectralDataBundle
 __all__ = [
     "DatasetBundle",
     "DatasetEncodingSpec",
+    "DenoiseComparisonResult",
     "DenoiseResult",
     "DiagnosticsResult",
+    "FourierComparisonData",
+    "FourierFilterComparisonEntry",
     "GPFluxResult",
+    "GPHyperparameterConvergenceResult",
     "NoiseAnalysisResult",
     "NormalizationResult",
     "PreprocessResult",
     "RegionTrainResult",
+    "SavgolComparisonData",
+    "SavgolFilterComparisonEntry",
     "SecondStageResult",
     "SplitResult",
     "StandardizationResult",
     "TrainedModelEntry",
     "TrainingResult",
     "VisualizationInputs",
+    "WaveletComparisonData",
+    "WaveletFilterComparisonEntry",
 ]
 
 
@@ -203,6 +211,92 @@ class SecondStageResult:
 
 
 @dataclass(frozen=True)
+class FourierFilterComparisonEntry:
+    """Precomputed frequency response and filtered spectrum for one filter."""
+
+    label: str
+    marker: float
+    response: np.ndarray
+    filtered: np.ndarray
+
+
+@dataclass(frozen=True)
+class FourierComparisonData:
+    """Precomputed payload for Fourier/Butterworth denoising comparison."""
+
+    selector: dict[str, Any]
+    energy: np.ndarray
+    raw: np.ndarray
+    physical_frequencies: np.ndarray
+    dct_magnitude: np.ndarray
+    entries: tuple[FourierFilterComparisonEntry, ...]
+
+
+@dataclass(frozen=True)
+class SavgolFilterComparisonEntry:
+    """Precomputed local polynomial fit and filtered curve for one window."""
+
+    label: str
+    section_energy: np.ndarray
+    local_fit: np.ndarray
+    center_filtered: float
+    filtered: np.ndarray
+
+
+@dataclass(frozen=True)
+class SavgolComparisonData:
+    """Precomputed payload for Savitzky-Golay denoising comparison."""
+
+    energy: np.ndarray
+    raw: np.ndarray
+    center_index: int
+    window_energy: np.ndarray
+    window_raw: np.ndarray
+    entries: tuple[SavgolFilterComparisonEntry, ...]
+
+
+@dataclass(frozen=True)
+class WaveletFilterComparisonEntry:
+    """Precomputed finest wavelet detail thresholding result for one setting."""
+
+    label: str
+    detail: np.ndarray
+    reduced: np.ndarray
+    threshold: float
+    filtered: np.ndarray
+
+
+@dataclass(frozen=True)
+class WaveletComparisonData:
+    """Precomputed payload for stationary wavelet denoising comparison."""
+
+    energy: np.ndarray
+    raw: np.ndarray
+    entries: tuple[WaveletFilterComparisonEntry, ...]
+
+
+@dataclass(frozen=True)
+class DenoiseComparisonResult:
+    """Output contract of multi-method denoising comparison computations."""
+
+    selector: dict[str, Any]
+    fourier: FourierComparisonData
+    savgol: SavgolComparisonData
+    wavelet: WaveletComparisonData
+
+
+@dataclass(frozen=True)
+class GPHyperparameterConvergenceResult:
+    """Output contract of GP noise hyperparameter convergence tracing."""
+
+    measurement_id: str
+    die: int
+    regions: tuple[str, ...]
+    traces: dict[str, dict[str, list[float]]]
+    num_iterations: int
+
+
+@dataclass(frozen=True)
 class DiagnosticsResult:
     """Output contract of data-diagnostic computations for Stage 13."""
 
@@ -230,3 +324,7 @@ class VisualizationInputs:
     df_denoise_atomic_samples: pd.DataFrame | None = None
     df_peak_energy_shifts: pd.DataFrame | None = None
     diagnostics_result: DiagnosticsResult | None = None
+    denoise_comparison: DenoiseComparisonResult | None = None
+    gp_hyperparameter_convergence: GPHyperparameterConvergenceResult | None = (
+        None
+    )

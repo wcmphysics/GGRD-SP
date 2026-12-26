@@ -9,8 +9,7 @@ import pandas as pd
 import seaborn as sns
 from matplotlib.figure import Figure
 
-from denoise import trace_gp_hyperparameter_convergence
-from utility.bundle import SpectralDataBundle
+from utility.contracts import GPHyperparameterConvergenceResult
 from visualization.common import (
     finalize_plot,
     finish_fig,
@@ -190,40 +189,6 @@ def plot_spectral_noise_analysis(
     return figures
 
 
-def _select_convergence_session_rows(
-    df_meta: pd.DataFrame, cfg: dict[str, Any]
-) -> tuple[pd.DataFrame, str, list[str]]:
-    """Filter session rows and validate regions for convergence plots."""
-    die = int(cfg.get("die", 0))
-    meas_id = cfg.get("measurement_id")
-    tool = cfg.get("tool")
-    cond = df_meta["die"] == die
-    if meas_id is not None:
-        cond = cond & (df_meta["measurement_id"] == str(meas_id))
-    if tool is not None:
-        cond = cond & (df_meta["tool"] == str(tool))
-    matching_df = df_meta[cond]
-    if matching_df.empty:
-        raise ValueError(
-            f"No matching spectra found for measurement_id={meas_id!r}, "
-            f"die={die}, tool={tool!r}."
-        )
-    if meas_id is None:
-        meas_id = str(matching_df["measurement_id"].iloc[0])
-        matching_df = matching_df[matching_df["measurement_id"] == meas_id]
-    available = list(matching_df["region"].unique())
-    requested = cfg.get("regions")
-    if requested is None:
-        return matching_df, str(meas_id), available
-    missing = set(requested) - set(available)
-    if missing:
-        raise ValueError(
-            f"Requested regions {sorted(missing)} not found in session "
-            f"'{meas_id}' die {die}; available: {sorted(available)}."
-        )
-    return matching_df, str(meas_id), list(requested)
-
-
 def _render_convergence_metric_panel(
     ax: plt.Axes,
     iters: np.ndarray,
@@ -272,112 +237,73 @@ def _render_relative_sigma_error_panel(
     ax.legend(loc="upper right")
 
 
-def _trace_session_gp_histories(
-    matching_df: pd.DataFrame,
-    regions: list[str],
-    ary_energy: np.ndarray,
-    ary_intensity: np.ndarray,
-    cfg: dict[str, Any],
-) -> tuple[dict[str, dict[str, list[float]]], int]:
-    """Trace per-region GP hyperparameter optimization histories."""
-    num_iterations = int(cfg.get("num_iterations", 100))
-    trace_cfg: dict[str, Any] = {
-        "noise_model": str(cfg.get("noise_model", "homoscedastic")),
-        "training": {
-            "num_iterations": num_iterations,
-            "learning_rate": float(cfg.get("learning_rate", 0.1)),
-        },
-        "device": "cpu",
-    }
-    if "kernel" in cfg:
-        trace_cfg["kernel"] = cfg["kernel"]
-    history_data: dict[str, dict[str, list[float]]] = {}
-    for reg in regions:
-        row = matching_df[matching_df["region"] == reg].iloc[0]
-        idx = int(row["spectrum_index"])
-        history_data[reg] = trace_gp_hyperparameter_convergence(
-            intensity=ary_intensity[idx],
-            energy=ary_energy[idx],
-            config=trace_cfg,
-            meta=row.to_dict(),
-        )
-    return history_data, num_iterations
+_CONVERGENCE_METRIC_KEYS: tuple[str, ...] = (
+    "loss",
+    "noise_sigma",
+    "lengthscale",
+)
 
 
-def _resolve_gp_histories(
-    matching_df: pd.DataFrame,
-    regions: list[str],
-    ary_energy: np.ndarray,
-    ary_intensity: np.ndarray,
-    cfg: dict[str, Any],
-) -> tuple[dict[str, dict[str, list[float]]], int]:
-    """Return precomputed convergence traces or execute GP tracing."""
-    precomputed = cfg.get("traces")
-    if isinstance(precomputed, dict) and precomputed:
-        first_trace = next(iter(precomputed.values()))
-        num_iterations = int(
-            cfg.get("num_iterations") or len(first_trace.get("loss", []))
+def _validate_convergence_result(
+    data: GPHyperparameterConvergenceResult,
+) -> None:
+    """Validate regions, trace keys, and metric lengths on convergence data."""
+    if not data.regions or not data.traces:
+        raise ValueError(
+            "GPHyperparameterConvergenceResult requires non-empty regions and "
+            "traces."
         )
-        return precomputed, num_iterations
-    return _trace_session_gp_histories(
-        matching_df, regions, ary_energy, ary_intensity, cfg
-    )
+    if data.num_iterations < 1:
+        raise ValueError(
+            "GPHyperparameterConvergenceResult.num_iterations must be >= 1, "
+            f"got {data.num_iterations}."
+        )
+    region_set = set(data.regions)
+    trace_set = set(data.traces)
+    if region_set != trace_set:
+        raise ValueError(
+            "GPHyperparameterConvergenceResult regions and traces keys must "
+            f"match: regions={sorted(region_set)}, traces={sorted(trace_set)}."
+        )
+    for reg in data.regions:
+        hist = data.traces[reg]
+        for key in _CONVERGENCE_METRIC_KEYS:
+            if key not in hist:
+                raise ValueError(
+                    f"Trace for region '{reg}' is missing required metric "
+                    f"'{key}'."
+                )
+            if len(hist[key]) != data.num_iterations:
+                raise ValueError(
+                    f"Trace '{key}' for region '{reg}' has length "
+                    f"{len(hist[key])}, expected {data.num_iterations}."
+                )
 
 
 def plot_gp_hyperparameter_convergence(
-    data: SpectralDataBundle,
+    data: GPHyperparameterConvergenceResult,
     plot_config: dict[str, Any] | None = None,
 ) -> Figure:
-    """Plot the optimization convergence of GP hyperparameters over iterations.
+    """Plot precomputed optimization convergence of GP hyperparameters.
 
     Generates a 4-panel figure showing:
       (a) Negative Marginal Log-Likelihood (-MLL)
       (b) Learned Noise Sigma (physical intensity units)
       (c) Learned Kernel Lengthscale (eV)
       (d) Relative Error of Noise Sigma vs. Final Iteration (%)
-
-    Parameters
-    ----------
-    data : SpectralDataBundle
-        Measured spectral bundle (ary_intensity, ary_energy, df_meta).
-    plot_config : dict[str, Any] | None, optional
-        Configuration dictionary:
-        - 'measurement_id' (str | None): Measurement session to sample
-          (default: first available session).
-        - 'die' (int): Die index to sample (default: 0).
-        - 'tool' (str | None): Optional tool filter.
-        - 'regions' (list[str] | None): Regions to plot (default: all
-          available in the session).
-        - 'num_iterations' (int): Number of Adam iterations to track
-          (default: 100).
-        - 'learning_rate' (float): Adam learning rate (default: 0.1).
-        - 'kernel' (dict[str, Any] | None): GP kernel configuration.
-        - 'noise_model' (str): Noise model (default: 'homoscedastic').
-        - 'save_path' (str | None): Path to save the PNG file (default: None).
-        - 'show' (bool): Whether to display the plot with plt.show()
-          (default: False).
-
-    Returns
-    -------
-    Figure
-        The created 4-panel matplotlib Figure.
     """
-    if not isinstance(data, SpectralDataBundle):
+    if not isinstance(data, GPHyperparameterConvergenceResult):
         raise TypeError(
-            "plot_gp_hyperparameter_convergence requires a SpectralDataBundle, "
+            "plot_gp_hyperparameter_convergence requires a "
+            "GPHyperparameterConvergenceResult, "
             f"got {type(data).__name__}."
         )
-    ary_intensity = data.ary_intensity
-    ary_energy = data.ary_energy
-    df_meta = data.df_meta
-    if df_meta.empty:
-        raise ValueError("df_meta is empty.")
+    _validate_convergence_result(data)
 
     cfg = plot_config or {}
-    matching_df, _, regions = _select_convergence_session_rows(df_meta, cfg)
-    history_data, num_iterations = _resolve_gp_histories(
-        matching_df, regions, ary_energy, ary_intensity, cfg
-    )
+    history_data = data.traces
+    num_iterations = data.num_iterations
+    regions = list(data.regions)
 
     # Render the three metric curves plus relative sigma error panel.
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))

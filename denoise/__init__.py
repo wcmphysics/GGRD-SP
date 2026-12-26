@@ -5,6 +5,12 @@ from denoise.common import (
     select_denoise_rows,
     summarize_denoised_spectrum,
 )
+from denoise.comparison import (
+    compute_denoise_comparison_data,
+    compute_fourier_comparison_data,
+    compute_gp_hyperparameter_convergence_data,
+    select_comparison_spectrum,
+)
 from denoise.fourier import (
     denoise_batch_fourier,
     denoise_spectrum_fourier,
@@ -66,4 +72,9 @@ __all__ = [
     "perform_spectral_noise_analysis",
     "get_default_denoise_config",
     "denoise_regional_spectra",
+    # Comparison & convergence precomputation
+    "select_comparison_spectrum",
+    "compute_fourier_comparison_data",
+    "compute_denoise_comparison_data",
+    "compute_gp_hyperparameter_convergence_data",
 ]

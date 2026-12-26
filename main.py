@@ -625,6 +625,35 @@ def _run_stages_11_to_12(
     )
 
 
+def _precompute_denoise_plot_payloads(
+    viz_inputs: VisualizationInputs,
+    dispatch_cfg: dict[str, Any],
+    plots_cfg: dict[str, Any],
+    plots_active: bool,
+) -> None:
+    """Compute optional denoise plot contracts before Stage 13 rendering."""
+    if not plots_active:
+        return
+    if is_plot_active(plots_cfg["gp_hyperparameter_convergence"]):
+        viz_inputs.gp_hyperparameter_convergence = (
+            denoise.compute_gp_hyperparameter_convergence_data(
+                viz_inputs.data_original,
+                config={"die": int(dispatch_cfg.get("die", 0))},
+            )
+        )
+    denoise_comp_cfg = dispatch_cfg.get("denoise_comparison_config")
+    if (
+        is_plot_active(plots_cfg["denoise_comparison"])
+        and isinstance(denoise_comp_cfg, dict)
+        and denoise_comp_cfg
+    ):
+        viz_inputs.denoise_comparison = (
+            denoise.compute_denoise_comparison_data(
+                viz_inputs.data_original, denoise_comp_cfg
+            )
+        )
+
+
 def _dispatch_stage_13_plots(
     config: dict[str, Any],
     show_plots: PlotMode,
@@ -660,12 +689,15 @@ def _dispatch_stage_13_plots(
     run_overlap = plots_active and is_plot_active(
         plots_cfg["spot_overlap_diagnostics"]
     )
-    # Compute diagnostic tables explicitly before invoking pure visualization.
+    # Compute diagnostic and denoise plot payloads explicitly before rendering.
     viz_inputs.diagnostics_result = diagnostics.run_data_diagnostics(
         viz_inputs.data_original,
         dispatch_cfg,
         run_ratio=run_ratio,
         run_overlap=run_overlap,
+    )
+    _precompute_denoise_plot_payloads(
+        viz_inputs, dispatch_cfg, plots_cfg, plots_active
     )
     rendered = visualization.dispatch_visualizations(
         viz_inputs,

@@ -11,6 +11,8 @@ import pandas as pd
 matplotlib.use("Agg")  # Non-interactive backend for testing
 
 from denoise import (
+    compute_denoise_comparison_data,
+    compute_gp_hyperparameter_convergence_data,
     create_mean_and_confidence_curves,
     denoise_regional_spectra,
     denoise_spectrum_fourier,
@@ -21,7 +23,9 @@ from denoise import (
     trace_gp_hyperparameter_convergence,
 )
 from utility.bundle import SpectralDataBundle
+from utility.contracts import GPHyperparameterConvergenceResult
 from utility.quantification import compare_denoised_atomic_percentages
+from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_noise_analysis import (
     plot_denoise_atomic_percentage_mae,
     plot_denoise_spectrum_comparison,
@@ -174,19 +178,101 @@ class TestNoiseVisualization(unittest.TestCase):
         self.assertIn("loss", h)
         self.assertEqual(len(h["loss"]), 10)
 
+        bundle = SpectralDataBundle(self.ary_i, self.ary_e, self.df_meta)
         with self.assertRaises(TypeError):
             plot_gp_hyperparameter_convergence(
                 (self.ary_i, self.ary_e, self.df_meta),
-                {"measurement_id": "M0", "die": 0},
             )
+        with self.assertRaises(TypeError):
+            plot_gp_hyperparameter_convergence(bundle)
+        with self.assertRaises(ValueError):
+            plot_gp_hyperparameter_convergence(
+                GPHyperparameterConvergenceResult(
+                    measurement_id="M0",
+                    die=0,
+                    regions=(),
+                    traces={},
+                    num_iterations=10,
+                )
+            )
+        with self.assertRaisesRegex(ValueError, "must match"):
+            plot_gp_hyperparameter_convergence(
+                GPHyperparameterConvergenceResult(
+                    measurement_id="M0",
+                    die=0,
+                    regions=("Ti2p",),
+                    traces={"O1s": {"loss": [1.0], "noise_sigma": [0.1], "lengthscale": [1.0]}},
+                    num_iterations=1,
+                )
+            )
+        with self.assertRaisesRegex(ValueError, "expected 2"):
+            plot_gp_hyperparameter_convergence(
+                GPHyperparameterConvergenceResult(
+                    measurement_id="M0",
+                    die=0,
+                    regions=("Ti2p",),
+                    traces={"Ti2p": {"loss": [1.0], "noise_sigma": [0.1], "lengthscale": [1.0]}},
+                    num_iterations=2,
+                )
+            )
+        with self.assertRaisesRegex(ValueError, "non-empty 'regions'"):
+            compute_gp_hyperparameter_convergence_data(
+                bundle,
+                {"measurement_id": "M0", "die": 0, "regions": []},
+            )
+        with self.assertRaisesRegex(ValueError, "num_iterations must be >= 1"):
+            compute_gp_hyperparameter_convergence_data(
+                bundle,
+                {"measurement_id": "M0", "die": 0, "num_iterations": 0},
+            )
+        conv_data = compute_gp_hyperparameter_convergence_data(
+            bundle,
+            {"measurement_id": "M0", "die": 0, "num_iterations": 10},
+        )
         with tempfile.TemporaryDirectory() as tmp:
             save_file = os.path.join(tmp, "convergence.png")
             fig = plot_gp_hyperparameter_convergence(
-                SpectralDataBundle(self.ary_i, self.ary_e, self.df_meta),
-                {"measurement_id": "M0", "die": 0, "num_iterations": 10, "save_path": save_file},
+                conv_data,
+                {"save_path": save_file},
             )
             self.assertIsInstance(fig, matplotlib.figure.Figure)
             self.assertTrue(os.path.exists(save_file))
+
+    def test_denoise_comparison_compute_then_render(self) -> None:
+        """Verify denoise comparison precomputation feeds pure renderer."""
+        df_meta = self.df_meta.copy()
+        df_meta["n_points"] = self.ary_i.shape[1]
+        bundle = SpectralDataBundle(self.ary_i, self.ary_e, df_meta)
+        cfg = {
+            "spectrum": {"measurement_id": "M0", "die": 0, "region": "Ti2p"},
+            "fourier": [
+                {"filter_type": "dct", "cutoff_ratio": 0.2, "filter_order": 2}
+            ],
+            "savgol": [{"window_length": 7, "polynomial_order": 2}],
+            "wavelet": [
+                {
+                    "wavelet_name": "sym4",
+                    "decomposition_level": 2,
+                    "threshold_rule": "universal",
+                    "threshold_scale": 1.0,
+                    "threshold_mode": "soft",
+                }
+            ],
+        }
+        result = compute_denoise_comparison_data(bundle, cfg)
+        with self.assertRaisesRegex(ValueError, "non-empty list of configs"):
+            compute_denoise_comparison_data(bundle, {**cfg, "savgol": []})
+        with self.assertRaisesRegex(ValueError, "non-empty list of configs"):
+            compute_denoise_comparison_data(bundle, {**cfg, "wavelet": []})
+        with tempfile.TemporaryDirectory() as tmp:
+            plot_denoise_comparison(result, {"output_directory": tmp})
+            expected = {
+                "fourier_comparison.png",
+                "savgol_comparison.png",
+                "wavelet_comparison.png",
+            }
+            created = set(os.listdir(tmp))
+            self.assertEqual(created, expected)
 
     def test_plot_denoise_comparisons(self) -> None:
         """Verify raw vs denoised spectral comparison and atomic percentage MAE plots."""
