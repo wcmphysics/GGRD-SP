@@ -151,7 +151,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
         mock_train_hist.assert_not_called()
 
     def test_default_plot_toggles_structure(self) -> None:
-        """Verify plot toggles map includes core figures (parity checked by check_configs.py)."""
+        """Verify plot toggles map includes core figures (parity checked by test_config_sync.py)."""
         self.assertIn("pairing_timeline", DEFAULT_PLOT_TOGGLES)
         self.assertIn("prediction_comparison", DEFAULT_PLOT_TOGGLES)
 
