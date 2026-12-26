@@ -11,7 +11,8 @@ global:
   # Material filter ("all" uses all scheduled materials, or e.g. "PMG")
   material: "all"
   # Architecture key: resnet, resnet_1homo, unet, unet_1homo, aspp, aspp_1homo,
-  # inception_time, tcn, fpn, aspp_with_transformer, or 1homo
+  # inception_time, tcn, fpn, aspp_with_transformer, 1homo, mlp, mlp_1homo,
+  # basis_mlp, or basis_mlp_1homo
   model_type: "1homo"
   # Patch-based sliding window (must be false for model_type: 1homo)
   use_sliding_window: false
