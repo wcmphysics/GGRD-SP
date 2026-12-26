@@ -21,6 +21,10 @@ import numpy as np
 import pandas as pd
 
 from utility.bundle import SpectralDataBundle
+from utility.region_resolution import (
+    resolve_non_anchor_regions,
+    resolve_regions,
+)
 from visualization.diagnostic_helpers import (
     draw_binned_median,
     draw_median_iqr_band,
@@ -29,8 +33,6 @@ from visualization.diagnostic_helpers import (
     render_spatial_placeholder,
     resolve_excursion_mask,
     resolve_metric_cols,
-    resolve_non_anchor_regions,
-    resolve_regions,
 )
 from visualization.common import check_meta, finish_fig
 

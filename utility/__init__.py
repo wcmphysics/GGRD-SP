@@ -87,6 +87,10 @@ from utility.pseudo_measurement import (
     generate_tool_timeline,
     get_default_measurement_config,
 )
+from utility.region_resolution import (
+    resolve_non_anchor_regions,
+    resolve_regions,
+)
 from utility.quantification import (
     calculate_atomic_percentage_split_statistics,
     calculate_atomic_percentages,
@@ -172,6 +176,8 @@ __all__ = [
     "load_rsf_table",
     "populate_bundle_quantification_columns",
     "recompute_active_atomic_percentage_from_area",
+    "resolve_non_anchor_regions",
+    "resolve_regions",
     # Patching
     "calculate_window_points",
     "extract_sliding_windows",

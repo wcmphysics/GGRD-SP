@@ -18,6 +18,10 @@ import numpy as np
 import pandas as pd
 
 from utility.bundle import SpectralDataBundle
+from utility.region_resolution import (
+    resolve_non_anchor_regions,
+    resolve_regions,
+)
 from visualization.diagnostic_helpers import (
     draw_binned_median,
     draw_spectral_overlay_column,
@@ -25,8 +29,6 @@ from visualization.diagnostic_helpers import (
     render_spatial_placeholder,
     resolve_excursion_mask,
     resolve_metric_cols,
-    resolve_non_anchor_regions,
-    resolve_regions,
 )
 from visualization.common import (
     build_category_color_map,

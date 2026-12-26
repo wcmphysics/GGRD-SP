@@ -12,7 +12,7 @@ from diagnostics.intensity_ratio import (
 from schemas.common import GlobalConfig
 from utility.bundle import SpectralDataBundle
 from utility.contracts import DiagnosticsResult
-from visualization.diagnostic_helpers import (
+from utility.region_resolution import (
     resolve_non_anchor_regions,
     resolve_regions,
 )
