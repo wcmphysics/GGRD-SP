@@ -1,9 +1,11 @@
 """Orchestration for spectral noise analysis, denoising, and quantification."""
 
+from collections.abc import Mapping
 import copy
 import math
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from typing import Any
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -13,6 +15,10 @@ from tqdm.auto import tqdm
 from denoise.common import (
     select_denoise_rows,
     select_spectra,
+)
+from denoise.comparison import (
+    compute_denoise_comparison_data,
+    compute_gp_hyperparameter_convergence_data,
 )
 from denoise.fourier import (
     resolve_fourier_config,
@@ -37,7 +43,21 @@ from denoise.wavelet import (
 from schemas.common import GlobalConfig, resolve_subconfig
 from schemas.denoise import DenoiseConfig, NoiseAnalysisConfig
 from schemas.bundle import SpectralDataBundle
-from schemas.contracts import DenoiseResult, NoiseAnalysisResult
+from schemas.contracts import (
+    DenoiseResult,
+    NoiseAnalysisResult,
+    Stage4NoiseDenoiseSummary,
+    VisualizationInputs,
+)
+from schemas.reporting import PlotMode, is_plot_active
+from schemas.stage_contracts import (
+    thaw_config_copy,
+    validate_stage_transition,
+)
+from utility.quantification import (
+    compare_denoised_atomic_percentages,
+    populate_bundle_quantification_columns,
+)
 
 _BATCH_DENOISE_REGISTRY = {
     "savgol": denoise_batch_savgol,
@@ -94,11 +114,11 @@ def _normalize_lowercase_keys(
 
 
 def _resolve_noise_analysis_config(
-    config: dict[str, Any] | None,
+    config: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     """Validate and merge user noise analysis config over defaults."""
     cfg = get_default_noise_analysis_config()
-    user_cfg = copy.deepcopy(config or {})
+    user_cfg = thaw_config_copy(config or {})
     _normalize_lowercase_keys(user_cfg, ("method",))
 
     for sub_method in ("savgol", "wavelet", "fourier"):
@@ -329,10 +349,12 @@ def _resolve_denoise_subconfigs(
             cfg[sub_name] = resolver(merged_sub)
 
 
-def _resolve_denoise_config(config: dict[str, Any] | None) -> dict[str, Any]:
+def _resolve_denoise_config(
+    config: Mapping[str, Any] | None,
+) -> dict[str, Any]:
     """Validate and merge user denoising configuration over defaults."""
     cfg = get_default_denoise_config()
-    user_cfg = copy.deepcopy(config or {})
+    user_cfg = thaw_config_copy(config or {})
     _normalize_lowercase_keys(user_cfg, ("method", "apply_to"))
     _resolve_denoise_subconfigs(user_cfg, cfg)
     merged = {**cfg, **user_cfg}
@@ -482,4 +504,140 @@ def denoise_regional_spectra(
             ary_denoised, ary_energy, df_meta
         ).validate(),
     )
+
+
+def run_stage4_noise_and_denoise(
+    bundle_in: SpectralDataBundle,
+    *,
+    noise_config: Mapping[str, Any],
+    denoise_config: Mapping[str, Any],
+    quantification_config: Mapping[str, Any],
+) -> Stage4NoiseDenoiseSummary:
+    """Execute Stage 4a noise analysis and strictly gated Stage 4b denoise."""
+    print("\n=== Stage 4: Noise Analysis & Regional De-noising ===")
+    noise_cfg = thaw_config_copy(noise_config)
+    den_cfg = thaw_config_copy(denoise_config)
+    quant_cfg = thaw_config_copy(quantification_config)
+
+    noise_res = perform_spectral_noise_analysis(bundle_in, noise_cfg)
+    validate_stage_transition(
+        "stage_4a_noise_analysis",
+        bundle_in.df_meta.columns,
+        noise_res.bundle.df_meta.columns,
+    )
+    print(
+        f"Analysed {noise_res.ary_signal.shape[0]} regional spectra; "
+        f"mean noise sigma={noise_res.bundle.df_meta['gp_noise_sigma'].mean():.4g}, "
+        f"mean SNR={noise_res.bundle.df_meta['gp_snr'].mean():.4g}"
+    )
+
+    apply_denoise = bool(den_cfg["apply_denoise"])
+    if not apply_denoise:
+        print("Skipping regional de-noising (apply_denoise=False).")
+        return Stage4NoiseDenoiseSummary(
+            bundle_active=noise_res.bundle,
+            noise_res=noise_res,
+            denoise_res=None,
+            df_denoise_atomic_samples=pd.DataFrame(),
+            df_denoise_atomic_summary=pd.DataFrame(),
+        )
+
+    denoise_res = denoise_regional_spectra(noise_res.bundle, den_cfg)
+    selected_den = select_denoise_rows(
+        denoise_res.bundle_denoised.df_meta, den_cfg
+    )
+    modified_mask = denoise_res.bundle_denoised.df_meta.index.isin(
+        selected_den.index
+    ).to_numpy(dtype=bool)
+    bundle_denoised_q = populate_bundle_quantification_columns(
+        denoise_res.bundle_denoised,
+        quant_cfg,
+        tier="denoised",
+        activate=True,
+        base_bundle=denoise_res.bundle_non_denoised,
+        modified_mask=modified_mask,
+    )
+    validate_stage_transition(
+        "stage_4b_denoise",
+        noise_res.bundle.df_meta.columns,
+        bundle_denoised_q.df_meta.columns,
+    )
+    bundle_active = SpectralDataBundle(
+        denoise_res.bundle_active.ary_intensity,
+        bundle_denoised_q.ary_energy,
+        bundle_denoised_q.df_meta,
+    ).validate()
+    denoise_res = DenoiseResult(
+        bundle_active=bundle_active,
+        bundle_non_denoised=denoise_res.bundle_non_denoised,
+        bundle_denoised=bundle_denoised_q,
+    )
+    df_den_samples, df_den_summary = compare_denoised_atomic_percentages(
+        denoise_res.bundle_non_denoised,
+        denoise_res.bundle_denoised,
+        den_cfg,
+    )
+    print(
+        f"Denoised regions={den_cfg['regions']} "
+        f"(method={den_cfg['method']}, apply_denoise={apply_denoise})"
+    )
+    if not df_den_summary.empty:
+        print(
+            "\nDenoised vs. Non-Denoised Atomic % Comparison:\n",
+            df_den_summary.to_string(index=False),
+        )
+    return Stage4NoiseDenoiseSummary(
+        bundle_active=bundle_active,
+        noise_res=noise_res,
+        denoise_res=denoise_res,
+        df_denoise_atomic_samples=df_den_samples,
+        df_denoise_atomic_summary=df_den_summary,
+    )
+
+
+def prepare_stage14_denoise_payloads(
+    viz_inputs: VisualizationInputs,
+    *,
+    plots_cfg: Mapping[str, PlotMode],
+    noise_analysis_config: Mapping[str, Any] | None,
+    denoise_comparison_config: Mapping[str, Any] | None,
+    apply_denoise: bool,
+    die: int,
+    plots_active: bool,
+) -> None:
+    """Populate Stage 14 denoise plot payloads and warn if denoise disabled."""
+    if not plots_active:
+        return
+    wants_raw_vs_den = is_plot_active(
+        plots_cfg["denoise_spectrum_comparison"]
+    ) or is_plot_active(plots_cfg["denoise_atomic_percentage_mae"])
+    if not apply_denoise and wants_raw_vs_den:
+        warnings.warn(
+            "apply_denoise is False while raw-vs-denoised plot toggle(s) are "
+            "active; skipping raw-vs-denoised comparison plots.",
+            UserWarning,
+            stacklevel=2,
+        )
+    if is_plot_active(plots_cfg["gp_hyperparameter_convergence"]):
+        base_noise_cfg = thaw_config_copy(noise_analysis_config or {})
+        gp_conv_cfg = {**base_noise_cfg, "die": die, "regions": None}
+        viz_inputs.gp_hyperparameter_convergence = (
+            compute_gp_hyperparameter_convergence_data(
+                viz_inputs.data_original,
+                config=gp_conv_cfg,
+            )
+        )
+    comp_cfg = (
+        thaw_config_copy(denoise_comparison_config)
+        if denoise_comparison_config
+        else None
+    )
+    if (
+        is_plot_active(plots_cfg["denoise_comparison"])
+        and isinstance(comp_cfg, dict)
+        and comp_cfg
+    ):
+        viz_inputs.denoise_comparison = compute_denoise_comparison_data(
+            viz_inputs.data_original, comp_cfg
+        )
 

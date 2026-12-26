@@ -87,6 +87,11 @@ from models.inference import (
 )
 from models.orchestration import (
     perform_model_training_and_bayesian_optimization,
+    run_stage6_gp_flux,
+    run_stage7_datasets,
+    run_stage8_loss,
+    run_stage9_training,
+    run_stage10_prediction,
 )
 from models.prediction_metadata import (
     assemble_prediction_metadata,
@@ -98,6 +103,7 @@ from models.residual_stage import (
     build_second_stage_datasets,
     evaluate_second_stage_comparison,
     predict_second_stage_spectra,
+    run_stage11_residual_correction,
     train_second_stage_models,
 )
 from models.resnet import ResNet1D
@@ -199,11 +205,17 @@ __all__ = [
     "run_gp_flux_pipeline",
     # Orchestration pipelines
     "perform_model_training_and_bayesian_optimization",
-    # Stage 9B residual modeling
+    "run_stage6_gp_flux",
+    "run_stage7_datasets",
+    "run_stage8_loss",
+    "run_stage9_training",
+    "run_stage10_prediction",
+    # Stage 11 residual modeling
     "ResidualCorrectionWrapper",
     "build_second_stage_comparison_tables",
     "build_second_stage_datasets",
     "train_second_stage_models",
     "predict_second_stage_spectra",
     "evaluate_second_stage_comparison",
+    "run_stage11_residual_correction",
 ]

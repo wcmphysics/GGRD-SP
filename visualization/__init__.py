@@ -4,6 +4,7 @@ from visualization.diagnostic_specs import get_diagnostic_plot_specs
 from visualization.dispatcher import (
     DEFAULT_PLOT_TOGGLES,
     dispatch_visualizations,
+    run_stage14_visualization,
 )
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_energy_shift import (
@@ -83,6 +84,7 @@ __all__ = [
     "PLOT_REGISTRY",
     "PlotSpec",
     "dispatch_visualizations",
+    "run_stage14_visualization",
     "get_diagnostic_plot_specs",
     "get_registered_plots",
     "has_paired_split_session",

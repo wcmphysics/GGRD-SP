@@ -1,6 +1,6 @@
 """Registry-driven visualization dispatcher with True/False/'save_only'."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -68,6 +68,7 @@ __all__ = [
     "DEFAULT_PLOT_TOGGLES",
     "VALID_SPLITS",
     "dispatch_visualizations",
+    "run_stage14_visualization",
 ]
 
 DEFAULT_PLOT_TOGGLES: dict[str, PlotMode] = PlotTogglesConfig().model_dump()
@@ -718,4 +719,26 @@ def dispatch_visualizations(
                     plt.close(fignum)
         rendered.extend(names)
 
+    return rendered
+
+
+def run_stage14_visualization(
+    pipeline_data: VisualizationInputs,
+    config: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """Dispatch Stage 14 visualizations and handle final figure display."""
+    cfg = dict(config) if config is not None else {}
+    global_mode = cfg.get("show_plots", True)
+    if not is_plot_active(global_mode):
+        return []
+    print("\n=== Stage 14: Diagnostic Visualization Dispatching ===")
+    print("Generating demonstration plots via dispatcher...")
+    rendered = dispatch_visualizations(pipeline_data, config=cfg)
+    if plt.get_fignums():
+        print("Showing plots (close plot windows to finish execution)...")
+        plt.show()
+    elif not rendered:
+        print("No active plots produced figures.")
+    else:
+        print("All active plots were saved without display (save_only mode).")
     return rendered

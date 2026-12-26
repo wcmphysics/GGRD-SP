@@ -30,6 +30,8 @@ from denoise.orchestration import (
     get_default_denoise_config,
     get_default_noise_analysis_config,
     perform_spectral_noise_analysis,
+    prepare_stage14_denoise_payloads,
+    run_stage4_noise_and_denoise,
 )
 from denoise.savgol import (
     denoise_batch_savgol,
@@ -72,6 +74,8 @@ __all__ = [
     "perform_spectral_noise_analysis",
     "get_default_denoise_config",
     "denoise_regional_spectra",
+    "run_stage4_noise_and_denoise",
+    "prepare_stage14_denoise_payloads",
     # Comparison & convergence precomputation
     "select_comparison_spectrum",
     "compute_fourier_comparison_data",

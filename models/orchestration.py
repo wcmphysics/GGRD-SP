@@ -1,25 +1,42 @@
 """Model training and Bayesian optimization orchestration module for GGRD-SP."""
 
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import torch.nn as nn
 
 from models.bayesian_opt import optimize_model_hyperparameters
+from models.cost import SpectralLoss
 from models.dataset import (
     SpectrumPatchDataset,
     combine_regional_bundles,
+    create_regional_datasets,
 )
 from models.factory import (
     instantiate_model,
     validate_registered_model_capabilities,
 )
+from models.gp_flux import run_gp_flux_pipeline
+from models.inference import predict_spectra
 from models.trainer import train_model_region
+from schemas.bundle import SpectralDataBundle
 from schemas.contracts import (
     DatasetBundle,
     DatasetEncodingSpec,
+    GPFluxResult,
+    SplitResult,
+    Stage5PreprocessSummary,
     TrainedModelEntry,
     TrainingResult,
 )
+from schemas.reporting import PlotMode, PlotTogglesConfig, is_plot_active
+from schemas.stage_contracts import (
+    thaw_config_copy,
+    validate_stage_transition,
+)
+from utility.quantification import populate_bundle_quantification_columns
+from utility.standardize import restore_prediction_standardization
 
 _CONTAINER_KEYS = {
     "train_config",
@@ -489,3 +506,149 @@ def perform_model_training_and_bayesian_optimization(
         unified=is_unified,
         model_type=default_model_type,
     )
+
+
+def _active_gp_plot_flags(
+    visualization_config: Mapping[str, Any],
+    show_plots: PlotMode,
+) -> tuple[bool, bool]:
+    """Return (precompute_timeline, precompute_kernel_contributions) flags."""
+    if not is_plot_active(show_plots):
+        return False, False
+    plots_raw = visualization_config.get("plots")
+    plots_cfg = thaw_config_copy(plots_raw) if isinstance(plots_raw, Mapping) else {}
+    defaults = PlotTogglesConfig().model_dump()
+    want_tl = is_plot_active(
+        plots_cfg.get("gp_die_flux_timeline", defaults["gp_die_flux_timeline"])
+    )
+    want_kc = is_plot_active(
+        plots_cfg.get(
+            "gp_die_flux_kernel_contributions",
+            defaults["gp_die_flux_kernel_contributions"],
+        )
+    )
+    return want_tl, want_kc
+
+
+def run_stage6_gp_flux(
+    bundle_normalized: SpectralDataBundle,
+    *,
+    gp_flux_config: Mapping[str, Any],
+    visualization_config: Mapping[str, Any],
+    show_plots: PlotMode = True,
+) -> GPFluxResult:
+    """Execute Stage 6 GP die-flux modeling with plot-gated precomputation."""
+    print("\n=== Stage 6: Die Flux Prediction ===")
+    gp_cfg = thaw_config_copy(gp_flux_config)
+    want_tl, want_kc = _active_gp_plot_flags(visualization_config, show_plots)
+    gp_result = run_gp_flux_pipeline(
+        bundle_normalized.df_meta,
+        gp_cfg,
+        precompute_timeline=want_tl,
+        precompute_kernel_contributions=want_kc,
+    )
+    if not want_tl and not want_kc:
+        print(
+            "Skipped GP die-flux plot precomputation "
+            "(show_plots=False or GP plots disabled)."
+        )
+    print("\nDie Flux Error Performance Summary:")
+    print(gp_result.df_metrics.to_string(index=False))
+    return gp_result
+
+
+def run_stage7_datasets(
+    bundle_standardized: SpectralDataBundle,
+    dataset_config: Mapping[str, Any],
+) -> dict[str, DatasetBundle]:
+    """Execute Stage 7 regional dataset creation and patch augmentation."""
+    print("\n=== Stage 7: Regional Dataset Definition & Patch Augmentation ===")
+    ds_cfg = thaw_config_copy(dataset_config)
+    regional_datasets = create_regional_datasets(
+        bundle_standardized.df_meta,
+        bundle_standardized.ary_intensity,
+        bundle_standardized.ary_energy,
+        config=ds_cfg,
+    )
+    for region_name, ds_b in regional_datasets.items():
+        n_val = len(ds_b.dataset_val) if ds_b.dataset_val is not None else 0
+        n_test = len(ds_b.dataset_test) if ds_b.dataset_test is not None else 0
+        print(
+            f"  [{region_name}] train samples={len(ds_b.dataset_train)}, "
+            f"val={n_val}, test={n_test}"
+        )
+    return regional_datasets
+
+
+def run_stage8_loss(cost_config: Mapping[str, Any]) -> SpectralLoss:
+    """Execute Stage 8 multi-component spectral loss initialization."""
+    print("\n=== Stage 8: Cost Function Preparation ===")
+    criterion = SpectralLoss(config=thaw_config_copy(cost_config))
+    print(f"Initialized criterion: {criterion.__class__.__name__}")
+    return criterion
+
+
+def run_stage9_training(
+    regional_datasets: dict[str, DatasetBundle],
+    criterion: SpectralLoss,
+    *,
+    training_config: Mapping[str, Any],
+    bayesian_opt_config: Mapping[str, Any],
+    encoding_spec: DatasetEncodingSpec,
+    run_dir: Path | None = None,
+) -> TrainingResult:
+    """Execute Stage 9 model training and optional Ax BO with explicit dir."""
+    train_cfg = thaw_config_copy(training_config)
+    bo_cfg = thaw_config_copy(bayesian_opt_config)
+    if run_dir is not None:
+        bo_cfg["output_directory"] = str(run_dir)
+    model_type = train_cfg["model_type"]
+    print(f"\n=== Stage 9: Neural Model Training ({model_type}) ===")
+    training_results = perform_model_training_and_bayesian_optimization(
+        regional_datasets,
+        criterion,
+        config=train_cfg,
+        bayesian_opt_config=bo_cfg,
+        encoding_spec=encoding_spec,
+    )
+    print("Model training completed across all regions.")
+    return training_results
+
+
+def run_stage10_prediction(
+    training_result: TrainingResult,
+    stage5: Stage5PreprocessSummary,
+    split_primary: SplitResult,
+    *,
+    prediction_config: Mapping[str, Any],
+    quantification_config: Mapping[str, Any],
+) -> SpectralDataBundle:
+    """Execute Stage 10 inference, RMS inversion, and active quantification."""
+    print("\n=== Stage 10: Transformed Spectrum Prediction ===")
+    pred_cfg = {
+        **thaw_config_copy(prediction_config),
+        "session_splits": split_primary.session_splits,
+    }
+    quant_cfg = thaw_config_copy(quantification_config)
+    bundle_pred_std = predict_spectra(
+        models=training_result.models,
+        data=stage5.bundle_standardized,
+        config=pred_cfg,
+        encoding_spec=stage5.encoding_spec,
+    )
+    bundle_pred = restore_prediction_standardization(
+        bundle_pred_std, stage5.standardization
+    )
+    bundle_pred = populate_bundle_quantification_columns(
+        bundle_pred, quant_cfg, tier="active"
+    )
+    validate_stage_transition(
+        "stage_10_prediction",
+        stage5.bundle_standardized.df_meta.columns,
+        bundle_pred.df_meta.columns,
+    )
+    print(
+        f"Predicted spectra shape: {bundle_pred.ary_intensity.shape} "
+        f"(total: {len(bundle_pred.df_meta)})"
+    )
+    return bundle_pred

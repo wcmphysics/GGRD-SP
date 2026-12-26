@@ -1,4 +1,4 @@
-"""Stage 9B residual correction modeling module for GGRD-SP.
+"""Stage 11 residual correction modeling module for GGRD-SP.
 
 Trains a low-capacity 1-3 layer CNN (ResNet1D with shortcut=False) on
 1st-model predictions I_pred_1 and wafer metadata (thickness, temperature)
@@ -6,6 +6,7 @@ to predict the residual r = I_target - I_pred_1 using reconstructed-spectrum
 loss L(I_pred_1 + r_pred, I_target).
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -29,9 +30,18 @@ from schemas.contracts import (
     DatasetBundle,
     DatasetEncodingSpec,
     SecondStageResult,
+    Stage5PreprocessSummary,
+    Stage11ResidualSummary,
+)
+from schemas.stage_contracts import (
+    thaw_config_copy,
+    validate_stage_transition,
 )
 from utility.evaluation import calculate_prediction_metrics
-from utility.quantification import calculate_atomic_percentage_split_statistics
+from utility.quantification import (
+    calculate_atomic_percentage_split_statistics,
+    populate_bundle_quantification_columns,
+)
 
 
 class ResidualCorrectionWrapper(BaseSpectralModel1D):
@@ -428,11 +438,61 @@ def evaluate_second_stage_comparison(
     }
 
 
+def run_stage11_residual_correction(
+    stage5: Stage5PreprocessSummary,
+    stage10_pred: SpectralDataBundle,
+    second_stage_config: Mapping[str, Any],
+) -> Stage11ResidualSummary:
+    """Execute optional Stage 11 residual correction training and inference."""
+    sec_cfg = thaw_config_copy(second_stage_config)
+    if not bool(sec_cfg.get("enabled", False)):
+        return Stage11ResidualSummary(enabled=False)
+
+    print("\n=== Stage 11: 2nd-Stage Residual Correction Modeling ===")
+    datasets_2nd = build_second_stage_datasets(
+        stage5.bundle_normalized, stage10_pred, config=sec_cfg
+    )
+    for grp_name, ds_b in datasets_2nd.items():
+        n_val = len(ds_b.dataset_val) if ds_b.dataset_val is not None else 0
+        n_test = len(ds_b.dataset_test) if ds_b.dataset_test is not None else 0
+        print(
+            f"  [2nd:{grp_name}] train={len(ds_b.dataset_train)}, "
+            f"val={n_val}, test={n_test}"
+        )
+    criterion_2nd = SpectralLoss(config=sec_cfg["cost"])
+    results_2nd = train_second_stage_models(
+        datasets_2nd,
+        criterion_2nd,
+        config=sec_cfg,
+        encoding_spec=stage5.encoding_spec,
+    )
+    bundle_pred_2nd, _ = predict_second_stage_spectra(
+        results_2nd.models,
+        stage10_pred,
+        config=sec_cfg["prediction"],
+        encoding_spec=stage5.encoding_spec,
+    )
+    bundle_pred_2nd = populate_bundle_quantification_columns(
+        bundle_pred_2nd, sec_cfg["quantification"], tier="active"
+    )
+    validate_stage_transition(
+        "stage_11_residual_prediction",
+        stage10_pred.df_meta.columns,
+        bundle_pred_2nd.df_meta.columns,
+    )
+    return Stage11ResidualSummary(
+        enabled=True,
+        bundle_predicted_2nd=bundle_pred_2nd,
+        training_results_2nd=results_2nd,
+    )
+
+
 __all__ = [
     "ResidualCorrectionWrapper",
     "build_second_stage_comparison_tables",
     "build_second_stage_datasets",
     "evaluate_second_stage_comparison",
     "predict_second_stage_spectra",
+    "run_stage11_residual_correction",
     "train_second_stage_models",
 ]
