@@ -133,6 +133,25 @@ class TestSpectralPatching(unittest.TestCase):
         with self.assertWarns(UserWarning):
             reconstruct_from_patches(patch, start_indices, original_length=10, config={"window_size": 5})
 
+    def test_compute_sliding_window_plot_data_requires_explicit_steps_without_energy(self) -> None:
+        """Option B: fail fast if window_size or stride missing with energy=None."""
+        from utility.patching import compute_sliding_window_plot_data
+
+        with self.assertRaisesRegex(KeyError, "window_size"):
+            compute_sliding_window_plot_data(self.spectrum, energy=None, config={})
+        with self.assertRaisesRegex(KeyError, "stride"):
+            compute_sliding_window_plot_data(
+                self.spectrum, energy=None, config={"window_size": 10}
+            )
+        plot_data = compute_sliding_window_plot_data(
+            self.spectrum,
+            energy=None,
+            config={"window_size": 10, "stride": 5},
+        )
+        self.assertEqual(plot_data.window_size, 10)
+        self.assertEqual(plot_data.stride, 5)
+        self.assertEqual(plot_data.x_label, "Data Point Index")
+
 
 if __name__ == "__main__":
     unittest.main()

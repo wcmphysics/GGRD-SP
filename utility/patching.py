@@ -259,8 +259,16 @@ def compute_sliding_window_plot_data(
             "Cannot compute sliding window slices for an empty spectrum."
         )
     if energy is None:
-        w_size = int(cfg.get("window_size", 15))
-        s_step = int(cfg.get("stride", max(1, 15 // 2)))
+        missing = [
+            k for k in ("window_size", "stride") if cfg.get(k) is None
+        ]
+        if missing:
+            raise KeyError(
+                f"Missing required key(s) {missing} when energy is None in "
+                "compute_sliding_window_plot_data."
+            )
+        w_size = cfg["window_size"]
+        s_step = cfg["stride"]
         e1d: np.ndarray | None = None
         x_vals = np.arange(len(s1d))
         x_label = "Data Point Index"

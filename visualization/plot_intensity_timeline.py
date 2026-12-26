@@ -218,11 +218,9 @@ def _compute_spectrum_area_series(
 def plot_normalized_max_intensity_vs_time(
     ary_intensity: np.ndarray,
     df_meta: pd.DataFrame,
-    ary_energy: np.ndarray | None = None,
     plot_config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, plt.Axes]:
     """Plot normalized maximum intensity over measurement time."""
-    del ary_energy  # Kept optional for caller signature compatibility.
     cfg = plot_config or {}
     hue = str(cfg.get("hue", "tool"))
     norm_mode = str(cfg.get("normalization_mode", "die_total_flux")).lower()
@@ -263,8 +261,6 @@ def _build_die_group_map(cfg: dict[str, Any]) -> dict[Any, str]:
 
 
 def _aggregate_flux_and_intensity(
-    ary_intensity: np.ndarray,
-    ary_energy: np.ndarray,
     df_meta: pd.DataFrame,
     cfg: dict[str, Any],
 ) -> tuple[pd.DataFrame, str | None]:
@@ -481,31 +477,15 @@ def _finalize_flux_intensity_panels(
 
 
 def plot_flux_and_averaged_intensity_vs_time(
-    ary_intensity: np.ndarray,
-    ary_energy: np.ndarray,
     df_meta: pd.DataFrame,
     plot_config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, tuple[plt.Axes, plt.Axes]]:
     """Plot total flux and averaged intensity vs. measurement time."""
-    if (
-        ary_energy is None
-        or ary_intensity.ndim != 2
-        or ary_energy.ndim != 2
-        or ary_intensity.shape != ary_energy.shape
-    ):
-        raise ValueError(
-            "ary_intensity and ary_energy must be 2D arrays with matching "
-            "shapes."
-        )
-    check_meta(
-        df_meta, {"spectrum_index", "measurement_id", "die", "tool", "time"}
-    )
+    check_meta(df_meta, {"measurement_id", "die", "tool", "time"})
 
     # Aggregate die flux and render both shaded timeline panels.
     cfg = plot_config or {}
-    agg, t_reg = _aggregate_flux_and_intensity(
-        ary_intensity, ary_energy, df_meta, cfg
-    )
+    agg, t_reg = _aggregate_flux_and_intensity(df_meta, cfg)
     u_tools = list(pd.Series(agg["tool"].dropna().unique()))
     tool_shades = _resolve_tool_die_shades(df_meta, u_tools, cfg)
     fig, (ax_flux, ax_int) = prepare_canvas(

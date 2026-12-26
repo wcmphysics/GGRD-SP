@@ -206,6 +206,38 @@ class TestFluxAndStandardization(unittest.TestCase):
         # Verify J5 test row (m6) uses J5 train stats: (4000 - 2000) / 1000 = 2.0
         self.assertAlmostEqual(res["total_flux_single_die_standardized"].iloc[5], 2.0, places=4)
 
+    def test_intensity_timeline_plotters_use_stage5_columns(self) -> None:
+        """Verify trimmed timeline plotter signatures render from Stage 5 columns."""
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        from visualization.plot_intensity_timeline import (
+            plot_flux_and_averaged_intensity_vs_time,
+            plot_normalized_max_intensity_vs_time,
+        )
+
+        df_meta = pd.DataFrame({
+            "measurement_id": ["m1", "m2"],
+            "tool": ["J4", "J5"],
+            "die": [0, 0],
+            "spectrum_index": [0, 1],
+            "region": ["Al2p", "Al2p"],
+            "time": ["2026-01-01 00:00:00", "2026-01-01 02:00:00"],
+            "total_flux_single_die": [100.0, 200.0],
+            "mean_intensity_single_die": [10.0, 20.0],
+            "total_flux_single_region": [50.0, 100.0],
+            "mean_intensity_single_region": [10.0, 20.0],
+        })
+        ary_i = np.ones((2, 10), dtype=np.float32) * 5.0
+        fig_f, axes_f = plot_flux_and_averaged_intensity_vs_time(df_meta)
+        fig_n, ax_n = plot_normalized_max_intensity_vs_time(ary_i, df_meta)
+        self.assertIsNotNone(fig_f)
+        self.assertEqual(len(axes_f), 2)
+        self.assertIsNotNone(fig_n)
+        self.assertIsNotNone(ax_n)
+        plt.close("all")
+
 
 if __name__ == "__main__":
     unittest.main()

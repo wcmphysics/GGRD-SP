@@ -389,6 +389,7 @@ def plot_regional_spectrum_distribution(
     split = cfg.get("split", "test")
     die_filter = cfg.get("die")
 
+    # Filter metadata and resolve matched regional triplets.
     p_df = _filter_distribution_metadata(meta_pred, split, die_filter)
     matched_by_region = _filter_matched_indices(
         cfg.get("matched_indices"), p_df, cfg.get("regions")
@@ -400,6 +401,7 @@ def plot_regional_spectrum_distribution(
         meta_orig, regions, matched_by_region
     )
 
+    # Allocate row axes and render per-region distributions.
     fig, axes_col, n_rows = _create_distribution_canvas(
         [lbl for lbl, _ in row_entries], cfg
     )

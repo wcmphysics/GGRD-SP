@@ -198,11 +198,8 @@ def _render_flux_and_intensity(
     inputs: VisualizationInputs, ctx: DispatchContext
 ) -> list[str]:
     """Render total flux and averaged intensity timeline."""
-    orig = inputs.data_original
     plot_flux_and_averaged_intensity_vs_time(
-        orig.ary_intensity,
-        orig.ary_energy,
-        orig.df_meta,
+        inputs.data_original.df_meta,
         plot_config={
             "source_tool": ctx.source_tool,
             "target_tool": ctx.target_tool,
@@ -238,7 +235,6 @@ def _render_normalized_max_intensity(
     plot_normalized_max_intensity_vs_time(
         orig.ary_intensity,
         orig.df_meta,
-        ary_energy=orig.ary_energy,
         plot_config={
             "region": ctx.example_region,
             "die": ctx.die,
