@@ -42,6 +42,11 @@ from utility.quantification import (
     calculate_atomic_percentage_split_statistics,
     populate_bundle_quantification_columns,
 )
+from utility.stage_runners import (
+    SPECTRAL_COMPARISON_METRIC_COLS,
+    merge_stage_comparison_tables,
+    rebind_bundle_split_column,
+)
 
 
 class ResidualCorrectionWrapper(BaseSpectralModel1D):
@@ -106,7 +111,7 @@ def build_second_stage_datasets(
     bundle_pred_1st: SpectralDataBundle,
     config: dict[str, Any] | None = None,
 ) -> dict[str, DatasetBundle]:
-    """Build Stage 9B datasets from 1st-model predictions and target spectra."""
+    """Build Stage 11 datasets from 1st-model predictions and target spectra."""
     cfg = config or {}
     return build_pair_datasets_for_split_column(
         bundle_pred_1st,
@@ -139,7 +144,7 @@ def _resolve_second_stage_model_cfg(
     film_cfg: dict[str, Any],
     use_film: bool,
 ) -> dict[str, Any]:
-    """Combine isolated nested film_config with Stage 9B train_config."""
+    """Combine isolated nested film_config with Stage 11 train_config."""
     model_cfg = {**film_cfg, **train_cfg, "use_film": use_film}
     if use_film and "energy_scale_ev" in film_cfg:
         model_cfg["energy_scale_ev"] = film_cfg["energy_scale_ev"]
@@ -164,7 +169,7 @@ def _train_single_residual_model(
     )
     model_cfg = _resolve_second_stage_model_cfg(train_cfg, film_cfg, use_film)
     device = resolve_model_device(
-        config=train_cfg, enforce_cpu=True, context_label="Stage 9B training"
+        config=train_cfg, enforce_cpu=True, context_label="Stage 11 training"
     )
     train_loader, val_loader, has_val = _prepare_second_stage_loaders(
         ds_bundle, batch_size
@@ -210,7 +215,7 @@ def train_second_stage_models(
     config: dict[str, Any] | None = None,
     encoding_spec: DatasetEncodingSpec | None = None,
 ) -> SecondStageResult:
-    """Train Stage 9B residual correction models without Bayesian opt."""
+    """Train Stage 11 residual correction models without Bayesian opt."""
     cfg = config or {}
     base_train_cfg = dict(cfg.get("train_config") or cfg)
     raw_film_cfg = cfg.get("film_config")
@@ -252,7 +257,7 @@ def predict_second_stage_spectra(
     config: dict[str, Any] | None = None,
     encoding_spec: DatasetEncodingSpec | None = None,
 ) -> tuple[SpectralDataBundle, np.ndarray]:
-    """Apply Stage 9B residual predictions to 1st-model predicted spectra.
+    """Apply Stage 11 residual predictions to 1st-model predicted spectra.
 
     Rows with ``split_2nd_model == "none"`` retain their 1st-model prediction
     with zero residual.
@@ -288,7 +293,7 @@ def predict_second_stage_spectra(
             continue
         if key_str not in models_2nd:
             raise KeyError(
-                f"Active Stage 9B group {key_str!r} is missing from models_2nd "
+                f"Active Stage 11 group {key_str!r} is missing from models_2nd "
                 f"(available keys: {sorted(models_2nd.keys())})."
             )
         row_indices = df_group["spectrum_index"].astype(int).to_numpy()
@@ -314,55 +319,19 @@ def predict_second_stage_spectra(
     return bundle_pred_2nd, ary_residual
 
 
-def _rebind_split_column_for_eval(
-    bundle: SpectralDataBundle, split_col: str
-) -> SpectralDataBundle:
-    """Create a shallow bundle copy with 'split' replaced by split_col."""
-    df_copy = bundle.df_meta.copy()
-    df_copy["split"] = df_copy[split_col]
-    return SpectralDataBundle(
-        bundle.ary_intensity, bundle.ary_energy, df_copy
-    )
-
-
-def _merge_stage_comparison_tables(
-    df_first: pd.DataFrame,
-    df_second: pd.DataFrame,
-    group_cols: list[str],
-    metric_cols: list[str],
-) -> pd.DataFrame:
-    """Join 1st-model and 2-layer-model summary tables with delta columns."""
-    if df_first.empty or df_second.empty:
-        return pd.DataFrame()
-    left = df_first[group_cols + metric_cols].copy()
-    right = df_second[group_cols + metric_cols].copy()
-    merged = left.merge(
-        right, on=group_cols, suffixes=("_1st_model", "_2_layer")
-    )
-    for col in metric_cols:
-        merged[f"{col}_delta"] = (
-            merged[f"{col}_2_layer"] - merged[f"{col}_1st_model"]
-        )
-    return merged
-
-
 def build_second_stage_comparison_tables(
     summary_1st: pd.DataFrame,
     summary_2nd: pd.DataFrame,
     atomic_sum_1st: pd.DataFrame,
     atomic_sum_2nd: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Build side-by-side Stage 9 vs. 9B spectral and atomic-% delta tables."""
+    """Build side-by-side Stage 10 vs. 11 spectral and atomic-% delta tables."""
     metric_cols = [
         c
-        for c in (
-            "peak_error_percentage_mean",
-            "chebyshev_error_peak_normalized_percentage_mean",
-            "MSE_normalized_by_target_mean",
-        )
+        for c in SPECTRAL_COMPARISON_METRIC_COLS
         if c in summary_1st.columns and c in summary_2nd.columns
     ]
-    spectral_comparison = _merge_stage_comparison_tables(
+    spectral_comparison = merge_stage_comparison_tables(
         summary_1st, summary_2nd, ["split", "region"], metric_cols
     )
 
@@ -376,7 +345,7 @@ def build_second_stage_comparison_tables(
         for c in ("mae", "base_mae")
         if c in atomic_sum_1st.columns and c in atomic_sum_2nd.columns
     ]
-    atomic_comparison = _merge_stage_comparison_tables(
+    atomic_comparison = merge_stage_comparison_tables(
         atomic_sum_1st, atomic_sum_2nd, atomic_group_cols, atomic_cols
     )
     return spectral_comparison, atomic_comparison
@@ -391,7 +360,7 @@ def evaluate_second_stage_comparison(
     """Compare 1st-model and 2-layer predictions on split_2nd_model splits.
 
     Returns spectral metrics, atomic percentage sample and summary tables,
-    plus side-by-side delta summaries so Stage 11-12 can reuse them once.
+    plus side-by-side delta summaries so Stages 12-13 can reuse them once.
     """
     cfg = config or {}
     report_cfg = {
@@ -403,9 +372,9 @@ def evaluate_second_stage_comparison(
     if "normalization_mode" in cfg and "normalization_mode" not in report_cfg:
         report_cfg["normalization_mode"] = cfg["normalization_mode"]
 
-    eval_target = _rebind_split_column_for_eval(bundle_target, "split_2nd_model")
-    eval_1st = _rebind_split_column_for_eval(bundle_pred_1st, "split_2nd_model")
-    eval_2nd = _rebind_split_column_for_eval(bundle_pred_2nd, "split_2nd_model")
+    eval_target = rebind_bundle_split_column(bundle_target, "split_2nd_model")
+    eval_1st = rebind_bundle_split_column(bundle_pred_1st, "split_2nd_model")
+    eval_2nd = rebind_bundle_split_column(bundle_pred_2nd, "split_2nd_model")
 
     _, summary_1st = calculate_prediction_metrics(
         eval_target, eval_1st, config=report_cfg

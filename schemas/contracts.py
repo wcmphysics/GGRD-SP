@@ -146,7 +146,7 @@ class GPFluxResult:
 
 @dataclass(frozen=True)
 class DatasetBundle:
-    """Output contract for one Stage 7 (or Stage 9B) dataset bundle."""
+    """Output contract for one Stage 7 (or Stage 11) dataset bundle."""
 
     dataset_train: Any
     dataset_val: Any
@@ -216,7 +216,7 @@ class TrainingResult:
 
 @dataclass(frozen=True)
 class SecondStageResult:
-    """Output contract of Stage 9B residual correction training."""
+    """Output contract of Stage 11 residual correction training."""
 
     models: dict[str, Any]
     histories: dict[str, dict[str, list[float]]]

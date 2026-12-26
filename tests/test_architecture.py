@@ -23,7 +23,7 @@ import utility
 import visualization
 from schemas.bundle import SpectralDataBundle
 from schemas.contracts import RunContext
-from schemas.reporting import PlotMode, PlotTogglesConfig
+from schemas.reporting import PlotMode, PlotTogglesConfig, is_plot_active
 from schemas.stage_contracts import freeze_config, validate_stage_transition
 from tests.test_scientific_fitness import make_mini_experiment_config
 from visualization.registry import PLOT_REGISTRY
@@ -210,8 +210,8 @@ def _run_mini_pipeline_with_stage14(
         noise_analysis_config=dispatch_cfg.get("noise_analysis_config"),
         denoise_comparison_config=dispatch_cfg.get("denoise_comparison_config"),
         apply_denoise=bool(frozen["denoise"]["apply_denoise"]),
-        die=int(dispatch_cfg.get("die", 0)),
-        plots_active=bool(run_ctx.show_plots),
+        die=int(dispatch_cfg["die"]),
+        plots_active=is_plot_active(run_ctx.show_plots),
     )
     rendered = visualization.run_stage14_visualization(
         viz_inputs, config=dispatch_cfg
@@ -442,7 +442,12 @@ class TestArchitectureGates(unittest.TestCase):
         cfg["visualization"]["plots"] = {
             k: False for k in PlotTogglesConfig.model_fields
         }
+        cfg["visualization"]["prediction_comparison"]["die"] = 1
         cfg["visualization"]["plots"]["denoise_spectrum_comparison"] = True
+        cfg["visualization"]["plots"]["denoise_atomic_percentage_mae"] = (
+            "save_only"
+        )
+        cfg["visualization"]["plots"]["shirley_background"] = "save_only"
         cfg["visualization"]["plots"]["gp_die_flux_timeline"] = True
         cfg["visualization"]["plots"]["intensity_ratio_diagnostics"] = True
 
@@ -466,6 +471,10 @@ class TestArchitectureGates(unittest.TestCase):
             self.assertIsNone(out_off["s4"].denoise_res)
             self.assertIsNone(out_save["s4"].denoise_res)
             self.assertNotIn("denoise_spectrum_comparison", out_save["rendered"])
+            self.assertNotIn(
+                "denoise_atomic_percentage_mae", out_save["rendered"]
+            )
+            self.assertIn("shirley_background", out_save["rendered"])
 
             csv_off = sorted(p.name for p in Path(dir_off).glob("*.csv"))
             csv_save = sorted(p.name for p in Path(dir_save).glob("*.csv"))

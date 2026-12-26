@@ -235,13 +235,13 @@ def plot_normalized_max_intensity_vs_time(
     if norm_mode == "die_total_flux":
         check_meta(df_meta, {"measurement_id", "die"})
 
-        def y_calc(df: pd.DataFrame) -> pd.Series:
+        def y_calc(df: pd.DataFrame) -> list[float] | np.ndarray:
             return _compute_die_flux_series(df, ary_intensity)
 
         d_lbl = "Max Intensity / Die Total Integrated Area (1/eV)"
     else:
 
-        def y_calc(df: pd.DataFrame) -> pd.Series:
+        def y_calc(df: pd.DataFrame) -> list[float] | np.ndarray:
             return _compute_spectrum_area_series(df, ary_intensity)
 
         d_lbl = "Max Intensity / Spectrum Integrated Area (1/eV)"
