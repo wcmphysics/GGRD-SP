@@ -68,9 +68,9 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
 - **No regressions:** make sure existing workflows still work, and run the relevant tests.
 
 ### 4. Code Style
-- PEP 8, except: code lines ≤ 120 characters; comment and docstring lines ≤ 80 characters.
+- PEP 8, except: code lines ≤ 120 characters.
 - Every new function gets type hints and a concise docstring.
-- For a function with coding line > 30, add 1~2 lines comment on code block to describe the purpose of the block. 
+- For a logical section with coding line > 30, add 1~2 lines comment for each code block to describe the purpose of the block. 
 - Cyclomatic complexity ≤ 10 per function. Above that, split into single-responsibility helpers.
 
 ### 5. Modularity
@@ -81,7 +81,7 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
   - **Tier 3 (Shared processing & I/O):** `utility/`
   - **Tier 4 (Pure schemas & contracts):** `schemas/` (imports nothing from any other project package)
 - **Explicit compute → render separation:** Compute orchestrators (e.g., `diagnostics.run_data_diagnostics`) produce typed contracts in `utility/contracts.py` (e.g., `DiagnosticsResult`), which `main.py` passes explicitly into `visualization.dispatch_visualizations`. Never bury domain computation inside plotting functions.
-- Keep coupling between modules low. Prefix internal helpers with `_`.
+- Keep coupling between modules low.
 - When merging or splitting modules, don't leave facade modules or re-exports behind for backward compatibility.
 
 ### 6. Configuration
@@ -95,6 +95,7 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
   - Defaults live in the YAML or the schema, not in fallback blocks in the code.
 - **No aliases:** never write alias maps or support legacy keys. Unknown keys are tolerated by the schema (`extra="allow"`), and no code may read them as substitutes for canonical keys.
 - **No redundant checks:** don't re-cast schema-typed values (`int()`, `float()`, `bool()`, `str()`) or repeat static checks (positive, odd, …) in code. Runtime checks are only for what the schema can't know, e.g. `kernel_size <= n_points_generalized`.
+- **Refactors drop legacy fallbacks:** when moving code between modules, strip carried-over hardcoded defaults and redundant casts — fail fast with `KeyError`/`ValueError` naming missing keys.
 
 ### 7. Naming
 - Use full, explicit names: `learning_rate` (not `lr`), `energy_endpoints` (not `points`), `epochs` (not `num_epochs`).
@@ -107,6 +108,3 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
 - Error messages must say what failed, which value caused it, and what was expected.
 - Never fail or fall back in unexpected cases silently. Fail fast and loud.
 - Never quietly work around an unexpected case or guess at a fix. Ask the user first.
-
-### 9. Line-Count Requests
-Only code lines count; comments and docstrings don't.
