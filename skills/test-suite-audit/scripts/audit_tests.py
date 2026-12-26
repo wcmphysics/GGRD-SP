@@ -18,7 +18,7 @@ from typing import Any, Literal
 
 Severity = Literal["ERROR", "WARNING"]
 
-_SUPPRESSION_RE = re.compile(r"#\s*(noqa|type:\s*ignore)\b", re.IGNORECASE)
+_SUPPRESSION_RE = re.compile(r"#\s*(?:ruff:\s*)?(noqa|type:\s*ignore)\b", re.IGNORECASE)
 _DIFF_FILE_RE = re.compile(r"^\+\+\+ b/(.+)$")
 _DIFF_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _LIFECYCLE_SKIP_NAMES = frozenset({"setUp", "tearDown", "setUpClass", "tearDownClass", "forward"})
@@ -210,9 +210,9 @@ def _check_heavy_rendering_calls(
     return findings
 
 
-def _check_suppression_comments(rel: str, source: str) -> list[AuditFinding]:
-    """Detect '# noqa' and '# type: ignore' comments via tokenize (S001)."""
-    findings: list[AuditFinding] = []
+def _comment_suppressions_by_line(source: str) -> dict[int, str]:
+    """Map line numbers of real comment suppression tokens to the matched text."""
+    hits: dict[int, str] = {}
     try:
         tokens = tokenize.generate_tokens(io.StringIO(source).readline)
         for tok in tokens:
@@ -220,22 +220,49 @@ def _check_suppression_comments(rel: str, source: str) -> list[AuditFinding]:
                 continue
             match = _SUPPRESSION_RE.search(tok.string)
             if match:
-                findings.append(
-                    AuditFinding(
-                        "ERROR",
-                        rel,
-                        tok.start[0],
-                        "S001",
-                        f"Suppression comment '{match.group(0)}' is disallowed in tests.",
-                    )
-                )
+                hits[tok.start[0]] = match.group(0)
     except tokenize.TokenError:
-        return findings
-    return findings
+        return hits
+    return hits
+
+
+def _check_suppression_comments(rel: str, source: str) -> list[AuditFinding]:
+    """Detect '# noqa', '# ruff: noqa', and '# type: ignore' comments via tokenize (S001)."""
+    return [
+        AuditFinding(
+            "ERROR",
+            rel,
+            line_no,
+            "S001",
+            f"Suppression comment '{token}' is disallowed in tests.",
+        )
+        for line_no, token in sorted(_comment_suppressions_by_line(source).items())
+    ]
+
+
+def _collect_diff_added_lines(diff_text: str) -> dict[str, set[int]]:
+    """Parse unified git diff output into a mapping of rel_path -> added line numbers."""
+    added: dict[str, set[int]] = {}
+    current_file: str | None = None
+    new_line = 0
+    for raw_line in diff_text.splitlines():
+        if raw_line.startswith("+++ b/"):
+            file_match = _DIFF_FILE_RE.match(raw_line)
+            current_file = file_match.group(1) if file_match else None
+            continue
+        if raw_line.startswith("@@"):
+            hunk_match = _DIFF_HUNK_RE.match(raw_line)
+            new_line = int(hunk_match.group(1)) if hunk_match else 0
+            continue
+        if raw_line.startswith("+") and not raw_line.startswith("+++"):
+            if current_file is not None:
+                added.setdefault(current_file, set()).add(new_line)
+            new_line += 1
+    return added
 
 
 def _check_diff_suppressions(root: Path, diff_ref: str) -> list[AuditFinding]:
-    """Scan added lines across the repo against diff_ref for new suppressions (S001)."""
+    """Check added lines across the repo vs diff_ref for real suppression comments (S001)."""
     proc = subprocess.run(
         ["git", "diff", "-U0", diff_ref, "--", "*.py"],
         cwd=str(root),
@@ -249,30 +276,22 @@ def _check_diff_suppressions(root: Path, diff_ref: str) -> list[AuditFinding]:
         return [AuditFinding("WARNING", ".", 1, "S001", f"Skipped diff suppression check: {msg}")]
 
     findings: list[AuditFinding] = []
-    current_file: str | None = None
-    new_line = 0
-    for raw_line in proc.stdout.splitlines():
-        if raw_line.startswith("+++ b/"):
-            file_match = _DIFF_FILE_RE.match(raw_line)
-            current_file = file_match.group(1) if file_match else None
+    for rel_file, added_lines in sorted(_collect_diff_added_lines(proc.stdout).items()):
+        target = root / rel_file
+        if not target.is_file():
             continue
-        if raw_line.startswith("@@"):
-            hunk_match = _DIFF_HUNK_RE.match(raw_line)
-            new_line = int(hunk_match.group(1)) if hunk_match else 0
-            continue
-        if raw_line.startswith("+") and not raw_line.startswith("+++"):
-            match = _SUPPRESSION_RE.search(raw_line[1:])
-            if match and current_file is not None:
-                findings.append(
-                    AuditFinding(
-                        "ERROR",
-                        current_file,
-                        new_line,
-                        "S001",
-                        f"Newly added suppression comment '{match.group(0)}' vs '{diff_ref}'.",
-                    )
+        # Intersect diff line numbers with tokenize COMMENT tokens to avoid string false positives.
+        comments = _comment_suppressions_by_line(target.read_text(encoding="utf-8"))
+        for line_no in sorted(added_lines & set(comments)):
+            findings.append(
+                AuditFinding(
+                    "ERROR",
+                    rel_file,
+                    line_no,
+                    "S001",
+                    f"Newly added suppression comment '{comments[line_no]}' vs '{diff_ref}'.",
                 )
-            new_line += 1
+            )
     return findings
 
 
@@ -412,7 +431,8 @@ def _check_nn_module_none_defaults(root: Path, rules: dict[str, Any]) -> list[Au
     suffixes = tuple(rules["nn_module_base_suffixes"])
     findings: list[AuditFinding] = []
     for py_file in sorted(root.rglob("*.py")):
-        if any(part in excludes for part in py_file.parts):
+        rel_parts = py_file.relative_to(root).parts
+        if any(part in excludes for part in rel_parts):
             continue
         parsed = _read_and_parse(py_file)
         if parsed is None:
@@ -513,10 +533,15 @@ def _check_legacy_patterns(rel: str, tree: ast.Module, rules: dict[str, Any]) ->
     return findings
 
 
-def _is_registry_vs_schema_compare(node: ast.Compare) -> bool:
-    """Return True if comparison checks PlotTogglesConfig.model_fields against PLOT_REGISTRY."""
-    text = ast.unparse(node)
-    return "PlotTogglesConfig.model_fields" in text and "PLOT_REGISTRY" in text
+def _is_registry_vs_schema_check(node: ast.AST) -> bool:
+    """Return True if node compares PlotTogglesConfig.model_fields against PLOT_REGISTRY."""
+    if isinstance(node, ast.Compare):
+        text = ast.unparse(node)
+        return "PlotTogglesConfig.model_fields" in text and "PLOT_REGISTRY" in text
+    if isinstance(node, ast.Call) and _call_func_name(node) == "assertEqual":
+        text = ast.unparse(node)
+        return "PlotTogglesConfig.model_fields" in text and "PLOT_REGISTRY" in text
+    return False
 
 
 def _check_duplicated_gates(rel: str, tree: ast.Module, rules: dict[str, Any]) -> list[AuditFinding]:
@@ -535,7 +560,7 @@ def _check_duplicated_gates(rel: str, tree: ast.Module, rules: dict[str, Any]) -
                     f"Duplicated static-gate call '{name}()' belongs in scripts/check_configs.py.",
                 )
             )
-        elif isinstance(node, ast.Compare) and _is_registry_vs_schema_compare(node):
+        elif isinstance(node, (ast.Compare, ast.Call)) and _is_registry_vs_schema_check(node):
             findings.append(
                 AuditFinding(
                     "ERROR",
@@ -566,59 +591,78 @@ def _extract_literal_assignments(tree: ast.Module, symbols: set[str]) -> dict[st
     return found
 
 
+def _check_single_baseline_spec(root: Path, spec: dict[str, Any], baseline_ref: str) -> list[AuditFinding]:
+    """Compare one file's pinned baseline symbols against git baseline_ref."""
+    rel_file: str = spec["file"]
+    symbols = set(spec["symbols"])
+    local_path = root / rel_file
+    proc = subprocess.run(
+        ["git", "show", f"{baseline_ref}:{rel_file}"],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if not local_path.is_file():
+        if proc.returncode == 0:
+            return [
+                AuditFinding(
+                    "ERROR",
+                    rel_file,
+                    1,
+                    "B001",
+                    f"Pinned baseline file '{rel_file}' exists in '{baseline_ref}' but is missing locally.",
+                )
+            ]
+        return []
+    parsed = _read_and_parse(local_path)
+    if parsed is None:
+        return [AuditFinding("ERROR", rel_file, 1, "B001", f"Could not parse '{rel_file}' (SyntaxError).")]
+    if proc.returncode != 0:
+        return [
+            AuditFinding(
+                "WARNING",
+                rel_file,
+                1,
+                "B001",
+                f"Could not read '{baseline_ref}:{rel_file}' from git to verify baselines.",
+            )
+        ]
+    try:
+        ref_tree = ast.parse(proc.stdout)
+    except SyntaxError:
+        return [AuditFinding("WARNING", rel_file, 1, "B001", f"Could not parse '{baseline_ref}:{rel_file}'.")]
+
+    _, local_tree = parsed
+    local_vals = _extract_literal_assignments(local_tree, symbols)
+    ref_vals = _extract_literal_assignments(ref_tree, symbols)
+    findings: list[AuditFinding] = []
+    for sym in sorted(symbols):
+        if sym not in local_vals:
+            findings.append(
+                AuditFinding("ERROR", rel_file, 1, "B001", f"Pinned baseline '{sym}' was removed or non-literal.")
+            )
+        elif sym in ref_vals and local_vals[sym][1] != ref_vals[sym][1]:
+            findings.append(
+                AuditFinding(
+                    "ERROR",
+                    rel_file,
+                    local_vals[sym][0],
+                    "B001",
+                    f"Pinned baseline '{sym}' differs from '{baseline_ref}'.",
+                )
+            )
+    return findings
+
+
 def _check_baselines(root: Path, rules: dict[str, Any], baseline_ref: str) -> list[AuditFinding]:
     """Compare pinned numerical baseline dicts against git baseline_ref (B001)."""
     if baseline_ref.lower() == "none":
         return []
     findings: list[AuditFinding] = []
     for spec in rules["baseline_checks"]:
-        rel_file: str = spec["file"]
-        symbols = set(spec["symbols"])
-        local_path = root / rel_file
-        if not local_path.is_file():
-            continue
-        parsed = _read_and_parse(local_path)
-        if parsed is None:
-            continue
-        _, local_tree = parsed
-        local_vals = _extract_literal_assignments(local_tree, symbols)
-
-        proc = subprocess.run(
-            ["git", "show", f"{baseline_ref}:{rel_file}"],
-            cwd=str(root),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-        )
-        if proc.returncode != 0:
-            findings.append(
-                AuditFinding(
-                    "WARNING",
-                    rel_file,
-                    1,
-                    "B001",
-                    f"Could not read '{baseline_ref}:{rel_file}' from git to verify baselines.",
-                )
-            )
-            continue
-        ref_vals = _extract_literal_assignments(ast.parse(proc.stdout), symbols)
-        for sym in sorted(symbols):
-            if sym not in local_vals:
-                findings.append(
-                    AuditFinding("ERROR", rel_file, 1, "B001", f"Pinned baseline '{sym}' was removed or non-literal.")
-                )
-            elif sym in ref_vals and local_vals[sym][1] != ref_vals[sym][1]:
-                lineno = local_vals[sym][0]
-                findings.append(
-                    AuditFinding(
-                        "ERROR",
-                        rel_file,
-                        lineno,
-                        "B001",
-                        f"Pinned baseline '{sym}' differs from '{baseline_ref}'.",
-                    )
-                )
+        findings.extend(_check_single_baseline_spec(root, spec, baseline_ref))
     return findings
 
 
@@ -766,13 +810,11 @@ def _run_profile_audit(
             file_counts[rel] = file_counts.get(rel, 0) + 1
             super().stopTest(test)
 
-    def _make_result(
-        result_stream: Any, descriptions: bool, verbosity: int
-    ) -> unittest.TextTestResult[Any]:
+    def _make_result(result_stream: Any, descriptions: bool, verbosity: int) -> Any:
         return _TimedResult(result_stream, descriptions, verbosity)
 
     try:
-        suite = unittest.defaultTestLoader.discover(start_dir=str(test_dir), top_level_dir=root_str)
+        suite = unittest.TestLoader().discover(start_dir=str(test_dir), top_level_dir=root_str)
         stream = io.StringIO()
         runner = unittest.TextTestRunner(stream=stream, resultclass=_make_result, verbosity=0)
         t_all = time.perf_counter()
@@ -784,6 +826,9 @@ def _run_profile_audit(
 
     findings: list[AuditFinding] = []
     if not result.wasSuccessful():
+        details = stream.getvalue().strip()
+        if details:
+            print(details)
         findings.append(
             AuditFinding(
                 "ERROR",
@@ -826,8 +871,8 @@ def _print_profile_report(file_timings: list[FileTiming], test_timings: list[Tes
         print(f"  {test_rec.seconds:6.3f}s | {test_rec.file_path}:{test_rec.line} | {test_rec.test_id}")
 
 
-def _run_delegated_gates(root: Path) -> bool:
-    """Run ruff, check_architecture, check_configs, and mypy sequentially."""
+def _run_delegated_gates(root: Path) -> list[str]:
+    """Run ruff, check_architecture, check_configs, and mypy; return failed gate names."""
     py = sys.executable
     gates = (
         ("ruff", [py, "-m", "ruff", "check", "."]),
@@ -835,16 +880,16 @@ def _run_delegated_gates(root: Path) -> bool:
         ("configs", [py, "scripts/check_configs.py"]),
         ("mypy", [py, "-m", "mypy"]),
     )
-    all_ok = True
+    failed_gates: list[str] = []
     for label, cmd in gates:
         print(f"\n=== [gate:{label}] {' '.join(cmd)} ===")
         proc = subprocess.run(cmd, cwd=str(root), check=False)
         if proc.returncode != 0:
             print(f"--- [gate:{label}] FAILED (exit {proc.returncode}) ---")
-            all_ok = False
+            failed_gates.append(label)
         else:
             print(f"--- [gate:{label}] PASSED ---")
-    return all_ok
+    return failed_gates
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -912,6 +957,8 @@ def _write_json_report(
 def main(argv: list[str] | None = None) -> int:
     """Run deterministic test-suite audit and return 0 when clean, 1 on failure."""
     args = _build_parser().parse_args(argv)
+    if args.json_path is not None and args.json_path.exists() and not args.overwrite:
+        raise FileExistsError(f"Refusing to overwrite existing file '{args.json_path}' without --overwrite.")
     root = args.root.resolve()
     rules = _load_rules(args.rules.resolve())
 
@@ -947,10 +994,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.json_path is not None:
         _write_json_report(args.json_path, args.overwrite, findings, file_timings, test_timings, total_s)
 
-    gates_ok = _run_delegated_gates(root) if args.with_gates else True
-    failed = errors > 0 or (args.strict_warnings and warnings > 0) or not gates_ok
+    failed_gates = _run_delegated_gates(root) if args.with_gates else []
+    failed = errors > 0 or (args.strict_warnings and warnings > 0) or bool(failed_gates)
     status = "FAILED" if failed else "PASSED"
-    print(f"\nTest suite audit {status}: {errors} error(s), {warnings} warning(s).")
+    gate_suffix = f" (failed gate(s): {', '.join(failed_gates)})" if failed_gates else ""
+    print(f"\nTest suite audit {status}: {errors} error(s), {warnings} warning(s){gate_suffix}.")
     return 1 if failed else 0
 
 

@@ -149,11 +149,14 @@ class TestAuditTestsScript(unittest.TestCase):
             subprocess.run(["git", "config", "user.name", "Test"], cwd=str(root), check=True)
             subprocess.run(["git", "add", "."], cwd=str(root), check=True)
             subprocess.run(["git", "commit", "-m", "init"], cwd=str(root), check=True, capture_output=True)
-            _write_file(root, "pkg/mod.py", "a = 1\nb = 2  # noqa: F841\n")
+            _write_file(root, "pkg/mod.py", "a = 1\nb = 2  # ruff: noqa: F841\nc = '# type: ignore in string'\n")
             rules = _AUDIT._load_rules(_RULES_PATH)
             findings = _AUDIT._run_static_audit(root, rules, baseline_ref="none", diff_ref="HEAD")
             self.assertTrue(
                 any(f.rule_id == "S001" and f.path == "pkg/mod.py" and f.line == 2 for f in findings)
+            )
+            self.assertFalse(
+                any(f.rule_id == "S001" and f.path == "pkg/mod.py" and f.line == 3 for f in findings)
             )
 
     def test_legacy_and_duplicated_gate_rules_l001_l002(self) -> None:
@@ -217,6 +220,11 @@ class TestAuditTestsScript(unittest.TestCase):
             self.assertTrue(
                 any(f.rule_id == "B001" and f.path == fit_rel and f.line == 1 for f in tampered)
             )
+            (root / fit_rel).unlink()
+            deleted = _AUDIT._run_static_audit(root, rules, baseline_ref="HEAD", diff_ref=None)
+            self.assertTrue(
+                any(f.rule_id == "B001" and f.path == fit_rel and f.severity == "ERROR" for f in deleted)
+            )
 
     def test_profile_budgets_advisory_by_default_and_strict_opt_in(self) -> None:
         """P001-P003 exit 0 as WARNING by default and exit 1 under --strict-profile."""
@@ -271,6 +279,29 @@ class TestAuditTestsScript(unittest.TestCase):
             self.assertEqual(rc_strict, 1)
             self.assertIn("ERROR", buf_strict.getvalue())
             self.assertIn("[P003]", buf_strict.getvalue())
+
+            with self.assertRaises(FileExistsError):
+                _AUDIT.main(["--root", str(root), "--baseline-ref", "none", "--json", str(out_json)])
+            buf_ow = io.StringIO()
+            with redirect_stdout(buf_ow):
+                rc_ow = _AUDIT.main(
+                    ["--root", str(root), "--baseline-ref", "none", "--json", str(out_json), "--overwrite"]
+                )
+            self.assertEqual(rc_ow, 0)
+
+    def test_s004_ignores_parent_dirs_above_root(self) -> None:
+        """S004 checks exclude_directories only relative to --root."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "output" / "repo"
+            _make_clean_repo(root)
+            _write_file(
+                root,
+                "models/bad.py",
+                "import torch.nn as nn\nclass Net(nn.Module):\n    sub: nn.Module | None = None\n",
+            )
+            rules = _AUDIT._load_rules(_RULES_PATH)
+            findings = _AUDIT._run_static_audit(root, rules, baseline_ref="none", diff_ref=None)
+            self.assertTrue(any(f.rule_id == "S004" and f.path == "models/bad.py" for f in findings))
 
     def test_live_repository_static_audit_passes(self) -> None:
         """Current repository passes static audit with zero ERROR findings."""
