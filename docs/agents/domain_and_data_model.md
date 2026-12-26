@@ -1,0 +1,34 @@
+# Domain, Core Data Model & Generalization
+
+Read this guide before proposing or editing spectral math, `df_meta` quantification columns, preprocessing/normalization, denoising, or ML models (`models/`, `denoise/`, scientific `utility/` modules).
+
+## Spectral Hierarchy & Core Structures
+- **Measurement (session):** One XPS run of one material on one tool at one timestamp, producing `N_die` full spectra (default 9 dies per wafer).
+- **Full spectrum:** Signal from a single die containing `N_region` regional spectra (`N_region` depends on the material).
+- **Regional spectrum:** Spectrum over one binding-energy window (typically an elemental orbital such as `Ti2p`), containing `N_points` intensity samples.
+- **`ary_intensity`, `ary_energy`:** 2D NumPy arrays of shape `(N_rows, N_points)`, where `N_rows` equals the sum of `N_die × N_region` across measurements. Row `n` holds one regional spectrum and its ascending binding-energy grid (in eV).
+- **`df_meta`:** DataFrame with one row per regional spectrum carrying `material`, `tool`, measurement time, `die`, `region`, `N_points`, and `spectrum_index` (row index into `ary_intensity`/`ary_energy`), progressively enriched by downstream pipeline stages.
+
+## Unified Shirley & 3-Tier Quantification Columns in `df_meta`
+All Shirley background subtraction across the pipeline uses `config["quantification"]` (`QuantificationConfig`) as the sole source of truth with scale-invariant relative tolerance:
+`effective_tol = tol * max(max(|i_sub|), 1e-12)`.
+
+| Quantity | Raw Column | Denoised Column | Active Column | Definition |
+|----------|------------|-----------------|---------------|------------|
+| Unsubtracted integral | `net_area_raw` | `net_area_denoised` | `net_area` | Full integral ∫ I(E) dE |
+| Shirley net peak area | `area_raw` | `area_denoised` | `area` | Background-subtracted integral ∫ max(0, I(E) − B(E)) dE |
+| Per-die composition | `atomic_percentage_raw` | `atomic_percentage_denoised` | `atomic_percentage` | Computed per die from `max(0, area) / RSF` |
+
+### Stage Lifecycle for Quantification Columns
+- **Stage 3:** Populates `*_raw` and initializes the active columns (`net_area`, `area`, `atomic_percentage`).
+- **Stage 4b:** Computes `*_denoised` only on modified rows, copying them into active columns when `apply_denoise: true`.
+- **Stage 5:** Normalization/standardization scales active `net_area` and `area` (preserving `*_raw` and `*_denoised` in physical counts) and resyncs active `atomic_percentage` for per-region normalization modes.
+- **Stages 10 & 11:** Populate active quantification columns freshly on predicted bundles (never copying source quantification columns).
+- **Stages 12 & 13:** Read active `area` and `atomic_percentage` directly for evaluation and reporting.
+- **Stage 14:** Performs diagnostics and pure rendering without mutating quantification state.
+
+## Data Regimes & Generalization (QC vs. EXP)
+Production datasets typically span two material regimes (e.g., `PMG` vs. `PMG_E`, or `NMG` vs. `NMG_E`):
+- **QC (Quality Control, e.g., `PMG`):** Wafers deposited under one fixed process recipe with nearly constant thickness and chemical composition. Typically used for `train` and `val`.
+- **EXP (Experimental, e.g., `PMG_E`):** Wafers deposited under varied process conditions (thickness, oxidation degree, temperature), producing large shifts in peak ratios and atomic percentages (up to 10–20 at.%). Typically held out as an out-of-distribution `test` set to verify hardware-level tool transfer rather than QC template memorization.
+- **1-Homogeneity (`f(c·x) = c·f(x)` for `c > 0`):** Essential for generalizing from QC-only training to unseen EXP conditions. Models relying on additive biases, QC-frozen BatchNorm statistics, or stoichiometry-coupled FiLM features (`encode_relative_intensity`, raw `encode_flux`) memorize QC templates and fail on large EXP shifts. Prefer strictly 1-homogeneous operators (e.g., `model_type: 1homo`, bias-free/BatchNorm-free layers, and hardware-only conditioning) when targeting QC-to-EXP transfer.
