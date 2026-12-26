@@ -157,6 +157,7 @@ class DatasetBundle:
     full_spectrum_length: int
     regions: tuple[str, ...] = ()
     region_index_mapping: dict[str, int] | None = None
+    spectrum_lengths: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

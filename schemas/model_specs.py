@@ -109,6 +109,15 @@ _HOMO1D_BO_KEYS = frozenset(
         "micro_refinement_kernel_size",
     }
 )
+_MLP_BO_KEYS = frozenset(
+    {
+        *SHARED_BO_SEARCH_KEYS,
+        "mlp_hidden_dim",
+        "mlp_num_layers",
+        "shortcut",
+    }
+)
+_BASIS_MLP_BO_KEYS = frozenset({*_MLP_BO_KEYS, "basis_modes"})
 
 
 @dataclass(frozen=True)
@@ -120,6 +129,7 @@ class ModelSpec:
     supports_energy_input_channels: bool = True
     is_1homo: bool = False
     uses_conv_batch_norm_flag: bool = True
+    requires_fixed_input_length: bool = False
     bo_search_keys: frozenset[str] = frozenset()
 
 
@@ -176,6 +186,29 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         uses_conv_batch_norm_flag=False,
         bo_search_keys=_HOMO1D_BO_KEYS,
     ),
+    "mlp": ModelSpec(
+        "mlp.yaml",
+        requires_fixed_input_length=True,
+        bo_search_keys=_MLP_BO_KEYS,
+    ),
+    "mlp_1homo": ModelSpec(
+        "mlp_1homo.yaml",
+        supports_energy_input_channels=False,
+        is_1homo=True,
+        requires_fixed_input_length=True,
+        bo_search_keys=_MLP_BO_KEYS,
+    ),
+    "basis_mlp": ModelSpec(
+        "basis_mlp.yaml",
+        supports_energy_input_channels=False,
+        bo_search_keys=_BASIS_MLP_BO_KEYS,
+    ),
+    "basis_mlp_1homo": ModelSpec(
+        "basis_mlp_1homo.yaml",
+        supports_energy_input_channels=False,
+        is_1homo=True,
+        bo_search_keys=_BASIS_MLP_BO_KEYS,
+    ),
 }
 
 MODEL_CONFIG_MAP: dict[str, str] = {
@@ -196,6 +229,11 @@ CNN_1HOMO_MODEL_TYPES: frozenset[str] = frozenset(
     name
     for name, spec in MODEL_SPECS.items()
     if spec.is_1homo and spec.uses_conv_batch_norm_flag
+)
+FIXED_LENGTH_MODEL_TYPES: frozenset[str] = frozenset(
+    name
+    for name, spec in MODEL_SPECS.items()
+    if spec.requires_fixed_input_length
 )
 
 

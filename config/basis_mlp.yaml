@@ -1,0 +1,21 @@
+# Dedicated network structure and training setup for BasisMLP1D
+train_config:
+  learning_rate: 0.001
+  mlp_hidden_dim: 128
+  mlp_num_layers: 3
+  basis_modes: 64
+
+bayesian_opt:
+  num_trials: 100
+  search_space:
+    learning_rate: [0.0001, 0.001]
+    l2_weight: [0.0]
+    batch_size: [32]
+    dropout: [0.0]
+    basis_modes: [32, 64, 96]
+    mlp_hidden_dim: [64, 128, 256]
+    mlp_num_layers: [2, 3, 4]
+    shortcut: [true]
+    film_shortcut: [false, true]
+    use_film: [false, true]
+    film_internal_layers: [true, false]

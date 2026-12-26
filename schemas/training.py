@@ -244,6 +244,8 @@ _POS_INT_SEARCH_FIELDS = (
     "energy_mlp_hidden_dim",
     "micro_refinement_channels",
     "micro_refinement_depth",
+    "mlp_hidden_dim",
+    "basis_modes",
 )
 
 _BOOL_SEARCH_FIELDS = (
@@ -309,6 +311,9 @@ class BayesianSearchSpaceConfig(BaseModel):
     micro_refinement_layers: list[int] | None = None
     micro_refinement_depth: list[int] | None = None
     micro_refinement_kernel_size: list[int] | None = None
+    mlp_hidden_dim: list[int] | None = None
+    mlp_num_layers: list[int] | None = None
+    basis_modes: list[int] | None = None
     model_config = ConfigDict(extra="forbid")
 
     @field_validator(*_POS_INT_SEARCH_FIELDS, mode="before")
@@ -320,7 +325,11 @@ class BayesianSearchSpaceConfig(BaseModel):
         return _validate_int_candidates(info.field_name, val, min_value=1)
 
     @field_validator(
-        "window_size", "num_layers", "micro_refinement_layers", mode="before"
+        "window_size",
+        "num_layers",
+        "micro_refinement_layers",
+        "mlp_num_layers",
+        mode="before",
     )
     @classmethod
     def validate_bounded_min_int_lists(
@@ -517,6 +526,10 @@ class TrainConfig(BaseModel):
     micro_refinement_layers: int = Field(2, ge=2)
     micro_refinement_depth: int = Field(2, ge=1)
     micro_refinement_kernel_size: int = Field(5, ge=3)
+    mlp_hidden_dim: int = Field(128, gt=0)
+    mlp_num_layers: int = Field(3, ge=2)
+    basis_modes: int = Field(64, gt=0)
+    window_weight_mode: Literal["uniform", "hann"] = "uniform"
     model_config = ConfigDict(extra="allow")
 
     @field_validator(
@@ -587,6 +600,7 @@ class PredictionConfig(BaseModel):
     """Post-training spectral inference configuration."""
 
     clamp_non_negative: bool = True
+    window_weight_mode: Literal["uniform", "hann"] | None = None
     model_config = ConfigDict(extra="allow")
 
 

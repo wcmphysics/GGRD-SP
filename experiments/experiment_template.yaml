@@ -160,6 +160,8 @@ data_generation:
   n_die: 9
   # Number of binding-energy points sampled per regional spectrum (> 1)
   n_points: 100
+  # Fixed binding-energy step in eV (overrides n_points when non-null)
+  delta_e_ev: 0.10
   # Measurements grouped under each T7 code batch (> 0)
   measurements_per_t7_code: 8
   # Inter-session time interval bounds [min, max] in hours (0 <= min < max)
@@ -688,6 +690,12 @@ bayesian_opt:
     use_channel_attention: null
     # Channel attention reduction ratio (ASPP-Transformer)
     channel_attention_reduction: null
+    # Hidden width for residual/basis MLP models (> 0)
+    mlp_hidden_dim: null
+    # Total linear layer count for residual/basis MLP models (>= 2)
+    mlp_num_layers: null
+    # Number of orthonormal DCT basis modes for basis_mlp models (> 0)
+    basis_modes: null
 
 # ==============================================================================
 # Stage 9: Primary model training hyperparameters
@@ -829,6 +837,15 @@ training:
     rope_wavelength_bounds_ev: [0.2, 50.0]
     # Macro energy wavelength bounds [min_ev, max_ev] (0 < min < max)
     macro_wavelength_bounds_ev: [50.0, 4000.0]
+    # --- Residual & DCT Basis MLP parameters ---
+    # Hidden layer width for mlp / mlp_1homo / basis_mlp / basis_mlp_1homo
+    mlp_hidden_dim: 128
+    # Total linear layer count for MLP architectures (>= 2)
+    mlp_num_layers: 3
+    # Orthonormal Type-II DCT modes retained by basis_mlp architectures (> 0)
+    basis_modes: 64
+    # Patch overlap blending weights: "uniform" or "hann"
+    window_weight_mode: "uniform"
   # Optional per-region train_config overrides (e.g. {Ti2p: {epochs: 50}})
   region_configs: {}
 
@@ -838,6 +855,8 @@ training:
 prediction:
   # Clamp predicted intensities to be >= 0.0
   clamp_non_negative: true
+  # Patch overlap blending weights: "uniform" or "hann" (null inherits train_config)
+  window_weight_mode: null
 
 metrics_report:
   # Dataset splits included in quantitative metric tables
@@ -951,6 +970,7 @@ second_stage:
   # Inference settings for Stage 11
   prediction:
     clamp_non_negative: true
+    window_weight_mode: null
   # Evaluation report configuration for Stage 11
   metrics_report:
     splits: ["train", "val", "test"]

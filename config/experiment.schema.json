@@ -857,6 +857,51 @@
           ],
           "default": null,
           "title": "Micro Refinement Kernel Size"
+        },
+        "mlp_hidden_dim": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mlp Hidden Dim"
+        },
+        "mlp_num_layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mlp Num Layers"
+        },
+        "basis_modes": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Basis Modes"
         }
       },
       "title": "BayesianSearchSpaceConfig",
@@ -1048,6 +1093,19 @@
           "exclusiveMinimum": 1,
           "title": "N Points",
           "type": "integer"
+        },
+        "delta_e_ev": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delta E Ev"
         },
         "measurements_per_t7_code": {
           "default": 10,
@@ -2848,6 +2906,22 @@
           "default": true,
           "title": "Clamp Non Negative",
           "type": "boolean"
+        },
+        "window_weight_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "uniform",
+                "hann"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window Weight Mode"
         }
       },
       "title": "PredictionConfig",
@@ -3666,6 +3740,33 @@
           "minimum": 3,
           "title": "Micro Refinement Kernel Size",
           "type": "integer"
+        },
+        "mlp_hidden_dim": {
+          "default": 128,
+          "exclusiveMinimum": 0,
+          "title": "Mlp Hidden Dim",
+          "type": "integer"
+        },
+        "mlp_num_layers": {
+          "default": 3,
+          "minimum": 2,
+          "title": "Mlp Num Layers",
+          "type": "integer"
+        },
+        "basis_modes": {
+          "default": 64,
+          "exclusiveMinimum": 0,
+          "title": "Basis Modes",
+          "type": "integer"
+        },
+        "window_weight_mode": {
+          "default": "uniform",
+          "enum": [
+            "uniform",
+            "hann"
+          ],
+          "title": "Window Weight Mode",
+          "type": "string"
         }
       },
       "title": "TrainConfig",

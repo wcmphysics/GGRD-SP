@@ -1,0 +1,9 @@
+# Dedicated network structure and training setup for BasisMLP1Homo1D
+extends: basis_mlp.yaml
+
+train_config:
+  use_batch_norm: false
+
+film:
+  encode_relative_intensity: false
+  encode_flux: false

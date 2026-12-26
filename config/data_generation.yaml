@@ -507,6 +507,7 @@ data_generation:
         K4: 16
         J5: 14
   n_points: 100
+  delta_e_ev: 0.10
   measurements_per_t7_code: 8
   interval_hours_range: [4.0, 8.0]
   die_variation_std: 0.03

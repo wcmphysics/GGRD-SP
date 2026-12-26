@@ -318,6 +318,7 @@ class DataGenerationConfig(BaseModel):
     )
     n_die: int = Field(9, ge=1)
     n_points: int = Field(100, gt=1)
+    delta_e_ev: float | None = Field(None, gt=0.0)
     measurements_per_t7_code: int = Field(10, gt=0)
     interval_hours_range: tuple[float, float] | list[float] = (4.0, 24.0)
     die_variation_std: float = Field(0.03, ge=0.0)
@@ -339,6 +340,14 @@ class DataGenerationConfig(BaseModel):
     _strict_bg = field_validator(
         "background_relative_strength", mode="before"
     )(_reject_bool_number)
+
+    @field_validator("delta_e_ev", mode="before")
+    @classmethod
+    def validate_strict_delta_e_ev(cls, val: Any, info: Any) -> Any:
+        """Reject booleans and non-finite values when delta_e_ev is set."""
+        if val is None:
+            return None
+        return _reject_bool_number(val, info)
 
     @field_validator("material_recipes", mode="before")
     @classmethod
@@ -373,7 +382,37 @@ class DataGenerationConfig(BaseModel):
         _validate_material_recipe_schedule(
             self.materials, self.recipes, self.material_recipes
         )
+        if self.delta_e_ev is not None:
+            step = float(self.delta_e_ev)
+            for recipe_name, region_map in self.recipes.items():
+                for region_name, bounds in region_map.items():
+                    compute_delta_e_point_count(
+                        float(bounds[0]),
+                        float(bounds[1]),
+                        step,
+                        recipe_name,
+                        region_name,
+                    )
         return self
+
+
+def compute_delta_e_point_count(
+    e_min: float,
+    e_max: float,
+    delta_e_ev: float,
+    recipe_name: str,
+    region_name: str,
+) -> int:
+    """Return grid point count for [e_min, e_max] at fixed delta_e_ev."""
+    step = float(delta_e_ev)
+    n_pts = int(math.floor((float(e_max) - float(e_min)) / step + 1e-9)) + 1
+    if n_pts < 3:
+        raise ValueError(
+            f"Recipe '{recipe_name}' region '{region_name}' "
+            f"bounds [{e_min}, {e_max}] with delta_e_ev={step} "
+            f"produce only {n_pts} point(s); expected >= 3."
+        )
+    return n_pts
 
 
 class PairingConfig(BaseModel):
