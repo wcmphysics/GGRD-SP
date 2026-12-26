@@ -21,6 +21,7 @@ def _build_steps(full: bool) -> list[tuple[str, list[str]]]:
                 "skills/module-dependency-graph/scripts/check_architecture.py",
             ],
         ),
+        ("configs", [py, "scripts/check_configs.py"]),
         ("mypy", [py, "-m", "mypy"]),
         (
             "arch-skill-tests",
@@ -36,7 +37,7 @@ def _build_steps(full: bool) -> list[tuple[str, list[str]]]:
     ]
     if full:
         steps.append(
-            ("full-tests", [py, "-m", "unittest", "discover", "-s", "tests"])
+            ("full-tests", [py, "-m", "unittest", "discover", "-s", "tests", "-t", "."])
         )
     else:
         steps.append(
@@ -46,8 +47,8 @@ def _build_steps(full: bool) -> list[tuple[str, list[str]]]:
                     py,
                     "-m",
                     "unittest",
-                    "tests/test_architecture.py",
-                    "tests/test_scientific_fitness.py",
+                    "tests/contracts/test_pipeline_contracts.py",
+                    "tests/scientific/test_scientific_fitness.py",
                 ],
             )
         )

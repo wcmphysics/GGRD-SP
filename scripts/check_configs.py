@@ -68,11 +68,10 @@ def _check_model_fields(
             _check_model_fields(item_model, val[0], f"{path}[0]", missing)
 
 
-def check_json_schemas_and_base_yaml() -> list[str]:
+def check_json_schemas_and_base_yaml(base_raw: dict[str, Any]) -> list[str]:
     """Verify committed JSON schemas and base config/config.yaml parity."""
     from schemas.common import GlobalConfig, strip_required_recursive
     from schemas.pipeline import PipelineConfig
-    from utility.config_io import load_layered_raw_config
 
     errors: list[str] = []
     expected_full = PipelineConfig.model_json_schema()
@@ -86,7 +85,6 @@ def check_json_schemas_and_base_yaml() -> list[str]:
             "config/experiment.schema.json is out of sync with PipelineConfig"
         )
 
-    base_raw, _ = load_layered_raw_config(_REPO_ROOT / "config" / "config.yaml")
     PipelineConfig.model_validate(base_raw)
     default_src = GlobalConfig().source_tool
     yaml_src = base_raw["global"]["source_tool"]
@@ -105,7 +103,11 @@ def check_experiments_and_template() -> list[str]:
     from utility.config_loader import DEFAULT_EXPERIMENTS_DIR, load_config
 
     errors: list[str] = []
-    exp_files = sorted(DEFAULT_EXPERIMENTS_DIR.glob("*.yaml"))
+    exp_files = [
+        p
+        for p in sorted(DEFAULT_EXPERIMENTS_DIR.glob("*.yaml"))
+        if p.name != "experiment_template.yaml"
+    ]
     if len(exp_files) < 4:
         errors.append(f"Expected >= 4 experiments/*.yaml files, found {len(exp_files)}")
     for exp_path in exp_files:
@@ -153,7 +155,7 @@ def check_model_yamls() -> list[str]:
     return errors
 
 
-def check_registries_and_defaults() -> list[str]:
+def check_registries_and_defaults(base_raw: dict[str, Any]) -> list[str]:
     """Verify lockstep parity across plot toggles and model registries."""
     import models.factory as factory_mod
     import schemas.model_specs as model_specs
@@ -162,9 +164,6 @@ def check_registries_and_defaults() -> list[str]:
     from visualization.registry import PLOT_REGISTRY
 
     errors: list[str] = []
-    base_raw = yaml.safe_load(
-        (_REPO_ROOT / "config" / "config.yaml").read_text(encoding="utf-8")
-    )
     schema_toggles = PlotTogglesConfig().model_dump()
     if set(PlotTogglesConfig.model_fields) != set(PLOT_REGISTRY):
         errors.append(
@@ -201,15 +200,15 @@ def check_registries_and_defaults() -> list[str]:
 
 def main() -> int:
     """Run all deterministic config, schema, template, and registry checks."""
+    from utility.config_io import load_layered_raw_config
+
     t0 = time.perf_counter()
+    base_raw, _ = load_layered_raw_config(_REPO_ROOT / "config" / "config.yaml")
     errors: list[str] = []
-    for check_fn in (
-        check_json_schemas_and_base_yaml,
-        check_experiments_and_template,
-        check_model_yamls,
-        check_registries_and_defaults,
-    ):
-        errors.extend(check_fn())
+    errors.extend(check_json_schemas_and_base_yaml(base_raw))
+    errors.extend(check_experiments_and_template())
+    errors.extend(check_model_yamls())
+    errors.extend(check_registries_and_defaults(base_raw))
     elapsed = time.perf_counter() - t0
     if errors:
         print(f"Config check FAILED ({len(errors)} finding(s)) in {elapsed:.2f}s:")
