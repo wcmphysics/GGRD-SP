@@ -1,11 +1,12 @@
 """Shared global schema, subconfig resolver, and JSON Schema helpers."""
 
-import copy
+from collections.abc import Mapping
 from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from schemas.model_specs import validate_model_capabilities
+from schemas.stage_contracts import thaw_config_copy
 
 
 class GlobalConfig(BaseModel):
@@ -49,14 +50,14 @@ def strip_required_recursive(node: Any) -> Any:
 
 def resolve_subconfig(
     model_class: type[BaseModel],
-    config: dict[str, Any] | BaseModel | None = None,
+    config: Mapping[str, Any] | BaseModel | None = None,
     **overrides: Any,
 ) -> dict[str, Any]:
     """Validate and resolve a subconfiguration dictionary via Pydantic."""
     if isinstance(config, BaseModel):
         data = config.model_dump()
-    elif isinstance(config, dict):
-        data = copy.deepcopy(config)
+    elif isinstance(config, Mapping):
+        data = thaw_config_copy(config)
     else:
         data = {}
 

@@ -1,12 +1,15 @@
 """Typed stage contract containers for explicit GGRD-SP data flow."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
+from schemas.reporting import PlotMode
 
 __all__ = [
     "DatasetBundle",
@@ -22,6 +25,7 @@ __all__ = [
     "NormalizationResult",
     "PreprocessResult",
     "RegionTrainResult",
+    "RunContext",
     "SavgolComparisonData",
     "SavgolFilterComparisonEntry",
     "SecondStageResult",
@@ -29,6 +33,12 @@ __all__ = [
     "ShirleyPanelData",
     "SlidingWindowPlotData",
     "SplitResult",
+    "Stage11ResidualSummary",
+    "Stage12EvaluationSummary",
+    "Stage13QuantificationSummary",
+    "Stage3SplitSummary",
+    "Stage4NoiseDenoiseSummary",
+    "Stage5PreprocessSummary",
     "StandardizationResult",
     "TrainedModelEntry",
     "TrainingResult",
@@ -337,7 +347,7 @@ class SlidingWindowPlotData:
 
 @dataclass(frozen=True)
 class DiagnosticsResult:
-    """Output contract of data-diagnostic computations for Stage 13."""
+    """Output contract of data-diagnostic computations for Stage 14."""
 
     df_intensity_ratios: pd.DataFrame | None = None
     df_overlap_ratios: pd.DataFrame | None = None
@@ -345,9 +355,90 @@ class DiagnosticsResult:
     spot_spread_summaries: dict[str, pd.DataFrame] | None = None
 
 
+@dataclass(frozen=True)
+class RunContext:
+    """Immutable runtime metadata resolved once during run bootstrap."""
+
+    experiment_name: str
+    experiment_path: Path
+    run_dir: Path
+    run_timestamp: str
+    log_path: Path
+    resolved_config_path: Path
+    show_plots: PlotMode
+    git_info: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class Stage3SplitSummary:
+    """Output contract of Stage 3 splitting and raw quantification."""
+
+    bundle: SpectralDataBundle
+    split_primary: SplitResult
+    split_second_stage: SplitResult | None
+
+
+@dataclass(frozen=True)
+class Stage4NoiseDenoiseSummary:
+    """Output contract of Stage 4 noise analysis and gated denoising."""
+
+    bundle_active: SpectralDataBundle
+    noise_res: NoiseAnalysisResult
+    denoise_res: DenoiseResult | None
+    df_denoise_atomic_samples: pd.DataFrame
+    df_denoise_atomic_summary: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class Stage5PreprocessSummary:
+    """Output contract of Stage 5 preprocessing, normalization, and RMS."""
+
+    bundle_preprocessed: SpectralDataBundle
+    bundle_normalized: SpectralDataBundle
+    bundle_standardized: SpectralDataBundle
+    encoding_spec: DatasetEncodingSpec
+    normalization_mode: str
+    standardization: StandardizationResult
+
+
+@dataclass(frozen=True)
+class Stage11ResidualSummary:
+    """Output contract of optional Stage 11 residual correction modeling."""
+
+    enabled: bool
+    bundle_predicted_2nd: SpectralDataBundle | None = None
+    training_results_2nd: SecondStageResult | None = None
+
+
+@dataclass(frozen=True)
+class Stage12EvaluationSummary:
+    """Output contract of Stage 12 spectral model evaluation."""
+
+    df_metrics_1st: pd.DataFrame
+    df_summary_1st: pd.DataFrame
+    df_metrics_2nd: pd.DataFrame | None = None
+    df_summary_2nd: pd.DataFrame | None = None
+    df_spectral_comparison_2nd: pd.DataFrame | None = None
+    bundle_target_2nd_eval: SpectralDataBundle | None = None
+    bundle_pred_2nd_eval: SpectralDataBundle | None = None
+
+
+@dataclass(frozen=True)
+class Stage13QuantificationSummary:
+    """Output contract of Stage 13 quantification, shifts, and CSV export."""
+
+    df_atomic_samples_1st: pd.DataFrame
+    df_atomic_summary_1st: pd.DataFrame
+    df_peak_energy_shifts: pd.DataFrame
+    saved_csv_paths: tuple[Path, ...]
+    df_atomic_samples_2nd: pd.DataFrame | None = None
+    df_atomic_summary_2nd: pd.DataFrame | None = None
+    df_atomic_comparison_2nd: pd.DataFrame | None = None
+
+
 @dataclass
 class VisualizationInputs:
-    """Canonical Stage 13 artifact payload with zero duplicate aliases."""
+    """Canonical Stage 14 artifact payload with zero duplicate aliases."""
 
     data_original: SpectralDataBundle
     data_predicted: SpectralDataBundle | None = None

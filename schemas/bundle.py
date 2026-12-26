@@ -76,7 +76,9 @@ class SpectralDataBundle(NamedTuple):
                 )
 
     def validate(self) -> Self:
-        """Validate array shapes, finiteness, energy order, and metadata."""
+        """Validate shapes, finiteness, energy order, metadata; freeze arrays."""
         self._validate_arrays()
         self._validate_metadata()
+        self.ary_intensity.flags.writeable = False
+        self.ary_energy.flags.writeable = False
         return self
