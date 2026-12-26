@@ -34,7 +34,7 @@ Python 3.12 · PyTorch(CPU-only) · GPyTorch · Ax/BoTorch · Pydantic · NumPy 
   - `net_area` (`net_area_raw`, `net_area_denoised`, active `net_area`): full unsubtracted integral ∫ I(E) dE.
   - `area` (`area_raw`, `area_denoised`, active `area`): Shirley background-subtracted integral ∫ max(0, I(E) − B(E)) dE.
   - `atomic_percentage` (`atomic_percentage_raw`, `atomic_percentage_denoised`, active `atomic_percentage`): per-die atomic percentage computed from `max(0, area) / RSF`.
-  - Stage 3 populates `*_raw` and initializes active columns; Stage 4b computes `*_denoised` only on modified rows (activating if `apply_denoise: true`); Stage 5 normalization/standardization scales active `net_area`/`area` (keeping `*_raw`/`*_denoised` in physical counts and resyncing active `atomic_percentage` for per-region normalization modes); Stages 9B/10 populate active columns on predicted bundles (never copying source quantification columns); Stages 12 & 13 read active `area`/`atomic_percentage` directly.
+  - Stage 3 populates `*_raw` and initializes active columns; Stage 4b computes `*_denoised` only on modified rows (activating if `apply_denoise: true`); Stage 5 normalization/standardization scales active `net_area`/`area` (keeping `*_raw`/`*_denoised` in physical counts and resyncing active `atomic_percentage` for per-region normalization modes); Stages 10/11 populate active columns on predicted bundles (never copying source quantification columns); Stages 12 & 13 read active `area`/`atomic_percentage` directly; Stage 14 handles diagnostics and pure rendering.
 
 ## Data Regimes & Generalization (QC vs. EXP)
 Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, or `NMG` vs. `NMG_E`):
@@ -51,6 +51,7 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
 - Run Python only through `.\.venv\Scripts\python.exe`, from the repository root.
 - Run tests with `.\.venv\Scripts\python.exe -m unittest discover -s tests`.
 - Run architectural tier and cycle checks with `.\.venv\Scripts\python.exe skills/module-dependency-graph/scripts/check_architecture.py`.
+- Run the single deterministic local quality gate (`ruff`, `check_architecture.py`, `mypy`, architecture & scientific fitness tests) with `.\.venv\Scripts\python.exe scripts/check_quality.py` (pass `--full` to run full `tests/` discovery, `--keep-going` to continue after failures).
 - Run main.py in headless mode (by passing the argument `--headless`) to suppress plotting window during test, otherwise the program never ends 
 
 ### 2. Workflow
@@ -58,7 +59,8 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
 2. **Propose:** before changing existing code, state what will change and why. Wait for approval.
 3. **Implement:** once approved, implement, test, and commit without further confirmation rounds.
 4. **Review loop:** for new or significant code, launch a reviewer subagent. It critiques the code, probes edge cases, checks error handling, and runs tests. Fix what it finds. Repeat up to 3 iterations.
-5. **Commit & push:**
+5. **Quality gate:** run `.\.venv\Scripts\python.exe scripts/check_quality.py` before declaring work complete. Do not add `# noqa`, `# type: ignore`, broadened exclusions, or modify pinned numerical baselines without explicit user approval.
+6. **Commit & push:**
    - Use Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `refactor:`).
    - Split any change over 50 lines into readable, logically grouped commits.
    - List every commit hash and message in the final summary.
