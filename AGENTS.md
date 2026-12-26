@@ -10,10 +10,10 @@ This project is transitioning from funtionality-based to business(or purpose)-ba
 | `main.py` | End-to-end pipeline orchestration |
 | `experiments/*.yaml` | Top-level experiment settings (including a template listing all configurable variables) |
 | `config/` | Shared pipeline defaults and schema for editor autocompletion |
-| `schemas/` | Pydantic v2 validation schemas |
+| `schemas/` | Pydantic v2 validation schemas, `SpectralDataBundle`, and stage interface contracts |
 | `models/` | Datasets, loss, networks, FiLM, training, Bayesian optimization, GP flux, residual models, inference |
 | `denoise/` | Noise analysis and de-noising |
-| `utility/` | Config loading/IO, `SpectralDataBundle`, interface contracts, pairing, splitting, preprocessing, normalization, standardization, patching, quantification, evaluation, reporting |
+| `utility/` | Config loading/IO, pairing, splitting, preprocessing, normalization, standardization, patching, quantification, evaluation, reporting |
 | `diagnostics/` | Data diagnostic metrics and compute orchestrator |
 | `visualization/` | Plotting modules, `PlotSpec` registry, and dispatcher |
 | `tests/` | Test suite (`test_*.py`) and shared `helpers.py` |
@@ -79,10 +79,10 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
   - **Tier 0 (Highest — Orchestration):** `main.py`
   - **Tier 1 (Domain packages — compute & rendering):** `models/`, `denoise/`, `diagnostics/`, `visualization/` (pure renderers consuming precomputed data/contracts)
   - **Tier 2 (Shared processing & I/O):** `utility/`
-  - **Tier 3 (Lowest — Pure schemas):** `schemas/` (imports nothing from any other project package)
+  - **Tier 3 (Lowest — Pure schemas & contracts):** `schemas/` (imports nothing from any other project package)
 - **Intra-package imports:** Any module inside a package may import any other module of that same package as long as there is **no import cycle**.
 - **Inter-package imports:** For two modules from different packages, a source module may import a target module only if the target package's tier is strictly lower than the source package's tier (`target_package_tier > source_package_tier`).
-- **Explicit compute → render separation:** Compute orchestrators (e.g., `diagnostics.run_data_diagnostics`) produce typed contracts in `utility/contracts.py` (e.g., `DiagnosticsResult`), which `main.py` passes explicitly into `visualization.dispatch_visualizations`. Never bury domain computation inside plotting functions.
+- **Explicit compute → render separation:** Compute orchestrators (e.g., `diagnostics.run_data_diagnostics`) produce typed contracts in `schemas/contracts.py` (e.g., `DiagnosticsResult`), which `main.py` passes explicitly into `visualization.dispatch_visualizations`. Never bury domain computation inside plotting functions.
 - Keep coupling between modules low.
 - When merging or splitting modules, don't leave facade modules or re-exports behind for backward compatibility.
 
