@@ -16,6 +16,8 @@ from denoise.wavelet import (
     denoise_spectrum_wavelet,
     estimate_mad_noise_sigma,
 )
+from schemas.common import resolve_subconfig
+from schemas.denoise import NoiseAnalysisConfig
 from utility.bundle import SpectralDataBundle
 from utility.contracts import (
     DenoiseComparisonResult,
@@ -310,30 +312,38 @@ def compute_denoise_comparison_data(
 def _pick_convergence_measurement_id(
     matching_df: pd.DataFrame,
 ) -> str:
-    """Pick a random valid split measurement_id, or the first available."""
+    """Pick a random valid split measurement_id, failing fast if none exist."""
     if "split" in matching_df.columns:
-        split_rows = matching_df[matching_df["split"].isin(_VALID_SPLITS)]
-        candidates = (
-            split_rows["measurement_id"].dropna().astype(str).unique()
+        subset = matching_df[matching_df["split"].isin(_VALID_SPLITS)]
+        candidates = subset["measurement_id"].dropna().astype(str).unique()
+        if len(candidates) == 0:
+            raise ValueError(
+                "No valid split session found for GP convergence tracing "
+                f"(expected split in {_VALID_SPLITS})."
+            )
+        return str(np.random.default_rng().choice(candidates))
+    candidates = matching_df["measurement_id"].dropna().astype(str).unique()
+    if len(candidates) == 0:
+        raise ValueError(
+            "No non-null measurement_id found in matching spectra for GP "
+            "convergence tracing."
         )
-        if len(candidates) > 0:
-            return str(np.random.default_rng().choice(candidates))
-    return str(matching_df["measurement_id"].iloc[0])
+    return str(np.random.default_rng().choice(candidates))
 
 
 def _select_convergence_session_rows(
     df_meta: pd.DataFrame, cfg: dict[str, Any]
 ) -> tuple[pd.DataFrame, str, int, list[str]]:
     """Filter session rows and validate regions for GP convergence tracing."""
-    # Filter metadata down to one die, optional tool, and session.
-    die = int(cfg.get("die", 0))
+    # Filter metadata to one die, optional tool, and session.
+    die = cfg["die"]
     meas_id = cfg.get("measurement_id")
     tool = cfg.get("tool")
     cond = df_meta["die"] == die
     if meas_id is not None:
-        cond = cond & (df_meta["measurement_id"] == str(meas_id))
+        cond = cond & (df_meta["measurement_id"] == meas_id)
     if tool is not None:
-        cond = cond & (df_meta["tool"] == str(tool))
+        cond = cond & (df_meta["tool"] == tool)
     matching_df = df_meta[cond]
     if matching_df.empty:
         raise ValueError(
@@ -347,50 +357,44 @@ def _select_convergence_session_rows(
     available = list(matching_df["region"].unique())
     requested = cfg.get("regions")
     if requested is None:
-        return matching_df, str(meas_id), die, available
-    if not requested:
-        raise ValueError(
-            "GP convergence tracing requires a non-empty 'regions' list."
-        )
+        return matching_df, meas_id, die, available
     missing = set(requested) - set(available)
     if missing:
         raise ValueError(
             f"Requested regions {sorted(missing)} not found in session "
             f"'{meas_id}' die {die}; available: {sorted(available)}."
         )
-    return matching_df, str(meas_id), die, list(requested)
+    return matching_df, meas_id, die, list(requested)
 
 
 def compute_gp_hyperparameter_convergence_data(
     data: SpectralDataBundle,
-    config: dict[str, Any] | None = None,
+    config: dict[str, Any],
 ) -> GPHyperparameterConvergenceResult:
     """Trace per-region GP noise hyperparameter optimization histories."""
-    # Validate inputs and resolve target session, die, and regions.
+    # Validate bundle and schema-typed GP config without hardcoded defaults.
     bundle = _require_bundle(data, "compute_gp_hyperparameter_convergence_data")
     if bundle.df_meta.empty:
         raise ValueError("df_meta is empty.")
-    cfg = config or {}
-    num_iterations = int(cfg.get("num_iterations", 100))
-    if num_iterations < 1:
-        raise ValueError(
-            f"num_iterations must be >= 1 for GP convergence, "
-            f"got {num_iterations}."
+    if not isinstance(config, dict):
+        raise TypeError(
+            "compute_gp_hyperparameter_convergence_data requires config to be "
+            f"a dict, got {type(config).__name__}."
         )
+    if "die" not in config or config["die"] is None:
+        raise KeyError("Missing required key 'die' in GP convergence config.")
+    gp_cfg = resolve_subconfig(NoiseAnalysisConfig, config)
     matching_df, meas_id, die, regions = _select_convergence_session_rows(
-        bundle.df_meta, cfg
+        bundle.df_meta, {**config, "regions": gp_cfg["regions"]}
     )
     # Build GP trace config and record optimization history per region.
+    num_iterations = gp_cfg["training"]["num_iterations"]
     trace_cfg: dict[str, Any] = {
-        "noise_model": str(cfg.get("noise_model", "homoscedastic")),
-        "training": {
-            "num_iterations": num_iterations,
-            "learning_rate": float(cfg.get("learning_rate", 0.1)),
-        },
+        "noise_model": gp_cfg["noise_model"],
+        "training": dict(gp_cfg["training"]),
+        "kernel": dict(gp_cfg["kernel"]),
         "device": "cpu",
     }
-    if "kernel" in cfg:
-        trace_cfg["kernel"] = cfg["kernel"]
 
     traces: dict[str, dict[str, list[float]]] = {}
     for reg in regions:

@@ -635,10 +635,17 @@ def _precompute_denoise_plot_payloads(
     if not plots_active:
         return
     if is_plot_active(plots_cfg["gp_hyperparameter_convergence"]):
+        # Preserve all-region tracing; resolve_pipeline_config defaults
+        # noise_analysis.regions to [example_region].
+        gp_conv_cfg = {
+            **(dispatch_cfg.get("noise_analysis_config") or {}),
+            "die": dispatch_cfg["die"],
+            "regions": None,
+        }
         viz_inputs.gp_hyperparameter_convergence = (
             denoise.compute_gp_hyperparameter_convergence_data(
                 viz_inputs.data_original,
-                config={"die": int(dispatch_cfg.get("die", 0))},
+                config=gp_conv_cfg,
             )
         )
     denoise_comp_cfg = dispatch_cfg.get("denoise_comparison_config")
@@ -673,6 +680,7 @@ def _dispatch_stage_13_plots(
         ),
         "dataset_config": config.get("dataset"),
         "gp_flux_config": config.get("gp_flux"),
+        "noise_analysis_config": config.get("noise_analysis"),
         "quantification_config": config.get("quantification"),
         "denoise_comparison_config": config.get("denoise", {}).get(
             "denoise_comparison"

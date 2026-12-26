@@ -215,19 +215,35 @@ class TestNoiseVisualization(unittest.TestCase):
                     num_iterations=2,
                 )
             )
-        with self.assertRaisesRegex(ValueError, "non-empty 'regions'"):
+        with self.assertRaisesRegex(ValueError, "non-empty list"):
             compute_gp_hyperparameter_convergence_data(
                 bundle,
                 {"measurement_id": "M0", "die": 0, "regions": []},
             )
-        with self.assertRaisesRegex(ValueError, "num_iterations must be >= 1"):
+        with self.assertRaises(ValueError):
             compute_gp_hyperparameter_convergence_data(
                 bundle,
-                {"measurement_id": "M0", "die": 0, "num_iterations": 0},
+                {"measurement_id": "M0", "die": 0, "training": {"num_iterations": 0}},
+            )
+        with self.assertRaisesRegex(KeyError, "die"):
+            compute_gp_hyperparameter_convergence_data(
+                bundle,
+                {"measurement_id": "M0"},
+            )
+        df_unsplit = self.df_meta.copy()
+        df_unsplit["split"] = "none"
+        with self.assertRaisesRegex(ValueError, "No valid split session"):
+            compute_gp_hyperparameter_convergence_data(
+                SpectralDataBundle(self.ary_i, self.ary_e, df_unsplit),
+                {"die": 0, "training": {"num_iterations": 5}},
             )
         conv_data = compute_gp_hyperparameter_convergence_data(
             bundle,
-            {"measurement_id": "M0", "die": 0, "num_iterations": 10},
+            {
+                "measurement_id": "M0",
+                "die": 0,
+                "training": {"num_iterations": 10},
+            },
         )
         with tempfile.TemporaryDirectory() as tmp:
             save_file = os.path.join(tmp, "convergence.png")
