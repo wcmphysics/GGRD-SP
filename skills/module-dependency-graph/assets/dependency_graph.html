@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Module dependency graph</title>
+  <style>
+    :root { color-scheme: dark; --green: #45d483; --yellow: #ffd35c; --red: #ff525e; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #000; color: #eee; font: 14px/1.5 system-ui, sans-serif; }
+    header, aside, .toolbar { background: #101010; }
+    header { padding: 16px 22px; border-bottom: 1px solid #303030; }
+    h1, h2, h3, p { margin: 0 0 8px; }
+    h1 { font-size: 22px; } h2 { font-size: 18px; } h3 { font-size: 15px; margin-top: 16px; }
+    .muted, small { color: #aaa; }
+    .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 10px 20px; }
+    button, input[type="search"] {
+      background: #191919; color: #eee; border: 1px solid #444; border-radius: 5px; padding: 6px 10px;
+    }
+    button { cursor: pointer; } button:hover, button:focus-visible { border-color: #aaa; }
+    label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+    .allowed { color: var(--green); } .warning { color: var(--yellow); } .violation { color: var(--red); }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; display: inline-block; }
+    main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); height: calc(100vh - 142px); }
+    #viewport { overflow: auto; background: #000; position: relative; }
+    #graph { display: block; }
+    aside { overflow: auto; padding: 16px; border-left: 1px solid #303030; }
+    .tier-title { fill: #ddd; font-size: 14px; font-weight: 600; }
+    .tier-bg { fill: #080808; stroke: #242424; }
+    .node rect { fill: #151515; stroke: #555; stroke-width: 1.3; }
+    .node text { fill: #eee; font-size: 12px; pointer-events: none; }
+    .node, .edge-hit { cursor: pointer; }
+    .node:hover rect, .node:focus rect, .node.selected rect { stroke: #fff; stroke-width: 2; }
+    .edge-line { fill: none; stroke-width: 1.8; opacity: .72; pointer-events: none; }
+    .edge-line.allowed { stroke: var(--green); } .edge-line.warning { stroke: var(--yellow); }
+    .edge-line.violation { stroke: var(--red); }
+    .edge-line.selected, .edge-line.highlight { opacity: 1; stroke-width: 3.5; }
+    .edge-hit { fill: none; stroke: transparent; stroke-width: 14; }
+    .dim { opacity: .15; } .entry { padding: 8px 0; border-bottom: 1px solid #333; overflow-wrap: anywhere; }
+    .entry button { text-align: left; width: 100%; }
+    code { color: #ddd; overflow-wrap: anywhere; }
+    @media (max-width: 760px) {
+      main { display: flex; flex-direction: column; height: auto; }
+      #viewport { height: 55vh; } aside { border-left: 0; border-top: 1px solid #303030; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Module dependency graph</h1>
+    <p id="summary" class="muted">Generate this page with the dependency scanner.</p>
+  </header>
+  <div class="toolbar">
+    <label class="allowed"><input type="checkbox" data-status="allowed" checked><span class="dot"></span>Allowed</label>
+    <label class="warning"><input type="checkbox" data-status="warning" checked><span class="dot"></span>Warning</label>
+    <label class="violation"><input type="checkbox" data-status="violation" checked><span class="dot"></span>Violation</label>
+    <input id="search" type="search" placeholder="Find a module" aria-label="Find a module">
+    <button id="zoom-out" aria-label="Zoom out">−</button>
+    <button id="zoom-in" aria-label="Zoom in">+</button>
+    <button id="reset">Reset view</button>
+    <button id="unresolved">Unresolved calls</button>
+  </div>
+  <main>
+    <div id="viewport"><svg id="graph" xmlns="http://www.w3.org/2000/svg" aria-label="Directed module graph"></svg></div>
+    <aside id="details" aria-live="polite">
+      <h2>Details</h2>
+      <p class="muted">Select an arrow to inspect imports and calling functions.</p>
+    </aside>
+  </main>
+  <script id="graph-data" type="application/json">__DEPENDENCY_GRAPH_JSON__</script>
+  <script>
+    "use strict";
+    const svg = document.getElementById("graph");
+    const viewport = document.getElementById("viewport");
+    const details = document.getElementById("details");
+    const search = document.getElementById("search");
+    const colors = {allowed: "#45d483", warning: "#ffd35c", violation: "#ff525e"};
+    const ns = "http://www.w3.org/2000/svg";
+    let scale = 1, selected = null, width = 0, height = 0, data;
+
+    function element(tag, attributes, parent) {
+      const item = document.createElementNS(ns, tag);
+      Object.entries(attributes).forEach(([key, value]) => item.setAttribute(key, value));
+      if (parent) parent.appendChild(item);
+      return item;
+    }
+    function textElement(tag, value, parent, className = "") {
+      const item = document.createElement(tag);
+      item.textContent = value;
+      if (className) item.className = className;
+      parent.appendChild(item);
+      return item;
+    }
+    function resize() {
+      svg.setAttribute("width", width * scale);
+      svg.setAttribute("height", height * scale);
+    }
+    function layout() {
+      const nodes = new Map(data.nodes.map(node => [node.id, node]));
+      data.edges.forEach(edge => {
+        if (!nodes.has(edge.target)) nodes.set(edge.target, {id: edge.target, tier: null, label: "Unknown"});
+      });
+      const groups = new Map();
+      [...nodes.values()].sort((a, b) => a.id.localeCompare(b.id)).forEach(node => {
+        const tier = node.tier ?? Infinity;
+        if (!groups.has(tier)) groups.set(tier, []);
+        groups.get(tier).push(node);
+      });
+      const tiers = [...groups.keys()].sort((a, b) => a - b);
+      const positions = new Map();
+      tiers.forEach((tier, column) => groups.get(tier).forEach((node, row) => {
+        positions.set(node.id, {x: 22 + column * 310, y: 68 + row * 42, node});
+      }));
+      width = Math.max(320, tiers.length * 310 + 20);
+      height = Math.max(150, ...[...groups.values()].map(group => group.length * 42 + 90));
+      return {positions, tiers, groups};
+    }
+    function edgePath(start, end, reciprocal) {
+      const nodeWidth = 242, center = 14;
+      if (start.x === end.x) {
+        const x = start.x + nodeWidth;
+        const offset = reciprocal ? (start.y < end.y ? 28 : 65) : 35;
+        const bend = x + offset;
+        return `M ${x} ${start.y + center} C ${bend} ${start.y + center}, ${bend} ${end.y + center}, ${x} ${end.y + center}`;
+      }
+      const forward = start.x < end.x;
+      const x1 = start.x + (forward ? nodeWidth : 0);
+      const x2 = end.x + (forward ? 0 : nodeWidth);
+      const middle = (x1 + x2) / 2;
+      const offset = reciprocal ? (forward ? 32 : -32) : 0;
+      return `M ${x1} ${start.y + center} C ${middle} ${start.y + center + offset}, ${middle} ${end.y + center + offset}, ${x2} ${end.y + center}`;
+    }
+    function activate(item, callback) {
+      item.setAttribute("tabindex", "0");
+      item.setAttribute("role", "button");
+      item.addEventListener("click", callback);
+      item.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); callback(); }
+      });
+    }
+    function showLocations(title, locations, formatter) {
+      textElement("h3", title, details);
+      if (!locations.length) { textElement("p", "None recorded.", details, "muted"); return; }
+      locations.forEach(location => {
+        const entry = textElement("div", "", details, "entry");
+        textElement("div", formatter(location), entry);
+        textElement("small", `${location.file}:${location.line} · ${location.function}`, entry);
+      });
+    }
+    function showEdge(edge) {
+      selected = {type: "edge", edge};
+      details.replaceChildren();
+      textElement("h2", "Dependency", details);
+      textElement("p", `${edge.source} → ${edge.target}`, details, edge.status);
+      textElement("p", edge.reason, details, "muted");
+      showLocations("Calling functions", edge.calls, item => item.expression);
+      showLocations("Import statements", edge.imports, item => item.symbol);
+      draw();
+    }
+    function showNode(node) {
+      selected = {type: "node", node};
+      details.replaceChildren();
+      textElement("h2", node.id, details);
+      textElement("p", node.file || "No source file found.", details, "muted");
+      textElement("p", node.tier == null ? "Unclassified" : `Tier ${node.tier} · ${node.label}`, details);
+      ["Outgoing", "Incoming"].forEach(direction => {
+        textElement("h3", direction, details);
+        const edges = data.edges.filter(edge => direction === "Outgoing" ? edge.source === node.id : edge.target === node.id);
+        if (!edges.length) textElement("p", "None recorded.", details, "muted");
+        edges.forEach(edge => {
+          const entry = textElement("div", "", details, "entry");
+          const button = textElement("button", `${edge.source} → ${edge.target}`, entry, edge.status);
+          button.addEventListener("click", () => showEdge(edge));
+        });
+      });
+      draw();
+    }
+    function draw() {
+      svg.replaceChildren();
+      const {positions, tiers, groups} = layout();
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      const defs = element("defs", {}, svg);
+      Object.entries(colors).forEach(([status, color]) => {
+        const marker = element("marker", {id: `arrow-${status}`, viewBox: "0 0 10 10", refX: 9, refY: 5,
+          markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse"}, defs);
+        element("path", {d: "M 0 0 L 10 5 L 0 10 z", fill: color}, marker);
+      });
+      tiers.forEach((tier, column) => {
+        const x = 10 + column * 310;
+        element("rect", {x, y: 10, width: 290, height: height - 20, rx: 8, class: "tier-bg"}, svg);
+        const title = element("text", {x: x + 12, y: 34, class: "tier-title"}, svg);
+        title.textContent = tier === Infinity ? "Unclassified" : `Tier ${tier} · ${groups.get(tier)[0].label}`;
+      });
+      const enabled = new Set([...document.querySelectorAll("[data-status]:checked")].map(item => item.dataset.status));
+      const query = search.value.trim().toLowerCase();
+      const edgeLayer = element("g", {}, svg);
+      const pairs = new Set(data.edges.map(edge => JSON.stringify([edge.source, edge.target])));
+      data.edges.filter(edge => enabled.has(edge.status)).forEach(edge => {
+        const start = positions.get(edge.source), end = positions.get(edge.target);
+        const reciprocal = pairs.has(JSON.stringify([edge.target, edge.source]));
+        const path = edgePath(start, end, reciprocal);
+        const active = selected?.type === "edge" && selected.edge === edge;
+        const related = selected?.type === "node" && [edge.source, edge.target].includes(selected.node.id);
+        const matches = !query || [edge.source, edge.target].some(name => name.toLowerCase().includes(query));
+        const line = element("path", {d: path, class: `edge-line ${edge.status}${active ? " selected" : ""}${related ? " highlight" : ""}`,
+          "marker-end": `url(#arrow-${edge.status})`}, edgeLayer);
+        if (!matches || (selected?.type === "node" && !related)) line.classList.add("dim");
+        const hit = element("path", {d: path, class: "edge-hit", "aria-label": `${edge.source} to ${edge.target}, ${edge.status}`}, edgeLayer);
+        activate(hit, () => showEdge(edge));
+      });
+      positions.forEach(({x, y, node}) => {
+        const active = selected?.type === "node" && selected.node.id === node.id;
+        const group = element("g", {class: `node${active ? " selected" : ""}`, "aria-label": node.id}, svg);
+        if (query && !node.id.toLowerCase().includes(query)) group.classList.add("dim");
+        element("rect", {x, y, width: 242, height: 28, rx: 5}, group);
+        const label = element("text", {x: x + 8, y: y + 18}, group);
+        label.textContent = node.id.length > 34 ? "…" + node.id.slice(-33) : node.id;
+        element("title", {}, group).textContent = node.id;
+        activate(group, () => showNode(node));
+      });
+      resize();
+    }
+    function changeZoom(factor) {
+      scale = Math.max(.35, Math.min(2.5, scale * factor));
+      resize();
+    }
+    try {
+      data = JSON.parse(document.getElementById("graph-data").textContent);
+      const counts = Object.keys(colors).map(status => `${data.edges.filter(edge => edge.status === status).length} ${status}`);
+      document.getElementById("summary").textContent =
+        `${data.nodes.length} modules · ${counts.join(" · ")} · ${data.unresolved_calls.length} unresolved calls`;
+      document.querySelectorAll("[data-status]").forEach(item => item.addEventListener("change", draw));
+      search.addEventListener("input", draw);
+      document.getElementById("zoom-in").onclick = () => changeZoom(1.2);
+      document.getElementById("zoom-out").onclick = () => changeZoom(1 / 1.2);
+      document.getElementById("reset").onclick = () => {
+        scale = 1; selected = null; search.value = "";
+        document.querySelectorAll("[data-status]").forEach(item => { item.checked = true; });
+        details.replaceChildren(); textElement("h2", "Details", details);
+        textElement("p", "Select an arrow to inspect imports and calling functions.", details, "muted");
+        draw(); viewport.scrollTo(0, 0);
+      };
+      document.getElementById("unresolved").onclick = () => {
+        selected = null; details.replaceChildren(); textElement("h2", "Unresolved calls", details);
+        textElement("p", "Dynamic or shadowed call targets cannot be established statically.", details, "muted");
+        showLocations("Locations", data.unresolved_calls, item => item.expression);
+        draw();
+      };
+      draw();
+    } catch (error) {
+      document.getElementById("summary").textContent = "Unable to load graph data. Generate this page with the dependency scanner.";
+      textElement("p", error.message, details, "violation");
+    }
+  </script>
+</body>
+</html>
