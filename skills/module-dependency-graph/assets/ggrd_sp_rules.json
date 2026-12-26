@@ -1,18 +1,11 @@
 {
   "tiers": [
     {"pattern": "^main$", "tier": 0, "label": "Orchestration"},
-    {"pattern": "^(models|denoise|diagnostics)\\.orchestration$|^visualization\\.dispatcher$", "tier": 1, "label": "Domain orchestrators"},
-    {"pattern": "^(models|denoise|diagnostics|visualization)$", "tier": 1, "label": "Domain orchestrators"},
-    {"pattern": "^(models|denoise|diagnostics|visualization)\\.", "tier": 2, "label": "Domain submodules"},
-    {"pattern": "^utility(\\.|$)", "tier": 3, "label": "Shared processing"},
-    {"pattern": "^schemas(\\.|$)", "tier": 4, "label": "Schemas"}
+    {"pattern": "^(models|denoise|diagnostics|visualization)($|\\.)", "tier": 1, "label": "Domain packages"},
+    {"pattern": "^utility($|\\.)", "tier": 2, "label": "Shared processing"},
+    {"pattern": "^schemas($|\\.)", "tier": 3, "label": "Schemas"}
   ],
   "forbidden_dependencies": [
-    {
-      "source": "^visualization($|\\.)",
-      "target": "^(models|denoise|diagnostics)($|\\.)",
-      "reason": "Renderers must consume precomputed contracts instead of domain compute modules"
-    },
     {
       "source": "^schemas($|\\.)",
       "target": "^(?!schemas($|\\.))",

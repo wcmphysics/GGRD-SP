@@ -151,7 +151,7 @@ def check_architecture(
             findings["Schema violations"].append(edge)
         if source.tier is None or target.tier is None:
             findings["Unclassified dependencies"].append(edge)
-        elif source.tier > target.tier:
+        elif target.tier <= source.tier:
             findings["Tier violations"].append(edge)
     findings["Module cycles"] = [
         [module_edges[pair] for pair in zip(cycle, cycle[1:])] for cycle in cycle_paths(module_graph)
