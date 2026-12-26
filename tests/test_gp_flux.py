@@ -295,10 +295,12 @@ class TestGPFluxPipeline(unittest.TestCase):
         self.assertIn(("J4", "TiAlC", "RCP_NMG_A"), gp_res.models)
         self.assertIn(("J5", "TiAlC", "RCP_NMG_A"), gp_res.models)
 
-    def test_gp_plot_data_cache_and_die_override_fallback(self) -> None:
-        """Verify plot_data cache reuse and plot_die override fallback."""
+    def test_gp_plot_data_cache_and_fail_fast_when_missing(self) -> None:
+        """Verify plot_data cache reuse and ValueError on uncached dies."""
         from dataclasses import replace
         from unittest.mock import patch
+
+        from models.gp_flux_analysis import precompute_gp_plot_data
 
         cfg = {
             "training": {"num_iterations": 5, "learning_rate": 0.05},
@@ -314,53 +316,54 @@ class TestGPFluxPipeline(unittest.TestCase):
             self.assertIsNotNone(fig_cached)
             self.assertIsNotNone(fig_kernel)
 
-        gp_analysis = __import__(
-            "models.gp_flux_analysis",
-            fromlist=[
-                "compute_gp_die_flux_timeline_data",
-                "compute_gp_kernel_contributions",
-            ],
-        )
-        with patch(
-            "models.gp_flux_analysis.compute_gp_die_flux_timeline_data",
-            wraps=gp_analysis.compute_gp_die_flux_timeline_data,
-        ) as mock_tl, patch(
-            "models.gp_flux_analysis.compute_gp_kernel_contributions",
-            wraps=gp_analysis.compute_gp_kernel_contributions,
-        ) as mock_kc:
-            fig_die1, (ax_s, _) = plot_gp_die_flux_timeline(
+        # Uncached die, empty plot_data, and partial cache must fail fast.
+        with self.assertRaisesRegex(ValueError, "plot_die=1"):
+            plot_gp_die_flux_timeline(gp_res, {**cfg, "plot": {"plot_die": 1}})
+        with self.assertRaisesRegex(ValueError, "plot_die=1"):
+            plot_gp_flux_kernel_contributions(
                 gp_res, {**cfg, "plot": {"plot_die": 1}}
             )
-            fig_k1, _ = plot_gp_flux_kernel_contributions(
-                gp_res, {**cfg, "plot": {"plot_die": 1}}
-            )
-            self.assertEqual(mock_tl.call_count, 1)
-            self.assertEqual(mock_kc.call_count, 1)
-            self.assertIn("Die 1", ax_s.get_title())
-            self.assertIsNotNone(fig_die1)
-            self.assertIsNotNone(fig_k1)
-
-            # Top-level plot_die must supersede base config plot.plot_die.
-            _, (ax_top, _) = plot_gp_die_flux_timeline(gp_res, {"plot_die": 1})
-            _, axes_top = plot_gp_flux_kernel_contributions(gp_res, {"plot_die": 1})
-            self.assertIn("Die 1", ax_top.get_title())
-            self.assertIn("Die 1", axes_top[0].get_title())
-
-            # Empty plot_data and partial cache fall back cleanly.
-            _, (ax_none, _) = plot_gp_die_flux_timeline(
+        with self.assertRaisesRegex(ValueError, "plot_die=0"):
+            plot_gp_die_flux_timeline(
                 replace(gp_res, plot_data={}), {"plot": None}
             )
-            self.assertIn("Die 0", ax_none.get_title())
-            partial_res = replace(
-                gp_res,
-                plot_data={0: {"timeline": {}, "kernel_contributions": {}}},
-            )
-            mock_tl.reset_mock()
-            mock_kc.reset_mock()
+        partial_res = replace(
+            gp_res,
+            plot_data={0: {"timeline": {}, "kernel_contributions": {}}},
+        )
+        with self.assertRaisesRegex(ValueError, "plot_die=0"):
             plot_gp_die_flux_timeline(partial_res, cfg)
+        with self.assertRaisesRegex(ValueError, "plot_die=0"):
             plot_gp_flux_kernel_contributions(partial_res, cfg)
-            self.assertEqual(mock_tl.call_count, 1)
-            self.assertEqual(mock_kc.call_count, 1)
+
+        # Precomputing die 1 enables both nested and top-level plot_die.
+        die1_plot_data = precompute_gp_plot_data(
+            gp_res.models,
+            gp_res.datasets,
+            {**gp_res.config, "plot": {"plot_die": 1}},
+            gp_res.df_metrics,
+        )
+        gp_res_with_die1 = replace(
+            gp_res, plot_data={**gp_res.plot_data, **die1_plot_data}
+        )
+        fig_die1, (ax_s, _) = plot_gp_die_flux_timeline(
+            gp_res_with_die1, {**cfg, "plot": {"plot_die": 1}}
+        )
+        fig_k1, _ = plot_gp_flux_kernel_contributions(
+            gp_res_with_die1, {**cfg, "plot": {"plot_die": 1}}
+        )
+        self.assertIn("Die 1", ax_s.get_title())
+        self.assertIsNotNone(fig_die1)
+        self.assertIsNotNone(fig_k1)
+
+        _, (ax_top, _) = plot_gp_die_flux_timeline(
+            gp_res_with_die1, {"plot_die": 1}
+        )
+        _, axes_top = plot_gp_flux_kernel_contributions(
+            gp_res_with_die1, {"plot_die": 1}
+        )
+        self.assertIn("Die 1", ax_top.get_title())
+        self.assertIn("Die 1", axes_top[0].get_title())
 
         # Empty datasets dict must not crash subplot creation.
         empty_res = GPFluxResult(

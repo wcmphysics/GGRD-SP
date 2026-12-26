@@ -53,34 +53,63 @@ def _group_gp_result_keys(
     return grouped
 
 
-def _resolve_gp_timeline_data(
-    gp_result: GPFluxResult, plot_die: int
+def _lookup_gp_plot_cache(
+    gp_result: GPFluxResult,
+    plot_die: int,
+    cache_key: str,
+    label: str,
+    flag_name: str,
 ) -> dict[Any, dict[str, Any] | None]:
-    """Return cached GP timeline arrays or compute via gp_flux_analysis."""
-    die_cache = gp_result.plot_data.get(int(plot_die)) or {}
-    cached = die_cache.get("timeline")
+    """Return complete cached GP plot arrays or raise an explicit error."""
+    if not gp_result.datasets:
+        return {}
+    die_key = int(plot_die)
+    cached_dies = sorted(gp_result.plot_data)
+    if die_key not in gp_result.plot_data:
+        raise ValueError(
+            f"Missing precomputed GP {label} plot_data for "
+            f"plot_die={die_key} (cached dies: {cached_dies}). Precompute via "
+            "models.precompute_gp_plot_data(...) or "
+            f"models.run_gp_flux_pipeline(..., {flag_name}=True)."
+        )
+    die_cache = gp_result.plot_data[die_key] or {}
+    cached = die_cache.get(cache_key)
     if isinstance(cached, dict) and all(
         key in cached for key in gp_result.datasets
     ):
         return cached
-    from models.gp_flux_analysis import compute_gp_die_flux_timeline_data
+    missing_keys = [
+        key for key in gp_result.datasets
+        if not isinstance(cached, dict) or key not in cached
+    ]
+    raise ValueError(
+        f"Incomplete precomputed GP {label} cache for plot_die={die_key} "
+        f"(missing keys: {missing_keys}). Precompute via "
+        "models.precompute_gp_plot_data(...) or "
+        f"models.run_gp_flux_pipeline(..., {flag_name}=True)."
+    )
 
-    return compute_gp_die_flux_timeline_data(gp_result, plot_die=int(plot_die))
+
+def _resolve_gp_timeline_data(
+    gp_result: GPFluxResult, plot_die: int
+) -> dict[Any, dict[str, Any] | None]:
+    """Return cached GP timeline arrays or fail fast when uncomputed."""
+    return _lookup_gp_plot_cache(
+        gp_result, plot_die, "timeline", "timeline", "precompute_timeline"
+    )
 
 
 def _resolve_gp_kernel_contributions(
     gp_result: GPFluxResult, die: int
 ) -> dict[Any, dict[str, Any] | None]:
-    """Return cached kernel contributions or compute via gp_flux_analysis."""
-    die_cache = gp_result.plot_data.get(int(die)) or {}
-    cached = die_cache.get("kernel_contributions")
-    if isinstance(cached, dict) and all(
-        key in cached for key in gp_result.datasets
-    ):
-        return cached
-    from models.gp_flux_analysis import compute_gp_kernel_contributions
-
-    return compute_gp_kernel_contributions(gp_result, plot_die=int(die))
+    """Return cached kernel contributions or fail fast when uncomputed."""
+    return _lookup_gp_plot_cache(
+        gp_result,
+        die,
+        "kernel_contributions",
+        "kernel contribution",
+        "precompute_kernel_contributions",
+    )
 
 
 def _scatter_gp_split_observations(
