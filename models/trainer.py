@@ -36,7 +36,7 @@ from models.sw_eval import (
 )
 from schemas.common import GlobalConfig
 from schemas.training import CostConfig, FiLMConfig, TrainConfig
-from utility.contracts import RegionTrainResult
+from schemas.contracts import RegionTrainResult
 
 
 def _validate_scheduler_bounds(

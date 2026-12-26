@@ -8,8 +8,8 @@ import pandas as pd
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from utility.bundle import SpectralDataBundle
-from utility.contracts import DatasetBundle
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import DatasetBundle
 from utility.patching import calculate_window_points
 
 

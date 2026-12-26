@@ -36,8 +36,8 @@ from denoise.wavelet import (
 )
 from schemas.common import GlobalConfig, resolve_subconfig
 from schemas.denoise import DenoiseConfig, NoiseAnalysisConfig
-from utility.bundle import SpectralDataBundle
-from utility.contracts import DenoiseResult, NoiseAnalysisResult
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import DenoiseResult, NoiseAnalysisResult
 
 _BATCH_DENOISE_REGISTRY = {
     "savgol": denoise_batch_savgol,

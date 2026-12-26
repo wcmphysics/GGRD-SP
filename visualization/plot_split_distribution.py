@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 from visualization.common import save_figure
 
 SPLIT_ORDER: tuple[str, ...] = ("train", "val", "test")

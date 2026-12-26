@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from utility.contracts import VisualizationInputs
+from schemas.contracts import VisualizationInputs
 from visualization.plot_intensity_ratio import plot_intensity_ratio_diagnostics
 from visualization.plot_spot_overlap import plot_spot_overlap_diagnostics
 from visualization.registry import DispatchContext, PlotSpec

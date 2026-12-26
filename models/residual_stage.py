@@ -24,8 +24,8 @@ from models.epoch_runner import (
 from models.inference import predict_batched_full_spectrum
 from models.layers import BaseSpectralModel1D, resolve_model_device
 from models.resnet import ResNet1D
-from utility.bundle import SpectralDataBundle
-from utility.contracts import (
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import (
     DatasetBundle,
     DatasetEncodingSpec,
     SecondStageResult,

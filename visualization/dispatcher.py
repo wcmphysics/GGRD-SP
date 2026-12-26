@@ -15,8 +15,8 @@ from schemas.reporting import (
     is_plot_active,
     is_save_only_mode,
 )
-from utility.bundle import SpectralDataBundle
-from utility.contracts import VisualizationInputs
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import VisualizationInputs
 from visualization.diagnostic_specs import get_diagnostic_plot_specs
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_energy_shift import plot_energy_shift_diagnostics

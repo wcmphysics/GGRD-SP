@@ -15,7 +15,7 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import SplineTransformer, StandardScaler
 
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 from utility.quantification import has_explicit_shirley_override
 from utility.shirley import calculate_shirley_backgrounds_batch
 

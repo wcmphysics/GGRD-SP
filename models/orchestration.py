@@ -14,7 +14,7 @@ from models.factory import (
     validate_registered_model_capabilities,
 )
 from models.trainer import train_model_region
-from utility.contracts import (
+from schemas.contracts import (
     DatasetBundle,
     DatasetEncodingSpec,
     TrainedModelEntry,

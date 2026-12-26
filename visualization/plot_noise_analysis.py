@@ -9,7 +9,7 @@ import pandas as pd
 import seaborn as sns
 from matplotlib.figure import Figure
 
-from utility.contracts import GPHyperparameterConvergenceResult
+from schemas.contracts import GPHyperparameterConvergenceResult
 from visualization.common import (
     finalize_plot,
     finish_fig,

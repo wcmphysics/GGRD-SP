@@ -22,8 +22,8 @@ from models.sliding_window_inference import (
     predict_sliding_window_tensor,
 )
 from schemas.common import GlobalConfig
-from utility.bundle import SpectralDataBundle
-from utility.contracts import DatasetEncodingSpec, TrainedModelEntry
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import DatasetEncodingSpec, TrainedModelEntry
 
 
 def _default_tools() -> tuple[str, str]:

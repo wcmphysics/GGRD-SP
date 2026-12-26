@@ -18,8 +18,8 @@ from denoise.wavelet import (
 )
 from schemas.common import resolve_subconfig
 from schemas.denoise import NoiseAnalysisConfig
-from utility.bundle import SpectralDataBundle
-from utility.contracts import (
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import (
     DenoiseComparisonResult,
     FourierComparisonData,
     FourierFilterComparisonEntry,

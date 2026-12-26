@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 
-from utility.contracts import ShirleyBackgroundPlotData, ShirleyPanelData
+from schemas.contracts import ShirleyBackgroundPlotData, ShirleyPanelData
 from visualization.common import (
     check_meta,
     finalize_plot,

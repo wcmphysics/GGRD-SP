@@ -16,7 +16,7 @@ from models.gp_flux_analysis import (
 from models.gp_flux_kernel import DieFluxExactGPModel
 from schemas.common import resolve_subconfig
 from schemas.gp_flux import GPFluxConfig, GPFluxTraining
-from utility.contracts import GPFluxResult
+from schemas.contracts import GPFluxResult
 
 
 def get_default_gp_flux_config() -> dict[str, Any]:

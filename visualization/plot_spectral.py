@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from schemas.common import GlobalConfig
-from utility.contracts import SlidingWindowPlotData
+from schemas.contracts import SlidingWindowPlotData
 from visualization.common import (
     check_meta,
     finalize_plot,

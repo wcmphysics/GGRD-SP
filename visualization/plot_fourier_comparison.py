@@ -4,7 +4,7 @@ from typing import Any
 
 import matplotlib.pyplot as plt
 
-from utility.contracts import FourierComparisonData
+from schemas.contracts import FourierComparisonData
 from visualization.common import save_figure
 
 __all__ = [

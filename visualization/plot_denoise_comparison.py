@@ -5,7 +5,7 @@ from typing import Any
 
 import matplotlib.pyplot as plt
 
-from utility.contracts import (
+from schemas.contracts import (
     DenoiseComparisonResult,
     SavgolComparisonData,
     WaveletComparisonData,

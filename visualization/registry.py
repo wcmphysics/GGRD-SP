@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from utility.contracts import VisualizationInputs
+from schemas.contracts import VisualizationInputs
 
 __all__ = [
     "DispatchContext",

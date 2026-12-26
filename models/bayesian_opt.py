@@ -28,7 +28,7 @@ from models.bo_search_space import (
     validate_model_mode_compatibility,
 )
 from schemas.training import BayesianOptConfig
-from utility.contracts import RegionTrainResult
+from schemas.contracts import RegionTrainResult
 
 
 @dataclass(frozen=True)

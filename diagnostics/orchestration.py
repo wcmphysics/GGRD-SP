@@ -10,8 +10,8 @@ from diagnostics.intensity_ratio import (
     compute_spot_distance_spread_summary,
 )
 from schemas.common import GlobalConfig
-from utility.bundle import SpectralDataBundle
-from utility.contracts import DiagnosticsResult
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import DiagnosticsResult
 from utility.region_resolution import (
     resolve_non_anchor_regions,
     resolve_regions,

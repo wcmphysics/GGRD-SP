@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from utility.contracts import GPFluxResult
+from schemas.contracts import GPFluxResult
 from visualization.common import (
     finish_fig,
     format_gp_group_label,

@@ -9,7 +9,7 @@ import pandas as pd
 import torch
 
 from models.gp_flux_kernel import DieFluxExactGPModel
-from utility.contracts import GPFluxResult
+from schemas.contracts import GPFluxResult
 
 
 def predict_gp_die_flux(
