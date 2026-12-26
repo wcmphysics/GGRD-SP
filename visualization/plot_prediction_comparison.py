@@ -1,7 +1,7 @@
 """Single-session spectral transfer prediction comparison plotting module."""
 
-from typing import Any
 import warnings
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np

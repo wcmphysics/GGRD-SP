@@ -93,7 +93,7 @@ def plot_energy_shift_vs_time(
     colors = _code_color_map(codes)
 
     fig, _, flat_axes = setup_subplot_grid(len(regions), col_w=5.4, row_h=3.8)
-    for ax, region in zip(flat_axes, regions):
+    for ax, region in zip(flat_axes, regions, strict=False):
         sub = df_shifts[df_shifts["region"].astype(str) == region]
         for code in codes:
             c_sub = sub[sub["material"].astype(str) == code].sort_values("time")
@@ -142,9 +142,9 @@ def plot_energy_shift_vs_die(
     offsets = np.linspace(-0.18, 0.18, n_codes) if n_codes > 1 else [0.0]
 
     fig, _, flat_axes = setup_subplot_grid(len(regions), col_w=5.2, row_h=3.8)
-    for ax, region in zip(flat_axes, regions):
+    for ax, region in zip(flat_axes, regions, strict=False):
         sub = df_shifts[df_shifts["region"].astype(str) == region]
-        for code, dx in zip(codes, offsets):
+        for code, dx in zip(codes, offsets, strict=True):
             c_sub = sub[sub["material"].astype(str) == code]
             if c_sub.empty:
                 continue
@@ -199,7 +199,7 @@ def plot_target_vs_source_peak_energy(
     colors = _code_color_map(codes)
 
     fig, _, flat_axes = setup_subplot_grid(len(regions), col_w=5.0, row_h=4.0)
-    for ax, region in zip(flat_axes, regions):
+    for ax, region in zip(flat_axes, regions, strict=False):
         sub = df_shifts[df_shifts["region"].astype(str) == region]
         for code in codes:
             c_sub = sub[sub["material"].astype(str) == code]

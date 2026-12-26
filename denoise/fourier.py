@@ -7,9 +7,9 @@ from scipy.fft import dct, idct
 from scipy.signal import butter, sosfiltfilt
 
 from denoise.common import (
-    validate_spectrum,
     run_batch_denoise,
     summarize_denoised_spectrum,
+    validate_spectrum,
 )
 from schemas.common import resolve_subconfig
 from schemas.denoise import DenoiseFourierConfig

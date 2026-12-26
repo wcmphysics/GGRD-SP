@@ -6,9 +6,9 @@ import numpy as np
 from scipy.signal import savgol_filter
 
 from denoise.common import (
-    validate_spectrum,
     run_batch_denoise,
     summarize_denoised_spectrum,
+    validate_spectrum,
 )
 from schemas.common import resolve_subconfig
 from schemas.denoise import DenoiseSavgolConfig

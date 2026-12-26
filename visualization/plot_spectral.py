@@ -1,6 +1,7 @@
 """Spectral plotting module for regional spectra, tool overlays, and patches."""
 
 from typing import Any
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -242,7 +243,7 @@ def _draw_sliding_window_patches(
     """Overlay patch spans on ax_top and draw individual slices on ax_bot."""
     n_win = len(windows)
     cmap = plt.get_cmap("tab10" if n_win <= 10 else "plasma")
-    for idx, (win, s_idx) in enumerate(zip(windows, starts)):
+    for idx, (win, s_idx) in enumerate(zip(windows, starts, strict=True)):
         color = cmap(idx % 10 if n_win <= 10 else (idx / max(1, n_win - 1)))
         is_anch = has_anch and (idx == n_win - 1)
         tag = "anchored" if is_anch else f"pts {s_idx}:{s_idx + w_size}"

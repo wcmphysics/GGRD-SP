@@ -205,7 +205,7 @@ def reconstruct_from_patches(
     accum = np.zeros(original_length, dtype=np.float32)
     counts = np.zeros(original_length, dtype=np.float32)
 
-    for patch, j in zip(patches_np, start_indices):
+    for patch, j in zip(patches_np, start_indices, strict=True):
         accum[j : j + w_size] += patch
         counts[j : j + w_size] += 1.0
 
@@ -213,7 +213,8 @@ def reconstruct_from_patches(
         missing = np.where(counts == 0.0)[0]
         warnings.warn(
             f"Patch reconstruction left {len(missing)} uncovered points in "
-            f"spectrum (e.g. index {missing[0]})."
+            f"spectrum (e.g. index {missing[0]}).",
+            stacklevel=2,
         )
 
     reconstructed = accum / np.maximum(counts, 1.0)

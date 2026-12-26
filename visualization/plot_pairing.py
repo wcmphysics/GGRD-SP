@@ -257,7 +257,7 @@ def plot_pairing_timeline(
         max(len(_build_pairing_events(s, t)[0]), 1) for _, s, t in groups
     ]
     fig, axes = _create_pairing_canvas(cfg, event_counts)
-    for ax, (mat_name, src_df, tgt_df) in zip(axes, groups):
+    for ax, (mat_name, src_df, tgt_df) in zip(axes, groups, strict=True):
         _render_pairing_panel(
             ax, mat_name, src_df, tgt_df, (src_tool, tgt_tool), label_fontsize
         )

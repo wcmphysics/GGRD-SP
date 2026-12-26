@@ -79,7 +79,9 @@ def _resolve_intensity_hue(
 ) -> tuple[str, list[Any] | None]:
     """Prepare hue column and deterministic category order for scatter plots."""
     if hue == "die":
-        fmt = lambda x: f"Die {int(x)}" if str(x).isdigit() else f"Die {x}"
+        def fmt(x: Any) -> str:
+            return f"Die {int(x)}" if str(x).isdigit() else f"Die {x}"
+
         df["_hue"] = df["die"].apply(fmt)
         order = [fmt(x) for x in sorted(df["die"].dropna().unique())]
         return "_hue", order
@@ -199,7 +201,7 @@ def _compute_die_flux_series(
         ary_intensity[df["spectrum_index"].astype(int).values], axis=1
     )
     fluxes = df["total_flux_single_die"].astype(float).to_numpy()
-    return [float(m) / max(float(f), 1e-4) for m, f in zip(maxes, fluxes)]
+    return [float(m) / max(float(f), 1e-4) for m, f in zip(maxes, fluxes, strict=True)]
 
 
 def _compute_spectrum_area_series(
@@ -232,10 +234,16 @@ def plot_normalized_max_intensity_vs_time(
         )
     if norm_mode == "die_total_flux":
         check_meta(df_meta, {"measurement_id", "die"})
-        y_calc = lambda df: _compute_die_flux_series(df, ary_intensity)
+
+        def y_calc(df: pd.DataFrame) -> pd.Series:
+            return _compute_die_flux_series(df, ary_intensity)
+
         d_lbl = "Max Intensity / Die Total Integrated Area (1/eV)"
     else:
-        y_calc = lambda df: _compute_spectrum_area_series(df, ary_intensity)
+
+        def y_calc(df: pd.DataFrame) -> pd.Series:
+            return _compute_spectrum_area_series(df, ary_intensity)
+
         d_lbl = "Max Intensity / Spectrum Integrated Area (1/eV)"
     return _render_intensity_time_series(
         df_meta,
@@ -345,7 +353,7 @@ def _resolve_tool_die_shades(
     custom_colors = cfg.get("tool_base_colors") or {}
     palette = {
         **dict(
-            zip(u_tools, ["tab:blue", "tab:green", "tab:purple", "tab:orange"])
+            zip(u_tools, ["tab:blue", "tab:green", "tab:purple", "tab:orange"], strict=False)
         ),
         **custom_colors,
     }

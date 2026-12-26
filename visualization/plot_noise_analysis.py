@@ -88,7 +88,7 @@ def _plot_noise_heatmap(df: pd.DataFrame) -> Figure:
     fig, axes = plt.subplots(1, len(tools), figsize=(5 * len(tools), 4.5), squeeze=False)
     vmax = float(df["gp_noise_sigma"].max())
     image = None
-    for ax, tool in zip(axes[0], tools):
+    for ax, tool in zip(axes[0], tools, strict=True):
         pivot = df[df["tool"] == tool].pivot_table(
             index="die", columns="region", values="gp_noise_sigma", aggfunc="mean"
         )

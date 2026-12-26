@@ -5,11 +5,12 @@ feature standardization, and canonical scalar categorical index/bitmask mapping.
 """
 
 from typing import Any
+
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
-from utility.config_io import parse_element_symbol
 from schemas.contracts import DatasetEncodingSpec, PreprocessResult
+from utility.config_io import parse_element_symbol
 from utility.flux_and_intensity import (
     calculate_flux_and_intensity,
     standardize_metadata_features,

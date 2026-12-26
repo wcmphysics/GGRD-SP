@@ -8,15 +8,15 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from schemas.bundle import SpectralDataBundle
 from schemas.common import GlobalConfig
+from schemas.contracts import VisualizationInputs
 from schemas.reporting import (
     PlotMode,
     PlotTogglesConfig,
     is_plot_active,
     is_save_only_mode,
 )
-from schemas.bundle import SpectralDataBundle
-from schemas.contracts import VisualizationInputs
 from visualization.diagnostic_specs import get_diagnostic_plot_specs
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_energy_shift import plot_energy_shift_diagnostics
@@ -463,6 +463,8 @@ def _render_stage_prediction_splits(
     pred_cmp_cfg: dict[str, Any],
 ) -> bool:
     """Render available train/val/test prediction comparisons for one stage."""
+    if view.data_original is None or view.data_predicted is None:
+        return False
     cmp_die = int(pred_cmp_cfg.get("die", ctx.die))
     meas_ids_map = pred_cmp_cfg.get("measurement_ids") or {}
     plotted_any = False

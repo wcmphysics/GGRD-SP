@@ -122,14 +122,14 @@ def _build_spectrum_lookups(
     """Build O(1) lookups by spectrum_index for time, die_x, and die_y."""
     spec_idx = df_meta["spectrum_index"].to_numpy(dtype=int)
     times = _safe_to_datetime(df_meta["time"])
-    time_map = dict(zip(spec_idx, times))
+    time_map = dict(zip(spec_idx, times, strict=True))
     x_map = (
-        dict(zip(spec_idx, pd.to_numeric(df_meta["die_x"], errors="coerce")))
+        dict(zip(spec_idx, pd.to_numeric(df_meta["die_x"], errors="coerce"), strict=True))
         if "die_x" in df_meta.columns
         else {}
     )
     y_map = (
-        dict(zip(spec_idx, pd.to_numeric(df_meta["die_y"], errors="coerce")))
+        dict(zip(spec_idx, pd.to_numeric(df_meta["die_y"], errors="coerce"), strict=True))
         if "die_y" in df_meta.columns
         else {}
     )
@@ -170,7 +170,7 @@ def _compute_t7_reuse_counts(paired: pd.DataFrame) -> pd.Series:
     return pd.Series(
         [
             reuse_map.get((str(t7), str(sk)), np.nan) if pd.notna(t7) else np.nan
-            for t7, sk in zip(work["t7_code"], work["session_key"])
+            for t7, sk in zip(work["t7_code"], work["session_key"], strict=True)
         ],
         index=paired.index,
         dtype="float64",
@@ -397,7 +397,7 @@ def _resolve_pair_areas(
     ):
         all_idx = df_meta["spectrum_index"].to_numpy(dtype=int)
         all_area = df_meta["area"].to_numpy(dtype=np.float64)
-        area_map = dict(zip(all_idx.tolist(), all_area.tolist()))
+        area_map = dict(zip(all_idx.tolist(), all_area.tolist(), strict=True))
         src_areas = np.array(
             [area_map.get(int(i), np.nan) for i in src_indices],
             dtype=np.float64,
@@ -533,6 +533,7 @@ def compute_paired_intensity_ratios(
             src_areas.tolist(),
             tgt_areas.tolist(),
             reuse_counts.tolist(),
+            strict=True,
         )
     ]
     df_out = _attach_double_ratios(pd.DataFrame(records), anchor_region, eps)
@@ -644,6 +645,7 @@ def _build_shot_key_by_spectrum(df_meta: pd.DataFrame) -> dict[int, tuple[Any, A
             work["spectrum_index"].to_numpy(dtype=int),
             keys,
             work["die"].tolist(),
+            strict=True,
         )
     }
 

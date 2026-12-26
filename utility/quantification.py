@@ -4,18 +4,18 @@ Provides Shirley background subtraction, peak area integration, and atomic
 percentage calculation fulfilling Stage 12 of AGENTS.md.
 """
 
+import warnings
 from pathlib import Path
 from typing import Any
-import warnings
 
 import numpy as np
 import pandas as pd
 
-from schemas.common import GlobalConfig, resolve_subconfig
-from schemas.reporting import QuantificationConfig
 from schemas.bundle import SpectralDataBundle
-from utility.config_io import load_yaml
+from schemas.common import GlobalConfig, resolve_subconfig
 from schemas.contracts import ShirleyBackgroundPlotData, ShirleyPanelData
+from schemas.reporting import QuantificationConfig
+from utility.config_io import load_yaml
 from utility.flux_and_intensity import integrate_spectral_flux
 from utility.reporting import format_split_comparison_table
 from utility.shirley import (
@@ -422,6 +422,7 @@ def _compute_scaled_peak_areas(
             filtered_df["region"].astype(str).tolist(),
             scaled_vec.tolist(),
             mats.tolist(),
+            strict=True,
         )
     ):
         try:
@@ -862,7 +863,8 @@ def calculate_atomic_percentage_split_statistics(
     if session_mapping.empty:
         warnings.warn(
             "No paired sessions found matching requested splits for atomic "
-            "percentage statistics."
+            "percentage statistics.",
+            stacklevel=2,
         )
         return pd.DataFrame(), pd.DataFrame()
 

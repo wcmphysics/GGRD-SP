@@ -135,7 +135,7 @@ def _scatter_gp_split_observations(
                 label=f"{split_name.capitalize()} Data",
                 zorder=4,
             )
-    for t_val, y_val, y_pred in zip(times, values, pts_pred):
+    for t_val, y_val, y_pred in zip(times, values, pts_pred, strict=True):
         pct_err = ((y_pred - y_val) / max(y_val, 1e-8)) * 100.0
         ax.annotate(
             f"{pct_err:+.1f}%",
@@ -337,7 +337,7 @@ def plot_gp_flux_kernel_contributions(
     )
     axes = tuple(axes_flat[: len(datasets)])
     reference_date = str(config.get("reference_date", _DEFAULT_REFERENCE_DATE))
-    for axis, key in zip(axes, datasets):
+    for axis, key in zip(axes, datasets, strict=True):
         _render_gp_kernel_panel(
             axis, key, contributions.get(key), die, reference_date
         )

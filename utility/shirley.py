@@ -6,8 +6,9 @@ subtraction, including boundary endpoint determination strategies
 and iterative Shirley convergence routines.
 """
 
-from typing import Any
 import warnings
+from typing import Any
+
 import numpy as np
 
 from utility.flux_and_intensity import trapezoid_integral
@@ -131,7 +132,8 @@ def _find_minima_endpoints(
         warnings.warn(
             f"Degenerate minima{region_label} endpoints detected "
             f"(idx_1={idx_1} >= idx_2={idx_2}). "
-            f"Falling back to full spectrum bounds [0, {n_pts - 1}]."
+            f"Falling back to full spectrum bounds [0, {n_pts - 1}].",
+            stacklevel=2,
         )
         return 0, n_pts - 1
 
@@ -479,7 +481,8 @@ def _find_batch_minima_endpoints(
             warnings.warn(
                 f"Degenerate minima{region_label} endpoints detected "
                 f"(idx_1={int(idx_1[r_i])} >= idx_2={int(idx_2[r_i])}). "
-                f"Falling back to full spectrum bounds [0, {n_pts - 1}]."
+                f"Falling back to full spectrum bounds [0, {n_pts - 1}].",
+                stacklevel=2,
             )
         idx_1 = np.where(degen, 0, idx_1)
         idx_2 = np.where(degen, n_pts - 1, idx_2)

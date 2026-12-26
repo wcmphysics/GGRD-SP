@@ -14,17 +14,18 @@ from typing import Any
 
 import matplotlib.colors as mcolors
 import matplotlib.dates as mdates
-from matplotlib.gridspec import GridSpec
 import matplotlib.patches as patches
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.gridspec import GridSpec
 
 from schemas.bundle import SpectralDataBundle
 from utility.region_resolution import (
     resolve_non_anchor_regions,
     resolve_regions,
 )
+from visualization.common import check_meta, finish_fig
 from visualization.diagnostic_helpers import (
     draw_binned_median,
     draw_median_iqr_band,
@@ -34,7 +35,6 @@ from visualization.diagnostic_helpers import (
     resolve_excursion_mask,
     resolve_metric_cols,
 )
-from visualization.common import check_meta, finish_fig
 
 __all__ = [
     "plot_overlap_distance_by_order",
@@ -145,7 +145,7 @@ def _draw_order_boxplot_panel(
             patch_artist=True,
             showfliers=False,
         )
-        for patch, (pos, _) in zip(bp["boxes"], non_empty):
+        for patch, (pos, _) in zip(bp["boxes"], non_empty, strict=True):
             patch.set_facecolor(buckets[pos - 1][1])
             patch.set_alpha(0.35)
     _scatter_bucket_jitter(ax, ratio, buckets)
@@ -711,7 +711,7 @@ def _draw_multiregion_spread_bars(
         label=f"d ≥ {threshold:g} mm",
     )
     for bars, counts in ((b_in, in_ns), (b_out, out_ns)):
-        for bar, cnt in zip(bars, counts):
+        for bar, cnt in zip(bars, counts, strict=True):
             ax.text(
                 bar.get_x() + bar.get_width() / 2,
                 bar.get_height() + 0.004,

@@ -10,15 +10,14 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from schemas.bundle import SpectralDataBundle
 from schemas.common import resolve_subconfig
 from schemas.data import DataGenerationConfig
-from schemas.bundle import SpectralDataBundle
 from utility.material_profiles import (
     compute_intrinsic_profile_max,
     resolve_material_region_profile,
     resolve_material_region_strength,
 )
-
 
 # Default die-to-die spatial baseline factors for NMG (center > mid > edge)
 DEFAULT_DIE_FACTORS_NMG: dict[int, float] = {

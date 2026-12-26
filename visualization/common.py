@@ -1,9 +1,10 @@
 """Common plotting infrastructure, canvas management, and style utilities."""
 
-from collections.abc import Sequence
 import colorsys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import numpy as np
@@ -190,7 +191,7 @@ def build_category_color_map(
     if cmap_name in ("tab10", "tab20"):
         return {lbl: cmap(i % cmap.N) for i, lbl in enumerate(unique)}
     positions = np.linspace(0.0, 1.0, max(len(unique), 1))
-    return {lbl: cmap(pos) for lbl, pos in zip(unique, positions)}
+    return {lbl: cmap(pos) for lbl, pos in zip(unique, positions, strict=True)}
 
 
 def derive_tool_die_shades(base_color: Any) -> dict[str, str]:
@@ -206,21 +207,27 @@ def derive_tool_die_shades(base_color: Any) -> dict[str, str]:
     if norm in ("red", "#ff0000", "#f00", "tab:red", "#d62728"):
         return {"center": "#8b0000", "donut": "#d62728", "edge": "#f4a582"}
     try:
-        h, l, s = colorsys.rgb_to_hls(*mcolors.to_rgb(base_color))
-        if s < 0.08:
+        hue, light, sat = colorsys.rgb_to_hls(*mcolors.to_rgb(base_color))
+        if sat < 0.08:
             return {
-                "center": mcolors.to_hex((max(0.0, l * 0.4),) * 3),
-                "donut": mcolors.to_hex((l,) * 3),
-                "edge": mcolors.to_hex((min(0.88, l + (1.0 - l) * 0.55),) * 3),
+                "center": mcolors.to_hex((max(0.0, light * 0.4),) * 3),
+                "donut": mcolors.to_hex((light,) * 3),
+                "edge": mcolors.to_hex(
+                    (min(0.88, light + (1.0 - light) * 0.55),) * 3
+                ),
             }
         return {
             "center": mcolors.to_hex(
-                colorsys.hls_to_rgb(h, max(0.12, l * 0.55), min(1.0, s * 1.15))
+                colorsys.hls_to_rgb(
+                    hue, max(0.12, light * 0.55), min(1.0, sat * 1.15)
+                )
             ),
-            "donut": mcolors.to_hex(colorsys.hls_to_rgb(h, l, s)),
+            "donut": mcolors.to_hex(colorsys.hls_to_rgb(hue, light, sat)),
             "edge": mcolors.to_hex(
                 colorsys.hls_to_rgb(
-                    h, min(0.85, l + (1.0 - l) * 0.55), max(0.2, s * 0.75)
+                    hue,
+                    min(0.85, light + (1.0 - light) * 0.55),
+                    max(0.2, sat * 0.75),
                 )
             ),
         }

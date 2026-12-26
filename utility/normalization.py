@@ -1,7 +1,8 @@
 """Spectral normalization utilities for GGRD-SP."""
 
-from typing import Any
 import warnings
+from typing import Any
+
 import numpy as np
 import pandas as pd
 
@@ -60,7 +61,7 @@ def _compute_unpaired_mode_raw_scales(
         return np.array(
             [
                 float(flux_map.get((str(m), int(d)), 0.0))
-                for m, d in zip(valid_df["measurement_id"], valid_df["die"])
+                for m, d in zip(valid_df["measurement_id"], valid_df["die"], strict=True)
             ],
             dtype=np.float64,
         )

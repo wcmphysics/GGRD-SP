@@ -16,9 +16,8 @@ from denoise.wavelet import (
     denoise_spectrum_wavelet,
     estimate_mad_noise_sigma,
 )
-from schemas.common import resolve_subconfig
-from schemas.denoise import NoiseAnalysisConfig
 from schemas.bundle import SpectralDataBundle
+from schemas.common import resolve_subconfig
 from schemas.contracts import (
     DenoiseComparisonResult,
     FourierComparisonData,
@@ -29,6 +28,7 @@ from schemas.contracts import (
     WaveletComparisonData,
     WaveletFilterComparisonEntry,
 )
+from schemas.denoise import NoiseAnalysisConfig
 
 __all__ = [
     "compute_denoise_comparison_data",

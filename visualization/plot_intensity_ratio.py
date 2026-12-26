@@ -22,6 +22,12 @@ from utility.region_resolution import (
     resolve_non_anchor_regions,
     resolve_regions,
 )
+from visualization.common import (
+    build_category_color_map,
+    check_meta,
+    finish_fig,
+    setup_subplot_grid,
+)
 from visualization.diagnostic_helpers import (
     draw_binned_median,
     draw_spectral_overlay_column,
@@ -29,12 +35,6 @@ from visualization.diagnostic_helpers import (
     render_spatial_placeholder,
     resolve_excursion_mask,
     resolve_metric_cols,
-)
-from visualization.common import (
-    build_category_color_map,
-    check_meta,
-    finish_fig,
-    setup_subplot_grid,
 )
 
 __all__ = [
@@ -621,7 +621,7 @@ def plot_ratio_vs_signed_time_diff(
     fig, _, flat_axes = setup_subplot_grid(
         len(plot_regions), max_cols=3, col_w=5.4, row_h=4.0
     )
-    for ax, region in zip(flat_axes, plot_regions):
+    for ax, region in zip(flat_axes, plot_regions, strict=False):
         sub = df_ratios[df_ratios["region"] == region].copy()
         _draw_signed_lag_region_panel(ax, sub, region, cols)
 
@@ -933,7 +933,7 @@ def plot_ratio_variance_decomposition(
     colors = ["#1f77b4" if flag else "#b0b0b0" for flag in active]
     x_pos = np.arange(len(labels))
     bars = ax.bar(x_pos, r2_vals, color=colors, edgecolor="black", linewidth=0.6)
-    for bar, r2_v, d_v in zip(bars, r2_vals, delta_vals):
+    for bar, r2_v, d_v in zip(bars, r2_vals, delta_vals, strict=True):
         y_text = max(r2_v, 0.0) + 0.02
         ax.text(
             bar.get_x() + bar.get_width() / 2.0,

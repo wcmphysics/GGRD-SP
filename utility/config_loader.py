@@ -11,12 +11,10 @@ from typing import Any
 from schemas.common import GlobalConfig
 from schemas.denoise import DenoiseConfig
 from schemas.model_specs import (
-    NO_SLIDING_WINDOW_MODEL_TYPES,
     validate_effective_pipeline_capabilities,
 )
 from schemas.pipeline import PipelineConfig
 from utility.config_io import (
-    DEFAULT_CONFIG_DIR,
     DEFAULT_EXPERIMENTS_DIR,
     backfill_stage_and_model_defaults,
     load_layered_raw_config,

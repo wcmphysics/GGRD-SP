@@ -6,13 +6,14 @@ from typing import Any
 
 import yaml
 
+from utility.config_io import DEFAULT_CONFIG_DIR
 from utility.config_loader import (
-    DEFAULT_CONFIG_DIR,
     DEFAULT_EXPERIMENTS_DIR,
     list_available_experiments,
     load_config,
     resolve_experiment_path,
 )
+
 
 class _UnsetType:
     """Sentinel representing an absent key in config diffs."""

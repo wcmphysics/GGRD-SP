@@ -1,7 +1,7 @@
 """Exact Gaussian Process noise decomposition and denoising for regional XPS."""
 
-from typing import Any
 import warnings
+from typing import Any
 
 import gpytorch
 import numpy as np
@@ -10,8 +10,8 @@ import torch
 from linear_operator.operators import DiagLinearOperator
 
 from denoise.common import (
-    validate_spectrum,
     run_batch_denoise,
+    validate_spectrum,
 )
 from schemas.common import resolve_subconfig
 from schemas.denoise import DenoiseGPConfig
@@ -67,10 +67,15 @@ class SpectrumExactGPModel(gpytorch.models.ExactGP):
         train_y: torch.Tensor,
         likelihood: gpytorch.likelihoods.GaussianLikelihood,
         covar_module: gpytorch.kernels.Kernel,
-        batch_shape: torch.Size = torch.Size(),
+        batch_shape: torch.Size | None = None,
     ) -> None:
         super().__init__(train_x, train_y, likelihood)
-        self.mean_module = gpytorch.means.ConstantMean(batch_shape=batch_shape)
+        effective_batch_shape = (
+            torch.Size() if batch_shape is None else batch_shape
+        )
+        self.mean_module = gpytorch.means.ConstantMean(
+            batch_shape=effective_batch_shape
+        )
         self.covar_module = covar_module
         self.energy_center: float = 0.0
         self.intensity_scale: float = 1.0
@@ -106,20 +111,23 @@ def _create_gp_likelihood(
     cfg: dict[str, Any],
     scaled_intensity: np.ndarray,
     device: torch.device,
-    batch_shape: torch.Size = torch.Size(),
+    batch_shape: torch.Size | None = None,
 ) -> tuple[gpytorch.likelihoods.GaussianLikelihood, np.ndarray]:
     """Create Gaussian likelihood and compute Poisson or uniform weights."""
+    effective_batch_shape = (
+        torch.Size() if batch_shape is None else batch_shape
+    )
     weights = np.ones_like(scaled_intensity)
     noise_constraint = gpytorch.constraints.GreaterThan(1e-8)
     likelihood = gpytorch.likelihoods.GaussianLikelihood(
-        noise_constraint=noise_constraint, batch_shape=batch_shape
+        noise_constraint=noise_constraint, batch_shape=effective_batch_shape
     )
     if cfg["noise_model"] == "poisson_scaled":
         weights = np.clip(scaled_intensity, cfg["poisson_weight_floor"], None)
         likelihood.noise_covar = _ScaledHomoskedasticNoise(
             torch.tensor(weights, device=device),
             noise_constraint=noise_constraint,
-            batch_shape=batch_shape,
+            batch_shape=effective_batch_shape,
         )
     likelihood.noise = 1e-3
     return likelihood, weights
@@ -445,7 +453,7 @@ def _build_batched_gp_model(
     batch_size = len(labels)
     prepared = [
         validate_spectrum(i, e, lbl)
-        for i, e, lbl in zip(intensities, energies, labels)
+        for i, e, lbl in zip(intensities, energies, labels, strict=True)
     ]
     energies_arr = np.stack([p.energy for p in prepared])
     intensities_arr = np.stack([p.intensity for p in prepared])

@@ -123,6 +123,7 @@ __all__ = [
     "plot_regional_spectrum_distribution",
     "plot_shirley_background",
     "plot_sliding_window_slices",
+    "plot_spectral_noise_analysis",
     "plot_split_spectrum_distribution",
     "plot_spot_overlap_diagnostics",
     "plot_target_vs_source_peak_energy",

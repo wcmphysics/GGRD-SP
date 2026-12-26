@@ -5,8 +5,8 @@ hierarchical flux and mean intensity metrics across regions, dies, and
 measurement sessions.
 """
 
-from typing import Any
 import warnings
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -323,7 +323,8 @@ def _standardize_feature_per_tool(
         if std_val == 0.0:
             warnings.warn(
                 f"Standard deviation of {feature_name} across '{fit_split}' "
-                f"{unit_label}{tool_str} is 0.0; setting {target_column} to 0.0."
+                f"{unit_label}{tool_str} is 0.0; setting {target_column} to 0.0.",
+                stacklevel=2,
             )
             df_res.loc[tool_mask, target_column] = np.float32(0.0)
         else:

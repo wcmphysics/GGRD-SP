@@ -1,6 +1,5 @@
 """Shared plotting helpers for intensity-ratio and spot-overlap suites."""
 
-from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -53,7 +52,7 @@ def draw_binned_median(
     edges = np.linspace(float(np.min(xv)), float(np.max(xv)), n_bins + 1)
     bx: list[float] = []
     by: list[float] = []
-    for lo, hi in zip(edges[:-1], edges[1:]):
+    for lo, hi in zip(edges[:-1], edges[1:], strict=True):
         mask = (xv >= lo) & (xv <= hi if hi == edges[-1] else xv < hi)
         if np.any(mask):
             bx.append(float(np.median(xv[mask])))
@@ -81,7 +80,7 @@ def draw_median_iqr_band(
     q25_l: list[float] = []
     q50_l: list[float] = []
     q75_l: list[float] = []
-    for lo, hi in zip(edges[:-1], edges[1:]):
+    for lo, hi in zip(edges[:-1], edges[1:], strict=True):
         mask = (xv >= lo) & (xv <= hi if hi == edges[-1] else xv < hi)
         if np.any(mask):
             q25, q50, q75 = np.quantile(yv[mask], [0.25, 0.5, 0.75])

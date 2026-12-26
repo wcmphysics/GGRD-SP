@@ -1,11 +1,11 @@
 """Per-run timestamped output directory, metadata, and log management."""
 
-from collections.abc import Mapping, Sequence
-from datetime import datetime
-from pathlib import Path
 import re
 import subprocess
 import sys
+from collections.abc import Mapping, Sequence
+from datetime import datetime
+from pathlib import Path
 from typing import Any, TextIO, cast
 
 import pandas as pd

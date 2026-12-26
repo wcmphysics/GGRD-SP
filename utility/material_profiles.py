@@ -10,7 +10,6 @@ from typing import Any
 
 import numpy as np
 
-
 # Built-in (material -> region -> peak/baseline profile) physics library.
 BUILTIN_MATERIAL_PROFILES: dict[str, dict[str, dict[str, Any]]] = {
     "TiAlC": {

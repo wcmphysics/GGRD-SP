@@ -4,8 +4,8 @@ Provides 1-to-1 matching between source tool and target tool measurement
 sessions within a user-defined time threshold, fulfilling Stage 2 of AGENTS.md.
 """
 
-from typing import Any
 import warnings
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -134,7 +134,7 @@ def _match_sessions_optimal(
 
     return {
         src_ids[r]: (tgt_ids[c], float(cost_matrix[r, c]))
-        for r, c in zip(row_ind, col_ind)
+        for r, c in zip(row_ind, col_ind, strict=True)
         if float(cost_matrix[r, c]) <= threshold
     }
 
@@ -248,12 +248,12 @@ def _build_target_lookups(
     }
     tgt_ids = tgt_spectra["measurement_id"].astype(str)
     tgt_t7_lookup: dict[str, Any] = (
-        dict(zip(tgt_ids, tgt_spectra["t7_code"]))
+        dict(zip(tgt_ids, tgt_spectra["t7_code"], strict=True))
         if "t7_code" in result_df.columns
         else {}
     )
     tgt_recipe_lookup: dict[str, Any] = (
-        dict(zip(tgt_ids, tgt_spectra["recipe"]))
+        dict(zip(tgt_ids, tgt_spectra["recipe"], strict=True))
         if "recipe" in result_df.columns
         else {}
     )

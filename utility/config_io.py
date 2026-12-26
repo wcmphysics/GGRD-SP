@@ -2,8 +2,8 @@
 
 import copy
 import os
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -43,7 +43,7 @@ def load_yaml(file_path: str | Path) -> dict[str, Any]:
         )
 
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             content = yaml.safe_load(f)
     except Exception as exc:
         raise ValueError(

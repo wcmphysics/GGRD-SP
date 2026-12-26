@@ -1,14 +1,14 @@
 """Measurement session splitting utilities for GGRD-SP."""
 
 from typing import Any
+
 import numpy as np
 import pandas as pd
 
-from schemas.common import resolve_subconfig
-from schemas.data import SplittingConfig
 from schemas.bundle import SpectralDataBundle
+from schemas.common import resolve_subconfig
 from schemas.contracts import SplitResult
-
+from schemas.data import SplittingConfig
 
 _VALID_SPLIT_NAMES: tuple[str, ...] = ("train", "val", "test")
 
@@ -378,6 +378,7 @@ def _build_session_mapping(
         zip(
             meas_pairs["measurement_id"].astype(str).tolist(),
             meas_pairs["target_measurement_id"].astype(str).tolist(),
+            strict=True,
         )
     )
     return mapping, np.array(sorted(mapping.keys()))

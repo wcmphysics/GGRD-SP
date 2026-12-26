@@ -5,8 +5,8 @@ target spectra, fulfilling Part 4 of AGENTS.md independently from plotting
 libraries.
 """
 
-from typing import Any
 import warnings
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -452,7 +452,8 @@ def calculate_prediction_metrics(
             warnings.warn(
                 "calculate_prediction_metrics found zero matching target "
                 f"records for {len(df_meta_pred)} prediction rows in "
-                "df_meta_orig."
+                "df_meta_orig.",
+                stacklevel=2,
             )
         return df_per_sample, _build_empty_metrics_summary(mse_col)
 
