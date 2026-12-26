@@ -74,6 +74,11 @@ def classify_module(name: str, rules: dict[str, Any]) -> tuple[int | None, str]:
     return None, "Unclassified"
 
 
+def classify_package(name: str, rules: dict[str, Any]) -> tuple[int | None, str]:
+    """Classify a module by its containing top-level package tier."""
+    return classify_module(name.split(".")[0], rules)
+
+
 def module_name(path: Path) -> str:
     """Convert a root-relative Python path into its import name."""
     parts = list(path.with_suffix("").parts)
@@ -107,7 +112,7 @@ def discover_modules(root: Path, rules: dict[str, Any]) -> dict[str, Module]:
                 tree = ast.parse(path.read_bytes(), filename=str(relative))
             except SyntaxError as error:
                 raise ValueError(f"Cannot parse {relative}:{error.lineno}: {error.msg}") from error
-            tier, label = classify_module(name, rules)
+            tier, label = classify_package(name, rules)
             modules[name] = Module(name, relative.as_posix(), filename == "__init__.py", tree, tier, label)
     return modules
 
@@ -269,19 +274,62 @@ def resolve_reference(reference: str, collectors: dict[str, BindingCollector]) -
     return None
 
 
-def edge_status(source: Module, target: Module | None, rules: dict[str, Any]) -> tuple[str, str]:
-    """Classify dependencies using package boundaries and tier ordering."""
-    if target is not None:
-        for rule in rules.get("forbidden_dependencies", []):
-            if re.search(rule["source"], source.name) and re.search(rule["target"], target.name):
-                return "violation", rule["reason"]
-    if target is not None and source.name == target.name:
-        return "allowed", "Within the same module"
-    if target is not None and source.name.split(".")[0] == target.name.split(".")[0]:
-        return "allowed", "Within the same package"
-    if target is None or source.tier is None or target.tier is None:
+def has_path(graph: dict[str, set[str]], start: str, goal: str) -> bool:
+    """Return True when goal is reachable from start in a directed graph."""
+    visited: set[str] = set()
+    stack = [start]
+    while stack:
+        current = stack.pop()
+        if current == goal:
+            return True
+        if current in visited:
+            continue
+        visited.add(current)
+        stack.extend(graph.get(current, ()))
+    return False
+
+
+def build_import_graph(
+    collectors: dict[str, BindingCollector], modules: dict[str, Module]
+) -> dict[str, set[str]]:
+    """Build directed graph of direct intra-package module imports."""
+    graph: dict[str, set[str]] = {}
+    for name, collector in collectors.items():
+        source_package = name.split(".")[0]
+        for target, _, _, _ in collector.imports:
+            if target in modules and target != name and target.split(".")[0] == source_package:
+                graph.setdefault(name, set()).add(target)
+    return graph
+
+
+def forbidden_reason(source: Module, target: Module | None, rules: dict[str, Any]) -> str | None:
+    """Return explicit forbidden-dependency reason, or None if unmatched."""
+    if target is None:
+        return None
+    for rule in rules.get("forbidden_dependencies", []):
+        if re.search(rule["source"], source.name) and re.search(rule["target"], target.name):
+            return rule["reason"]
+    return None
+
+
+def edge_status(
+    source: Module, target: Module | None, rules: dict[str, Any], in_cycle: bool = False
+) -> tuple[str, str]:
+    """Classify dependencies using package boundaries, cycles, and tier ordering."""
+    reason = forbidden_reason(source, target, rules)
+    if reason is not None:
+        return "violation", reason
+    if target is None:
         return "warning", "Local dependency has an unknown module or tier"
-    if target.tier < source.tier:
+    if source.name == target.name:
+        return "allowed", "Within the same module"
+    if source.name.split(".")[0] == target.name.split(".")[0]:
+        if in_cycle:
+            return "violation", "Intra-package import cycle"
+        return "allowed", "Within the same package"
+    if source.tier is None or target.tier is None:
+        return "warning", "Local dependency has an unknown module or tier"
+    if target.tier <= source.tier:
         return "violation", f"Tier {source.tier} cannot depend on tier {target.tier}"
     return "allowed", f"Tier {source.tier} may depend on tier {target.tier}"
 
@@ -343,6 +391,7 @@ def analyze(root: Path, rules: dict[str, Any]) -> dict[str, Any]:
         collector = BindingCollector(module, modules)
         collector.visit(module.tree)
         collectors[name] = collector
+    import_graph = build_import_graph(collectors, modules)
     local_roots = {name.split(".")[0] for name in modules}
     edges: dict[tuple[str, str], dict[str, Any]] = {}
     unresolved = []
@@ -351,7 +400,8 @@ def analyze(root: Path, rules: dict[str, Any]) -> dict[str, Any]:
         """Group source evidence by directed module pair."""
         key = (source, target)
         if key not in edges:
-            status, reason = edge_status(modules[source], modules.get(target), rules)
+            in_cycle = target in import_graph.get(source, ()) and has_path(import_graph, target, source)
+            status, reason = edge_status(modules[source], modules.get(target), rules, in_cycle=in_cycle)
             edges[key] = {"source": source, "target": target, "status": status, "reason": reason,
                           "imports": [], "calls": []}
         edges[key][kind].append(location)
