@@ -1,9 +1,9 @@
 ---
-name: module-dependency-graph
+name: audit-package-dependency
 description: Analyze Python module dependencies against tier rules and generate an interactive, offline HTML graph with source locations for violations and warnings. Use for architecture reviews and dependency visualization.
 ---
 
-# Module dependency graph
+# Audit package dependency
 
 Read the repository's `AGENTS.md` and confirm that the tier mapping matches
 its modularity rules. The bundled rules describe GGRD-SP. For another repository,
@@ -21,7 +21,7 @@ before tier ordering and take precedence when configured.
 For a command-line architecture check, run
 
 ```powershell
-.\.venv\Scripts\python.exe skills/module-dependency-graph/scripts/check_architecture.py
+.\.venv\Scripts\python.exe skills/audit-package-dependency/scripts/check_architecture.py
 ```
 
 The checker scans all Python files except `.venv`, `.git`, `__pycache__`,
@@ -43,7 +43,7 @@ Run the scanner from the repository root using the project's Python environment.
 For GGRD-SP on Windows, for example
 
 ```powershell
-.\.venv\Scripts\python.exe skills/module-dependency-graph/scripts/analyze_dependencies.py --root . --json output/dependencies.json --html output/dependencies.html
+.\.venv\Scripts\python.exe skills/audit-package-dependency/scripts/analyze_dependencies.py --root . --json output/dependencies.json --html output/dependencies.html
 ```
 
 Use `--rules PATH` to select another mapping. `--html` is optional. The scanner
@@ -70,4 +70,4 @@ Drag empty graph space with the left mouse button to pan in either view.
 The scanner does not infer architectural rules from prose or execute project
 code. Review its mapping, unresolved calls and findings before drawing conclusions.
 For scanner changes, run the bundled tests with the repository's Python using
-`-m unittest discover -s skills/module-dependency-graph/tests`.
+`-m unittest discover -s skills/audit-package-dependency/tests`.

@@ -21,6 +21,7 @@
     "method": ["code_name"]
   },
   "duplicated_gate_calls": ["model_json_schema"],
+  "duplicated_gate_exempt_files": ["tests/contracts/test_config_sync.py"],
   "baseline_checks": [
     {
       "file": "tests/scientific/test_scientific_fitness.py",

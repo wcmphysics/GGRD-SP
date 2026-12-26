@@ -1,5 +1,5 @@
 ---
-name: test-suite-audit
+name: audit-test-suite
 description: Deterministically audit the Python test suite for taxonomy hygiene, pure-compute isolation, suppression comments, missing annotations or docstrings, Matplotlib figure leaks, PyTorch nn.Module None-default traps, retired legacy patterns, duplicated static gates, numerical baseline drift, and optional advisory runtime profiling. Use when reviewing, reorganizing, or trimming tests.
 ---
 
@@ -20,16 +20,16 @@ Run from the repository root with the project Python environment:
 
 ```powershell
 # Fast static AST/tokenize/baseline audit (~0.2s)
-.\.venv\Scripts\python.exe skills/test-suite-audit/scripts/audit_tests.py
+.\.venv\Scripts\python.exe skills/audit-test-suite/scripts/audit_tests.py
 
 # Include timed per-file / per-test profile table + advisory P001-P003 warnings
-.\.venv\Scripts\python.exe skills/test-suite-audit/scripts/audit_tests.py --profile
+.\.venv\Scripts\python.exe skills/audit-test-suite/scripts/audit_tests.py --profile
 
-# Full audit with delegated repo gates and diff suppression check
-.\.venv\Scripts\python.exe skills/test-suite-audit/scripts/audit_tests.py --with-gates --diff-ref origin/main
+# Include diff suppression check against a git ref
+.\.venv\Scripts\python.exe skills/audit-test-suite/scripts/audit_tests.py --diff-ref origin/main
 
 # Override advisory budgets or write structured JSON output
-.\.venv\Scripts\python.exe skills/test-suite-audit/scripts/audit_tests.py --profile --max-total-seconds 30 --json output/test_audit.json --overwrite
+.\.venv\Scripts\python.exe skills/audit-test-suite/scripts/audit_tests.py --profile --max-total-seconds 30 --json output/test_audit.json --overwrite
 ```
 
 Useful flags:
@@ -52,7 +52,7 @@ Useful flags:
 | `S004` | `ERROR` | Class-body `= None` annotated default on `nn.Module` / `BaseSpectralModel1D` subclasses (shadows `__getattr__`). |
 | `S005` | `WARNING` | Missing docstring on a `test_*` method. |
 | `L001` | `ERROR` | Retired legacy literals (`code_name_level`, `peak_err%`, etc.), kwargs (`method="code_name"`), or `.attrs`/`die_one_hot` assertions. |
-| `L002` | `ERROR` | Checks inside `tests/` duplicating `scripts/check_configs.py` (`model_json_schema()`, `PlotTogglesConfig.model_fields` vs `PLOT_REGISTRY`). |
+| `L002` | `ERROR` | Checks inside `tests/` (excluding `tests/contracts/test_config_sync.py`) duplicating static config/schema/registry sync gates (`model_json_schema()`, `PlotTogglesConfig.model_fields` vs `PLOT_REGISTRY`). |
 | `B001` | `ERROR` | Pinned baseline dict drift (`_SINGLE_STAGE_BASELINE`, `_TWO_STAGE_BASELINE`) vs `--baseline-ref`. |
 | `P000` | `ERROR` | Unit test failure or error during `--profile`. |
 | `P001` | `WARNING` | Single test exceeds `--max-test-seconds` (skips `exempt_files`). |
@@ -68,5 +68,5 @@ After resolving script findings, review only what static analysis cannot decide:
 ## Running Skill Tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s skills/test-suite-audit/tests
+.\.venv\Scripts\python.exe -m unittest discover -s skills/audit-test-suite/tests
 ```

@@ -1,4 +1,4 @@
-"""Unit tests for skills/test-suite-audit/scripts/audit_tests.py."""
+"""Unit tests for skills/audit-test-suite/scripts/audit_tests.py."""
 
 from __future__ import annotations
 
@@ -179,6 +179,16 @@ class TestAuditTestsScript(unittest.TestCase):
                 "        self.assertNotIn('die_one_hot', df.columns)\n"
                 "        Model.model_json_schema()\n",
             )
+            _write_file(
+                root,
+                "tests/contracts/test_config_sync.py",
+                "import unittest\n"
+                "class TestSync(unittest.TestCase):\n"
+                "    def test_sync(self) -> None:\n"
+                '        """Canonical sync test is exempt from L002."""\n'
+                "        Model.model_json_schema()\n"
+                "        self.assertEqual(set(PlotTogglesConfig.model_fields), set(PLOT_REGISTRY))\n",
+            )
             rules = _AUDIT._load_rules(_RULES_PATH)
             findings = _AUDIT._run_static_audit(root, rules, baseline_ref="none", diff_ref=None)
             hits = {(f.rule_id, f.line) for f in findings}
@@ -187,6 +197,12 @@ class TestAuditTestsScript(unittest.TestCase):
             self.assertIn(("L001", 9), hits)
             self.assertIn(("L001", 10), hits)
             self.assertIn(("L002", 11), hits)
+            self.assertFalse(
+                any(
+                    f.rule_id == "L002" and f.path == "tests/contracts/test_config_sync.py"
+                    for f in findings
+                )
+            )
 
     def test_baseline_integrity_rule_b001(self) -> None:
         """Pass unchanged baselines and flag tampered pinned values."""

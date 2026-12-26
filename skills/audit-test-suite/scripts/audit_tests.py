@@ -545,7 +545,10 @@ def _is_registry_vs_schema_check(node: ast.AST) -> bool:
 
 
 def _check_duplicated_gates(rel: str, tree: ast.Module, rules: dict[str, Any]) -> list[AuditFinding]:
-    """Flag checks inside tests/ that duplicate scripts/check_configs.py (L002)."""
+    """Flag checks outside test_config_sync.py that duplicate static sync gates (L002)."""
+    exempt_files = set(rules["duplicated_gate_exempt_files"])
+    if rel in exempt_files:
+        return []
     dup_calls = set(rules["duplicated_gate_calls"])
     findings: list[AuditFinding] = []
     for node in ast.walk(tree):
@@ -557,7 +560,7 @@ def _check_duplicated_gates(rel: str, tree: ast.Module, rules: dict[str, Any]) -
                     rel,
                     node.lineno,
                     "L002",
-                    f"Duplicated static-gate call '{name}()' belongs in scripts/check_configs.py.",
+                    f"Duplicated static-gate call '{name}()' belongs in tests/contracts/test_config_sync.py.",
                 )
             )
         elif isinstance(node, (ast.Compare, ast.Call)) and _is_registry_vs_schema_check(node):
@@ -567,7 +570,7 @@ def _check_duplicated_gates(rel: str, tree: ast.Module, rules: dict[str, Any]) -
                     rel,
                     node.lineno,
                     "L002",
-                    "PlotTogglesConfig.model_fields vs PLOT_REGISTRY parity is already checked by check_configs.py.",
+                    "PlotTogglesConfig.model_fields vs PLOT_REGISTRY parity is already checked by test_config_sync.py.",
                 )
             )
     return findings
@@ -871,29 +874,8 @@ def _print_profile_report(file_timings: list[FileTiming], test_timings: list[Tes
         print(f"  {test_rec.seconds:6.3f}s | {test_rec.file_path}:{test_rec.line} | {test_rec.test_id}")
 
 
-def _run_delegated_gates(root: Path) -> list[str]:
-    """Run ruff, check_architecture, check_configs, and mypy; return failed gate names."""
-    py = sys.executable
-    gates = (
-        ("ruff", [py, "-m", "ruff", "check", "."]),
-        ("architecture", [py, "skills/module-dependency-graph/scripts/check_architecture.py"]),
-        ("configs", [py, "scripts/check_configs.py"]),
-        ("mypy", [py, "-m", "mypy"]),
-    )
-    failed_gates: list[str] = []
-    for label, cmd in gates:
-        print(f"\n=== [gate:{label}] {' '.join(cmd)} ===")
-        proc = subprocess.run(cmd, cwd=str(root), check=False)
-        if proc.returncode != 0:
-            print(f"--- [gate:{label}] FAILED (exit {proc.returncode}) ---")
-            failed_gates.append(label)
-        else:
-            print(f"--- [gate:{label}] PASSED ---")
-    return failed_gates
-
-
 def _build_parser() -> argparse.ArgumentParser:
-    """Construct CLI argument parser for test-suite-audit."""
+    """Construct CLI argument parser for audit-test-suite."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=_REPO_ROOT, help="Repository root to audit.")
     parser.add_argument("--rules", type=Path, default=_DEFAULT_RULES_PATH, help="Path to audit_rules.json.")
@@ -920,11 +902,6 @@ def _build_parser() -> argparse.ArgumentParser:
         "--strict-warnings",
         action="store_true",
         help="Exit 1 when any WARNING finding is reported.",
-    )
-    parser.add_argument(
-        "--with-gates",
-        action="store_true",
-        help="Also run ruff, check_architecture.py, check_configs.py, and mypy.",
     )
     parser.add_argument("--json", dest="json_path", type=Path, default=None, help="Write JSON report to path.")
     parser.add_argument("--overwrite", action="store_true", help="Allow overwriting an existing --json file.")
@@ -994,11 +971,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.json_path is not None:
         _write_json_report(args.json_path, args.overwrite, findings, file_timings, test_timings, total_s)
 
-    failed_gates = _run_delegated_gates(root) if args.with_gates else []
-    failed = errors > 0 or (args.strict_warnings and warnings > 0) or bool(failed_gates)
+    failed = errors > 0 or (args.strict_warnings and warnings > 0)
     status = "FAILED" if failed else "PASSED"
-    gate_suffix = f" (failed gate(s): {', '.join(failed_gates)})" if failed_gates else ""
-    print(f"\nTest suite audit {status}: {errors} error(s), {warnings} warning(s){gate_suffix}.")
+    print(f"\nTest suite audit {status}: {errors} error(s), {warnings} warning(s).")
     return 1 if failed else 0
 
 
