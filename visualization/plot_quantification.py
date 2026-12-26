@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 
-from utility.shirley import calculate_shirley_background
+from utility.contracts import ShirleyBackgroundPlotData, ShirleyPanelData
 from visualization.common import (
     check_meta,
     finalize_plot,
@@ -23,42 +23,18 @@ __all__ = [
 ]
 
 
-def _resolve_shirley_subset(
-    df_meta: pd.DataFrame, cfg: dict[str, Any]
-) -> tuple[pd.DataFrame, str | None, int, str | None]:
-    """Filter df_meta by die, measurement_id, and optional region."""
-    die = int(cfg.get("die", 0))
-    target_region = cfg.get("region")
-    subset = df_meta[df_meta["die"] == die]
-    meas_id = cfg.get("measurement_id") or (
-        str(subset["measurement_id"].iloc[0]) if not subset.empty else None
-    )
-    if meas_id is not None:
-        subset = subset[subset["measurement_id"] == meas_id]
-    if target_region is not None:
-        subset = subset[subset["region"] == target_region]
-    if subset.empty:
-        raise ValueError(
-            f"No matching spectra for meas_id='{meas_id}', "
-            f"die={die}, region='{target_region}'"
-        )
-    return subset, meas_id, die, target_region
-
-
 def _render_shirley_panel(
     ax: plt.Axes,
-    e_arr: np.ndarray,
-    i_arr: np.ndarray,
-    reg: str,
+    panel: ShirleyPanelData,
     meta_info: tuple[str | None, int, bool],
     cfg: dict[str, Any],
 ) -> None:
-    """Render raw spectrum, Shirley background, and net peak area on ax."""
-    # Compute Shirley background and plot raw/background/area curves.
+    """Render precomputed raw spectrum, Shirley background, and net area."""
+    # Draw raw spectrum, Shirley baseline, and shaded net peak area.
     meas_id, die, is_single = meta_info
-    b_arr, net_area = calculate_shirley_background(
-        i_arr, e_arr, {**cfg, "region": reg}
-    )
+    e_arr = panel.energy
+    i_arr = panel.intensity
+    b_arr = panel.background
     ax.plot(
         e_arr,
         i_arr,
@@ -81,14 +57,14 @@ def _render_shirley_panel(
         where=(i_arr > b_arr),
         color="skyblue",
         alpha=0.35,
-        label=f"{'Net Area' if is_single else 'Area'}: {net_area:.1f}",
+        label=f"{'Net Area' if is_single else 'Area'}: {panel.net_area:.1f}",
     )
     ax.legend(loc="best", fontsize="small" if is_single else "x-small")
     finalize_plot(
         ax,
-        title=f"{meas_id} | Region: {reg} (Die {die})"
+        title=f"{meas_id} | Region: {panel.region} (Die {die})"
         if is_single
-        else f"Region: {reg}",
+        else f"Region: {panel.region}",
         xlabel="Binding Energy (eV)",
         ylabel="Intensity (counts / a.u.)" if is_single else "Intensity",
         invert_x=cfg.get("invert_x", True),
@@ -97,76 +73,40 @@ def _render_shirley_panel(
 
 
 def plot_shirley_background(
-    ary_intensity: np.ndarray,
-    ary_energy: np.ndarray,
-    df_meta: pd.DataFrame,
+    data: ShirleyBackgroundPlotData,
     plot_config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, Any]:
-    """Plot regional spectrum with Shirley background and net peak area.
-
-    Parameters
-    ----------
-    ary_intensity : np.ndarray
-        2D array of measured intensities.
-    ary_energy : np.ndarray
-        2D array of binding energies.
-    df_meta : pd.DataFrame
-        Metadata DataFrame.
-    plot_config : dict[str, Any] | None, optional
-        Dictionary bundling plotting options:
-        - 'measurement_id' (str | None): Measurement session to display.
-        - 'die' (int): Die index (default 0).
-        - 'region' (str | None): Specific region to plot (e.g. 'Ti2p').
-          If None, all regions are plotted in subplots.
-        - 'strategy' (str): Endpoint strategy ('minima', 'edge', 'direct').
-        - 'average_width_ev' (float | None): Window in eV (default 1.0).
-        - 'region_endpoint_config' (dict | None): Regional overrides.
-        - 'invert_x' (bool): Invert x-axis per standard XPS convention
-          (default True).
-        - 'ax' (plt.Axes | None): Matplotlib Axes (single region only).
-        - 'show' (bool): Whether to invoke plt.show() (default False).
-
-    Returns
-    -------
-    tuple[plt.Figure, Any]
-        The Figure and Axes (or array of Axes for multi-panel).
-
-    Raises
-    ------
-    ValueError
-        If no matching spectra are found.
-    """
+    """Render precomputed regional Shirley background and net peak areas."""
+    if not isinstance(data, ShirleyBackgroundPlotData):
+        raise TypeError(
+            "plot_shirley_background requires a ShirleyBackgroundPlotData, "
+            f"got {type(data).__name__}."
+        )
+    if not data.panels:
+        raise ValueError(
+            "ShirleyBackgroundPlotData requires at least one panel to plot."
+        )
     cfg = plot_config or {}
-    subset, meas_id, die, target_region = _resolve_shirley_subset(df_meta, cfg)
-    is_single = target_region is not None or len(subset) == 1
-    regions = (
-        [str(subset["region"].iloc[0])]
-        if is_single
-        else list(subset["region"].unique())
-    )
+    is_single = len(data.panels) == 1
     if is_single:
         fig, ax = prepare_canvas(cfg.get("ax"), (7, 4.5))
         axes, axes_flat = ax, [ax]
     else:
         fig, axes, axes_flat = setup_subplot_grid(
-            len(regions), max_cols=3, col_w=5.0, row_h=3.8
+            len(data.panels), max_cols=3, col_w=5.0, row_h=3.8
         )
     # Render single-region or multi-region Shirley background panels.
-    for idx, reg in enumerate(regions):
-        spec_idx = int(
-            subset[subset["region"] == reg].iloc[0]["spectrum_index"]
-        )
+    for idx, panel in enumerate(data.panels):
         _render_shirley_panel(
             axes_flat[idx],
-            ary_energy[spec_idx],
-            ary_intensity[spec_idx],
-            reg,
-            (meas_id, die, is_single),
+            panel,
+            (data.measurement_id, data.die, is_single),
             cfg,
         )
     if not is_single:
         fig.suptitle(
-            f"Shirley Background Subtraction | {meas_id} (Die {die})",
+            f"Shirley Background Subtraction | {data.measurement_id} "
+            f"(Die {data.die})",
             fontsize=13,
         )
     finish_fig(fig, cfg)

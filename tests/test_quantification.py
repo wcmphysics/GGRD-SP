@@ -434,16 +434,25 @@ class TestQuantificationVisualization(unittest.TestCase):
         plt.close("all")
 
     def test_plot_shirley_background(self) -> None:
-        """Verify single region and multi-region grid Shirley plots render lines."""
+        """Verify single and multi-region Shirley plots render from contract."""
+        from utility.quantification import compute_shirley_background_plot_data
+
+        bundle = SpectralDataBundle(self.ary_int, self.ary_ene, self.meta_df)
+        single_data = compute_shirley_background_plot_data(
+            bundle, {"region": "Ti2p", "die": 0}
+        )
         fig_single, ax_single = plot_shirley_background(
-            self.ary_int, self.ary_ene, self.meta_df, plot_config={"region": "Ti2p", "die": 0, "show": False}
+            single_data, plot_config={"show": False}
         )
         self.assertEqual(len(ax_single.lines), 2)
 
+        multi_data = compute_shirley_background_plot_data(bundle, {"die": 0})
         fig_multi, axes_multi = plot_shirley_background(
-            self.ary_int, self.ary_ene, self.meta_df, plot_config={"die": 0, "show": False}
+            multi_data, plot_config={"show": False}
         )
         self.assertIsNotNone(axes_multi)
+        with self.assertRaises(TypeError):
+            plot_shirley_background(self.ary_int)
 
     def test_plot_atomic_percentage_distributions_and_mae(self) -> None:
         """Verify distribution and MAE plots generate valid figure panels."""

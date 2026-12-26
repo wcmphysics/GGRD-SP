@@ -223,15 +223,13 @@ class TestEnergyShiftPlots(unittest.TestCase):
             self.assertIn("path", loaded.columns)
 
             # Reuse precomputed df_shifts inside plot_energy_shift_diagnostics.
+            with self.assertRaises(TypeError):
+                plot_energy_shift_diagnostics(
+                    (self.ary_intensity, self.ary_energy, df_with_meta)
+                )
             figs = plot_energy_shift_diagnostics(
-                self.ary_intensity,
-                self.ary_energy,
-                df_with_meta,
-                plot_config={
-                    "source_tool": "K4",
-                    "output_dir": tmpdir,
-                    "df_shifts": df_shifts,
-                },
+                df_shifts,
+                plot_config={"output_dir": tmpdir},
             )
             self.assertEqual(len(figs), 3)
 

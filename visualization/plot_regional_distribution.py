@@ -7,7 +7,6 @@ import numpy as np
 import pandas as pd
 
 from utility.bundle import SpectralDataBundle
-from utility.evaluation import match_prediction_source_target_indices
 from visualization.common import save_figure
 
 __all__ = ["plot_regional_spectrum_distribution"]
@@ -341,6 +340,30 @@ def _build_distribution_row_entries(
     return row_entries
 
 
+def _filter_matched_indices(
+    matched_indices: Any,
+    p_df: pd.DataFrame,
+    regions_cfg: Any,
+) -> dict[str, list[tuple[int, int, int]]]:
+    """Filter precomputed triplets to valid prediction rows and regions."""
+    if not isinstance(matched_indices, dict):
+        raise ValueError(
+            "plot_regional_spectrum_distribution requires precomputed "
+            "config['matched_indices'] dict from "
+            "utility.match_prediction_source_target_indices."
+        )
+    valid_pred_indices = set(p_df["spectrum_index"].astype(int))
+    allowed_regions = set(regions_cfg) if regions_cfg is not None else None
+    result: dict[str, list[tuple[int, int, int]]] = {}
+    for reg, triplets in matched_indices.items():
+        if allowed_regions is not None and reg not in allowed_regions:
+            continue
+        filtered = [t for t in triplets if t[2] in valid_pred_indices]
+        if filtered:
+            result[reg] = filtered
+    return result
+
+
 def plot_regional_spectrum_distribution(
     data_original: SpectralDataBundle,
     data_predicted: SpectralDataBundle,
@@ -367,11 +390,8 @@ def plot_regional_spectrum_distribution(
     die_filter = cfg.get("die")
 
     p_df = _filter_distribution_metadata(meta_pred, split, die_filter)
-    matched_by_region = match_prediction_source_target_indices(
-        meta_orig,
-        p_df,
-        regions_filter=cfg.get("regions"),
-        die_filter=[str(die_filter)] if die_filter is not None else None,
+    matched_by_region = _filter_matched_indices(
+        cfg.get("matched_indices"), p_df, cfg.get("regions")
     )
     regions = _resolve_distribution_regions(
         matched_by_region, cfg.get("regions"), split, die_filter

@@ -8,7 +8,6 @@ import numpy as np
 import pandas as pd
 
 from utility.bundle import SpectralDataBundle
-from utility.evaluation import match_prediction_source_target_indices
 from visualization.common import finalize_plot, finish_fig
 
 __all__ = [
@@ -374,20 +373,27 @@ def _render_all_comparison_panels(
 
 
 def _match_comparison_indices(
-    meta_orig: pd.DataFrame,
+    matched_indices: dict[str, list[tuple[int, int, int]]],
     meta_pred: pd.DataFrame,
     meas_id: str,
     die: int,
     regions: list[str],
 ) -> dict[str, list[tuple[int, int, int]]]:
-    """Find matching source, target, and prediction spectrum triplets."""
+    """Filter precomputed triplets to one source measurement session and die."""
     pred_subset = meta_pred[
         (meta_pred["source_measurement_id"].astype(str) == str(meas_id))
         & (meta_pred["die"].astype(str) == str(die))
     ]
-    return match_prediction_source_target_indices(
-        meta_orig, pred_subset, regions_filter=regions, die_filter=[str(die)]
-    )
+    valid_pred_indices = set(pred_subset["spectrum_index"].astype(int))
+    return {
+        reg: [
+            triplet
+            for triplet in matched_indices.get(reg, ())
+            if triplet[2] in valid_pred_indices
+        ]
+        for reg in regions
+        if any(t[2] in valid_pred_indices for t in matched_indices.get(reg, ()))
+    }
 
 
 def _finish_comparison_figure(
@@ -500,8 +506,15 @@ def plot_prediction_comparison(
     fig, axes, axes_to_use, ax_res = _setup_comparison_canvas(
         cfg, regions, is_single
     )
+    matched_indices = cfg.get("matched_indices")
+    if not isinstance(matched_indices, dict):
+        raise ValueError(
+            "plot_prediction_comparison requires precomputed "
+            "config['matched_indices'] dict from "
+            "utility.match_prediction_source_target_indices."
+        )
     matched = _match_comparison_indices(
-        meta_orig, meta_pred, meas_id, die, regions
+        matched_indices, meta_pred, meas_id, die, regions
     )
     if bool(cfg.get("use_original_intensity", False)):
         data_original, data_predicted = _rescale_comparison_to_original(

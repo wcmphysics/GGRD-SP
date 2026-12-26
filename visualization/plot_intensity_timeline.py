@@ -7,10 +7,6 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 
-from utility.flux_and_intensity import (
-    compute_die_total_flux,
-    integrate_spectral_flux,
-)
 from visualization.common import (
     check_meta,
     derive_tool_die_shades,
@@ -176,43 +172,47 @@ def plot_max_intensity_vs_time(
     )
 
 
+def _require_stage5_columns(df: pd.DataFrame, cols: tuple[str, ...]) -> None:
+    """Ensure Stage 5 flux/intensity columns exist and contain no NaNs."""
+    missing = [col for col in cols if col not in df.columns]
+    if missing:
+        raise KeyError(
+            f"Missing precomputed Stage 5 column(s) {missing} in df_meta. "
+            "Run utility.preprocess / utility.calculate_flux_and_intensity "
+            "before plotting."
+        )
+    null_cols = [col for col in cols if df[col].isna().any()]
+    if null_cols:
+        raise ValueError(
+            f"Precomputed Stage 5 column(s) {null_cols} contain NaN values. "
+            "Ensure utility.preprocess runs cleanly before plotting."
+        )
+
+
 def _compute_die_flux_series(
     df: pd.DataFrame,
-    df_meta: pd.DataFrame,
     ary_intensity: np.ndarray,
-    ary_energy: np.ndarray | None,
 ) -> list[float]:
-    """Compute max/die_total_flux reusing Stage 5 metadata when present."""
+    """Compute max/die_total_flux from precomputed Stage 5 metadata."""
+    _require_stage5_columns(df, ("total_flux_single_die",))
     maxes = np.max(
         ary_intensity[df["spectrum_index"].astype(int).values], axis=1
     )
-    if "total_flux_single_die" in df.columns and df["total_flux_single_die"].notna().all():
-        fluxes = df["total_flux_single_die"].astype(float).to_numpy()
-        return [
-            float(m) / max(float(f), 1e-4) for m, f in zip(maxes, fluxes)
-        ]
-    f_map = compute_die_total_flux(df_meta, ary_intensity, ary_energy)
-    return [
-        float(m)
-        / max(float(f_map.get((str(r["measurement_id"]), int(r["die"])), 1.0)), 1e-4)
-        for m, (_, r) in zip(maxes, df.iterrows())
-    ]
+    fluxes = df["total_flux_single_die"].astype(float).to_numpy()
+    return [float(m) / max(float(f), 1e-4) for m, f in zip(maxes, fluxes)]
 
 
 def _compute_spectrum_area_series(
     df: pd.DataFrame,
     ary_intensity: np.ndarray,
-    ary_energy: np.ndarray | None,
 ) -> np.ndarray:
-    """Compute max intensity divided by each spectrum's integrated area."""
+    """Compute max/spectrum_area from precomputed Stage 5 metadata."""
+    _require_stage5_columns(df, ("total_flux_single_region",))
     idx = df["spectrum_index"].astype(int).values
-    areas = [
-        max(float(integrate_spectral_flux(ary_intensity[i], ary_energy[i])), 1e-4)
-        if ary_energy is not None
-        else max(float(np.sum(ary_intensity[i])), 1e-4)
-        for i in idx
-    ]
-    return np.max(ary_intensity[idx], axis=1) / np.array(areas)
+    areas = np.maximum(
+        df["total_flux_single_region"].astype(float).to_numpy(), 1e-4
+    )
+    return np.max(ary_intensity[idx], axis=1) / areas
 
 
 def plot_normalized_max_intensity_vs_time(
@@ -222,6 +222,7 @@ def plot_normalized_max_intensity_vs_time(
     plot_config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, plt.Axes]:
     """Plot normalized maximum intensity over measurement time."""
+    del ary_energy  # Kept optional for caller signature compatibility.
     cfg = plot_config or {}
     hue = str(cfg.get("hue", "tool"))
     norm_mode = str(cfg.get("normalization_mode", "die_total_flux")).lower()
@@ -233,14 +234,10 @@ def plot_normalized_max_intensity_vs_time(
         )
     if norm_mode == "die_total_flux":
         check_meta(df_meta, {"measurement_id", "die"})
-        y_calc = lambda df: _compute_die_flux_series(
-            df, df_meta, ary_intensity, ary_energy
-        )
+        y_calc = lambda df: _compute_die_flux_series(df, ary_intensity)
         d_lbl = "Max Intensity / Die Total Integrated Area (1/eV)"
     else:
-        y_calc = lambda df: _compute_spectrum_area_series(
-            df, ary_intensity, ary_energy
-        )
+        y_calc = lambda df: _compute_spectrum_area_series(df, ary_intensity)
         d_lbl = "Max Intensity / Spectrum Integrated Area (1/eV)"
     return _render_intensity_time_series(
         df_meta,
@@ -286,16 +283,11 @@ def _aggregate_flux_and_intensity(
     die_to_group = _build_die_group_map(cfg)
     work_df["time"] = pd.to_datetime(work_df["time"])
 
-    # Reuse Stage 5 die-level metrics when complete and un-filtered by region.
-    has_stage5_cols = (
-        t_reg is None
-        and {"total_flux_single_die", "mean_intensity_single_die"}.issubset(
-            work_df.columns
+    # Aggregate strictly from precomputed Stage 5 flux and intensity columns.
+    if t_reg is None:
+        _require_stage5_columns(
+            work_df, ("total_flux_single_die", "mean_intensity_single_die")
         )
-        and work_df["total_flux_single_die"].notna().all()
-        and work_df["mean_intensity_single_die"].notna().all()
-    )
-    if has_stage5_cols:
         agg = (
             work_df.groupby(
                 ["measurement_id", "die", "tool", "time"], as_index=False
@@ -306,18 +298,18 @@ def _aggregate_flux_and_intensity(
             )
         )
     else:
-        idx = work_df["spectrum_index"].astype(int).values
-        work_df["total_flux"] = integrate_spectral_flux(
-            ary_intensity[idx], ary_energy[idx], axis=-1
+        _require_stage5_columns(
+            work_df,
+            ("total_flux_single_region", "mean_intensity_single_region"),
         )
-        work_df["_int_sum"] = np.sum(ary_intensity[idx], axis=1)
-        agg = work_df.groupby(
-            ["measurement_id", "die", "tool", "time"], as_index=False
-        ).agg(
-            {"total_flux": "sum", "_int_sum": "sum", "spectrum_index": "count"}
-        )
-        agg["avg_intensity"] = agg["_int_sum"] / (
-            agg["spectrum_index"] * ary_intensity.shape[1]
+        agg = (
+            work_df.groupby(
+                ["measurement_id", "die", "tool", "time"], as_index=False
+            )
+            .agg(
+                total_flux=("total_flux_single_region", "sum"),
+                avg_intensity=("mean_intensity_single_region", "mean"),
+            )
         )
 
     agg["die_group"] = agg["die"].map(lambda d: die_to_group.get(d, "donut"))

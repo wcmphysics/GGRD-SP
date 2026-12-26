@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from schemas.common import GlobalConfig
-from utility.patching import calculate_window_points, extract_sliding_windows
+from utility.contracts import SlidingWindowPlotData
 from visualization.common import (
     check_meta,
     finalize_plot,
@@ -197,29 +197,6 @@ def plot_tool_comparison(
     return fig, ax
 
 
-def _prepare_sliding_window_inputs(
-    spectrum: np.ndarray,
-    energy: np.ndarray | None,
-    cfg: dict[str, Any],
-) -> tuple[np.ndarray, np.ndarray | None, np.ndarray, str, int, int]:
-    """Validate 1D spectrum/energy and resolve window size and stride."""
-    s1d = np.asarray(spectrum).ravel()
-    if len(s1d) == 0:
-        raise ValueError("Cannot plot sliding window slices for an empty spectrum.")
-    if energy is None:
-        w_size = int(cfg.get("window_size", 15))
-        s_step = int(cfg.get("stride", max(1, 15 // 2)))
-        return s1d, None, np.arange(len(s1d)), "Data Point Index", w_size, s_step
-    e1d = np.asarray(energy).ravel()
-    if len(e1d) != len(s1d):
-        raise ValueError(
-            f"Length mismatch: spectrum has {len(s1d)} points "
-            f"but energy has {len(e1d)} points."
-        )
-    w_size, s_step = calculate_window_points(e1d, config=cfg)
-    return s1d, e1d, e1d, "Binding Energy (eV)", w_size, s_step
-
-
 def _draw_single_patch_slice(
     ax_top: plt.Axes,
     ax_bot: plt.Axes,
@@ -321,55 +298,27 @@ def _finalize_sliding_window_axes(
 
 
 def plot_sliding_window_slices(
-    spectrum: np.ndarray,
-    energy: np.ndarray | None = None,
+    data: SlidingWindowPlotData,
     plot_config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, tuple[plt.Axes, plt.Axes]]:
-    """Visualize 1D spectrum alongside extracted sliding window slices.
-
-    Parameters
-    ----------
-    spectrum : np.ndarray
-        1D array of spectral intensity values, shape (N_points,).
-    energy : np.ndarray | None, optional
-        1D array of binding energies in eV matching spectrum length.
-    plot_config : dict[str, Any] | None, optional
-        Dictionary bundling options:
-        - 'window_size' (int | float): Window width in pts or eV (default 2.0 eV
-          or 15 pts).
-        - 'stride' (int | float): Stride step in pts or eV (default 1.0 eV
-          or 7 pts).
-        - 'region' (str | None): Spectral region name.
-        - 'offset_patches' (bool): Stagger slices vertically (default False).
-        - 'invert_x' (bool): Invert x-axis per standard XPS convention.
-        - 'title' (str | None): Custom figure supertitle.
-        - 'axes' (tuple[plt.Axes, plt.Axes] | None): Pair of Axes.
-        - 'show' (bool): Whether to invoke plt.show() (default False).
-
-    Returns
-    -------
-    tuple[plt.Figure, tuple[plt.Axes, plt.Axes]]
-        Figure and tuple of (ax_spectrum, ax_patches).
-
-    Raises
-    ------
-    ValueError
-        If spectrum is empty, or if energy length does not match spectrum.
-    """
+    """Render precomputed 1D spectrum alongside sliding window slices."""
+    if not isinstance(data, SlidingWindowPlotData):
+        raise TypeError(
+            "plot_sliding_window_slices requires a SlidingWindowPlotData, "
+            f"got {type(data).__name__}."
+        )
     cfg = plot_config or {}
-    s1d, e1d, x_vals, x_lbl, w_size, s_step = _prepare_sliding_window_inputs(
-        spectrum, energy, cfg
-    )
-    # Extract sliding windows and render top span/bottom slice panels.
-    windows, starts = extract_sliding_windows(
-        s1d, window_size=w_size, stride=s_step
-    )
+    s1d = data.spectrum
+    e1d = data.energy
+    x_vals = data.x_values
+    w_size = data.window_size
+    s_step = data.stride
+    windows = data.windows
+    starts = list(data.starts)
     n_win = len(windows)
-    has_anch = (
-        ((len(s1d) - w_size) % s_step != 0)
-        and n_win > 1
-        and starts[-1] == len(s1d) - w_size
-    )
+    has_anch = data.has_anchored_right
+
+    # Create stacked spectrum/patch axes and overlay extracted slices.
     fig, (ax_top, ax_bot) = prepare_canvas(
         cfg.get("axes"),
         (10, 7),
@@ -389,7 +338,7 @@ def plot_sliding_window_slices(
     _draw_sliding_window_patches(
         ax_top, ax_bot, x_vals, windows, starts, w_size, has_anch, offset
     )
-    reg = cfg.get("region")
+    reg = data.region
     _finalize_sliding_window_axes(
         ax_top,
         ax_bot,
@@ -397,7 +346,7 @@ def plot_sliding_window_slices(
         {
             "region": reg,
             "e1d": e1d,
-            "x_lbl": x_lbl,
+            "x_lbl": data.x_label,
             "n_pts": len(s1d),
             "w_size": w_size,
             "s_step": s_step,

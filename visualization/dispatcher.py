@@ -83,6 +83,7 @@ class _StageEvalView:
     training_results: Any
     df_atomic: pd.DataFrame | None
     session_splits: dict[str, Any] | None
+    matched_indices: dict[str, list[tuple[int, int, int]]] | None
     suffix: str
 
 
@@ -154,6 +155,7 @@ def _stage_views(
             training_results=inputs.training_results,
             df_atomic=inputs.df_atomic_percentage_samples,
             session_splits=ctx.raw_config.get("session_splits"),
+            matched_indices=inputs.matched_prediction_indices,
             suffix="",
         )
     ]
@@ -170,6 +172,7 @@ def _stage_views(
                 training_results=inputs.training_results_2nd,
                 df_atomic=inputs.df_atomic_percentage_samples_2nd,
                 session_splits=ctx.raw_config.get("session_splits_2nd"),
+                matched_indices=inputs.matched_prediction_indices_2nd,
                 suffix="_2nd_model",
             )
         )
@@ -277,19 +280,15 @@ def _render_gp_kernel_contributions(
 def _render_energy_shift(
     inputs: VisualizationInputs, ctx: DispatchContext
 ) -> list[str]:
-    """Render cross-tool binding-energy shift diagnostics."""
-    orig = inputs.data_original
-    if "target_spectrum_index" not in orig.df_meta.columns:
+    """Render precomputed cross-tool binding-energy shift diagnostics."""
+    if (
+        inputs.df_peak_energy_shifts is None
+        or inputs.df_peak_energy_shifts.empty
+    ):
         return []
     figs = plot_energy_shift_diagnostics(
-        orig.ary_intensity,
-        orig.ary_energy,
-        orig.df_meta,
-        plot_config={
-            "source_tool": ctx.source_tool,
-            "output_dir": ctx.output_dir,
-            "df_shifts": inputs.df_peak_energy_shifts,
-        },
+        inputs.df_peak_energy_shifts,
+        plot_config={"output_dir": ctx.output_dir},
     )
     return ["energy_shift_diagnostics"] if figs else []
 
@@ -316,22 +315,12 @@ def _render_tool_comparison(
 def _render_shirley_background(
     inputs: VisualizationInputs, ctx: DispatchContext
 ) -> list[str]:
-    """Render Shirley background overlay for a split session."""
-    orig = inputs.data_original
-    meas_id = _select_random_split_measurement_id(orig.df_meta, die=ctx.die)
-    if meas_id is None:
+    """Render precomputed Shirley background overlay."""
+    if inputs.shirley_background_plot is None:
         return []
-    quant_cfg = ctx.raw_config.get("quantification_config") or {}
     plot_shirley_background(
-        orig.ary_intensity,
-        orig.ary_energy,
-        orig.df_meta,
-        plot_config={
-            **quant_cfg,
-            "measurement_id": meas_id,
-            "die": ctx.die,
-            "save_path": f"{ctx.output_dir}/shirley_background.png",
-        },
+        inputs.shirley_background_plot,
+        plot_config={"save_path": f"{ctx.output_dir}/shirley_background.png"},
     )
     return ["shirley_background"]
 
@@ -386,51 +375,17 @@ def _render_gp_hyperparameter_convergence(
     return ["gp_hyperparameter_convergence"]
 
 
-def _build_sliding_window_plot_config(
-    ds_cfg: dict[str, Any], example_region: str
-) -> dict[str, Any]:
-    """Build sliding window plot config from dataset configuration."""
-    sw_plot_cfg: dict[str, Any] = {"region": example_region}
-    if ds_cfg.get("unified_model"):
-        if "unified_window_size_ev" in ds_cfg:
-            sw_plot_cfg["window_size_ev"] = ds_cfg["unified_window_size_ev"]
-        if "unified_window_stride_ev" in ds_cfg:
-            sw_plot_cfg["sliding_stride_ev"] = ds_cfg[
-                "unified_window_stride_ev"
-            ]
-        return sw_plot_cfg
-    reg_cfg = (ds_cfg.get("region_configs") or {}).get(example_region) or {}
-    for key in ("window_size_ev", "sliding_stride_ev"):
-        if key in reg_cfg:
-            sw_plot_cfg[key] = reg_cfg[key]
-        elif key in ds_cfg:
-            sw_plot_cfg[key] = ds_cfg[key]
-    return sw_plot_cfg
-
-
 def _render_sliding_window_slices(
     inputs: VisualizationInputs, ctx: DispatchContext
 ) -> list[str]:
-    """Render sliding-window slice decomposition for example region."""
-    if not bool(ctx.raw_config.get("use_sliding_window", False)):
+    """Render precomputed sliding-window slice decomposition."""
+    if inputs.sliding_window_plot is None:
         return []
-    orig = inputs.data_original
-    df_meta = orig.df_meta
-    ex_row = df_meta[
-        (df_meta["region"] == ctx.example_region)
-        & (df_meta["tool"] == ctx.source_tool)
-    ]
-    if ex_row.empty:
-        return []
-    spec_idx = int(ex_row.iloc[0]["spectrum_index"])
-    sw_plot_cfg = _build_sliding_window_plot_config(
-        ctx.raw_config.get("dataset_config") or {}, ctx.example_region
-    )
-    sw_plot_cfg["save_path"] = f"{ctx.output_dir}/sliding_window_slices.png"
     plot_sliding_window_slices(
-        orig.ary_intensity[spec_idx],
-        orig.ary_energy[spec_idx],
-        plot_config=sw_plot_cfg,
+        inputs.sliding_window_plot,
+        plot_config={
+            "save_path": f"{ctx.output_dir}/sliding_window_slices.png"
+        },
     )
     return ["sliding_window_slices"]
 
@@ -528,6 +483,7 @@ def _render_stage_prediction_splits(
             continue
         cmp_plot_cfg: dict[str, Any] = {
             "session_splits": view.session_splits,
+            "matched_indices": view.matched_indices,
             "die": cmp_die,
             "split": split_name,
             "error_ylim_min": float(pred_cmp_cfg.get("error_ylim_min", 10.0)),
@@ -555,7 +511,11 @@ def _render_prediction_comparison(
     pred_cmp_cfg = ctx.raw_config.get("prediction_comparison") or {}
     rendered: list[str] = []
     for view in _stage_views(inputs, ctx):
-        if view.data_original is None or view.data_predicted is None:
+        if (
+            view.data_original is None
+            or view.data_predicted is None
+            or view.matched_indices is None
+        ):
             continue
         if _render_stage_prediction_splits(view, ctx, pred_cmp_cfg):
             rendered.append(f"prediction_comparison{view.suffix}")
@@ -568,13 +528,18 @@ def _render_regional_spectrum_distribution(
     """Render regional spectrum distribution plots for Stage 9 and 9B."""
     rendered: list[str] = []
     for view in _stage_views(inputs, ctx):
-        if view.data_original is None or view.data_predicted is None:
+        if (
+            view.data_original is None
+            or view.data_predicted is None
+            or view.matched_indices is None
+        ):
             continue
         plot_regional_spectrum_distribution(
             view.data_original,
             view.data_predicted,
             config={
                 "split": "test",
+                "matched_indices": view.matched_indices,
                 "save_path": (
                     f"{ctx.output_dir}/regional_spectrum_distribution"
                     f"{view.suffix}.png"

@@ -19,6 +19,9 @@ from utility.contracts import (
     SavgolComparisonData,
     SavgolFilterComparisonEntry,
     SecondStageResult,
+    ShirleyBackgroundPlotData,
+    ShirleyPanelData,
+    SlidingWindowPlotData,
     SplitResult,
     StandardizationResult,
     TrainedModelEntry,
@@ -84,6 +87,8 @@ from utility.shirley import (
 from utility.splitting import split_measurement_sessions
 from utility.patching import (
     calculate_window_points,
+    compute_sliding_window_plot_data,
+    compute_sliding_window_plot_data_for_bundle,
     extract_sliding_windows,
     reconstruct_from_patches,
 )
@@ -103,6 +108,7 @@ from utility.quantification import (
     calculate_atomic_percentage_split_statistics,
     calculate_atomic_percentages,
     compare_denoised_atomic_percentages,
+    compute_shirley_background_plot_data,
     format_side_by_side_atomic_percentages,
     get_default_quantification_config,
     load_rsf_table,
@@ -129,6 +135,9 @@ __all__ = [
     "SavgolComparisonData",
     "SavgolFilterComparisonEntry",
     "SecondStageResult",
+    "ShirleyBackgroundPlotData",
+    "ShirleyPanelData",
+    "SlidingWindowPlotData",
     "SplitResult",
     "StandardizationResult",
     "TrainedModelEntry",
@@ -189,6 +198,7 @@ __all__ = [
     "calculate_atomic_percentages",
     "calculate_atomic_percentage_split_statistics",
     "compare_denoised_atomic_percentages",
+    "compute_shirley_background_plot_data",
     "format_side_by_side_atomic_percentages",
     "get_default_quantification_config",
     "load_rsf_table",
@@ -196,6 +206,8 @@ __all__ = [
     "recompute_active_atomic_percentage_from_area",
     # Patching
     "calculate_window_points",
+    "compute_sliding_window_plot_data",
+    "compute_sliding_window_plot_data_for_bundle",
     "extract_sliding_windows",
     "reconstruct_from_patches",
     # Metrics

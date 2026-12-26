@@ -15,9 +15,11 @@ from schemas.common import GlobalConfig, resolve_subconfig
 from schemas.reporting import QuantificationConfig
 from utility.bundle import SpectralDataBundle
 from utility.config_io import load_yaml
+from utility.contracts import ShirleyBackgroundPlotData, ShirleyPanelData
 from utility.flux_and_intensity import integrate_spectral_flux
 from utility.reporting import format_split_comparison_table
 from utility.shirley import (
+    calculate_shirley_background,
     calculate_shirley_backgrounds_batch,
 )
 
@@ -1231,3 +1233,88 @@ def compare_denoised_atomic_percentages(
     if df_samples.empty:
         return pd.DataFrame(), pd.DataFrame()
     return df_samples, _summarize_denoise_atomic_samples(df_samples)
+
+
+def _select_shirley_measurement_id(
+    subset: pd.DataFrame, cfg: dict[str, Any]
+) -> str | None:
+    """Resolve explicit measurement_id or pick a valid split session."""
+    if cfg.get("measurement_id") is not None:
+        return str(cfg["measurement_id"])
+    if subset.empty:
+        return None
+    if "split" in subset.columns:
+        valid = subset[subset["split"].isin(("train", "val", "test"))]
+        candidates = valid["measurement_id"].dropna().astype(str).unique()
+        if len(candidates) == 0:
+            raise ValueError(
+                "No valid split session found for Shirley background plot "
+                "(expected split in ('train', 'val', 'test'))."
+            )
+        return str(np.random.default_rng().choice(candidates))
+    candidates = subset["measurement_id"].dropna().astype(str).unique()
+    if len(candidates) == 0:
+        raise ValueError(
+            "No non-null measurement_id found for Shirley background plot."
+        )
+    return str(candidates[0])
+
+
+def compute_shirley_background_plot_data(
+    data: SpectralDataBundle,
+    config: dict[str, Any],
+) -> ShirleyBackgroundPlotData:
+    """Precompute Shirley background curves and net areas for plotting."""
+    if not isinstance(data, SpectralDataBundle):
+        raise TypeError(
+            "compute_shirley_background_plot_data requires a "
+            f"SpectralDataBundle, got {type(data).__name__}."
+        )
+    if "die" not in config or config["die"] is None:
+        raise KeyError(
+            "Missing required key 'die' in Shirley background plot config."
+        )
+    # Filter metadata down to one die, session, and optional region.
+    die = config["die"]
+    target_region = config.get("region")
+    subset = data.df_meta[data.df_meta["die"] == die]
+    meas_id = _select_shirley_measurement_id(subset, config)
+    if meas_id is not None:
+        subset = subset[subset["measurement_id"] == meas_id]
+    if target_region is not None:
+        subset = subset[subset["region"] == target_region]
+    if subset.empty:
+        raise ValueError(
+            f"No matching spectra for meas_id={meas_id!r}, "
+            f"die={die}, region={target_region!r}."
+        )
+    # Compute Shirley baseline and net peak area per selected region.
+    regions = (
+        [str(subset["region"].iloc[0])]
+        if target_region is not None or len(subset) == 1
+        else list(subset["region"].unique())
+    )
+    panels: list[ShirleyPanelData] = []
+    for reg in regions:
+        spec_idx = int(
+            subset[subset["region"] == reg].iloc[0]["spectrum_index"]
+        )
+        energy = data.ary_energy[spec_idx]
+        intensity = data.ary_intensity[spec_idx]
+        background, net_area = calculate_shirley_background(
+            intensity, energy, {**config, "region": reg}
+        )
+        panels.append(
+            ShirleyPanelData(
+                region=reg,
+                energy=energy,
+                intensity=intensity,
+                background=background,
+                net_area=float(net_area),
+            )
+        )
+    return ShirleyBackgroundPlotData(
+        measurement_id=meas_id,
+        die=die,
+        panels=tuple(panels),
+    )

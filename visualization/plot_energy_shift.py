@@ -14,8 +14,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from utility.bundle import SpectralDataBundle
-from utility.energy_shift import compute_paired_energy_shifts
 from visualization.common import (
     build_category_color_map,
     check_meta,
@@ -245,24 +243,18 @@ def plot_target_vs_source_peak_energy(
 
 
 def plot_energy_shift_diagnostics(
-    ary_intensity: np.ndarray,
-    ary_energy: np.ndarray,
-    df_meta: pd.DataFrame,
+    df_shifts: pd.DataFrame,
     plot_config: dict[str, Any] | None = None,
 ) -> list[plt.Figure]:
-    """Compute paired peak shifts and render all three diagnostic figures."""
-    cfg = plot_config or {}
-    precomputed = cfg.get("df_shifts")
-    df_shifts = (
-        precomputed
-        if isinstance(precomputed, pd.DataFrame)
-        else compute_paired_energy_shifts(
-            SpectralDataBundle(ary_intensity, ary_energy, df_meta),
-            config=cfg,
+    """Render all three binding-energy shift diagnostic figures."""
+    if not isinstance(df_shifts, pd.DataFrame):
+        raise TypeError(
+            "plot_energy_shift_diagnostics requires df_shifts to be a "
+            f"DataFrame, got {type(df_shifts).__name__}."
         )
-    )
     if df_shifts.empty:
         return []
+    cfg = plot_config or {}
 
     out_dir = cfg.get("output_dir")
     time_cfg = {**cfg}

@@ -10,6 +10,9 @@ from typing import Any
 import numpy as np
 import torch
 
+from utility.bundle import SpectralDataBundle
+from utility.contracts import SlidingWindowPlotData
+
 
 def _resolve_step_points(
     cfg: dict[str, Any],
@@ -218,4 +221,106 @@ def reconstruct_from_patches(
         reconstructed = np.clip(reconstructed, 0.0, None)
 
     return reconstructed
+
+
+def _build_sliding_window_config(
+    dataset_config: dict[str, Any], region: str
+) -> dict[str, Any]:
+    """Extract window/stride settings for one region from dataset config."""
+    sw_cfg: dict[str, Any] = {"region": region}
+    if dataset_config.get("unified_model"):
+        if "unified_window_size_ev" in dataset_config:
+            sw_cfg["window_size_ev"] = dataset_config["unified_window_size_ev"]
+        if "unified_window_stride_ev" in dataset_config:
+            sw_cfg["sliding_stride_ev"] = dataset_config[
+                "unified_window_stride_ev"
+            ]
+        return sw_cfg
+    reg_cfg = (dataset_config.get("region_configs") or {}).get(region) or {}
+    for key in ("window_size_ev", "sliding_stride_ev"):
+        if key in reg_cfg:
+            sw_cfg[key] = reg_cfg[key]
+        elif key in dataset_config:
+            sw_cfg[key] = dataset_config[key]
+    return sw_cfg
+
+
+def compute_sliding_window_plot_data(
+    spectrum: np.ndarray,
+    energy: np.ndarray | None = None,
+    config: dict[str, Any] | None = None,
+) -> SlidingWindowPlotData:
+    """Precompute sliding-window slice geometry for a 1D spectrum."""
+    # Validate spectrum/energy arrays and resolve window width and stride.
+    cfg = config or {}
+    s1d = np.asarray(spectrum).ravel()
+    if len(s1d) == 0:
+        raise ValueError(
+            "Cannot compute sliding window slices for an empty spectrum."
+        )
+    if energy is None:
+        w_size = int(cfg.get("window_size", 15))
+        s_step = int(cfg.get("stride", max(1, 15 // 2)))
+        e1d: np.ndarray | None = None
+        x_vals = np.arange(len(s1d))
+        x_label = "Data Point Index"
+    else:
+        e1d = np.asarray(energy).ravel()
+        if len(e1d) != len(s1d):
+            raise ValueError(
+                f"Length mismatch: spectrum has {len(s1d)} points "
+                f"but energy has {len(e1d)} points."
+            )
+        w_size, s_step = calculate_window_points(e1d, config=cfg)
+        x_vals = e1d
+        x_label = "Binding Energy (eV)"
+    # Extract patch windows and detect right-edge anchoring.
+    windows, starts = extract_sliding_windows(
+        s1d, window_size=w_size, stride=s_step
+    )
+    has_anch = (
+        ((len(s1d) - w_size) % s_step != 0)
+        and len(windows) > 1
+        and starts[-1] == len(s1d) - w_size
+    )
+    return SlidingWindowPlotData(
+        spectrum=s1d,
+        energy=e1d,
+        x_values=x_vals,
+        x_label=x_label,
+        window_size=w_size,
+        stride=s_step,
+        windows=windows,
+        starts=tuple(starts),
+        has_anchored_right=has_anch,
+        region=cfg.get("region"),
+    )
+
+
+def compute_sliding_window_plot_data_for_bundle(
+    data: SpectralDataBundle,
+    dataset_config: dict[str, Any],
+    *,
+    source_tool: str,
+    region: str,
+) -> SlidingWindowPlotData | None:
+    """Precompute sliding-window slice payload for one region/tool row."""
+    if not isinstance(data, SpectralDataBundle):
+        raise TypeError(
+            "compute_sliding_window_plot_data_for_bundle requires a "
+            f"SpectralDataBundle, got {type(data).__name__}."
+        )
+    df_meta = data.df_meta
+    ex_row = df_meta[
+        (df_meta["region"] == region) & (df_meta["tool"] == source_tool)
+    ]
+    if ex_row.empty:
+        return None
+    spec_idx = int(ex_row.iloc[0]["spectrum_index"])
+    sw_cfg = _build_sliding_window_config(dataset_config, region)
+    return compute_sliding_window_plot_data(
+        data.ary_intensity[spec_idx],
+        data.ary_energy[spec_idx],
+        config=sw_cfg,
+    )
 

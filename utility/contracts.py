@@ -25,6 +25,9 @@ __all__ = [
     "SavgolComparisonData",
     "SavgolFilterComparisonEntry",
     "SecondStageResult",
+    "ShirleyBackgroundPlotData",
+    "ShirleyPanelData",
+    "SlidingWindowPlotData",
     "SplitResult",
     "StandardizationResult",
     "TrainedModelEntry",
@@ -297,6 +300,42 @@ class GPHyperparameterConvergenceResult:
 
 
 @dataclass(frozen=True)
+class ShirleyPanelData:
+    """Precomputed Shirley background curve and area for one region."""
+
+    region: str
+    energy: np.ndarray
+    intensity: np.ndarray
+    background: np.ndarray
+    net_area: float
+
+
+@dataclass(frozen=True)
+class ShirleyBackgroundPlotData:
+    """Output contract of Shirley background plot precomputation."""
+
+    measurement_id: str | None
+    die: int
+    panels: tuple[ShirleyPanelData, ...]
+
+
+@dataclass(frozen=True)
+class SlidingWindowPlotData:
+    """Output contract of sliding-window slice plot precomputation."""
+
+    spectrum: np.ndarray
+    energy: np.ndarray | None
+    x_values: np.ndarray
+    x_label: str
+    window_size: int
+    stride: int
+    windows: np.ndarray
+    starts: tuple[int, ...]
+    has_anchored_right: bool
+    region: str | None = None
+
+
+@dataclass(frozen=True)
 class DiagnosticsResult:
     """Output contract of data-diagnostic computations for Stage 13."""
 
@@ -328,3 +367,11 @@ class VisualizationInputs:
     gp_hyperparameter_convergence: GPHyperparameterConvergenceResult | None = (
         None
     )
+    shirley_background_plot: ShirleyBackgroundPlotData | None = None
+    sliding_window_plot: SlidingWindowPlotData | None = None
+    matched_prediction_indices: (
+        dict[str, list[tuple[int, int, int]]] | None
+    ) = None
+    matched_prediction_indices_2nd: (
+        dict[str, list[tuple[int, int, int]]] | None
+    ) = None

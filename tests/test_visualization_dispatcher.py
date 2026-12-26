@@ -16,10 +16,12 @@ from utility.contracts import (
     GPHyperparameterConvergenceResult,
     SavgolComparisonData,
     SecondStageResult,
+    ShirleyBackgroundPlotData,
     TrainingResult,
     VisualizationInputs,
     WaveletComparisonData,
 )
+from utility.evaluation import match_prediction_source_target_indices
 from visualization.dispatcher import (
     DEFAULT_PLOT_TOGGLES,
     dispatch_visualizations,
@@ -294,6 +296,9 @@ class TestVisualizationDispatcher(unittest.TestCase):
                 entries=(),
             ),
         )
+        dummy_shirley = ShirleyBackgroundPlotData(
+            measurement_id="M_VAL", die=0, panels=()
+        )
         data = VisualizationInputs(
             data_original=SpectralDataBundle(
                 ary, np.tile(np.linspace(13, 23, 10), (2, 1)), df_meta
@@ -301,6 +306,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
             noise_analysis=(ary, ary * 0.1),
             gp_hyperparameter_convergence=dummy_conv,
             denoise_comparison=dummy_comp,
+            shirley_background_plot=dummy_shirley,
         )
         enabled = {
             "shirley_background",
@@ -316,10 +322,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
         }
         rendered = dispatch_visualizations(data, config=cfg)
         self.assertEqual(set(rendered), enabled)
-        self.assertEqual(
-            mock_shirley.call_args.kwargs["plot_config"]["measurement_id"],
-            "M_VAL",
-        )
+        self.assertIs(mock_shirley.call_args.args[0], dummy_shirley)
         self.assertIs(mock_gp_conv.call_args.args[0], dummy_conv)
         self.assertEqual(
             mock_noise.call_args.args[1]["example"]["measurement_id"],
@@ -328,18 +331,21 @@ class TestVisualizationDispatcher(unittest.TestCase):
         self.assertIs(mock_denoise_comp.call_args.args[0], dummy_comp)
 
         # Missing precomputed contracts must skip cleanly without rendering.
+        mock_shirley.reset_mock()
         mock_gp_conv.reset_mock()
         mock_denoise_comp.reset_mock()
         data_none = replace(
             data,
+            shirley_background_plot=None,
             gp_hyperparameter_convergence=None,
             denoise_comparison=None,
         )
         rendered_none = dispatch_visualizations(data_none, config=cfg)
         self.assertEqual(
             set(rendered_none),
-            {"shirley_background", "spectral_noise_analysis"},
+            {"spectral_noise_analysis"},
         )
+        mock_shirley.assert_not_called()
         mock_gp_conv.assert_not_called()
         mock_denoise_comp.assert_not_called()
 
@@ -353,6 +359,9 @@ class TestVisualizationDispatcher(unittest.TestCase):
             self.pipeline_data,
             data_original=data_orig,
             data_predicted=data_pred,
+            matched_prediction_indices=match_prediction_source_target_indices(
+                data_orig.df_meta, data_pred.df_meta
+            ),
         )
         cfg = {
             "show_plots": True,
@@ -386,6 +395,9 @@ class TestVisualizationDispatcher(unittest.TestCase):
             self.pipeline_data,
             data_original=data_orig,
             data_predicted=data_pred,
+            matched_prediction_indices=match_prediction_source_target_indices(
+                data_orig.df_meta, data_pred.df_meta
+            ),
         )
         cfg = {
             "show_plots": True,
@@ -409,6 +421,9 @@ class TestVisualizationDispatcher(unittest.TestCase):
             self.pipeline_data,
             data_original=data_orig,
             data_predicted=data_pred,
+            matched_prediction_indices=match_prediction_source_target_indices(
+                data_orig.df_meta, data_pred.df_meta
+            ),
         )
         cfg = {
             "show_plots": True,
@@ -486,6 +501,15 @@ class TestVisualizationDispatcher(unittest.TestCase):
                 (ary_i_pred, ary_e[:1], df_pred),
                 config={"measurement_id": "M1", "die": 0, "region": "Ti2p"},
             )
+        matched = match_prediction_source_target_indices(
+            orig_bundle.df_meta, pred_bundle.df_meta
+        )
+        with self.assertRaisesRegex(ValueError, "matched_indices"):
+            plot_prediction_comparison(
+                orig_bundle,
+                pred_bundle,
+                config={"measurement_id": "M1", "die": 0, "region": "Ti2p"},
+            )
         fig, axes = plot_prediction_comparison(
             orig_bundle,
             pred_bundle,
@@ -493,6 +517,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
                 "measurement_id": "M1",
                 "die": 0,
                 "region": "Ti2p",
+                "matched_indices": matched,
                 "show_residual": False,
                 "use_original_intensity": True,
             },
@@ -532,6 +557,12 @@ class TestVisualizationDispatcher(unittest.TestCase):
             data_predicted=data_pred_1st,
             data_original_2nd=data_orig_2nd,
             data_predicted_2nd=data_pred_2nd,
+            matched_prediction_indices=match_prediction_source_target_indices(
+                data_orig_1st.df_meta, data_pred_1st.df_meta
+            ),
+            matched_prediction_indices_2nd=match_prediction_source_target_indices(
+                data_orig_2nd.df_meta, data_pred_2nd.df_meta
+            ),
             training_results_2nd=SecondStageResult(
                 models={},
                 histories={"Al2p": {"train_loss": [0.5], "val_loss": [0.4]}},

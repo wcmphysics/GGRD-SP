@@ -661,6 +661,66 @@ def _precompute_denoise_plot_payloads(
         )
 
 
+def _precompute_matched_prediction_indices(
+    viz_inputs: VisualizationInputs,
+) -> None:
+    """Match source/target/prediction indices for Stage 9 and optional 9B."""
+    if viz_inputs.data_predicted is not None:
+        viz_inputs.matched_prediction_indices = (
+            utility.match_prediction_source_target_indices(
+                viz_inputs.data_original.df_meta,
+                viz_inputs.data_predicted.df_meta,
+            )
+        )
+    if viz_inputs.data_predicted_2nd is not None:
+        orig_2nd = viz_inputs.data_original_2nd or viz_inputs.data_original
+        viz_inputs.matched_prediction_indices_2nd = (
+            utility.match_prediction_source_target_indices(
+                orig_2nd.df_meta,
+                viz_inputs.data_predicted_2nd.df_meta,
+            )
+        )
+
+
+def _precompute_utility_plot_payloads(
+    viz_inputs: VisualizationInputs,
+    config: dict[str, Any],
+    dispatch_cfg: dict[str, Any],
+    plots_cfg: dict[str, Any],
+    plots_active: bool,
+) -> None:
+    """Compute optional utility plot contracts before Stage 13 rendering."""
+    if not plots_active:
+        return
+    # Precompute Shirley background curves for the configured die.
+    if is_plot_active(plots_cfg["shirley_background"]):
+        shirley_cfg = {
+            **(dispatch_cfg.get("quantification_config") or {}),
+            "die": dispatch_cfg["die"],
+        }
+        viz_inputs.shirley_background_plot = (
+            utility.compute_shirley_background_plot_data(
+                viz_inputs.data_original, shirley_cfg
+            )
+        )
+    # Precompute sliding-window slice geometry and matched prediction indices.
+    if bool(config["global"]["use_sliding_window"]) and is_plot_active(
+        plots_cfg["sliding_window_slices"]
+    ):
+        viz_inputs.sliding_window_plot = (
+            utility.compute_sliding_window_plot_data_for_bundle(
+                viz_inputs.data_original,
+                dispatch_cfg.get("dataset_config") or {},
+                source_tool=config["global"]["source_tool"],
+                region=config["global"]["example_region"],
+            )
+        )
+    if is_plot_active(plots_cfg["prediction_comparison"]) or is_plot_active(
+        plots_cfg["regional_spectrum_distribution"]
+    ):
+        _precompute_matched_prediction_indices(viz_inputs)
+
+
 def _dispatch_stage_13_plots(
     config: dict[str, Any],
     show_plots: PlotMode,
@@ -697,7 +757,7 @@ def _dispatch_stage_13_plots(
     run_overlap = plots_active and is_plot_active(
         plots_cfg["spot_overlap_diagnostics"]
     )
-    # Compute diagnostic and denoise plot payloads explicitly before rendering.
+    # Compute diagnostic, denoise, and utility plot payloads before rendering.
     viz_inputs.diagnostics_result = diagnostics.run_data_diagnostics(
         viz_inputs.data_original,
         dispatch_cfg,
@@ -706,6 +766,9 @@ def _dispatch_stage_13_plots(
     )
     _precompute_denoise_plot_payloads(
         viz_inputs, dispatch_cfg, plots_cfg, plots_active
+    )
+    _precompute_utility_plot_payloads(
+        viz_inputs, config, dispatch_cfg, plots_cfg, plots_active
     )
     rendered = visualization.dispatch_visualizations(
         viz_inputs,
