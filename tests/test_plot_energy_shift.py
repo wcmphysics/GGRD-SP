@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 from utility.energy_shift import (
     _estimate_peak_energies_batch,
     compute_paired_energy_shifts,

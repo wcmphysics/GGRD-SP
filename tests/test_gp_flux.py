@@ -21,7 +21,7 @@ from models.gp_flux_kernel import (
     SigmoidStepKernel,
     build_composite_kernel,
 )
-from utility.contracts import GPFluxResult
+from schemas.contracts import GPFluxResult
 from utility.flux_and_intensity import calculate_flux_and_intensity
 from utility.pairing import pair_source_target_spectra
 from utility.pseudo_measurement import generate_pseudo_measurements
@@ -145,7 +145,7 @@ class TestGPFluxPipeline(unittest.TestCase):
             "noise_relative_std": 0.01,
             "seed": 42,
         }
-        from utility.bundle import SpectralDataBundle
+        from schemas.bundle import SpectralDataBundle
 
         raw_bundle = generate_pseudo_measurements(gen_cfg)
         meta = calculate_flux_and_intensity(
@@ -433,7 +433,7 @@ class TestGPFluxPipeline(unittest.TestCase):
             "interval_hours_range": (2.0, 5.0),
             "seed": 7,
         }
-        from utility.bundle import SpectralDataBundle
+        from schemas.bundle import SpectralDataBundle
 
         raw_bundle = generate_pseudo_measurements(gen_cfg)
         meta = calculate_flux_and_intensity(

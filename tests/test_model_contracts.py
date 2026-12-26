@@ -18,7 +18,7 @@ from models.layers import BaseSpectralModel1D, _extract_and_clamp_shortcut_gain
 from models.orchestration import perform_model_training_and_bayesian_optimization
 from models.trainer import train_model_region
 from tests.helpers import make_energy_tensor, make_film_cond, make_film_config
-from utility.contracts import DatasetBundle
+from schemas.contracts import DatasetBundle
 from models.cost import SpectralLoss
 from models.dataset import SpectrumPairDataset
 
@@ -286,7 +286,7 @@ class TestModelContracts(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     train_model_region(ds, ds, config={"model_type": model_type, **cfg})
                 with self.assertRaises(ValueError):
-                    from utility.contracts import DatasetBundle
+                    from schemas.contracts import DatasetBundle
 
                     perform_model_training_and_bayesian_optimization(
                         {

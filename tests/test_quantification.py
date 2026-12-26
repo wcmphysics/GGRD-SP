@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from models.prediction_metadata import EXTRA_PREDICTION_METRIC_COLS
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 from utility.normalization import normalize_spectral_data
 from utility.pseudo_measurement import generate_pseudo_measurements
 from utility.quantification import (
@@ -175,14 +175,14 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
             "n_points": 60,
             "seed": 42,
         }
-        from utility.bundle import SpectralDataBundle
+        from schemas.bundle import SpectralDataBundle
 
         cls.bundle = generate_pseudo_measurements(config)
         cls.ary_int, cls.ary_ene, cls.meta_df = cls.bundle
 
     def test_calculate_atomic_percentages_normalization_and_overrides(self) -> None:
         """Verify atomic percentages sum to 100%, respect custom RSF, and handle zero area."""
-        from utility.bundle import SpectralDataBundle
+        from schemas.bundle import SpectralDataBundle
 
         meas_id = "TiAlC-RCP_NMG_A-M-J4-00000"
         df_per_die, df_summary = calculate_atomic_percentages(
@@ -318,7 +318,7 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
         )
         meta_pred["spectrum_index"] = np.arange(len(meta_pred))
 
-        from utility.bundle import SpectralDataBundle
+        from schemas.bundle import SpectralDataBundle
 
         ary_pred = self.ary_int[:len(meta_pred)] * 1.05
         df_samples, df_summary = calculate_atomic_percentage_split_statistics(

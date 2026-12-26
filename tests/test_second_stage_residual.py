@@ -17,7 +17,7 @@ from models.residual_stage import (
     train_second_stage_models,
 )
 from models.resnet import ResNet1D
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 from utility.splitting import split_measurement_sessions
 
 
@@ -179,7 +179,7 @@ class TestSecondStageSplitting(unittest.TestCase):
                 },
             ]
         )
-        from utility.bundle import SpectralDataBundle
+        from schemas.bundle import SpectralDataBundle
 
         def _wrap(df: pd.DataFrame) -> SpectralDataBundle:
             df = df.copy()
@@ -234,7 +234,7 @@ class TestSecondStageSplitting(unittest.TestCase):
                 }
             ]
         )
-        from utility.bundle import SpectralDataBundle
+        from schemas.bundle import SpectralDataBundle
 
         df_meta = df_meta.assign(die=0, region="Ti2p", spectrum_index=[0])
         bundle = SpectralDataBundle(

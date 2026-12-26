@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 
 __all__ = [
     "make_energy_tensor",

@@ -8,8 +8,8 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 
-from utility.bundle import SpectralDataBundle
-from utility.contracts import (
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import (
     DenoiseComparisonResult,
     FourierComparisonData,
     GPFluxResult,

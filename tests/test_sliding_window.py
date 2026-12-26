@@ -23,8 +23,8 @@ from models.sw_eval import (
 )
 from models.trainer import train_model_region
 from tests.helpers import make_resnet_test_config
-from utility.bundle import SpectralDataBundle
-from utility.contracts import RegionTrainResult, TrainedModelEntry
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import RegionTrainResult, TrainedModelEntry
 
 _DEFAULT_RESNET_TEST_CONFIG = make_resnet_test_config()
 

@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 from utility.evaluation import (
     calculate_prediction_metrics,
     format_side_by_side_metrics,

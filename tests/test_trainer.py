@@ -20,8 +20,8 @@ from models.epoch_runner import (
 from models.inference import predict_spectra
 from models.sw_eval import evaluate_sliding_window
 from models.trainer import train_model_region
-from utility.bundle import SpectralDataBundle
-from utility.contracts import RegionTrainResult
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import RegionTrainResult
 
 
 class DummyConstantModel(nn.Module):

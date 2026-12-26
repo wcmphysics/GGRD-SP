@@ -8,7 +8,7 @@ import pandas as pd
 
 import models
 import utility
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 from utility.standardize import (
     fit_intensity_standardization,
     inverse_standardize_spectral_intensity,

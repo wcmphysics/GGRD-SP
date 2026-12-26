@@ -16,7 +16,7 @@ from diagnostics.intensity_ratio import (
     compute_ratio_variance_decomposition,
 )
 from tests.helpers import make_gaussian_peak
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 from visualization.plot_intensity_ratio import (
     plot_intensity_ratio_diagnostics,
     plot_ratio_calendar_timeline,

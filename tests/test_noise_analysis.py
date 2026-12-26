@@ -22,8 +22,8 @@ from denoise import (
     perform_spectral_noise_analysis,
     trace_gp_hyperparameter_convergence,
 )
-from utility.bundle import SpectralDataBundle
-from utility.contracts import GPHyperparameterConvergenceResult
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import GPHyperparameterConvergenceResult
 from utility.quantification import compare_denoised_atomic_percentages
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_noise_analysis import (

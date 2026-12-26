@@ -189,7 +189,7 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
             call_count += 1
             if call_count == 2:
                 raise RuntimeError("Simulated mid-BO crash!")
-            from utility.contracts import RegionTrainResult
+            from schemas.contracts import RegionTrainResult
 
             return RegionTrainResult(
                 model=None,
@@ -485,7 +485,7 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
         )
         from models.dataset import SpectrumPatchDataset
         from utility.config_io import load_yaml
-        from utility.contracts import RegionTrainResult
+        from schemas.contracts import RegionTrainResult
 
         # Tuple keys distinguish bool True/False from int 1/0.
         k_bool = canonical_param_key({"a": True}, ["a"], already_canonical=True)

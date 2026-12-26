@@ -19,8 +19,8 @@ from diagnostics.intensity_ratio import (
 )
 from diagnostics.orchestration import run_data_diagnostics
 from tests.helpers import make_gaussian_peak
-from utility.bundle import SpectralDataBundle
-from utility.contracts import DiagnosticsResult, VisualizationInputs
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import DiagnosticsResult, VisualizationInputs
 from visualization.dispatcher import DEFAULT_PLOT_TOGGLES, dispatch_visualizations
 from visualization.plot_spot_overlap import (
     plot_overlap_binned_spread,
