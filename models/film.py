@@ -7,6 +7,7 @@ energy bounds) with a configurable MLP depth and zero target leakage.
 """
 
 from typing import Any
+
 import numpy as np
 import pandas as pd
 import torch
@@ -268,7 +269,7 @@ def _extract_die_position_tensor(
             _parse_required_float(x, "die_x") / scale_mm,
             _parse_required_float(y, "die_y") / scale_mm,
         ]
-        for x, y in zip(x_vals, y_vals)
+        for x, y in zip(x_vals, y_vals, strict=True)
     ]
     return {
         "die_position_scaled": torch.tensor(
@@ -710,7 +711,7 @@ class FiLMGenerator(nn.Module):
         h = self.mlp(self.pack_condition(cond))
         return [
             (1.0 + gamma_proj(h), beta_proj(h))
-            for gamma_proj, beta_proj in zip(self.gamma_projs, self.beta_projs)
+            for gamma_proj, beta_proj in zip(self.gamma_projs, self.beta_projs, strict=True)
         ]
 
     def get_condition_config(

@@ -598,7 +598,7 @@ class BiasFreeMicroUNet1D(nn.Module):
         """Compute strictly 1-homogeneous U-Net residual correction Delta(x)."""
         skips: list[torch.Tensor] = []
         feat = x_3d
-        for encoder, pool in zip(self.encoders, self.pools):
+        for encoder, pool in zip(self.encoders, self.pools, strict=True):
             feat = encoder(feat)
             skips.append(feat)
             feat = pool(feat)
@@ -609,7 +609,7 @@ class BiasFreeMicroUNet1D(nn.Module):
 
         for skip, up_conv, decoder in zip(
             reversed(skips), self.up_convs, self.decoders
-        ):
+        , strict=True):
             feat = F.interpolate(
                 feat, size=skip.shape[-1], mode="linear", align_corners=False
             )

@@ -11,8 +11,8 @@ spectral modeling:
    shift learning.
 """
 
-from collections.abc import Sequence
 import functools
+from collections.abc import Sequence
 from typing import Any
 
 import torch

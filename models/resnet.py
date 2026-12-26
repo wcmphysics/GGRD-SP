@@ -38,8 +38,11 @@ def _validate_required_resnet_keys(cfg: dict[str, Any]) -> None:
     Raises KeyError if any required configuration key is missing.
     """
     missing = [key for key in REQUIRED_RESNET_KEYS if key not in cfg]
-    if missing: raise KeyError(f"Missing required ResNet config key(s): {missing}. "
-                                "Please ensure they are defined in config.yaml under 'training.train_config'.")
+    if missing:
+        raise KeyError(
+            f"Missing required ResNet config key(s): {missing}. "
+            "Please ensure they are defined in config.yaml under 'training.train_config'."
+        )
 
 
 def _build_hidden_conv_and_norm_layers(
@@ -56,19 +59,19 @@ def _build_hidden_conv_and_norm_layers(
     Iterates through hidden layers, mapping in_channels to resnet_channel
     at layer 0 and preserving resnet_channel across all subsequent layers.
     """
-    
+
     # CNN layers (1st layer input channel matches 1-channel or 3-channel stem)
     hidden_convs = [build_conv1d_layer(channels = (in_channels if i == 0 else resnet_channel, resnet_channel),
                                        kernel_size = kernel_size,
                                        padding_mode = padding_mode,
-                                       bias = bias,) 
+                                       bias = bias,)
                     for i in range(num_hidden)]
     hidden_convs = nn.ModuleList(hidden_convs)
-    
+
     # batch norm layers if needed, otherwise just identidy layers
     hidden_bns = [SafeBatchNorm1d(resnet_channel) if use_batch_norm else nn.Identity() for _ in range(num_hidden)]
     hidden_bns = nn.ModuleList(hidden_bns)
-    
+
     return hidden_convs, hidden_bns
 
 
@@ -124,9 +127,9 @@ class ResNet1D(BaseSpectralModel1D):
     _film_scale_only: bool = False
 
     def __init__(self, n_points_generalized: int, config: dict[str, Any] | None = None) -> None:
-        
+
         super().__init__()
-        
+
         cfg = config if config is not None else {}
         self.n_points_generalized = n_points_generalized
 
@@ -197,11 +200,12 @@ class ResNet1D(BaseSpectralModel1D):
             return None
         return self.film_gen(cond)
 
-    def _forward_delta(self, x: torch.Tensor, 
+    def _forward_delta(self, x: torch.Tensor,
                        film_modulations: list[tuple[torch.Tensor, torch.Tensor]] | None = None,) -> torch.Tensor:
         """Execute the convolutional residual branch Delta(x)."""
         hidden_features = x
-        for layer_index, (conv_layer, batch_norm_layer) in enumerate(zip(self.hidden_convs, self.hidden_bns)):
+        layer_pairs = zip(self.hidden_convs, self.hidden_bns, strict=True)
+        for layer_index, (conv_layer, batch_norm_layer) in enumerate(layer_pairs):
             hidden_features = batch_norm_layer(conv_layer(hidden_features))
             if film_modulations is not None:
                 gamma, beta = film_modulations[layer_index]

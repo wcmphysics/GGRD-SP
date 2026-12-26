@@ -15,7 +15,6 @@ from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
     build_conv1d_layer,
-    compute_conv1d_l2_reg,
     prepare_energy_stem_input,
     resolve_optional_bool,
     validate_3d_spectrum_tensor,
@@ -254,7 +253,7 @@ class UNet1D(BaseSpectralModel1D):
             model_name=type(self).__name__,
         )
 
-        for encoder, pool in zip(self.encoders, self.pools):
+        for encoder, pool in zip(self.encoders, self.pools, strict=True):
             feat = encoder(feat)
             skips.append(feat)
             feat = pool(feat)
@@ -269,7 +268,7 @@ class UNet1D(BaseSpectralModel1D):
 
         for skip, up_conv, decoder in zip(
             reversed(skips), self.up_convs, self.decoders
-        ):
+        , strict=True):
             feat = F.interpolate(
                 feat, size=skip.shape[-1], mode="linear", align_corners=False
             )

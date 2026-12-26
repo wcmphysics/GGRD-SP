@@ -1,8 +1,8 @@
 """Gaussian Process die-flux dataset prep, training, and Stage 6 pipeline."""
 
 import math
-from typing import Any
 import warnings
+from typing import Any
 
 import gpytorch
 import pandas as pd
@@ -15,8 +15,8 @@ from models.gp_flux_analysis import (
 )
 from models.gp_flux_kernel import DieFluxExactGPModel
 from schemas.common import resolve_subconfig
-from schemas.gp_flux import GPFluxConfig, GPFluxTraining
 from schemas.contracts import GPFluxResult
+from schemas.gp_flux import GPFluxConfig, GPFluxTraining
 
 
 def get_default_gp_flux_config() -> dict[str, Any]:

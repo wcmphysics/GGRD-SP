@@ -11,7 +11,6 @@ from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
     build_conv1d_layer,
-    compute_conv1d_l2_reg,
     validate_3d_spectrum_tensor,
     validate_common_model_config,
     validate_odd_kernel_size,

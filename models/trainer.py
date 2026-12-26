@@ -1,8 +1,8 @@
 """High-level single-region neural network training entrypoint."""
 
 import copy
-from typing import Any
 import warnings
+from typing import Any
 
 import torch
 import torch.nn as nn
@@ -35,8 +35,8 @@ from models.sw_eval import (
     prepare_sw_val_cache,
 )
 from schemas.common import GlobalConfig
-from schemas.training import CostConfig, FiLMConfig, TrainConfig
 from schemas.contracts import RegionTrainResult
+from schemas.training import CostConfig, FiLMConfig, TrainConfig
 
 
 def _validate_scheduler_bounds(

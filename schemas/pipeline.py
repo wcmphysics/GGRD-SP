@@ -16,6 +16,12 @@ from schemas.data import (
 )
 from schemas.denoise import DenoiseConfig, NoiseAnalysisConfig, NoisePlotConfig
 from schemas.gp_flux import GPFluxConfig
+from schemas.model_specs import (
+    CNN_1HOMO_MODEL_TYPES,
+    ONE_HOMO_MODEL_TYPES,
+    any_region_flag_enabled,
+    validate_effective_pipeline_capabilities,
+)
 from schemas.reporting import (
     MetricsReportConfig,
     QuantificationConfig,
@@ -29,12 +35,6 @@ from schemas.training import (
     PredictionConfig,
     SecondStageConfig,
     TrainingSectionConfig,
-)
-from schemas.model_specs import (
-    CNN_1HOMO_MODEL_TYPES,
-    ONE_HOMO_MODEL_TYPES,
-    any_region_flag_enabled,
-    validate_effective_pipeline_capabilities,
 )
 
 
@@ -84,12 +84,17 @@ def _validate_one_homo_film(
         )
 
 
+def _default_data_generation_config() -> DataGenerationConfig:
+    """Build DataGenerationConfig via runtime validation factory."""
+    return DataGenerationConfig.model_validate({})
+
+
 class PipelineConfig(BaseModel):
     """Root configuration schema for the GGRD-SP spectral transfer pipeline."""
 
     global_: GlobalConfig = Field(default_factory=GlobalConfig, alias="global")
     data_generation: DataGenerationConfig = Field(
-        default_factory=DataGenerationConfig
+        default_factory=_default_data_generation_config
     )
     pairing: PairingConfig = Field(default_factory=PairingConfig)
     normalization: NormalizationConfig = Field(

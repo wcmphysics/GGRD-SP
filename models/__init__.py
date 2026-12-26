@@ -1,5 +1,6 @@
 """Neural network models and training pipelines for spectral transfer."""
 
+from models.aspp import ASPP1D, ASPPModule1D
 from models.aspp_transformer import (
     ASPPBranches1D,
     ASPPWithTransformer1D,
@@ -16,11 +17,11 @@ from models.bayesian_opt import (
     run_ax_search,
 )
 from models.bo_recorder import BayesianOptTrialRecorder
+from models.cnn_1homo import ASPP1Homo1D, ResNet1Homo1D, UNet1Homo1D
 from models.cost import (
     SpectralLoss,
     format_loss_log10,
 )
-from models.cnn_1homo import ASPP1Homo1D, ResNet1Homo1D, UNet1Homo1D
 from models.dataset import (
     SpectrumPairDataset,
     SpectrumPatchDataset,
@@ -30,7 +31,6 @@ from models.dataset import (
     create_regional_datasets,
     create_unified_dataset,
 )
-from models.aspp import ASPP1D, ASPPModule1D
 from models.epoch_runner import (
     build_optimizer_and_scheduler,
     evaluate,
@@ -40,29 +40,14 @@ from models.epoch_runner import (
 from models.factory import (
     MODEL_REGISTRATIONS,
     MODEL_REGISTRY,
-    ModelRegistration,
     NO_SLIDING_WINDOW_MODEL_TYPES,
+    ModelRegistration,
     get_model_registration,
     instantiate_model,
     register_model,
 )
 from models.film import FiLMGenerator, prepare_film_condition_tensor
 from models.fpn import FPN1D, FPNConvBlock1D
-from models.homo1d import (
-    BiasFreeMicroRefinement1D,
-    BiasFreeMicroUNet1D,
-    EnergyCalibrationWarp1D,
-    EnergyCurveEvaluator1D,
-    Homo1D,
-    PhysicalResolutionKernel1D,
-    TransmissionAndInelasticBlock1D,
-)
-from models.inception import (
-    InceptionModule1D,
-    InceptionResidualBlock1D,
-    InceptionTime1D,
-)
-from models.layers import SafeBatchNorm1d, SafeReflectionPad1d
 from models.gp_flux import (
     build_gp_flux_dataset,
     get_default_gp_flux_config,
@@ -81,10 +66,25 @@ from models.gp_flux_kernel import (
     SigmoidStepKernel,
     build_composite_kernel,
 )
+from models.homo1d import (
+    BiasFreeMicroRefinement1D,
+    BiasFreeMicroUNet1D,
+    EnergyCalibrationWarp1D,
+    EnergyCurveEvaluator1D,
+    Homo1D,
+    PhysicalResolutionKernel1D,
+    TransmissionAndInelasticBlock1D,
+)
+from models.inception import (
+    InceptionModule1D,
+    InceptionResidualBlock1D,
+    InceptionTime1D,
+)
 from models.inference import (
     predict_batched_full_spectrum,
     predict_spectra,
 )
+from models.layers import SafeBatchNorm1d, SafeReflectionPad1d
 from models.orchestration import (
     perform_model_training_and_bayesian_optimization,
     run_stage6_gp_flux,

@@ -3,10 +3,10 @@
 from typing import Any
 
 import gpytorch
-from linear_operator.utils.cholesky import psd_safe_cholesky
 import numpy as np
 import pandas as pd
 import torch
+from linear_operator.utils.cholesky import psd_safe_cholesky
 
 from models.gp_flux_kernel import DieFluxExactGPModel
 from schemas.contracts import GPFluxResult

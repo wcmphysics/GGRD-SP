@@ -71,14 +71,16 @@ def _resolve_sliding_window_config(
     region: str,
 ) -> dict[str, Any]:
     """Resolve sliding-window config for a single region or unified layout."""
-    dataset_cfg = (
-        global_config.get("dataset")
-        if isinstance(global_config.get("dataset"), dict)
-        else {}
+    raw_dataset_cfg = global_config.get("dataset")
+    dataset_cfg: dict[str, Any] = (
+        raw_dataset_cfg if isinstance(raw_dataset_cfg, dict) else {}
     )
     if region == "all":
-        w_keys = ("unified_window_size_ev", "window_size_ev")
-        s_keys = ("unified_window_stride_ev", "sliding_stride_ev")
+        w_keys: tuple[str, ...] = ("unified_window_size_ev", "window_size_ev")
+        s_keys: tuple[str, ...] = (
+            "unified_window_stride_ev",
+            "sliding_stride_ev",
+        )
     else:
         w_keys = ("window_size_ev",)
         s_keys = ("sliding_stride_ev",)
@@ -157,10 +159,9 @@ def _resolve_region_config(
     bayesian_opt_config: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Resolve per-region sliding window, training, and BO configs."""
-    dataset_cfg = (
-        global_config.get("dataset")
-        if isinstance(global_config.get("dataset"), dict)
-        else {}
+    raw_dataset_cfg = global_config.get("dataset")
+    dataset_cfg: dict[str, Any] = (
+        raw_dataset_cfg if isinstance(raw_dataset_cfg, dict) else {}
     )
     reg_cfgs = global_config.get("region_configs")
     if not isinstance(reg_cfgs, dict):

@@ -1,17 +1,17 @@
 """Bayesian optimization of neural network hyperparameters using Ax."""
 
-from collections.abc import Callable
-from dataclasses import dataclass
 import logging
 import math
 import random
 import time
-from typing import Any
 import warnings
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
-from ax.service.ax_client import AxClient, ObjectiveProperties
 import numpy as np
 import torch
+from ax.service.ax_client import AxClient, ObjectiveProperties
 from torch.utils.data import Dataset
 
 from models.bo_recorder import BayesianOptTrialRecorder
@@ -27,8 +27,8 @@ from models.bo_search_space import (
     pick_unseen_valid_combo,
     validate_model_mode_compatibility,
 )
-from schemas.training import BayesianOptConfig
 from schemas.contracts import RegionTrainResult
+from schemas.training import BayesianOptConfig
 
 
 @dataclass(frozen=True)
@@ -219,7 +219,8 @@ def _resolve_best_ax_result(
     except Exception as exc:
         warnings.warn(
             f"ax_client.get_best_parameters() failed ({exc}); "
-            "falling back to best recorded trial."
+            "falling back to best recorded trial.",
+            stacklevel=2,
         )
 
     if (np.isinf(best_val_loss) or np.isnan(best_val_loss)) and trials_data:
@@ -423,8 +424,11 @@ def _build_acquire_context(
             ]
         )
     else:
-        decode_fn = lambda p: dict(p)
-        encode_fn = lambda p: dict(p)
+        def decode_fn(p: dict[str, Any]) -> dict[str, Any]:
+            return dict(p)
+
+        def encode_fn(p: dict[str, Any]) -> dict[str, Any]:
+            return dict(p)
         param_names = {p["name"] for p in search_params if "name" in p}
         tracked_keys = sorted(param_names | set(fixed_overrides.keys()))
         canon_defaults = None

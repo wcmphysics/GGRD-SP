@@ -82,6 +82,11 @@ class QuantificationConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+def _default_measurement_ids() -> dict[str, str | None]:
+    """Return default per-split None measurement ID map."""
+    return {"train": None, "val": None, "test": None}
+
+
 class PredictionComparisonPlotConfig(BaseModel):
     """Session and die selection for prediction_comparison plots."""
 
@@ -89,7 +94,7 @@ class PredictionComparisonPlotConfig(BaseModel):
     error_ylim_min: float = Field(10.0, gt=0.0)
     measurement_id: str | None = None
     measurement_ids: dict[str, str | None] = Field(
-        default_factory=lambda: {"train": None, "val": None, "test": None}
+        default_factory=_default_measurement_ids
     )
     use_original_intensity: bool = False
     model_config = ConfigDict(extra="allow")

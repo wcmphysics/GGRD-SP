@@ -1,12 +1,12 @@
 """Crash-safe per-trial disk recording for Bayesian optimization."""
 
 import csv
-from datetime import datetime
 import json
 import math
 import os
-from pathlib import Path
 import re
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 

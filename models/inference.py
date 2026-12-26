@@ -1,5 +1,6 @@
 """High-level spectral prediction entrypoint and batched inference helper."""
 
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -21,8 +22,8 @@ from models.sliding_window_inference import (
     predict_sliding_window_spectra,
     predict_sliding_window_tensor,
 )
-from schemas.common import GlobalConfig
 from schemas.bundle import SpectralDataBundle
+from schemas.common import GlobalConfig
 from schemas.contracts import DatasetEncodingSpec, TrainedModelEntry
 
 
@@ -291,7 +292,9 @@ def _extract_prediction_inputs(
 
 
 def _normalize_prediction_models(
-    models: dict[str, TrainedModelEntry | nn.Module] | TrainedModelEntry | nn.Module,
+    models: Mapping[str, TrainedModelEntry | nn.Module]
+    | TrainedModelEntry
+    | nn.Module,
     device: torch.device,
 ) -> dict[str, TrainedModelEntry]:
     """Normalize model map into TrainedModelEntry instances on target device."""
@@ -343,7 +346,9 @@ def _assemble_prediction_outputs(
 
 
 def predict_spectra(
-    models: dict[str, TrainedModelEntry | nn.Module] | TrainedModelEntry | nn.Module,
+    models: Mapping[str, TrainedModelEntry | nn.Module]
+    | TrainedModelEntry
+    | nn.Module,
     data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
     encoding_spec: DatasetEncodingSpec | None = None,

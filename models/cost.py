@@ -1,8 +1,8 @@
 """Cost functions for spectral sequence-to-sequence transformation."""
 
 import math
-from typing import Any
 import warnings
+from typing import Any
 
 import torch
 import torch.nn as nn

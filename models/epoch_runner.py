@@ -1,10 +1,10 @@
 """Shared epoch execution, tensor caching, optimizer, and training loop."""
 
-from collections.abc import Callable, Iterator
 import contextlib
 import math
-from typing import Any
 import warnings
+from collections.abc import Callable, Iterator
+from typing import Any
 
 import torch
 import torch.nn as nn
@@ -827,7 +827,8 @@ def _check_finite_mon_loss(mon_loss: float, epoch: int) -> bool:
         return True
     warnings.warn(
         f"Training diverged at epoch {epoch} with NaN/Inf loss "
-        f"({mon_loss}). Stopping early."
+        f"({mon_loss}). Stopping early.",
+        stacklevel=2,
     )
     return False
 

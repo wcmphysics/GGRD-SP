@@ -1,13 +1,13 @@
 """Search-space partitioning, Ax hierarchy, and valid-grid utilities."""
 
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 import itertools
 import json
 import math
 import random
-from typing import Any
 import warnings
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
 
 from models.factory import (
     get_model_registration,
@@ -323,7 +323,7 @@ def encode_choice_parameter(
     first = values[0]
     if isinstance(first, list):
         encoded = [json.dumps(v) for v in values]
-        mapping = {enc: list(orig) for enc, orig in zip(encoded, values)}
+        mapping = {enc: list(orig) for enc, orig in zip(encoded, values, strict=True)}
         spec = {
             "name": name,
             "type": "choice",
@@ -670,7 +670,7 @@ def enumerate_valid_combinations(
     valid_pool: list[dict[str, Any]] = []
     seen_canon: set[tuple[Any, ...]] = set()
     for combo in itertools.product(*lists):
-        raw_params = {**fixed_overrides, **dict(zip(keys, combo))}
+        raw_params = {**fixed_overrides, **dict(zip(keys, combo, strict=True))}
         canon_params = canonicalize_hierarchy_params(
             raw_params,
             fixed_keys=fixed_keys,
@@ -711,7 +711,7 @@ def pick_unseen_valid_combo(
     if space_ctx.pool_keys is not None:
         unseen = [
             p
-            for p, k in zip(valid_pool, space_ctx.pool_keys)
+            for p, k in zip(valid_pool, space_ctx.pool_keys, strict=True)
             if k not in seen_keys
         ]
     else:

@@ -11,7 +11,11 @@ from pydantic import (
     model_validator,
 )
 
-_VALID_SPLIT_NAMES: tuple[str, ...] = ("train", "val", "test")
+_VALID_SPLIT_NAMES: tuple[Literal["train", "val", "test"], ...] = (
+    "train",
+    "val",
+    "test",
+)
 
 
 def _reject_bool_int(val: Any, info: Any) -> Any:
@@ -549,7 +553,8 @@ class SplittingConfig(BaseModel):
         group_to_splits: dict[str, list[str]] = {}
         for split_name in _VALID_SPLIT_NAMES:
             seen: set[str] = set()
-            for raw_item in assignment.get(split_name, []):
+            items = assignment.get(split_name) or []
+            for raw_item in items:
                 item = raw_item.strip()
                 if not item:
                     raise ValueError(

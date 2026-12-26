@@ -1,6 +1,7 @@
 """Spectral data bundle container and validation."""
 
 from typing import NamedTuple, Self
+
 import numpy as np
 import pandas as pd
 

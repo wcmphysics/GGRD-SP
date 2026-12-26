@@ -1,7 +1,7 @@
 """Dataset classes and regional dataset builders for spectral transfer."""
 
-from typing import Any, Self
 import warnings
+from typing import Any, Self
 
 import numpy as np
 import pandas as pd
