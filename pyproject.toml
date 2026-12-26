@@ -1,0 +1,34 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+extend-exclude = [".venv", ".test_tmp", "output", "docs/archive"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "C901", "TID251"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"torch.cuda".msg = "Execution is strictly CPU-only; do not use torch.cuda."
+"torch.Tensor.cuda".msg = "Execution is strictly CPU-only; do not use .cuda()."
+
+[tool.mypy]
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+disallow_untyped_defs = true
+check_untyped_defs = true
+ignore_missing_imports = true
+follow_imports = "silent"
+files = [
+    "main.py",
+    "schemas",
+    "utility/stage_runners.py",
+    "utility/run_output.py",
+    "denoise/orchestration.py",
+    "diagnostics/orchestration.py",
+    "models/orchestration.py",
+    "models/residual_stage.py",
+    "visualization/dispatcher.py",
+    "visualization/registry.py",
+]
