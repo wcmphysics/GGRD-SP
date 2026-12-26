@@ -19,5 +19,5 @@
       "reason": "Schemas must not import other project packages"
     }
   ],
-  "exclude_directories": ["tests", "skills", "output", "docs", "experiments", "config"]
+  "exclude_directories": ["tests", "skills", "output", "docs", "experiments", "config", ".agents", ".pytest_cache"]
 }

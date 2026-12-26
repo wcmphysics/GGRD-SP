@@ -8,12 +8,32 @@ description: Analyze Python module dependencies against tier rules and generate 
 Read the repository's `AGENTS.md` and confirm that the tier mapping matches
 its modularity rules. The bundled rules describe GGRD-SP. For another repository,
 provide a rules JSON file with ordered module patterns and tier numbers. Lower
-numbers represent higher tiers. Equal-tier dependencies within the same
-top-level package are allowed. Upward dependencies and equal-tier dependencies
-across packages violate the rules. Explicit forbidden dependencies take precedence.
+numbers represent higher tiers. Cross-package imports must satisfy
+`source_tier <= target_tier`. Same-package imports are allowed. The graph's
+explicit forbidden dependencies take precedence over tier ordering.
 Optional `forbidden_dependencies` rules match source and target module patterns
 before tier ordering. The bundled mapping identifies orchestrators explicitly
 and forbids visualization imports of domain compute modules.
+
+For a command-line architecture check, run
+
+```powershell
+.\.venv\Scripts\python.exe skills/module-dependency-graph/scripts/check_architecture.py
+```
+
+The checker scans all Python files except `.venv`, `.git`, `__pycache__`,
+`output`, `.pytest_cache`, `.agents` and `tests`. It checks cross-package
+tier ordering, module and package cycles, and imports from `schemas` into
+other project packages. Imports within `schemas` and external imports are
+allowed. Cross-package dependencies with missing tiers fail the check.
+
+Exit 0 means clean. Exit 1 reports findings with import and target locations.
+Target lines use the imported definition when available and line 1 otherwise.
+Cycle reports show representative paths. The checker validates these rules
+independently of the graph's additional forbidden-dependency rules.
+Use `--root PATH` and `--rules PATH` to select another project and tier map.
+The checker uses the fixed exclusions above even when the rules file specifies
+different graph exclusions.
 
 Run the scanner from the repository root using the project's Python environment.
 For GGRD-SP on Windows, for example

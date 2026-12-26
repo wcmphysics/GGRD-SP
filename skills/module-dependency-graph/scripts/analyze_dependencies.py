@@ -82,12 +82,17 @@ def module_name(path: Path) -> str:
     return ".".join(parts)
 
 
+def raise_walk_error(error: OSError) -> None:
+    """Stop scanning when a directory cannot be read."""
+    raise error
+
+
 def discover_modules(root: Path, rules: dict[str, Any]) -> dict[str, Module]:
     """Parse project Python files without importing or executing them."""
     modules = {}
     excluded = {".git", ".venv", "__pycache__", *rules.get("exclude_directories", [])}
-    for directory, directories, files in os.walk(root):
-        directories[:] = sorted(name for name in directories if name not in excluded and not name.startswith("."))
+    for directory, directories, files in os.walk(root, onerror=raise_walk_error):
+        directories[:] = sorted(name for name in directories if name not in excluded)
         for filename in sorted(files):
             if not filename.endswith(".py"):
                 continue
@@ -272,12 +277,11 @@ def edge_status(source: Module, target: Module | None, rules: dict[str, Any]) ->
                 return "violation", rule["reason"]
     if target is not None and source.name == target.name:
         return "allowed", "Within the same module"
-    if (target is not None and source.tier is not None and source.tier == target.tier
-            and source.name.split(".")[0] == target.name.split(".")[0]):
+    if target is not None and source.name.split(".")[0] == target.name.split(".")[0]:
         return "allowed", "Within the same package"
     if target is None or source.tier is None or target.tier is None:
         return "warning", "Local dependency has an unknown module or tier"
-    if target.tier <= source.tier:
+    if target.tier < source.tier:
         return "violation", f"Tier {source.tier} cannot depend on tier {target.tier}"
     return "allowed", f"Tier {source.tier} may depend on tier {target.tier}"
 

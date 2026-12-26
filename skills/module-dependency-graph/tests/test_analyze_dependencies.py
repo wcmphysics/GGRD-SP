@@ -77,16 +77,16 @@ class DependencyScannerTests(unittest.TestCase):
         self.rules["tiers"].append({"pattern": "^peer$", "tier": 1, "label": "Peer"})
         graph = scanner.analyze(self.root, self.rules)
         statuses = {edge["target"]: edge["status"] for edge in graph["edges"]}
-        self.assertEqual(statuses, {"domain.b": "allowed", "peer": "violation", "main": "violation",
+        self.assertEqual(statuses, {"domain.b": "allowed", "peer": "allowed", "main": "violation",
                                     "shared": "allowed", "other": "warning"})
 
-    def test_upward_dependency_within_package_is_a_violation(self) -> None:
-        """Allow peers while preserving the hierarchy inside a package."""
+    def test_upward_dependency_within_package_is_allowed(self) -> None:
+        """Apply tier ordering across package boundaries."""
         self.write("domain/helper.py", "import domain.orchestration\n")
         self.write("domain/orchestration.py", "")
         self.rules["tiers"].insert(0, {"pattern": "^domain\\.helper$", "tier": 2, "label": "Helper"})
         edge = scanner.analyze(self.root, self.rules)["edges"][0]
-        self.assertEqual(edge["status"], "violation")
+        self.assertEqual(edge["status"], "allowed")
 
     def test_html_escapes_script_terminators(self) -> None:
         """Keep source-derived JSON inside the data script element."""
