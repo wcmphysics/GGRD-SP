@@ -3982,6 +3982,7 @@
     }
   },
   "required": [
+    "data_generation",
     "quantification"
   ],
   "title": "PipelineConfig",

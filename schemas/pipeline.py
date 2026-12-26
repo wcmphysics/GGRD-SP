@@ -84,18 +84,11 @@ def _validate_one_homo_film(
         )
 
 
-def _default_data_generation_config() -> DataGenerationConfig:
-    """Build DataGenerationConfig via runtime validation factory."""
-    return DataGenerationConfig.model_validate({})
-
-
 class PipelineConfig(BaseModel):
     """Root configuration schema for the GGRD-SP spectral transfer pipeline."""
 
     global_: GlobalConfig = Field(default_factory=GlobalConfig, alias="global")
-    data_generation: DataGenerationConfig = Field(
-        default_factory=_default_data_generation_config
-    )
+    data_generation: DataGenerationConfig
     pairing: PairingConfig = Field(default_factory=PairingConfig)
     normalization: NormalizationConfig = Field(
         default_factory=NormalizationConfig

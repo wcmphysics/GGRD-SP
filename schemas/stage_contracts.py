@@ -20,6 +20,8 @@ def _freeze_value(value: Any) -> Any:
         return MappingProxyType({k: _freeze_value(v) for k, v in value.items()})
     if isinstance(value, (list, tuple)):
         return tuple(_freeze_value(item) for item in value)
+    if isinstance(value, (set, frozenset)):
+        return frozenset(_freeze_value(item) for item in value)
     return value
 
 
