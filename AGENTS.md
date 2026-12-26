@@ -16,7 +16,9 @@ This project is transitioning from funtionality-based to business(or purpose)-ba
 | `utility/` | Config loading/IO, pairing, splitting, preprocessing, normalization, standardization, patching, quantification, evaluation, reporting |
 | `diagnostics/` | Data diagnostic metrics and compute orchestrator |
 | `visualization/` | Plotting modules, `PlotSpec` registry, and dispatcher |
-| `tests/` | Test suite (`test_*.py`) and shared `helpers.py` |
+| `tests/` | Unit tests (`scientific/`, `contracts/`, `rendering/`) and shared `helpers.py` |
+| `skills/` | Workspace agent skills (`audit-all`, `audit-package-dependency`, `audit-test-suite`) |
+| `.agents/skills.json` | Discovery manifest pointing Antigravity to top-level `skills/` |
 | `output/` | For storing output artifact from a run|
 | `docs/` | Documentation |
 
@@ -91,6 +93,7 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
 - **Stage column contracts:** Update `STAGE_COLUMN_CONTRACTS` (`schemas/stage_contracts.py`) and `EXTRA_PREDICTION_METRIC_COLS` (`models/prediction_metadata.py`, Stage 10) when adding, renaming, or removing `df_meta` columns.
 - Keep coupling between modules low.
 - When merging or splitting modules, don't leave facade modules or re-exports behind for backward compatibility.
+- **Audit skills:** Name repository audit skills with the `audit-*` prefix, and keep `audit-all` as the single top-level multi-gate orchestrator (individual audit skills must not duplicate multi-gate runners).
 
 ### 6. Configuration
 - **Per-run outputs:** Each `main.py` run writes all outputs (resolved config with git commit label, `terminal_output.log`, metric CSVs, BO files, and enabled plots when `show_plots` is active) into `output/YYYYMMDD_HHMMSS_<experiment>/`.
