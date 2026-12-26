@@ -50,6 +50,7 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
 - Execution is strictly CPU-only (CUDA/GPU is disabled and should not be used).
 - Run Python only through `.\.venv\Scripts\python.exe`, from the repository root.
 - Run tests with `.\.venv\Scripts\python.exe -m unittest discover -s tests`.
+- Run architectural tier and cycle checks with `.\.venv\Scripts\python.exe skills/module-dependency-graph/scripts/check_architecture.py`.
 - Run main.py in headless mode (by passing the argument `--headless`) to suppress plotting window during test, otherwise the program never ends 
 
 ### 2. Workflow
@@ -83,6 +84,8 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
 - **Intra-package imports:** Any module inside a package may import any other module of that same package as long as there is **no import cycle**.
 - **Inter-package imports:** For two modules from different packages, a source module may import a target module only if the target package's tier is strictly lower than the source package's tier (`target_package_tier > source_package_tier`).
 - **Explicit compute → render separation:** Compute orchestrators (e.g., `diagnostics.run_data_diagnostics`) produce typed contracts in `schemas/contracts.py` (e.g., `DiagnosticsResult`), which `main.py` passes explicitly into `visualization.dispatch_visualizations`. Never bury domain computation inside plotting functions.
+- **Flat sequential orchestration in `main.py`:** `main()` coordinates the numbered pipeline stages sequentially through typed stage contracts (`schemas/contracts.py`, `schemas/bundle.py`). Do not put inline DataFrame/config mutations, scientific transformations, or per-plot `if` branching inside `main.py`.
+- **Strict plot independence:** Core scientific outputs (bundles, `df_meta` columns, trained weights, and saved CSV metric tables) must be identical across all `show_plots` modes and plot toggle settings. When an optional pipeline transformation is disabled (e.g., `apply_denoise: false`) while a plot toggle that requires its outputs is enabled, emit a `UserWarning` and skip rendering that plot rather than running disabled transformations behind the scenes.
 - Keep coupling between modules low.
 - When merging or splitting modules, don't leave facade modules or re-exports behind for backward compatibility.
 
