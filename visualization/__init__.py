@@ -5,12 +5,6 @@ from visualization.dispatcher import (
     DEFAULT_PLOT_TOGGLES,
     dispatch_visualizations,
 )
-from visualization.plot_delta_e_benchmark import (
-    generate_delta_e_benchmark_plots,
-    plot_film_ablation_heatmap,
-    plot_metric_vs_delta_e_ratio,
-    plot_per_region_error_vs_delta_e,
-)
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_energy_shift import (
     plot_energy_shift_diagnostics,
@@ -92,7 +86,6 @@ __all__ = [
     "PLOT_REGISTRY",
     "PlotSpec",
     "dispatch_visualizations",
-    "generate_delta_e_benchmark_plots",
     "get_diagnostic_plot_specs",
     "get_registered_plots",
     "has_paired_split_session",
@@ -105,7 +98,6 @@ __all__ = [
     "plot_energy_shift_diagnostics",
     "plot_energy_shift_vs_die",
     "plot_energy_shift_vs_time",
-    "plot_film_ablation_heatmap",
     "plot_flux_and_averaged_intensity_vs_time",
     "plot_fourier_comparison",
     "plot_gp_die_flux_timeline",
@@ -113,7 +105,6 @@ __all__ = [
     "plot_gp_hyperparameter_convergence",
     "plot_intensity_ratio_diagnostics",
     "plot_max_intensity_vs_time",
-    "plot_metric_vs_delta_e_ratio",
     "plot_normalized_max_intensity_vs_time",
     "plot_overlap_binned_spread",
     "plot_overlap_delta_xy_map",
@@ -122,7 +113,6 @@ __all__ = [
     "plot_overlap_multiregion_and_shape",
     "plot_overlap_prior_shot_distance",
     "plot_pairing_timeline",
-    "plot_per_region_error_vs_delta_e",
     "plot_prediction_comparison",
     "plot_ratio_calendar_timeline",
     "plot_ratio_spatial_xy",
