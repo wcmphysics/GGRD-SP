@@ -297,9 +297,14 @@ def _resolve_session_split_sets(
     # Dispatch to explicit, grouped, or random session splitting strategy.
     method = str(cfg.get("method", "random")).lower()
     if method == "direct":
+        direct_cfg = cfg.get("direct_assignment")
+        if not isinstance(direct_cfg, dict):
+            raise ValueError(
+                "method='direct' requires a 'direct_assignment' mapping."
+            )
         train_s, val_s, test_s = _execute_direct_split(
             source_sessions,
-            cfg.get("direct_assignment"),
+            direct_cfg,
             allow_unassigned=bool(cfg.get("allow_unassigned", False)),
         )
     elif method == "material":

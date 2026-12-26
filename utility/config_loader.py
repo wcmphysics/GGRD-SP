@@ -321,22 +321,24 @@ def _inject_evaluation_settings(
 ) -> None:
     """Inject metrics, quantification, and visualization config defaults."""
     cost = resolved.get("cost", {})
-    norm_by_max = (
+    raw_norm_by_max = (
         cost.get("normalized_by_target_max", True)
         if isinstance(cost, dict)
         else True
     )
+    norm_by_max = True if raw_norm_by_max is None else bool(raw_norm_by_max)
     metrics_rep = resolved.setdefault("metrics_report", {})
     if isinstance(metrics_rep, dict):
         _inject_metrics_defaults(metrics_rep, norm_by_max)
-    sec = resolved.get("second_stage")
+    sec = resolved.setdefault("second_stage", {})
     if isinstance(sec, dict):
         sec_cost = sec.get("cost", {})
-        sec_norm = (
+        raw_sec_norm = (
             sec_cost.get("normalized_by_target_max", norm_by_max)
             if isinstance(sec_cost, dict)
             else norm_by_max
         )
+        sec_norm = norm_by_max if raw_sec_norm is None else bool(raw_sec_norm)
         sec_metrics = sec.setdefault("metrics_report", {})
         if isinstance(sec_metrics, dict):
             _inject_metrics_defaults(sec_metrics, sec_norm)
@@ -524,34 +526,37 @@ def resolve_pipeline_config(
     )
 
     # Propagate resolved global context into all downstream stage sections.
-    context = {
+    unified_model = bool(
+        global_cfg.get("unified_model", global_defaults.unified_model)
+    )
+    apply_denoise = bool(
+        global_cfg.get("apply_denoise", global_defaults.apply_denoise)
+    )
+    example_region = str(
+        global_cfg.get("example_region", global_defaults.example_region)
+    )
+    context: dict[str, Any] = {
         "source_tool": source_tool,
         "target_tool": target_tool,
         "material": material,
         "regions": regions,
         "model_type": model_type,
         "use_sliding_window": use_sliding_window,
-        "unified_model": bool(
-            global_cfg.get("unified_model", global_defaults.unified_model)
-        ),
-        "apply_denoise": bool(
-            global_cfg.get("apply_denoise", global_defaults.apply_denoise)
-        ),
-        "example_region": str(
-            global_cfg.get("example_region", global_defaults.example_region)
-        ),
+        "unified_model": unified_model,
+        "apply_denoise": apply_denoise,
+        "example_region": example_region,
     }
     _inject_declarative_defaults(resolved, context)
     _inject_preprocessing_and_denoise_settings(
         resolved,
-        context["example_region"],
+        example_region,
     )
     # Populate material elements and vocabulary before deep-copying film config.
     _resolve_materials_and_vocab(resolved)
     _inject_model_and_training_settings(
         resolved,
         model_type,
-        context["unified_model"],
+        unified_model,
         regions,
         use_energy_input_channels,
     )

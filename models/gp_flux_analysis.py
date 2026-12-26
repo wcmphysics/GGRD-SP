@@ -308,7 +308,8 @@ def precompute_gp_plot_data(
     """Precompute requested NumPy plot arrays for the configured plot_die."""
     if not precompute_timeline and not precompute_kernel_contributions:
         return {}
-    plot_sec = cfg.get("plot") if isinstance(cfg.get("plot"), dict) else {}
+    plot_sec_raw = cfg.get("plot")
+    plot_sec = plot_sec_raw if isinstance(plot_sec_raw, dict) else {}
     raw_die = plot_sec.get("plot_die")
     if raw_die is None:
         raw_die = cfg.get("plot_die")

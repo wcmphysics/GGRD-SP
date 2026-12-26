@@ -160,7 +160,9 @@ def _build_kernel(
     initial = np.clip(kernel_cfg["initial_lengthscale_ev"], ls_min, ls_max)
     if batch_size is None:
         batch_shape = torch.Size()
-        lower, upper, init_val = float(ls_min), float(ls_max), float(initial)
+        lower: float | torch.Tensor = float(ls_min)
+        upper: float | torch.Tensor = float(ls_max)
+        init_val: float | torch.Tensor = float(initial)
     else:
         batch_shape = torch.Size([batch_size])
         lower, upper, init_val = (

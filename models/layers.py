@@ -58,7 +58,7 @@ class SafeBatchNorm1d(nn.BatchNorm1d):
                 self.weight,
                 self.bias,
                 training=False,
-                momentum=self.momentum,
+                momentum=0.1 if self.momentum is None else self.momentum,
                 eps=self.eps,
             )
         return super().forward(x)
@@ -91,6 +91,8 @@ class BaseSpectralModel1D(nn.Module):
     supports_energy_input_channels: bool = True
     accepts_energy: bool = False
     requires_energy: bool = False
+    film_gen: FiLMGenerator | None
+    shortcut_film_gen: FiLMGenerator | None
 
     def _init_film_shortcut(self, cfg: dict[str, Any]) -> None:
         """Initialize optional FiLM-scaled global shortcut generator."""
@@ -397,7 +399,7 @@ def model_encodes_energy(model: nn.Module) -> bool:
 def forward_spectral_model(
     model: nn.Module,
     x: torch.Tensor,
-    cond: dict[str, torch.Tensor] | None = None,
+    cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
     energy: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Invoke model forward pass with optional FiLM conditioning and energy."""

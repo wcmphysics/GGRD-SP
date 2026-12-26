@@ -183,6 +183,7 @@ class RotaryPositionEmbedding1D(nn.Module):
         bounds = _validate_wavelength_bounds(
             wavelength_bounds_ev, "rope_wavelength_bounds_ev"
         )
+        self.inv_freq: torch.Tensor
         self.head_dim = head_dim
         self.wavelength_bounds_ev = bounds
         inv_freq = _compute_log_spaced_inv_freq(head_dim // 2, bounds)
@@ -272,7 +273,9 @@ class MacroEnergyPositionalEncoding1D(nn.Module):
         initial_scale: float = 0.1,
         wavelength_bounds_ev: tuple[float, float] = (50.0, 4000.0),
     ) -> None:
+        inv_freq: torch.Tensor
         super().__init__()
+        self.inv_freq: torch.Tensor
         self.d_model = validate_positive_int(d_model, "d_model")
         bounds = _validate_wavelength_bounds(
             wavelength_bounds_ev, "macro_wavelength_bounds_ev"
@@ -881,11 +884,12 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
         tokens = fused.transpose(1, 2)
         if self.energy_pos_encoding_mode == "rope_and_macro":
             tokens = tokens + self.pos_encoding(energy_2d)
-            shared_rope = (
-                self.energy_layers[0].attn.rope(energy_2d)
-                if len(self.energy_layers) > 0
-                else None
-            )
+            shared_rope: tuple[torch.Tensor, torch.Tensor] | None = None
+            if len(self.energy_layers) > 0:
+                first_attn = self.energy_layers[0].attn
+                rope_mod = getattr(first_attn, "rope", None)
+                if callable(rope_mod):
+                    shared_rope = rope_mod(energy_2d)
             for layer in self.energy_layers:
                 tokens = layer(
                     tokens, energy_2d=energy_2d, rope_cos_sin=shared_rope

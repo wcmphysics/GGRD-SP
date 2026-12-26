@@ -62,8 +62,8 @@ def _build_original_index_lookup(
 
         tgt_m = getattr(row, "target_measurement_id", None)
         tgt_s = getattr(row, "target_spectrum_index", None)
-        tgt_m_str = str(tgt_m) if pd.notna(tgt_m) else None
-        tgt_s_int = int(tgt_s) if pd.notna(tgt_s) else None
+        tgt_m_str = str(tgt_m) if tgt_m is not None and pd.notna(tgt_m) else None
+        tgt_s_int = int(tgt_s) if tgt_s is not None and pd.notna(tgt_s) else None
         if tgt_m_str is not None or tgt_s_int is not None:
             src_idx_to_tgt[s_idx] = (tgt_m_str, tgt_s_int)
             meas_die_reg_to_tgt[key] = (tgt_m_str, tgt_s_int)
@@ -362,8 +362,8 @@ def _build_orig_lookups_and_row_map(
         meas_die_reg_to_spec[key] = s_idx
         tgt_m = getattr(row, "target_measurement_id", None)
         tgt_s = getattr(row, "target_spectrum_index", None)
-        tgt_m_str = str(tgt_m) if pd.notna(tgt_m) else None
-        tgt_s_int = int(tgt_s) if pd.notna(tgt_s) else None
+        tgt_m_str = str(tgt_m) if tgt_m is not None and pd.notna(tgt_m) else None
+        tgt_s_int = int(tgt_s) if tgt_s is not None and pd.notna(tgt_s) else None
         if tgt_m_str is not None or tgt_s_int is not None:
             src_idx_to_tgt[s_idx] = (tgt_m_str, tgt_s_int)
             meas_die_reg_to_tgt[key] = (tgt_m_str, tgt_s_int)

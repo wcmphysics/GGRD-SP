@@ -429,7 +429,7 @@ def _step_cached_batch(
         torch.Tensor,
         torch.Tensor | None,
         torch.Tensor | None,
-        dict[str, torch.Tensor] | None,
+        dict[str, torch.Tensor] | torch.Tensor | None,
         list[Any] | None,
     ],
     criterion: SpectralLoss,
@@ -513,7 +513,7 @@ def run_dataloader_epoch(
                 raw_e.to(device) if isinstance(raw_e, torch.Tensor) else None
             )
             cond = build_batch_film_condition(model, batch, device)
-            if is_train:
+            if optimizer is not None:
                 optimizer.zero_grad(set_to_none=True)
             yp = forward_spectral_model(model, x, cond=cond, energy=energy_dev)
             loss = calculate_batch_loss(
@@ -526,7 +526,7 @@ def run_dataloader_epoch(
                     "meta": batch.get("meta"),
                 },
             )
-            if is_train:
+            if optimizer is not None:
                 loss.backward()
                 optimizer.step()
             total_loss += loss.item() * len(x)
@@ -609,17 +609,13 @@ def build_optimizer_and_scheduler(
     learning_rate = float(config["learning_rate"])
     min_learning_rate = float(config["min_learning_rate"])
     weight_decay = float(config.get("weight_decay", 0.0))
-    film_cfg = (
-        config.get("film_config")
-        if isinstance(config.get("film_config"), dict)
-        else {}
+    raw_film_cfg = config.get("film_config")
+    film_cfg = raw_film_cfg if isinstance(raw_film_cfg, dict) else {}
+    raw_rel_lr = config.get(
+        "relative_learning_rate",
+        film_cfg.get("relative_learning_rate", 0.1),
     )
-    rel_lr = float(
-        config.get(
-            "relative_learning_rate",
-            film_cfg.get("relative_learning_rate", 0.1),
-        )
-    )
+    rel_lr = 0.1 if raw_rel_lr is None else float(raw_rel_lr)
     scaled_attr = str(config.get("scaled_film_lr_attr", "shortcut_film_gen"))
 
     scaled_module = getattr(model, scaled_attr, None)
@@ -724,6 +720,8 @@ def _eval_validation_loss(
         return float("nan")
     if val_cache is not None:
         return run_cached_epoch(model, val_cache, criterion, ctx["val_ctx"])
+    if val_loader is None:
+        return float("nan")
     return evaluate(model, val_loader, criterion, config={"device": ctx["device"]})
 
 

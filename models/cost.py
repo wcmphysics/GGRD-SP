@@ -130,13 +130,18 @@ class SpectralLoss(nn.Module):
     @staticmethod
     def _compute_model_l2(model: nn.Module) -> torch.Tensor:
         """Retrieve model L2 penalty via hook or multi-dim weight fallback."""
-        if hasattr(model, "get_l2_regularization"):
-            return model.get_l2_regularization()
-        return sum(
+        l2_hook = getattr(model, "get_l2_regularization", None)
+        if callable(l2_hook):
+            res: torch.Tensor = l2_hook()
+            return res
+        terms = [
             torch.sum(p**2)
             for name, p in model.named_parameters()
             if "weight" in name and p.requires_grad and p.dim() > 1
-        )
+        ]
+        if not terms:
+            return torch.zeros(())
+        return torch.stack(terms).sum()
 
     def forward(
         self,

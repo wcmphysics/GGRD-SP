@@ -33,7 +33,9 @@ def trapezoid_integral(
     float | np.ndarray
         The definite integral computed via the trapezoidal rule.
     """
-    trapz_fn = getattr(np, "trapezoid", getattr(np, "trapz", None))
+    trapz_fn = getattr(np, "trapezoid", None) or getattr(np, "trapz", None)
+    if trapz_fn is None:
+        raise RuntimeError("NumPy installation provides neither trapezoid nor trapz.")
     return trapz_fn(y, x, axis=axis)
 
 
@@ -114,9 +116,10 @@ def _populate_hierarchical_flux_and_intensity(
             np.float32
         )
     else:
-        df_res["total_flux_single_region"] = integrate_spectral_flux(
-            sub_intensity, sub_energy, axis=-1
-        ).astype(np.float32)
+        df_res["total_flux_single_region"] = np.asarray(
+            integrate_spectral_flux(sub_intensity, sub_energy, axis=-1),
+            dtype=np.float32,
+        )
 
     die_grp = df_res.groupby(["measurement_id", "die"], sort=False)
     df_res["mean_intensity_single_die"] = die_grp[

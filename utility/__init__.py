@@ -1,6 +1,8 @@
 """Utility module for GGRD-SP spectral processing and synthetic data.
 """
 
+from typing import Any
+
 from schemas.model_specs import NO_SLIDING_WINDOW_MODEL_TYPES
 from utility.config_loader import (
     list_available_experiments,
@@ -188,7 +190,7 @@ _CONFIG_CLI_EXPORTS = frozenset(
 )
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> Any:
     """Lazily expose config_cli helpers to avoid RuntimeWarning on -m."""
     if name in _CONFIG_CLI_EXPORTS:
         from utility import config_cli

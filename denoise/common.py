@@ -1,7 +1,6 @@
 """Shared validation, SNR calculation, and selection utilities for denoise."""
 
-from collections.abc import Callable
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol
 
 import numpy as np
 import pandas as pd
@@ -282,11 +281,21 @@ def select_denoise_rows(
     return selected
 
 
+class _SingleDenoiseFn(Protocol):
+    """Protocol for single-spectrum denoise callables with optional meta."""
+
+    def __call__(
+        self,
+        intensity: np.ndarray,
+        energy: np.ndarray,
+        config: dict[str, Any] | None = None,
+        *,
+        meta: dict[str, Any] | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, tuple[float, float, float]]: ...
+
+
 def run_batch_denoise(
-    single_fn: Callable[
-        [np.ndarray, np.ndarray, dict[str, Any] | None, dict[str, Any] | None],
-        tuple[np.ndarray, np.ndarray, tuple[float, float, float]],
-    ],
+    single_fn: _SingleDenoiseFn,
     intensities: np.ndarray,
     energies: np.ndarray,
     metas: list[dict[str, Any]],

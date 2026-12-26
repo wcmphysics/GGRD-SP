@@ -238,8 +238,9 @@ def _try_prepare_vectorized_sw_inputs(
     needs_energy = (
         getattr(model, "accepts_energy", False) or model_encodes_energy(model)
     )
+    b_size, c_size, s_size = val_x.shape
     val_energy = (
-        extract_dataset_energy(full_val_dataset, tuple(val_x.shape))
+        extract_dataset_energy(full_val_dataset, (b_size, c_size, s_size))
         if needs_energy
         else None
     )

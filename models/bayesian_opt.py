@@ -5,9 +5,9 @@ import math
 import random
 import time
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Sized
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import torch
@@ -109,8 +109,19 @@ def _extract_trial_train_loss(
     return None
 
 
+class _TrialTrainFn(Protocol):
+    """Protocol for BO trial training callables."""
+
+    def __call__(
+        self,
+        train_dataset: Any,
+        val_dataset: Any,
+        config: dict[str, Any],
+    ) -> RegionTrainResult: ...
+
+
 def _execute_trial(
-    train_fn: Callable[[Any, Any, dict[str, Any]], RegionTrainResult],
+    train_fn: _TrialTrainFn,
     train_dataset: Dataset,
     val_dataset: Dataset,
     trial_cfg: dict[str, Any],
@@ -207,15 +218,17 @@ def _resolve_best_ax_result(
     best_searched: dict[str, Any] = {}
     best_val_loss = float("inf")
     try:
-        best_p, metrics = ax_client.get_best_parameters(use_model_predictions=False)
-        if best_p is not None:
-            best_searched = decode_fn(best_p)
-        if (
-            metrics
-            and isinstance(metrics, (tuple, list))
-            and isinstance(metrics[0], dict)
-        ):
-            best_val_loss = float(metrics[0].get("val_loss", float("inf")))
+        best_res = ax_client.get_best_parameters(use_model_predictions=False)
+        if best_res is not None:
+            best_p, metrics = best_res
+            if best_p is not None:
+                best_searched = decode_fn(best_p)
+            if (
+                metrics is not None
+                and isinstance(metrics, (tuple, list))
+                and isinstance(metrics[0], dict)
+            ):
+                best_val_loss = float(metrics[0].get("val_loss", float("inf")))
     except Exception as exc:
         warnings.warn(
             f"ax_client.get_best_parameters() failed ({exc}); "
@@ -570,7 +583,7 @@ def _finalize_ax_search_result(
 
 
 def run_ax_search(
-    train_fn: Callable[[Any, Any, dict[str, Any]], RegionTrainResult],
+    train_fn: _TrialTrainFn,
     train_dataset: Dataset,
     val_dataset: Dataset,
     parameters: list[dict[str, Any]] | None = None,
@@ -664,20 +677,20 @@ def run_ax_search(
 
 
 def _make_sw_cached_train_fn(
-    train_fn: Callable[[Any, Any, dict[str, Any]], RegionTrainResult],
+    train_fn: _TrialTrainFn,
     use_sw: bool,
     full_len: int,
-) -> Callable[[Any, Any, dict[str, Any]], RegionTrainResult]:
+) -> _TrialTrainFn:
     """Wrap train_fn to cache SpectrumPatchDataset by (window_size, stride)."""
     from models.dataset import SpectrumPairDataset, SpectrumPatchDataset
 
     sw_patch_cache: dict[tuple[int, int], SpectrumPatchDataset] = {}
 
     def _cached_train_fn(
-        ds_train: Dataset, ds_val: Dataset, config: dict[str, Any]
+        train_dataset: Any, val_dataset: Any, config: dict[str, Any]
     ) -> RegionTrainResult:
-        eff_train = ds_train
-        if use_sw and isinstance(ds_train, SpectrumPairDataset):
+        eff_train = train_dataset
+        if use_sw and isinstance(train_dataset, SpectrumPairDataset):
             raw_ws = config.get(
                 "window_size_choice", config.get("window_size")
             )
@@ -694,10 +707,10 @@ def _make_sw_cached_train_fn(
             geo = (w_size, s_step)
             if geo not in sw_patch_cache:
                 sw_patch_cache[geo] = SpectrumPatchDataset(
-                    ds_train, window_size=w_size, stride=s_step
+                    train_dataset, window_size=w_size, stride=s_step
                 )
             eff_train = sw_patch_cache[geo]
-        return train_fn(eff_train, ds_val, config=config)
+        return train_fn(eff_train, val_dataset, config=config)
 
     return _cached_train_fn
 
@@ -741,7 +754,7 @@ def optimize_model_hyperparameters(
     use_sw = bool(cfg.get("use_sliding_window", False))
     validate_model_mode_compatibility(model_type, cfg, use_sw)
 
-    if len(train_dataset) == 0:
+    if isinstance(train_dataset, Sized) and len(train_dataset) == 0:
         raise ValueError(
             "optimize_model_hyperparameters requires a non-empty train_dataset."
         )

@@ -72,7 +72,7 @@ def load_rsf_table(
         If 'rsf_table' content is invalid or empty.
     """
     if isinstance(config_or_path, (str, Path)):
-        tbl = _load_rsf_from_yaml(Path(config_or_path))
+        tbl: dict[str, float] | None = _load_rsf_from_yaml(Path(config_or_path))
     elif isinstance(config_or_path, dict):
         tbl = _extract_rsf_from_dict(config_or_path)
         if tbl is None:

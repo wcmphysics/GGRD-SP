@@ -151,28 +151,22 @@ def _build_sliding_window_train_loader(
     cfg: dict[str, Any],
 ) -> tuple[DataLoader, int, int]:
     """Build shuffled patch DataLoader and resolved (window_size, stride)."""
-    is_patched = isinstance(train_dataset, SpectrumPatchDataset)
     ws_cfg_val = explicit_ws if explicit_ws is not None else 15
     if ws_cfg_val < 3:
         raise ValueError(
             "window_size must be >= 3 when sliding window is active, "
             f"got {ws_cfg_val}"
         )
-    w_size = (
-        train_dataset.window_size if is_patched else min(full_len, ws_cfg_val)
-    )
-    s_step = (
-        train_dataset.stride
-        if is_patched
-        else max(1, min(w_size, int(cfg.get("stride", max(1, w_size // 2)))))
-    )
-    train_ds = (
-        train_dataset
-        if is_patched
-        else SpectrumPatchDataset(
+    if isinstance(train_dataset, SpectrumPatchDataset):
+        w_size = train_dataset.window_size
+        s_step = train_dataset.stride
+        train_ds = train_dataset
+    else:
+        w_size = min(full_len, ws_cfg_val)
+        s_step = max(1, min(w_size, int(cfg.get("stride", max(1, w_size // 2)))))
+        train_ds = SpectrumPatchDataset(
             train_dataset, window_size=w_size, stride=s_step
         )
-    )
     loader = DataLoader(
         train_ds,
         batch_size=batch_size,
@@ -196,6 +190,9 @@ def _setup_training_dataloaders(
     if explicit_ws is not None:
         explicit_ws = validate_positive_int(explicit_ws, "window_size")
 
+    val_ds_eff: SpectrumPairDataset | SpectrumPatchDataset = (
+        val_dataset if val_dataset is not None and has_val else train_dataset
+    )
     if use_sw:
         train_loader, w_size, s_step = _build_sliding_window_train_loader(
             train_dataset, full_len, batch_size, explicit_ws, cfg
@@ -205,7 +202,7 @@ def _setup_training_dataloaders(
         seq_len = w_size = s_step = full_len
         train_loader, val_loader = create_dataloaders(
             train_dataset,
-            val_dataset if has_val else train_dataset,
+            val_ds_eff,
             config={"batch_size": batch_size, "shuffle_train": True},
         )
         if not has_val:
@@ -288,7 +285,7 @@ def _build_sw_val_eval_fn(
     has_val: bool,
 ) -> Any:
     """Create sliding-window validation callable using cached tensors."""
-    if not has_val:
+    if not has_val or val_dataset is None:
         return None
     sw_cache = prepare_sw_val_cache(model, val_dataset, criterion, eval_cfg)
     if sw_cache is not None:

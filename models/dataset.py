@@ -1,6 +1,7 @@
 """Dataset classes and regional dataset builders for spectral transfer."""
 
 import warnings
+from collections.abc import Sequence
 from typing import Any, Self
 
 import numpy as np
@@ -209,7 +210,9 @@ class SpectrumPatchDataset(Dataset):
         return torch.stack([self[i]["y"] for i in range(len(self))], dim=0)
 
     @staticmethod
-    def _validate_concatenate_aux_fields(datasets: list[Self]) -> None:
+    def _validate_concatenate_aux_fields(
+        datasets: Sequence["SpectrumPatchDataset"],
+    ) -> None:
         """Validate consistent metadata and energy presence across datasets."""
         has_meta = [len(d.meta_list) == len(d) for d in datasets]
         if any(has_meta) and not all(has_meta):
@@ -246,7 +249,7 @@ class SpectrumPatchDataset(Dataset):
 
     @staticmethod
     def _offset_patch_indices(
-        datasets: list[Self],
+        datasets: Sequence["SpectrumPatchDataset"],
     ) -> list[tuple[int, int, int]]:
         """Re-index patch (spec_idx, start, end) tuples across merged sets."""
         merged_indices: list[tuple[int, int, int]] = []
@@ -269,7 +272,10 @@ class SpectrumPatchDataset(Dataset):
         merged_y = torch.cat([fd.y for fd in full_datasets], dim=0)
         has_all_e = all(fd.energy is not None for fd in full_datasets)
         merged_e = (
-            torch.cat([fd.energy for fd in full_datasets], dim=0)
+            torch.cat(
+                [fd.energy for fd in full_datasets if fd.energy is not None],
+                dim=0,
+            )
             if has_all_e
             else None
         )
@@ -701,7 +707,7 @@ def _concat_present_pair_datasets(
     merged_x = torch.cat([ds.x for ds in present], dim=0)
     merged_y = torch.cat([ds.y for ds in present], dim=0)
     merged_e = (
-        torch.cat([ds.energy for ds in present], dim=0)
+        torch.cat([ds.energy for ds in present if ds.energy is not None], dim=0)
         if all_have_energy
         else None
     )
@@ -738,9 +744,15 @@ def _merge_regional_train_patches(
             f"datasets (is_patch={is_patch})."
         )
     if all(is_patch):
-        merged_train = SpectrumPatchDataset.concatenate(train_sets)
-        return merged_train, merged_train.window_size, merged_train.stride
-    merged_train = _merge_pair_datasets(train_sets)
+        patch_sets = [
+            ds for ds in train_sets if isinstance(ds, SpectrumPatchDataset)
+        ]
+        merged_patch = SpectrumPatchDataset.concatenate(patch_sets)
+        return merged_patch, merged_patch.window_size, merged_patch.stride
+    pair_sets = [
+        ds if isinstance(ds, SpectrumPairDataset) else None for ds in train_sets
+    ]
+    merged_train = _merge_pair_datasets(pair_sets)
     if merged_train is None:
         raise ValueError("Cannot merge regional bundles with empty train sets.")
     w_pts = _require_shared_region_value(bundles, "window_size_points")

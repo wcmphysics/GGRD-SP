@@ -671,8 +671,9 @@ def _synthesize_tool_sessions(
     for meas_num, meas_time in enumerate(tool_times):
         meas_id = f"{mat_name}-{rcp_name}-M-{tool}-{meas_num:05d}"
         t7_code = f"T7_{(meas_num // gen_state['meas_per_t7']) + 1:03d}"
+        thickness_range, temperature_range = gen_state["mat_wafer_ranges"][mat_name]
         thickness, temperature = _sample_wafer_properties(
-            *gen_state["mat_wafer_ranges"][mat_name], wafer_rng
+            thickness_range, temperature_range, wafer_rng
         )
         time_scale = calculate_time_decay_factor(
             meas_time=meas_time,

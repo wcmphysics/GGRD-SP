@@ -100,7 +100,7 @@ def _build_predicted_meta_record(
     if pd.notna(tgt_m):
         rec["target_measurement_id"] = str(tgt_m)
     tgt_s = getattr(row, "target_spectrum_index", None)
-    if pd.notna(tgt_s):
+    if tgt_s is not None and pd.notna(tgt_s):
         rec["target_spectrum_index"] = int(tgt_s)
     for col in EXTRA_PREDICTION_METRIC_COLS:
         if hasattr(row, col):

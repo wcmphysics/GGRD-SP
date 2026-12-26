@@ -189,20 +189,25 @@ class EnergyCurveEvaluator1D(nn.Module):
             energy_scale_ev, "energy_scale_ev"
         )
         if self.mode == "chebyshev":
-            self.proj = nn.Linear(self.degree + 1, 1, bias=False)
+            self.proj: nn.Linear | None = nn.Linear(
+                self.degree + 1, 1, bias=False
+            )
             nn.init.zeros_(self.proj.weight)
-            self.net: nn.Module | None = None
+            self.net: nn.Sequential | None = None
         else:
             hidden = validate_positive_int(mlp_hidden_dim, "energy_mlp_hidden_dim")
+            layer_in = nn.Linear(1, hidden)
+            layer_mid = nn.Linear(hidden, hidden)
+            final_lin = nn.Linear(hidden, 1)
+            nn.init.zeros_(final_lin.weight)
+            nn.init.zeros_(final_lin.bias)
             self.net = nn.Sequential(
-                nn.Linear(1, hidden),
+                layer_in,
                 nn.SiLU(),
-                nn.Linear(hidden, hidden),
+                layer_mid,
                 nn.SiLU(),
-                nn.Linear(hidden, 1),
+                final_lin,
             )
-            nn.init.zeros_(self.net[-1].weight)
-            nn.init.zeros_(self.net[-1].bias)
             self.proj = None
 
     def forward(
@@ -307,6 +312,8 @@ class PhysicalResolutionKernel1D(nn.Module):
                 f"resolution_kernel_points must be an odd integer >= 3, got {k_pts}."
             )
         span = validate_positive_finite_float(span_ev, "resolution_span_ev")
+        self.offsets_ev: torch.Tensor
+        self.delta_center: torch.Tensor
         self.kernel_points = k_pts
         self.padding_mode = padding_mode
         offsets = torch.linspace(-0.5 * span, 0.5 * span, k_pts)

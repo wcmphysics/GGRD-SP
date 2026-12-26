@@ -100,7 +100,14 @@ def _forward_batch_model(
 ) -> torch.Tensor:
     """Dispatch residual-only or full-spectrum forward pass for one batch."""
     if residual_only:
-        return model.predict_residual(bx, cond=cond, energy=be)
+        pred_res_fn = getattr(model, "predict_residual", None)
+        if not callable(pred_res_fn):
+            raise TypeError(
+                f"residual_only=True requires predict_residual() on "
+                f"{type(model).__name__}."
+            )
+        res: torch.Tensor = pred_res_fn(bx, cond=cond, energy=be)
+        return res
     return forward_spectral_model(model, bx, cond=cond, energy=be)
 
 

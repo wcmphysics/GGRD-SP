@@ -44,11 +44,11 @@ def _extract_dict_column(meta: dict[str, Any], key: str, n: int) -> list[Any]:
         and not isinstance(val, (str, bytes))
         and getattr(val, "ndim", 1) >= 1
     )
-    if is_seq and len(val) == n:
+    if val is not None and is_seq and len(val) == n:
         return list(val)
     if n == 1:
         return [val]
-    return list(val) if is_seq else [val] * n
+    return list(val) if (val is not None and is_seq) else [val] * n
 
 
 def _extract_meta_column(meta: Any, key: str, n: int) -> list[Any]:
@@ -331,7 +331,7 @@ def _extract_energy_bounds_tensor(
     encode_energy: bool,
 ) -> torch.Tensor | None:
     """Extract and scale bounding binding energy interval."""
-    we_data = energy_bounds
+    we_data: Any = energy_bounds
     if we_data is None:
         we_from_meta = _extract_meta_column(meta, "energy_bounds", n)
         if any(x is not None for x in we_from_meta):
@@ -684,7 +684,12 @@ class FiLMGenerator(nn.Module):
         self, cond: dict[str, torch.Tensor] | torch.Tensor
     ) -> torch.Tensor:
         """Pack active conditioning dict fields into one 2D tensor."""
-        target_device = self.mlp[0].weight.device
+        first_layer = self.mlp[0]
+        target_device = (
+            first_layer.weight.device
+            if isinstance(first_layer, nn.Linear)
+            else torch.device("cpu")
+        )
         if isinstance(cond, torch.Tensor):
             return cond if cond.device == target_device else cond.to(target_device)
         if any(

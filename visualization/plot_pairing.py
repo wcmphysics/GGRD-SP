@@ -267,7 +267,7 @@ def plot_pairing_timeline(
         f"1-to-1 Measurement Pairing Timeline ({src_tool} -> {tgt_tool})"
     )
     fig.suptitle(fig_title, fontsize=11, fontweight="bold")
-    fig.tight_layout(rect=[0.0, 0.0, 1.0, 0.96])
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.96))
     save_figure(fig, cfg, default_dpi=300, bbox_inches="tight")
     if cfg.get("show"):
         plt.show()

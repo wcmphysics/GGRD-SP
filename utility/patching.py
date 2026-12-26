@@ -195,7 +195,8 @@ def reconstruct_from_patches(
         patches_np = np.asarray(patches)
     patches_np = np.atleast_2d(patches_np)
 
-    w_size = int(cfg.get("window_size", patches_np.shape[1]))
+    raw_w = cfg.get("window_size")
+    w_size = int(patches_np.shape[1] if raw_w is None else raw_w)
     if w_size != patches_np.shape[1]:
         raise ValueError(
             f"window_size ({w_size}) does not match patch width ({patches_np.shape[1]})."

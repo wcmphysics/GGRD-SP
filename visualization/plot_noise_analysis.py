@@ -100,7 +100,8 @@ def _plot_noise_heatmap(df: pd.DataFrame) -> Figure:
         ax.set_xlabel("Region")
         ax.set_ylabel("Die")
         ax.set_title(f"Tool {tool}: mean GP noise sigma")
-    fig.colorbar(image, ax=axes.ravel().tolist(), label="GP noise sigma")
+    if image is not None:
+        fig.colorbar(image, ax=axes.ravel().tolist(), label="GP noise sigma")
     return fig
 
 

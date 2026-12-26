@@ -305,18 +305,25 @@ class ASPP1D(BaseSpectralModel1D):
         self.requires_energy = self.use_energy_input_channels
         stem_in_channels = 3 if self.use_energy_input_channels else 1
 
-        shared_kwargs = {
-            "kernel_size": kernel_size,
-            "use_batch_norm": use_batch_norm,
-            "dropout": dropout,
-            "padding_mode": padding_mode,
-            "bias": self._conv_bias,
-        }
         self.backbone = ResNet1DBackbone(
-            stem_in_channels, backbone_channels, multi_grid, **shared_kwargs
+            stem_in_channels,
+            backbone_channels,
+            multi_grid,
+            kernel_size=kernel_size,
+            use_batch_norm=use_batch_norm,
+            dropout=dropout,
+            padding_mode=padding_mode,
+            bias=self._conv_bias,
         )
         self.aspp = ASPPModule1D(
-            backbone_channels, aspp_channels, aspp_rates, **shared_kwargs
+            backbone_channels,
+            aspp_channels,
+            aspp_rates,
+            kernel_size=kernel_size,
+            use_batch_norm=use_batch_norm,
+            dropout=dropout,
+            padding_mode=padding_mode,
+            bias=self._conv_bias,
         )
         self.film_gen = (
             FiLMGenerator(

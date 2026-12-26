@@ -91,7 +91,8 @@ def plot_shirley_background(
     is_single = len(data.panels) == 1
     if is_single:
         fig, ax = prepare_canvas(cfg.get("ax"), (7, 4.5))
-        axes, axes_flat = ax, [ax]
+        axes: Any = ax
+        axes_flat: Any = [ax]
     else:
         fig, axes, axes_flat = setup_subplot_grid(
             len(data.panels), max_cols=3, col_w=5.0, row_h=3.8

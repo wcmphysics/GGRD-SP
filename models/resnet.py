@@ -61,16 +61,16 @@ def _build_hidden_conv_and_norm_layers(
     """
 
     # CNN layers (1st layer input channel matches 1-channel or 3-channel stem)
-    hidden_convs = [build_conv1d_layer(channels = (in_channels if i == 0 else resnet_channel, resnet_channel),
-                                       kernel_size = kernel_size,
-                                       padding_mode = padding_mode,
-                                       bias = bias,)
-                    for i in range(num_hidden)]
-    hidden_convs = nn.ModuleList(hidden_convs)
+    conv_list = [build_conv1d_layer(channels = (in_channels if i == 0 else resnet_channel, resnet_channel),
+                                    kernel_size = kernel_size,
+                                    padding_mode = padding_mode,
+                                    bias = bias,)
+                 for i in range(num_hidden)]
+    hidden_convs = nn.ModuleList(conv_list)
 
     # batch norm layers if needed, otherwise just identidy layers
-    hidden_bns = [SafeBatchNorm1d(resnet_channel) if use_batch_norm else nn.Identity() for _ in range(num_hidden)]
-    hidden_bns = nn.ModuleList(hidden_bns)
+    bn_list = [SafeBatchNorm1d(resnet_channel) if use_batch_norm else nn.Identity() for _ in range(num_hidden)]
+    hidden_bns = nn.ModuleList(bn_list)
 
     return hidden_convs, hidden_bns
 

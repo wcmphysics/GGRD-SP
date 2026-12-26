@@ -58,7 +58,8 @@ def _compute_region_mappings(
 
 def _extract_film_material_elements(cfg: dict[str, Any]) -> dict[str, set[str]]:
     """Extract material -> element set from film.material_elements."""
-    film_cfg = cfg.get("film") if isinstance(cfg.get("film"), dict) else {}
+    raw_film = cfg.get("film")
+    film_cfg = raw_film if isinstance(raw_film, dict) else {}
     raw_mat_elems = film_cfg.get("material_elements")
     if not isinstance(raw_mat_elems, dict):
         return {}
@@ -74,11 +75,8 @@ def _extract_material_element_map(cfg: dict[str, Any]) -> dict[str, set[str]]:
     from_film = _extract_film_material_elements(cfg)
     if from_film:
         return from_film
-    data_gen = (
-        cfg.get("data_generation")
-        if isinstance(cfg.get("data_generation"), dict)
-        else {}
-    )
+    raw_dg = cfg.get("data_generation")
+    data_gen = raw_dg if isinstance(raw_dg, dict) else {}
     raw_mats = data_gen.get("materials")
     if not isinstance(raw_mats, dict):
         return {}

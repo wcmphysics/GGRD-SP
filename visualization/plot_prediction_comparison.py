@@ -279,7 +279,7 @@ def _render_prediction_comparison_panel(
         has_res,
         conf,
     )
-    if has_res:
+    if is_single and ax_res is not None:
         _render_comparison_residual(
             ax_res, triplets[0], data_orig, data_pred, conf
         )
@@ -290,8 +290,7 @@ def _resolve_comparison_regions(
     src_rows: pd.DataFrame, target_region: str | None, meas_id: str, die: int
 ) -> tuple[list[str], bool]:
     """Resolve region list and single-panel flag for comparison plot."""
-    is_single = target_region is not None
-    if is_single:
+    if target_region is not None:
         if target_region not in src_rows["region"].values:
             raise ValueError(
                 f"No source spectrum matching meas_id='{meas_id}', "

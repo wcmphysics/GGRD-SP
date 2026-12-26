@@ -34,7 +34,8 @@ def _group_gp_result_keys(
     datasets: dict[Any, Any], cfg: dict[str, Any]
 ) -> dict[tuple[str | None, str | None], list[Any]]:
     """Group GP result dataset keys by (material, recipe) applying filters."""
-    plot_sec = cfg.get("plot") if isinstance(cfg.get("plot"), dict) else {}
+    raw_plot = cfg.get("plot")
+    plot_sec = raw_plot if isinstance(raw_plot, dict) else {}
     mat_filter = plot_sec.get("material", cfg.get("material"))
     rcp_filter = plot_sec.get("recipe", cfg.get("recipe"))
 

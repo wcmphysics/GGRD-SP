@@ -85,10 +85,10 @@ def _resolve_intensity_hue(
         df["_hue"] = df["die"].apply(fmt)
         order = [fmt(x) for x in sorted(df["die"].dropna().unique())]
         return "_hue", order
-    order = (
+    cat_order: list[Any] | None = (
         sorted(df[hue].dropna().unique()) if hue in ("tool", "region") else None
     )
-    return hue, order
+    return hue, cat_order
 
 
 def _build_intensity_title(
