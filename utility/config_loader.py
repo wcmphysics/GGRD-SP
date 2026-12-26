@@ -647,9 +647,7 @@ def load_config(
     """
     raw, effective_dir = load_layered_raw_config(file_path, base_dir=base_dir)
     if validate:
-        validated = PipelineConfig.model_validate(
-            raw, context={"stage_configs_merged": True}
-        )
+        validated = PipelineConfig.model_validate(raw)
         raw = validated.to_dict()
     return resolve_pipeline_config(
         raw, config_dir=effective_dir, stage_configs_merged=True

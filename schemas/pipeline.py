@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from schemas.common import GlobalConfig, strip_required_recursive
 from schemas.data import (
@@ -123,22 +123,6 @@ class PipelineConfig(BaseModel):
     )
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    @model_validator(mode="before")
-    @classmethod
-    def merge_model_dedicated_defaults(
-        cls, data: Any, info: ValidationInfo
-    ) -> Any:
-        """Merge dedicated per-model and stage defaults when not pre-merged."""
-        if not isinstance(data, dict):
-            return data
-        cleaned = dict(data)
-        already_merged = bool((info.context or {}).get("stage_configs_merged"))
-        if not already_merged:
-            from utility.config_io import backfill_stage_and_model_defaults
-
-            backfill_stage_and_model_defaults(cleaned)
-        return cleaned
-
     @model_validator(mode="after")
     def validate_model_capabilities_and_1homo(self) -> Self:
         """Enforce architecture capability flags and 1-homogeneity rules."""
@@ -168,14 +152,6 @@ class PipelineConfig(BaseModel):
                 model_type, self.training, self.film, self.bayesian_opt
             )
         return self
-
-    @classmethod
-    def from_yaml(cls, file_path: str | Path) -> Self:
-        """Load and validate pipeline configuration directly from YAML."""
-        from utility.config_io import load_layered_raw_config
-
-        raw, _ = load_layered_raw_config(file_path)
-        return cls.model_validate(raw, context={"stage_configs_merged": True})
 
     def to_dict(self) -> dict[str, Any]:
         """Convert validated schema back into a native Python dictionary."""

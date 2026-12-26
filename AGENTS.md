@@ -78,7 +78,8 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
   - **Tier 0 (Orchestration):** `main.py`
   - **Tier 1 (Domain orchestrators / compute & rendering):** `models/`, `denoise/`, `diagnostics/`, `visualization/` (pure renderers consuming precomputed data/contracts)
   - **Tier 2 (Sub-modules):** internal helpers/submodules within a domain package
-  - **Tier 3 (Bottom shared layers, callable by any higher tier):** `utility/` and `schemas/` (contracts)
+  - **Tier 3 (Shared processing & I/O):** `utility/`
+  - **Tier 4 (Pure schemas & contracts):** `schemas/` (imports nothing from any other project package)
 - **Explicit compute → render separation:** Compute orchestrators (e.g., `diagnostics.run_data_diagnostics`) produce typed contracts in `utility/contracts.py` (e.g., `DiagnosticsResult`), which `main.py` passes explicitly into `visualization.dispatch_visualizations`. Never bury domain computation inside plotting functions.
 - Keep coupling between modules low. Prefix internal helpers with `_`.
 - When merging or splitting modules, don't leave facade modules or re-exports behind for backward compatibility.

@@ -223,9 +223,7 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
         template_path = Path("experiments/experiment_template.yaml")
         raw = yaml.safe_load(template_path.read_text(encoding="utf-8"))
         # Validate standalone without relying on base-config backfill.
-        PipelineConfig.model_validate(
-            raw, context={"stage_configs_merged": True}
-        )
+        PipelineConfig.model_validate(raw)
         cfg = load_config(template_path, validate=True)
         self.assertEqual(cfg["global"]["model_type"], "1homo")
         self.assertEqual(

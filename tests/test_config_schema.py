@@ -20,7 +20,7 @@ from schemas.training import (
     SecondStageConfig,
     TrainConfig,
 )
-from utility.config_io import load_model_yaml
+from utility.config_io import load_layered_raw_config, load_model_yaml
 from utility.config_loader import load_config
 
 
@@ -30,7 +30,8 @@ class TestConfigSchema(unittest.TestCase):
     def test_pipeline_config_from_default_yaml(self) -> None:
         """Verify default config.yaml passes full Pydantic validation."""
         config_path = "config/config.yaml"
-        cfg = PipelineConfig.from_yaml(config_path)
+        raw, _ = load_layered_raw_config(config_path)
+        cfg = PipelineConfig.model_validate(raw)
 
         self.assertIsInstance(cfg, PipelineConfig)
         self.assertEqual(cfg.global_.source_tool, "K4")
@@ -256,8 +257,7 @@ class TestConfigSchema(unittest.TestCase):
                     use_energy_input_channels=False,
                 )
 
-        with open("config/config.yaml", "r", encoding="utf-8") as f:
-            raw_data: dict[str, Any] = yaml.safe_load(f)
+        raw_data, _ = load_layered_raw_config("config/config.yaml")
         raw_data["global"]["model_type"] = "tcn"
         raw_data["global"]["use_energy_input_channels"] = False
         raw_data.setdefault("training", {}).setdefault("train_config", {})[
@@ -332,8 +332,7 @@ class TestConfigSchema(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "Unknown global.model_type"):
             GlobalConfig(model_type="nonexistent_arch")
 
-        with open("config/config.yaml", "r", encoding="utf-8") as f:
-            raw_data: dict[str, Any] = yaml.safe_load(f)
+        raw_data, _ = load_layered_raw_config("config/config.yaml")
         raw_data["global"]["model_type"] = "1homo"
         raw_data["global"]["use_sliding_window"] = False
         raw_data.setdefault("training", {}).setdefault("train_config", {})[
@@ -368,7 +367,8 @@ class TestConfigSchema(unittest.TestCase):
         self.assertEqual(sec_film.die_position_scale_mm, 150.0)
         self.assertEqual(sec_film.num_hidden_layers, 2)
 
-        loaded = PipelineConfig.from_yaml("config/config.yaml")
+        raw_default, _ = load_layered_raw_config("config/config.yaml")
+        loaded = PipelineConfig.model_validate(raw_default)
         self.assertTrue(loaded.film.encode_die_position)
         self.assertFalse(loaded.second_stage.film.encode_die_position)
         self.assertEqual(loaded.film.num_hidden_layers, 2)
