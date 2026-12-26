@@ -1,28 +1,28 @@
 # GGRD-SP — Agent Guide
 
 ## Project Overview
-GGRD-SP is a sequence-to-sequence machine-learning project for **cross-tool XPS spectrum transfer**: given a spectrum measured on a *source* tool, predict the spectrum the same specimen would have produced on a *target* tool. The model learns the systematic difference between tools so as to transfer spectra between tools.
+This is a sequence-to-sequence machine-learning project for **cross-tool XPS spectrum transfer**: given a spectrum measured on a *source* tool, predict the spectrum the same specimen would have produced on a *target* tool.
 
 ## Repository Layout
 This project is transitioning from funtionality-based to business(or purpose)-based layout so new derctory creation is allowed.
 | Path | Contents |
 |------|----------|
 | `main.py` | End-to-end pipeline orchestration |
-| `config/*.yaml` | Experiment overlays (`pmg_pmg_e.yaml`, `nmg_nmg_e.yaml`, `pmg.yaml`, `nmg.yaml`, `pmg_2nd_stage.yaml`, etc.) |
-| `config/base/` | Shared pipeline defaults, stage configs (`data_generation`, `denoise`, `gp_flux`), and per-model YAMLs |
-| `config/config.schema.json` | JSON schema for editor autocomplete/hover docs |
-| `schemas/` | Pydantic v2 validation schemas (`common`, `data`, `denoise`, `model_specs`, `pipeline`, `reporting`, `training`) |
-| `models/` | Datasets, loss, networks, FiLM, training, Bayesian optimization, GP flux, Stage 9B residual models, inference |
-| `denoise/` | Noise analysis and de-noising (`savgol`, `wavelet`, `fourier`, `gp`) |
-| `utility/` | Config loading/IO, `SpectralDataBundle` & contracts, pairing, splitting, preprocessing, normalization, standardization, patching, quantification, evaluation, reporting |
-| `diagnostics/` | Data diagnostic metrics, intensity-ratio/spot-overlap plots, and `PlotSpec` adapters |
-| `benchmarks/` | Standalone ΔE benchmark scripts and benchmark plotting utilities |
-| `visualization/` | Plotting modules, declarative `registry.py`, and 3-state `save_only` dispatcher |
-| `tests/` | `unittest` test suite (`test_*.py`) and shared `helpers.py` |
+| `experiments/*.yaml` | Top-level experiment settings (including a template listing all configurable variables) |
+| `config/` | Shared pipeline defaults and schema for editor autocompletion |
+| `schemas/` | Pydantic v2 validation schemas |
+| `models/` | Datasets, loss, networks, FiLM, training, Bayesian optimization, GP flux, residual models, inference |
+| `denoise/` | Noise analysis and de-noising |
+| `utility/` | Config loading/IO, `SpectralDataBundle`, interface contracts, pairing, splitting, preprocessing, normalization, standardization, patching, quantification, evaluation, reporting |
+| `diagnostics/` | Data diagnostic metrics and compute orchestrator |
+| `visualization/` | Plotting modules, `PlotSpec` registry, and dispatcher |
+| `tests/` | Test suite (`test_*.py`) and shared `helpers.py` |
+| `output/` | For storing output artifact from a run|
 | `docs/` | Documentation |
 
 ## Tech Stack
 Python 3.12 · PyTorch(CPU-only) · GPyTorch · Ax/BoTorch · Pydantic · NumPy · Pandas · SciPy · scikit-learn · PyWavelets · Matplotlib/Seaborn
+
 
 ## Core Data Model
 - **Measurement (session)**: one XPS run of one material on one tool at one time. It produces `N_die` full spectra, each from a die (default 9 dies) on a wafer.
@@ -38,7 +38,7 @@ Python 3.12 · PyTorch(CPU-only) · GPyTorch · Ax/BoTorch · Pydantic · NumPy 
 
 ## Data Regimes & Generalization (QC vs. EXP)
 Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, or `NMG` vs. `NMG_E`):
-- **QC (Quality Confirmation) data** (e.g., `PMG`): wafers deposited under one fixed process recipe with nearly constant thickness and chemical composition. Typically used for `train` and `val`.
+- **QC (Quality Control) data** (e.g., `PMG`): wafers deposited under one fixed process recipe with nearly constant thickness and chemical composition. Typically used for `train` and `val`.
 - **EXP (Experimental) data** (e.g., `PMG_E`): wafers deposited under varied process conditions (thickness, oxidation degree, temperature), producing large shifts in peak ratios and atomic percentages (up to 10–20 at.%). Typically held out as an out-of-distribution `test` set to verify that the model learned the hardware-level tool difference rather than memorizing QC spectra.
 - **1-Homogeneity (`f(c·x) = c·f(x)` for `c > 0`):** essential for generalizing from QC-only training to unseen EXP conditions. Models that rely on additive biases, QC-frozen BatchNorm statistics, or stoichiometry-coupled FiLM features (`encode_relative_intensity`, raw `encode_flux`) memorize QC templates and fail on large EXP shifts. Prefer strictly 1-homogeneous operators (e.g., `model_type: 1homo`, bias-free/BatchNorm-free layers, and hardware-only conditioning) when targeting QC-to-EXP transfer.
 
@@ -74,18 +74,22 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
 - Cyclomatic complexity ≤ 10 per function. Above that, split into single-responsibility helpers.
 
 ### 5. Modularity
-- New features go in dedicated modules under `models/`, `denoise/`, `utility/`, or `visualization/`. Expose them as functions or classes that `main.py` can import. Don't edit `main.py` or other modules unless asked.
+- **Strict tiered dependency hierarchy** (a module cannot import another module of the same or higher tier):
+  - **Tier 0 (Orchestration):** `main.py`
+  - **Tier 1 (Domain orchestrators / compute & rendering):** `models/`, `denoise/`, `diagnostics/`, `visualization/` (pure renderers consuming precomputed data/contracts)
+  - **Tier 2 (Sub-modules):** internal helpers/submodules within a domain package
+  - **Tier 3 (Bottom shared layers, callable by any higher tier):** `utility/` and `schemas/` (contracts)
+- **Explicit compute → render separation:** Compute orchestrators (e.g., `diagnostics.run_data_diagnostics`) produce typed contracts in `utility/contracts.py` (e.g., `DiagnosticsResult`), which `main.py` passes explicitly into `visualization.dispatch_visualizations`. Never bury domain computation inside plotting functions.
 - Keep coupling between modules low. Prefix internal helpers with `_`.
 - When merging or splitting modules, don't leave facade modules or re-exports behind for backward compatibility.
-- **Parameter packaging:** a public function with > 6 parameters takes a config `dict` instead. `_`-prefixed helpers are exempt.
 
 ### 6. Configuration
 - **Per-run outputs:** Each `main.py` run writes all outputs (resolved config with git commit label, `terminal_output.log`, metric CSVs, BO files, and enabled plots when `show_plots` is active) into `output/YYYYMMDD_HHMMSS_<experiment>/`.
-- **Single source of truth:** these shared settings are defined once under `global:` in `config/base/config.yaml` (and overridden per experiment in `config/<experiment>.yaml`) and passed to the stages via `resolve_pipeline_config`:
+- **Single source of truth:** these shared settings are defined once under `global:` in `config/config.yaml` (and overridden per experiment in `experiments/<experiment>.yaml`) and passed to the stages via `resolve_pipeline_config`:
   - `material`, `model_type`, `use_sliding_window`, `apply_denoise`, `unified_model`
   - `source_tool`, `target_tool`, `example_region`
 - **Validation:**
-  - Pydantic (`schemas/`) validates the config when it's loaded.
+  - When adding or modifying schema fields, keep `config/*.schema.json` and `experiments/experiment_template.yaml` in sync.
   - Missing required keys raise an exception that names the missing keys.
   - Defaults live in the YAML or the schema, not in fallback blocks in the code.
 - **No aliases:** never write alias maps or support legacy keys. Unknown keys are tolerated by the schema (`extra="allow"`), and no code may read them as substitutes for canonical keys.
