@@ -48,8 +48,60 @@ def _make_cond(batch_size: int = 2) -> dict[str, torch.Tensor]:
     )
 
 
+_MODEL_EXTRA_CFGS: dict[str, dict[str, object]] = {
+    "resnet": {"resnet_channel": 8, "num_layers": 3},
+    "resnet_1homo": {"resnet_channel": 8, "num_layers": 3},
+    "unet": {"unet_channel": 8, "depth": 2},
+    "unet_1homo": {"unet_channel": 8, "depth": 2},
+    "aspp": {
+        "aspp_backbone_channel": 8,
+        "aspp_channel": 8,
+        "multi_grid": [1, 2],
+        "aspp_rates": [1, 2, 4],
+    },
+    "aspp_1homo": {
+        "aspp_backbone_channel": 8,
+        "aspp_channel": 8,
+        "multi_grid": [1, 2],
+        "aspp_rates": [1, 2, 4],
+    },
+    "aspp_with_transformer": {
+        "aspp_backbone_channel": 8,
+        "aspp_channel": 8,
+        "multi_grid": [1, 2],
+        "aspp_rates": [1, 2, 4],
+        "transformer_heads": 2,
+        "transformer_layers": 1,
+        "transformer_dim_feedforward": 16,
+        "energy_scale_ev": 1000.0,
+    },
+    "inception_time": {
+        "inception_channel": 4,
+        "bottleneck_channels": 4,
+        "kernel_sizes": [3, 5],
+        "num_blocks": 1,
+        "modules_per_block": 1,
+    },
+    "tcn": {"tcn_channel": 8, "dilations": [1, 2]},
+    "fpn": {"fpn_base_channel": 8, "fpn_pyramid_channel": 8, "depth": 2},
+    "1homo": {
+        "micro_refinement_type": "cnn",
+        "micro_refinement_channels": 8,
+        "micro_refinement_depth": 2,
+        "micro_refinement_kernel_size": 3,
+        "use_inelastic_tail": True,
+    },
+    "mlp": {"mlp_hidden_dim": 16, "mlp_num_layers": 2},
+    "mlp_1homo": {"mlp_hidden_dim": 16, "mlp_num_layers": 2},
+    "basis_mlp": {"mlp_hidden_dim": 16, "mlp_num_layers": 2, "basis_modes": 12},
+    "basis_mlp_1homo": {"mlp_hidden_dim": 16, "mlp_num_layers": 2, "basis_modes": 12},
+}
+
+
 def _model_cfg(model_type: str, *, use_film: bool = False) -> dict[str, object]:
     """Return minimal valid config for any registered model_type."""
+    if model_type not in _MODEL_EXTRA_CFGS:
+        raise ValueError(f"Missing test config builder for model_type={model_type!r}")
     base: dict[str, object] = {
         "kernel_size": 3,
         "dropout": 0.0,
@@ -60,54 +112,7 @@ def _model_cfg(model_type: str, *, use_film: bool = False) -> dict[str, object]:
     }
     if use_film:
         base.update(_hardware_film_cfg())
-
-    if model_type in ("resnet", "resnet_1homo"):
-        return {**base, "resnet_channel": 8, "num_layers": 3}
-    if model_type in ("unet", "unet_1homo"):
-        return {**base, "unet_channel": 8, "depth": 2}
-    if model_type in ("aspp", "aspp_1homo"):
-        return {
-            **base,
-            "aspp_backbone_channel": 8,
-            "aspp_channel": 8,
-            "multi_grid": [1, 2],
-            "aspp_rates": [1, 2, 4],
-        }
-    if model_type == "aspp_with_transformer":
-        return {
-            **base,
-            "aspp_backbone_channel": 8,
-            "aspp_channel": 8,
-            "multi_grid": [1, 2],
-            "aspp_rates": [1, 2, 4],
-            "transformer_heads": 2,
-            "transformer_layers": 1,
-            "transformer_dim_feedforward": 16,
-            "energy_scale_ev": 1000.0,
-        }
-    if model_type == "inception_time":
-        return {
-            **base,
-            "inception_channel": 4,
-            "bottleneck_channels": 4,
-            "kernel_sizes": [3, 5],
-            "num_blocks": 1,
-            "modules_per_block": 1,
-        }
-    if model_type == "tcn":
-        return {**base, "tcn_channel": 8, "dilations": [1, 2]}
-    if model_type == "fpn":
-        return {**base, "fpn_base_channel": 8, "fpn_pyramid_channel": 8, "depth": 2}
-    if model_type == "1homo":
-        return {
-            **base,
-            "micro_refinement_type": "cnn",
-            "micro_refinement_channels": 8,
-            "micro_refinement_depth": 2,
-            "micro_refinement_kernel_size": 3,
-            "use_inelastic_tail": True,
-        }
-    raise ValueError(f"Missing test config builder for model_type={model_type!r}")
+    return {**base, **_MODEL_EXTRA_CFGS[model_type]}
 
 
 def _forward(model: nn.Module, model_type: str, x: torch.Tensor, **kwargs: object) -> torch.Tensor:

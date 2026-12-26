@@ -15,8 +15,11 @@ def pair_source_target_spectra(
     df_meta: pd.DataFrame, config: dict | None = None
 ) -> pd.DataFrame:
     """Wrap DataFrame into SpectralDataBundle for pairing unit tests."""
+    df_wrapped = (
+        df_meta.assign(n_points=4) if "n_points" in df_meta.columns else df_meta
+    )
     return _pair_bundle(
-        wrap_meta_as_bundle(df_meta, n_points=4), config=config
+        wrap_meta_as_bundle(df_wrapped, n_points=4), config=config
     ).df_meta
 
 

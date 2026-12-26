@@ -60,6 +60,7 @@ def make_mini_experiment_config(
     cfg = utility.load_config(experiment_path, base_dir="config")
     cfg["data_generation"]["seed"] = 42
     cfg["data_generation"]["n_points"] = 32
+    cfg["data_generation"]["delta_e_ev"] = None
     cfg["data_generation"]["n_die"] = 3
     mat_recipes = cfg["data_generation"]["material_recipes"]
     mat_recipes["PMG"]["TiN_RCP"] = {"K4": 6, "J5": 6}
