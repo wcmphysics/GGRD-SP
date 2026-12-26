@@ -65,6 +65,7 @@ Coarse arrows combine cross-package dependencies and use the highest severity
 among them. Select an arrow to inspect its underlying module dependencies.
 Select a package to inspect internal dependencies, which are omitted from
 Coarse arrows.
+Drag empty graph space with the left mouse button to pan in either view.
 
 The scanner does not infer architectural rules from prose or execute project
 code. Review its mapping, unresolved calls and findings before drawing conclusions.

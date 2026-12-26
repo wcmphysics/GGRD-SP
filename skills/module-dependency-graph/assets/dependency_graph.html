@@ -22,7 +22,8 @@
     .allowed { color: var(--green); } .warning { color: var(--yellow); } .violation { color: var(--red); }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; display: inline-block; }
     main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); height: calc(100vh - 142px); }
-    #viewport { overflow: auto; background: #000; position: relative; }
+    #viewport { overflow: auto; background: #000; position: relative; cursor: grab; }
+    #viewport.panning, #viewport.panning * { cursor: grabbing; user-select: none; }
     #graph { display: block; }
     aside { overflow: auto; padding: 16px; border-left: 1px solid #303030; }
     .tier-title { fill: #ddd; font-size: 14px; font-weight: 600; }
@@ -323,6 +324,32 @@
       scale = Math.max(.35, Math.min(2.5, scale * factor));
       resize();
     }
+    let pan = null;
+    viewport.addEventListener("pointerdown", event => {
+      if (event.pointerType !== "mouse" || event.button !== 0 || event.target.closest(".node, .edge-hit")) return;
+      if (event.target === viewport) {
+        const bounds = viewport.getBoundingClientRect();
+        if (event.clientX >= bounds.left + viewport.clientWidth || event.clientY >= bounds.top + viewport.clientHeight) return;
+      }
+      pan = {id: event.pointerId, x: event.clientX, y: event.clientY,
+        left: viewport.scrollLeft, top: viewport.scrollTop};
+      viewport.setPointerCapture(event.pointerId);
+      viewport.classList.add("panning");
+      event.preventDefault();
+    });
+    viewport.addEventListener("pointermove", event => {
+      if (!pan || event.pointerId !== pan.id) return;
+      viewport.scrollLeft = pan.left - (event.clientX - pan.x);
+      viewport.scrollTop = pan.top - (event.clientY - pan.y);
+    });
+    function endPan(event) {
+      if (!pan || event.pointerId !== pan.id) return;
+      pan = null;
+      viewport.classList.remove("panning");
+    }
+    viewport.addEventListener("pointerup", endPan);
+    viewport.addEventListener("pointercancel", endPan);
+    viewport.addEventListener("lostpointercapture", endPan);
     try {
       data = JSON.parse(document.getElementById("graph-data").textContent);
       const coarseData = aggregatePackages(data);
