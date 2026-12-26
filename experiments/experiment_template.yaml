@@ -239,7 +239,7 @@ standardization:
 # Stage 5b: Session-level train / val / test splitting
 # ==============================================================================
 splitting:
-  # Split strategy: "random", "direct", "code_name", or "material"
+  # Split strategy: "random", "direct", or "material"
   method: "material"
   # Global train fraction (used when method="random" or multi-split groups)
   train_ratio: 0.5
@@ -259,10 +259,6 @@ splitting:
   split_column: "split"
   # Explicit ID mapping for method="direct" (keys: train, val, test)
   direct_assignment: null
-  # Grouping level for method="code_name": material_recipe, material, recipe
-  code_name_level: "material_recipe"
-  # Explicit group mapping for method="code_name" (keys: train, val, test)
-  code_name_assignment: null
   # Per-material split ratios for method="material" (each sums to 1.0)
   material_splits:
     PMG:
@@ -901,8 +897,6 @@ second_stage:
     allow_unassigned: false
     split_column: "split"
     direct_assignment: null
-    code_name_level: "material_recipe"
-    code_name_assignment: null
     # Example when enabled: {PMG: {train: 0.7, val: 0.3, test: 0.0}}
     material_splits: {}
   # Training hyperparameters for the Stage 11 residual CNN

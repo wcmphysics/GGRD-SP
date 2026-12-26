@@ -3111,7 +3111,6 @@
           "enum": [
             "random",
             "direct",
-            "code_name",
             "material"
           ],
           "title": "Method",
@@ -3201,41 +3200,6 @@
           ],
           "default": null,
           "title": "Direct Assignment"
-        },
-        "code_name_level": {
-          "default": "material_recipe",
-          "enum": [
-            "material_recipe",
-            "material",
-            "recipe"
-          ],
-          "title": "Code Name Level",
-          "type": "string"
-        },
-        "code_name_assignment": {
-          "anyOf": [
-            {
-              "additionalProperties": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "propertyNames": {
-                "enum": [
-                  "train",
-                  "val",
-                  "test"
-                ]
-              },
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Code Name Assignment"
         },
         "material_splits": {
           "anyOf": [

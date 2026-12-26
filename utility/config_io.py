@@ -27,7 +27,6 @@ REPLACE_DICT_PATHS: frozenset[tuple[str, ...]] = frozenset(
         ("pairing", "material_time_threshold_hours"),
         ("splitting", "material_splits"),
         ("splitting", "direct_assignment"),
-        ("splitting", "code_name_assignment"),
         ("data_generation", "material_recipes"),
     }
 )

@@ -520,7 +520,7 @@ def _validate_direct_assignment_mapping(
 class SplittingConfig(BaseModel):
     """Session-level train-val-test partitioning parameters."""
 
-    method: Literal["random", "direct", "code_name", "material"] = "random"
+    method: Literal["random", "direct", "material"] = "random"
     train_ratio: float = Field(0.5, ge=0.0, le=1.0)
     val_ratio: float = Field(0.2, ge=0.0, le=1.0)
     test_ratio: float = Field(0.3, ge=0.0, le=1.0)
@@ -530,96 +530,12 @@ class SplittingConfig(BaseModel):
     allow_unassigned: bool = False
     split_column: str = "split"
     direct_assignment: dict[str, list[str]] | None = None
-    code_name_level: Literal["material_recipe", "material", "recipe"] = (
-        "material_recipe"
-    )
-    code_name_assignment: dict[
-        Literal["train", "val", "test"], list[str]
-    ] | None = None
     material_splits: dict[str, MaterialSplitRatios] | None = None
     model_config = ConfigDict(extra="allow")
 
     _strict_ratios = field_validator(
         "train_ratio", "val_ratio", "test_ratio", mode="before"
     )(_reject_bool_number)
-
-    def _collect_group_splits(
-        self,
-        assignment: dict[Literal["train", "val", "test"], list[str]],
-        field_name: str,
-        item_label: str,
-    ) -> dict[str, list[str]]:
-        """Map each configured group name to its assigned splits."""
-        group_to_splits: dict[str, list[str]] = {}
-        for split_name in _VALID_SPLIT_NAMES:
-            seen: set[str] = set()
-            items = assignment.get(split_name) or []
-            for raw_item in items:
-                item = raw_item.strip()
-                if not item:
-                    raise ValueError(
-                        f"{field_name}['{split_name}'] contains an empty "
-                        f"{item_label}."
-                    )
-                if item in seen:
-                    raise ValueError(
-                        f"Duplicate {item_label} '{item}' in "
-                        f"{field_name}['{split_name}']."
-                    )
-                seen.add(item)
-                group_to_splits.setdefault(item, []).append(split_name)
-        return group_to_splits
-
-    def _validate_multi_split_ratios(
-        self,
-        group_to_splits: dict[str, list[str]],
-        item_label: str,
-    ) -> None:
-        """Ensure splits shared by a multi-split group have positive ratios."""
-        ratio_map = {
-            "train": self.train_ratio,
-            "val": self.val_ratio,
-            "test": self.test_ratio,
-        }
-        for group_name, splits in group_to_splits.items():
-            if len(splits) > 1 and any(ratio_map[s] <= 0.0 for s in splits):
-                raise ValueError(
-                    f"{item_label.capitalize()} '{group_name}' is assigned to "
-                    f"multiple splits {splits}, so each must have a positive "
-                    f"ratio; got {ratio_map}."
-                )
-
-    def _validate_group_assignment_config(
-        self,
-        assignment: dict[Literal["train", "val", "test"], list[str]] | None,
-        method_name: str,
-        field_name: str,
-        item_label: str,
-    ) -> None:
-        """Validate group assignment mapping and multi-split ratios."""
-        if not assignment:
-            raise ValueError(
-                f"method='{method_name}' requires '{field_name}' mapping."
-            )
-        group_to_splits = self._collect_group_splits(
-            assignment, field_name, item_label
-        )
-        if not group_to_splits:
-            raise ValueError(
-                f"method='{method_name}' requires at least one {item_label} "
-                f"in '{field_name}'."
-            )
-        if not assignment.get("train"):
-            raise ValueError(
-                f"method='{method_name}' requires at least one {item_label} "
-                "in 'train'."
-            )
-        if not (assignment.get("val") or assignment.get("test")):
-            raise ValueError(
-                f"method='{method_name}' requires at least one {item_label} "
-                "in 'val' or 'test'."
-            )
-        self._validate_multi_split_ratios(group_to_splits, item_label)
 
     def _validate_material_splits(self) -> None:
         """Validate per-material split ratios and train/eval coverage."""
@@ -677,13 +593,6 @@ class SplittingConfig(BaseModel):
                 )
         elif self.method == "direct":
             _validate_direct_assignment_mapping(self.direct_assignment)
-        elif self.method == "code_name":
-            self._validate_group_assignment_config(
-                self.code_name_assignment,
-                "code_name",
-                "code_name_assignment",
-                "code name",
-            )
         elif self.method == "material":
             self._validate_material_splits()
         return self

@@ -13,60 +13,13 @@ from schemas.data import SplittingConfig
 _VALID_SPLIT_NAMES: tuple[str, ...] = ("train", "val", "test")
 
 
-def _extract_code_name(
-    measurement_id: str, level: str = "material_recipe"
-) -> str:
-    """Extract code name from hyphen-formatted or legacy underscore ID."""
-    raw = str(measurement_id).strip()
-    prefix, sep, _ = raw.rpartition("-M-")
-    if sep:
-        mat, rcp_sep, rcp = prefix.partition("-")
-        if not mat or not rcp_sep or not rcp:
-            raise ValueError(
-                f"Malformed '{{material}}-{{recipe}}' prefix in {measurement_id!r}."
-            )
-        if level == "material_recipe":
-            return prefix
-        if level == "material":
-            return mat
-        if level == "recipe":
-            return rcp
-        raise ValueError(
-            f"Unsupported code_name_level {level!r}; expected "
-            "'material_recipe', 'material', or 'recipe'."
-        )
-    if level != "material_recipe":
-        raise ValueError(
-            f"code_name_level={level!r} requires '{{material}}-{{recipe}}-M-...' "
-            f"measurement_id format, got {measurement_id!r}."
-        )
-    code = raw.split("_", 1)[0].strip()
-    if not code:
-        raise ValueError(
-            f"Cannot extract code name from measurement_id {measurement_id!r}."
-        )
-    return code
-
-
-def _invert_group_assignment(
-    group_cfg: dict[str, list[str]],
-) -> dict[str, list[str]]:
-    """Map each configured group name to its eligible split list."""
-    group_to_splits: dict[str, list[str]] = {}
-    for split_name in _VALID_SPLIT_NAMES:
-        for raw_item in group_cfg.get(split_name, []):
-            item = raw_item.strip()
-            group_to_splits.setdefault(item, []).append(split_name)
-    return group_to_splits
-
-
 def _partition_session_group(
     group_name: str,
     sessions: list[str],
     eligible_splits: list[str],
     ratio_map: dict[str, float],
     rng: np.random.Generator,
-    item_label: str = "code name",
+    item_label: str = "material name",
 ) -> dict[str, set[str]]:
     """Partition sessions of one group across its eligible splits."""
     # Single-split groups receive 100% of their sessions directly.
@@ -103,70 +56,6 @@ def _partition_session_group(
         s1: set(shuffled[n0 : n0 + n1]),
         s2: set(shuffled[n0 + n1 :]),
     }
-
-
-def _execute_grouped_split(
-    grouped: dict[str, list[str]],
-    cfg: dict[str, Any],
-    field_name: str,
-    item_label: str,
-) -> tuple[set[str], set[str], set[str]]:
-    """Validate group assignment coverage and partition grouped sessions."""
-    group_to_splits = _invert_group_assignment(cfg[field_name])
-    ratio_map = {
-        "train": cfg["train_ratio"],
-        "val": cfg["val_ratio"],
-        "test": cfg["test_ratio"],
-    }
-
-    # Enforce strict bidirectional coverage between config and paired data.
-    configured_groups = set(group_to_splits.keys())
-    data_groups = set(grouped.keys())
-    unknown_groups = sorted(configured_groups - data_groups)
-    if unknown_groups:
-        raise ValueError(
-            f"{field_name} references unknown {item_label}(s) {unknown_groups} "
-            f"not found in paired measurements. Available: {sorted(data_groups)}."
-        )
-    unassigned_groups = sorted(data_groups - configured_groups)
-    if unassigned_groups and not cfg.get("allow_unassigned", False):
-        raise ValueError(
-            f"Paired measurements contain unassigned {item_label}(s): "
-            f"{unassigned_groups}. All paired {item_label}s must be assigned "
-            f"in {field_name}."
-        )
-
-    # Partition each group across its assigned splits with shared RNG.
-    rng = np.random.default_rng(cfg.get("seed"))
-    split_sets: dict[str, set[str]] = {"train": set(), "val": set(), "test": set()}
-    for group_name in sorted(data_groups & configured_groups):
-        partitioned = _partition_session_group(
-            group_name,
-            grouped[group_name],
-            group_to_splits[group_name],
-            ratio_map,
-            rng,
-            item_label=item_label,
-        )
-        for split_name, sess_set in partitioned.items():
-            split_sets[split_name].update(sess_set)
-
-    return split_sets["train"], split_sets["val"], split_sets["test"]
-
-
-def _execute_code_name_split(
-    source_sessions: np.ndarray,
-    cfg: dict[str, Any],
-) -> tuple[set[str], set[str], set[str]]:
-    """Partition paired source sessions by measurement_id code name."""
-    code_level = str(cfg.get("code_name_level", "material_recipe"))
-    grouped: dict[str, list[str]] = {}
-    for session_id in sorted(str(s) for s in source_sessions):
-        code = _extract_code_name(session_id, level=code_level)
-        grouped.setdefault(code, []).append(session_id)
-    return _execute_grouped_split(
-        grouped, cfg, "code_name_assignment", "code name"
-    )
 
 
 def _filter_paired_source_rows(
@@ -413,10 +302,6 @@ def _resolve_session_split_sets(
             cfg.get("direct_assignment"),
             allow_unassigned=bool(cfg.get("allow_unassigned", False)),
         )
-    elif method == "code_name":
-        train_s, val_s, test_s = _execute_code_name_split(
-            source_sessions, cfg
-        )
     elif method == "material":
         if df_meta is None:
             raise ValueError(
@@ -437,7 +322,7 @@ def _resolve_session_split_sets(
     else:
         raise ValueError(
             f"Unknown splitting method '{method}'. Choose 'random', 'direct', "
-            "'code_name', or 'material'."
+            "or 'material'."
         )
     return {"train": train_s, "val": val_s, "test": test_s}
 
