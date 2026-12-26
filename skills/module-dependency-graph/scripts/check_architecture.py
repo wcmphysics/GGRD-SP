@@ -7,6 +7,7 @@ import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from analyze_dependencies import Module, discover_modules, import_base, read_rules
 
@@ -126,13 +127,78 @@ def package(name: str) -> str:
     return name.split(".")[0]
 
 
+def _check_forbidden_dependencies(
+    dependencies: list[Dependency], rules: dict[str, Any]
+) -> list[Dependency]:
+    """Return dependencies matching any configured forbidden_dependencies rule."""
+    forbidden_rules = rules.get("forbidden_dependencies", [])
+    violations: list[Dependency] = []
+    for edge in dependencies:
+        for rule in forbidden_rules:
+            if re.search(rule["source"], edge.source) and re.search(rule["target"], edge.target):
+                violations.append(edge)
+                break
+    return violations
+
+
+def _check_module_banned_imports(module: Module, banned_roots: set[str]) -> list[str]:
+    """Find imports whose top-level package appears in banned_roots."""
+    violations: list[str] = []
+    for node in ast.walk(module.tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] in banned_roots:
+                    violations.append(f"{module.path} ({node.lineno}): banned import '{alias.name}'")
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module.split(".")[0] in banned_roots:
+                violations.append(f"{module.path} ({node.lineno}): banned import '{node.module}'")
+    return violations
+
+
+def _check_single_orchestration_rule(module: Module, rule: dict[str, Any]) -> list[str]:
+    """Check one orchestration-only module for compute imports, writes, and branches."""
+    violations = _check_module_banned_imports(module, set(rule.get("banned_imports", [])))
+    if rule.get("forbid_subscript_writes", False):
+        for node in ast.walk(module.tree):
+            if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                violations.append(f"{module.path} ({node.lineno}): subscript mutation not allowed")
+    if rule.get("forbid_branches_in_function", False):
+        fn_name = rule.get("function")
+        target_fn = next(
+            (n for n in module.tree.body if isinstance(n, ast.FunctionDef) and n.name == fn_name),
+            None,
+        )
+        if target_fn is None:
+            violations.append(f"{module.path} (1): required orchestration function '{fn_name}' not found")
+        else:
+            for node in ast.walk(target_fn):
+                if isinstance(node, (ast.If, ast.IfExp)):
+                    violations.append(
+                        f"{module.path} ({node.lineno}): {type(node).__name__} branch inside '{fn_name}()'"
+                    )
+    return violations
+
+
+def check_orchestration_purity(modules: dict[str, Module], rules: dict[str, Any]) -> list[str]:
+    """Run all configured orchestration_only_modules AST purity rules."""
+    violations: list[str] = []
+    for rule in rules.get("orchestration_only_modules", []):
+        module = modules.get(rule["module"])
+        if module is not None:
+            violations.extend(_check_single_orchestration_rule(module, rule))
+    return violations
+
+
 def check_architecture(
-    modules: dict[str, Module], dependencies: list[Dependency]
+    modules: dict[str, Module],
+    dependencies: list[Dependency],
+    rules: dict[str, Any] | None = None,
 ) -> dict[str, list]:
-    """Check tier ordering, schema isolation and both dependency graphs."""
+    """Check tier ordering, schema isolation, forbidden deps, purity, and cycles."""
     findings: dict[str, list] = {
         "Tier violations": [], "Module cycles": [], "Package cycles": [],
         "Schema violations": [], "Unclassified dependencies": [],
+        "Forbidden dependencies": [], "Orchestration purity violations": [],
     }
     module_graph: dict[str, set[str]] = {}
     package_graph: dict[str, set[str]] = {}
@@ -153,6 +219,9 @@ def check_architecture(
             findings["Unclassified dependencies"].append(edge)
         elif target.tier <= source.tier:
             findings["Tier violations"].append(edge)
+    if rules is not None:
+        findings["Forbidden dependencies"] = _check_forbidden_dependencies(dependencies, rules)
+        findings["Orchestration purity violations"] = check_orchestration_purity(modules, rules)
     findings["Module cycles"] = [
         [module_edges[pair] for pair in zip(cycle, cycle[1:], strict=False)] for cycle in cycle_paths(module_graph)
     ]
@@ -179,6 +248,9 @@ def print_report(findings: dict[str, list], errors: list[str], modules: dict[str
         for category, items in findings.items():
             for item in items:
                 print(f"\n[{category.upper()}]")
+                if isinstance(item, str):
+                    print(item)
+                    continue
                 for edge in item if isinstance(item, list) else [item]:
                     print(format_edge(edge, modules))
                     if category == "Unclassified dependencies":
@@ -206,7 +278,7 @@ def main() -> int:
         rules["exclude_directories"] = EXCLUDED_DIRECTORIES
         modules = discover_modules(root, rules)
         dependencies, errors = collect_dependencies(modules, root)
-        return print_report(check_architecture(modules, dependencies), errors, modules)
+        return print_report(check_architecture(modules, dependencies, rules), errors, modules)
     except (OSError, ValueError, SyntaxError, re.error) as error:
         print(f"Architecture check FAILED: {error}", file=sys.stderr)
         return 1

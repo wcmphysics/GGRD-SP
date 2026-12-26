@@ -130,6 +130,64 @@ class ArchitectureCheckTests(unittest.TestCase):
         self.assertIn("[TIER VIOLATIONS]", result.stdout)
         self.assertIn("Exit code: 1", result.stdout)
 
+    def test_forbidden_dependencies_enforced(self) -> None:
+        """Fail when an import matches a forbidden_dependencies rule."""
+        self.write("rules.json", json.dumps({
+            "tiers": [
+                {"pattern": "^alpha($|\\.)", "tier": 1, "label": "Alpha"},
+                {"pattern": "^beta($|\\.)", "tier": 2, "label": "Beta"},
+            ],
+            "forbidden_dependencies": [
+                {
+                    "source": "^alpha($|\\.)",
+                    "target": "^beta\\.secret($|\\.)",
+                    "reason": "Alpha must not import beta.secret",
+                }
+            ],
+        }))
+        self.write("alpha/__init__.py", "")
+        self.write("alpha/a.py", "import beta.secret\n")
+        self.write("beta/__init__.py", "")
+        self.write("beta/secret.py", "")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("[FORBIDDEN DEPENDENCIES]", result.stdout)
+        self.assertIn("alpha/a.py (1) -> beta/secret.py (1)", result.stdout)
+
+    def test_orchestration_purity_enforced(self) -> None:
+        """Detect banned imports, subscript writes, and branches in main()."""
+        self.write("rules.json", json.dumps({
+            "tiers": [{"pattern": "^main$", "tier": 0, "label": "Entry"}],
+            "orchestration_only_modules": [
+                {
+                    "module": "main",
+                    "function": "main",
+                    "banned_imports": ["numpy"],
+                    "forbid_subscript_writes": True,
+                    "forbid_branches_in_function": True,
+                }
+            ],
+        }))
+        self.write("main.py", "def main():\n    return 0\n")
+        clean = self.run_checker()
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+
+        self.write(
+            "main.py",
+            "import numpy as np\n"
+            "def main():\n"
+            "    data = {}\n"
+            "    data['x'] = 1\n"
+            "    if data:\n"
+            "        return np.zeros(1)\n",
+        )
+        dirty = self.run_checker()
+        self.assertEqual(dirty.returncode, 1)
+        self.assertIn("[ORCHESTRATION PURITY VIOLATIONS]", dirty.stdout)
+        self.assertIn("banned import 'numpy'", dirty.stdout)
+        self.assertIn("subscript mutation", dirty.stdout)
+        self.assertIn("If branch inside 'main()'", dirty.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

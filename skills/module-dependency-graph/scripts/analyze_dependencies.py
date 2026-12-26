@@ -52,7 +52,26 @@ def read_rules(path: Path) -> dict[str, Any]:
             raise ValueError(f"Invalid forbidden dependency {rule} in {path}: expected source, target and reason")
         re.compile(rule["source"])
         re.compile(rule["target"])
+    orchestration_rules = rules.get("orchestration_only_modules", [])
+    if not isinstance(orchestration_rules, list):
+        raise ValueError(f"Invalid orchestration_only_modules in {path}: expected a list")
+    for rule in orchestration_rules:
+        validate_orchestration_rule(rule, path)
     return rules
+
+
+def validate_orchestration_rule(rule: Any, path: Path) -> None:
+    """Validate one orchestration-only module purity rule."""
+    if not isinstance(rule, dict) or not isinstance(rule.get("module"), str):
+        raise ValueError(f"Invalid orchestration rule {rule} in {path}: expected object with string module")
+    if "function" in rule and not isinstance(rule["function"], str):
+        raise ValueError(f"Invalid orchestration rule {rule} in {path}: function must be a string")
+    banned = rule.get("banned_imports", [])
+    if not isinstance(banned, list) or not all(isinstance(item, str) for item in banned):
+        raise ValueError(f"Invalid orchestration rule {rule} in {path}: banned_imports must be a list of strings")
+    for flag in ("forbid_subscript_writes", "forbid_branches_in_function"):
+        if flag in rule and not isinstance(rule[flag], bool):
+            raise ValueError(f"Invalid orchestration rule {rule} in {path}: {flag} must be a boolean")
 
 
 def validate_tier_rule(rule: Any, path: Path) -> None:

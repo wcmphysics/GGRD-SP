@@ -1,6 +1,7 @@
 {
   "tiers": [
     {"pattern": "^main$", "tier": 0, "label": "Orchestration"},
+    {"pattern": "^scripts($|\\.)", "tier": 0, "label": "Scripts"},
     {"pattern": "^(models|denoise|diagnostics|visualization)($|\\.)", "tier": 1, "label": "Domain packages"},
     {"pattern": "^utility($|\\.)", "tier": 2, "label": "Shared processing"},
     {"pattern": "^schemas($|\\.)", "tier": 3, "label": "Schemas"}
@@ -10,6 +11,20 @@
       "source": "^schemas($|\\.)",
       "target": "^(?!schemas($|\\.))",
       "reason": "Schemas must not import other project packages"
+    },
+    {
+      "source": "^visualization($|\\.)",
+      "target": "^(?!schemas($|\\.)|visualization($|\\.)|utility\\.region_resolution($|\\.))",
+      "reason": "Visualization modules must remain pure renderers"
+    }
+  ],
+  "orchestration_only_modules": [
+    {
+      "module": "main",
+      "function": "main",
+      "banned_imports": ["numpy", "scipy", "sklearn", "gpytorch", "pywt", "pandas", "matplotlib", "torch"],
+      "forbid_subscript_writes": true,
+      "forbid_branches_in_function": true
     }
   ],
   "exclude_directories": ["tests", "skills", "output", "docs", "experiments", "config", ".agents", ".pytest_cache"]
