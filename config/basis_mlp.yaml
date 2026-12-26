@@ -1,6 +1,7 @@
 # Dedicated network structure and training setup for BasisMLP1D
 train_config:
   learning_rate: 0.001
+  use_batch_norm: false
   mlp_hidden_dim: 128
   mlp_num_layers: 3
   basis_modes: 64
