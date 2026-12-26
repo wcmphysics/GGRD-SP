@@ -14,7 +14,7 @@
     h1 { font-size: 22px; } h2 { font-size: 18px; } h3 { font-size: 15px; margin-top: 16px; }
     .muted, small { color: #aaa; }
     .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 10px 20px; }
-    button, input[type="search"] {
+    button, select, input[type="search"] {
       background: #191919; color: #eee; border: 1px solid #444; border-radius: 5px; padding: 6px 10px;
     }
     button { cursor: pointer; } button:hover, button:focus-visible { border-color: #aaa; }
@@ -51,6 +51,12 @@
     <p id="summary" class="muted">Generate this page with the dependency scanner.</p>
   </header>
   <div class="toolbar">
+    <label>View
+      <select id="view-level" aria-label="Graph view level">
+        <option value="fine">Fine</option>
+        <option value="coarse">Coarse</option>
+      </select>
+    </label>
     <label class="allowed"><input type="checkbox" data-status="allowed" checked><span class="dot"></span>Allowed</label>
     <label class="warning"><input type="checkbox" data-status="warning" checked><span class="dot"></span>Warning</label>
     <label class="violation"><input type="checkbox" data-status="violation" checked><span class="dot"></span>Violation</label>
@@ -76,8 +82,47 @@
     const search = document.getElementById("search");
     const colors = {allowed: "#45d483", warning: "#ffd35c", violation: "#ff525e"};
     const ns = "http://www.w3.org/2000/svg";
-    let scale = 1, selected = null, width = 0, height = 0, data;
+    let scale = 1, selected = null, width = 0, height = 0, data, viewData, viewLevel = "fine";
 
+    function packageName(name) {
+      return name.split(".")[0];
+    }
+    function aggregatePackages(graph) {
+      const nodes = new Map(), edges = new Map();
+      graph.nodes.forEach(node => {
+        const id = packageName(node.id);
+        if (!nodes.has(id)) nodes.set(id, {id, tier: null, label: "Unclassified", modules: [], internal: []});
+        const group = nodes.get(id);
+        group.modules.push(node);
+        if (node.tier != null && (group.tier == null || node.tier < group.tier)) {
+          group.tier = node.tier;
+          group.label = node.label;
+        }
+      });
+      const priority = {allowed: 0, warning: 1, violation: 2};
+      graph.edges.forEach(edge => {
+        const source = packageName(edge.source), target = packageName(edge.target);
+        if (!nodes.has(source)) nodes.set(source, {id: source, tier: null, label: "Unknown", modules: [], internal: []});
+        if (!nodes.has(target)) nodes.set(target, {id: target, tier: null, label: "Unknown", modules: [], internal: []});
+        if (source === target) { nodes.get(source).internal.push(edge); return; }
+        const key = JSON.stringify([source, target]);
+        if (!edges.has(key)) edges.set(key, {source, target, status: "allowed", dependencies: []});
+        const group = edges.get(key);
+        group.dependencies.push(edge);
+        if (priority[edge.status] > priority[group.status]) group.status = edge.status;
+      });
+      return {nodes: [...nodes.values()], edges: [...edges.values()]};
+    }
+
+    function updateSummary() {
+      const counts = Object.keys(colors).map(status =>
+        `${viewData.edges.filter(edge => edge.status === status).length} ${status}`);
+      const scope = viewLevel === "coarse" ? "packages" : "modules";
+      const note = viewLevel === "coarse"
+        ? " · Arrows use highest severity; filters apply to whole pairs. Packages use their highest tier."
+        : ` · ${data.unresolved_calls.length} unresolved calls`;
+      document.getElementById("summary").textContent = `${viewData.nodes.length} ${scope} · ${counts.join(" · ")}${note}`;
+    }
     function element(tag, attributes, parent) {
       const item = document.createElementNS(ns, tag);
       Object.entries(attributes).forEach(([key, value]) => item.setAttribute(key, value));
@@ -96,8 +141,8 @@
       svg.setAttribute("height", height * scale);
     }
     function layout() {
-      const nodes = new Map(data.nodes.map(node => [node.id, node]));
-      data.edges.forEach(edge => {
+      const nodes = new Map(viewData.nodes.map(node => [node.id, node]));
+      viewData.edges.forEach(edge => {
         if (!nodes.has(edge.target)) nodes.set(edge.target, {id: edge.target, tier: null, label: "Unknown"});
       });
       const groups = new Map();
@@ -162,6 +207,20 @@
       details.replaceChildren();
       textElement("h2", "Dependency", details);
       textElement("p", `${edge.source} → ${edge.target}`, details, edge.status);
+      if (edge.dependencies) {
+        textElement("h3", "Module dependencies", details);
+        edge.dependencies.forEach(dependency => {
+          const entry = textElement("div", "", details, "entry");
+          const button = textElement("button", `${dependency.source} → ${dependency.target}`, entry, dependency.status);
+          button.addEventListener("click", () => {
+            showEdge(dependency);
+            selected = {type: "edge", edge};
+            draw();
+          });
+        });
+        draw();
+        return;
+      }
       textElement("p", edge.reason, details, "muted");
       showLocations("Calling functions", edge.calls, item => item.expression);
       showLocations("Import statements", edge.imports, item => item.symbol);
@@ -188,11 +247,23 @@
       selected = {type: "node", node};
       details.replaceChildren();
       textElement("h2", node.id, details);
-      textElement("p", node.file || "No source file found.", details, "muted");
+      if (node.modules) {
+        textElement("p", `${node.modules.length} modules`, details, "muted");
+      } else {
+        textElement("p", node.file || "No source file found.", details, "muted");
+      }
       textElement("p", node.tier == null ? "Unclassified" : `Tier ${node.tier} · ${node.label}`, details);
+      if (node.internal) {
+        textElement("h3", `Internal dependencies (${node.internal.length})`, details);
+        node.internal.forEach(edge => {
+          const entry = textElement("div", "", details, "entry");
+          const button = textElement("button", `${edge.source} → ${edge.target}`, entry, edge.status);
+          button.addEventListener("click", () => showEdge(edge));
+        });
+      }
       ["Outgoing", "Incoming"].forEach(direction => {
         textElement("h3", direction, details);
-        const edges = data.edges.filter(edge => direction === "Outgoing" ? edge.source === node.id : edge.target === node.id);
+        const edges = viewData.edges.filter(edge => direction === "Outgoing" ? edge.source === node.id : edge.target === node.id);
         if (!edges.length) textElement("p", "None recorded.", details, "muted");
         edges.forEach(edge => {
           const entry = textElement("div", "", details, "entry");
@@ -221,8 +292,8 @@
       const enabled = new Set([...document.querySelectorAll("[data-status]:checked")].map(item => item.dataset.status));
       const query = search.value.trim().toLowerCase();
       const edgeLayer = element("g", {}, svg);
-      const pairs = new Set(data.edges.map(edge => JSON.stringify([edge.source, edge.target])));
-      data.edges.filter(edge => enabled.has(edge.status)).forEach(edge => {
+      const pairs = new Set(viewData.edges.map(edge => JSON.stringify([edge.source, edge.target])));
+      viewData.edges.filter(edge => enabled.has(edge.status)).forEach(edge => {
         const start = positions.get(edge.source), end = positions.get(edge.target);
         const reciprocal = pairs.has(JSON.stringify([edge.target, edge.source]));
         const path = edgePath(start, end, reciprocal);
@@ -254,9 +325,24 @@
     }
     try {
       data = JSON.parse(document.getElementById("graph-data").textContent);
-      const counts = Object.keys(colors).map(status => `${data.edges.filter(edge => edge.status === status).length} ${status}`);
-      document.getElementById("summary").textContent =
-        `${data.nodes.length} modules · ${counts.join(" · ")} · ${data.unresolved_calls.length} unresolved calls`;
+      const coarseData = aggregatePackages(data);
+      viewData = data;
+      document.getElementById("view-level").onchange = event => {
+        viewLevel = event.target.value;
+        viewData = viewLevel === "coarse" ? coarseData : data;
+        updateSummary();
+        selected = null;
+        search.value = "";
+        search.placeholder = viewLevel === "coarse" ? "Find a package" : "Find a module";
+        details.replaceChildren();
+        textElement("h2", "Details", details);
+        textElement("p", viewLevel === "coarse"
+          ? "Select an arrow for cross-package dependencies or a package for internal dependencies."
+          : "Select an arrow to inspect dependencies.", details, "muted");
+        draw();
+        viewport.scrollTo(0, 0);
+      };
+      updateSummary();
       document.querySelectorAll("[data-status]").forEach(item => item.addEventListener("change", draw));
       search.addEventListener("input", draw);
       document.getElementById("zoom-in").onclick = () => changeZoom(1.2);
