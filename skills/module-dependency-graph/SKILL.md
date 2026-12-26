@@ -56,6 +56,11 @@ tier. The graph reports unresolved dynamic calls separately. Static analysis
 cannot establish all runtime targets. Imports are checked even if unused.
 The graph runs top-down and displays modules only. Function details appear
 when an arrow is selected.
+Use the Fine/Coarse selector to switch between modules and top-level packages.
+Coarse arrows combine cross-package dependencies and use the highest severity
+among them. Select an arrow to inspect its underlying module dependencies.
+Select a package to inspect internal dependencies, which are omitted from
+Coarse arrows.
 
 The scanner does not infer architectural rules from prose or execute project
 code. Review its mapping, unresolved calls and findings before drawing conclusions.
