@@ -88,6 +88,7 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
 - **Explicit compute → render separation:** Compute orchestrators (e.g., `diagnostics.run_data_diagnostics`) produce typed contracts in `schemas/contracts.py` (e.g., `DiagnosticsResult`), which `main.py` passes explicitly into `visualization.dispatch_visualizations`. Never bury domain computation inside plotting functions.
 - **Flat sequential orchestration in `main.py`:** `main()` coordinates the numbered pipeline stages sequentially through typed stage contracts (`schemas/contracts.py`, `schemas/bundle.py`). Do not put inline DataFrame/config mutations, scientific transformations, or per-plot `if` branching inside `main.py`.
 - **Strict plot independence:** Core scientific outputs (bundles, `df_meta` columns, trained weights, and saved CSV metric tables) must be identical across all `show_plots` modes and plot toggle settings. When an optional pipeline transformation is disabled (e.g., `apply_denoise: false`) while a plot toggle that requires its outputs is enabled, emit a `UserWarning` and skip rendering that plot rather than running disabled transformations behind the scenes.
+- **Stage column contracts:** Update `STAGE_COLUMN_CONTRACTS` (`schemas/stage_contracts.py`) and `EXTRA_PREDICTION_METRIC_COLS` (`models/prediction_metadata.py`, Stage 10) when adding, renaming, or removing `df_meta` columns.
 - Keep coupling between modules low.
 - When merging or splitting modules, don't leave facade modules or re-exports behind for backward compatibility.
 
@@ -98,6 +99,7 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
   - `source_tool`, `target_tool`, `example_region`
 - **Validation:**
   - When adding or modifying schema fields, keep `config/*.schema.json` and `experiments/experiment_template.yaml` in sync.
+  - Regenerate `config/*.schema.json` via `PipelineConfig.export_json_schema()` and `PipelineConfig.export_experiment_json_schema()`.
   - Missing required keys raise an exception that names the missing keys.
   - Defaults live in the YAML or the schema, not in fallback blocks in the code.
 - **No aliases:** never write alias maps or support legacy keys. Unknown keys are tolerated by the schema (`extra="allow"`), and no code may read them as substitutes for canonical keys.
