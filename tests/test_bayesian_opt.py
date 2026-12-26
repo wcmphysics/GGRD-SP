@@ -3,9 +3,9 @@
 import csv
 import io
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -122,7 +122,7 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
                 csv_path.name,
                 r"^bo_trials_inception_time_all(?:_\d+)?\.csv$",
             )
-            with open(csv_path, "r", encoding="utf-8", newline="") as f:
+            with open(csv_path, encoding="utf-8", newline="") as f:
                 rows = list(csv.DictReader(f))
             self.assertEqual(len(rows), 3)
             for row in rows:
@@ -484,8 +484,8 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
             partition_search_space,
         )
         from models.dataset import SpectrumPatchDataset
-        from utility.config_io import load_yaml
         from schemas.contracts import RegionTrainResult
+        from utility.config_io import load_yaml
 
         # Tuple keys distinguish bool True/False from int 1/0.
         k_bool = canonical_param_key({"a": True}, ["a"], already_canonical=True)

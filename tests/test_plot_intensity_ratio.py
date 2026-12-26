@@ -1,11 +1,12 @@
 """Unit tests for intensity ratio computations, plots, and dispatcher."""
 
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -15,8 +16,8 @@ from diagnostics.intensity_ratio import (
     compute_paired_intensity_ratios,
     compute_ratio_variance_decomposition,
 )
-from tests.helpers import make_gaussian_peak
 from schemas.bundle import SpectralDataBundle
+from tests.helpers import make_gaussian_peak
 from visualization.plot_intensity_ratio import (
     plot_intensity_ratio_diagnostics,
     plot_ratio_calendar_timeline,
@@ -213,10 +214,14 @@ class TestIntensityRatioComputation(unittest.TestCase):
         self.assertGreater(len(exc_times), 0)
 
         with self.assertRaises(ValueError):
-            compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"anchor_region": "MISSING"}
+            compute_paired_intensity_ratios(
+                SpectralDataBundle(ary_i, ary_e, df_meta),
+                config={"anchor_region": "MISSING"},
             )
         with self.assertRaises(ValueError):
-            compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"excursion_window": ["2026-01-01"]}
+            compute_paired_intensity_ratios(
+                SpectralDataBundle(ary_i, ary_e, df_meta),
+                config={"excursion_window": ["2026-01-01"]},
             )
 
     def test_variance_decomposition_tracks_signal_and_handles_missing(self) -> None:
@@ -224,7 +229,9 @@ class TestIntensityRatioComputation(unittest.TestCase):
         ary_i, ary_e, df_meta = _build_synthetic_paired_dataset(
             include_xy=False, include_t7=False
         )
-        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(
+            SpectralDataBundle(ary_i, ary_e, df_meta),
+            config={"source_tool": "K4"},
         )
         df_r2 = compute_ratio_variance_decomposition(
             df_ratios, config={"metric": "area"}
@@ -240,7 +247,9 @@ class TestIntensityRatioComputation(unittest.TestCase):
         df_bad = df_meta.copy()
         df_bad.loc[df_bad.index[0], "measurement_id"] = np.nan
         df_bad.loc[df_bad.index[0], "split"] = np.nan
-        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_bad), config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(
+            SpectralDataBundle(ary_i, ary_e, df_bad),
+            config={"source_tool": "K4"},
         )
         self.assertTrue(df_ratios["measurement_id"].isna().any())
         self.assertTrue(df_ratios["split"].isna().any())
@@ -334,7 +343,9 @@ class TestIntensityRatioPlotsAndDispatcher(unittest.TestCase):
         ary_i, ary_e, df_meta = _build_synthetic_paired_dataset(
             include_excursion=False, include_xy=False, include_t7=False
         )
-        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(
+            SpectralDataBundle(ary_i, ary_e, df_meta),
+            config={"source_tool": "K4"},
         )
         df_r2 = compute_ratio_variance_decomposition(df_ratios)
 

@@ -1,9 +1,9 @@
 """Scientific numerical baseline and invariance fitness tests for GGRD-SP."""
 
-from pathlib import Path
 import tempfile
-from typing import Any
 import unittest
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -11,11 +11,11 @@ import torch
 
 import denoise
 import models
+import utility
 from schemas.bundle import SpectralDataBundle
 from schemas.model_specs import ONE_HOMO_MODEL_TYPES
 from schemas.stage_contracts import freeze_config
 from tests.helpers import make_film_config
-import utility
 
 _SINGLE_STAGE_BASELINE: dict[str, Any] = {
     "raw_shape": (300, 32),

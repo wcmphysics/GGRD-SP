@@ -1,13 +1,13 @@
 """Unit tests for Pydantic configuration schema and validation."""
 
 import json
-from pathlib import Path
 import tempfile
-from typing import Any
 import unittest
+from pathlib import Path
+from typing import Any
 
-from pydantic import ValidationError
 import yaml
+from pydantic import ValidationError
 
 from schemas.common import GlobalConfig, strip_required_recursive
 from schemas.data import DataGenerationConfig, SplittingConfig
@@ -49,7 +49,7 @@ class TestConfigSchema(unittest.TestCase):
             exported = PipelineConfig.export_json_schema(out_path)
             self.assertTrue(exported.exists())
 
-            with open(exported, "r", encoding="utf-8") as f:
+            with open(exported, encoding="utf-8") as f:
                 schema_data = json.load(f)
 
             self.assertEqual(schema_data.get("title"), "PipelineConfig")
@@ -270,7 +270,7 @@ class TestConfigSchema(unittest.TestCase):
 
     def test_load_config_validation_failure_on_corrupted_data(self) -> None:
         """Verify load_config raises ValidationError on invalid data."""
-        with open("config/config.yaml", "r", encoding="utf-8") as f:
+        with open("config/config.yaml", encoding="utf-8") as f:
             raw_data: dict[str, Any] = yaml.safe_load(f)
 
         raw_data.setdefault("training", {}).setdefault("train_config", {})["kernel_size"] = 4  # Even number!

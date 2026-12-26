@@ -2,9 +2,12 @@
 
 import unittest
 from unittest.mock import patch
+
 import matplotlib
+
 matplotlib.use("Agg")
 from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 
@@ -441,6 +444,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
     def test_plot_prediction_comparison_use_original_intensity(self) -> None:
         """Verify plot_prediction_comparison rescales curves when enabled."""
         import matplotlib.pyplot as plt
+
         from visualization.plot_prediction_comparison import plot_prediction_comparison
 
         ary_e = np.tile(np.linspace(100.0, 110.0, 5), (3, 1))
@@ -656,8 +660,10 @@ class TestVisualizationDispatcher(unittest.TestCase):
         """Verify denoise comparison and MAE plots call savefig only once."""
         import tempfile
         from pathlib import Path
+
         import matplotlib.pyplot as plt
         from matplotlib.figure import Figure
+
         from visualization.plot_noise_analysis import (
             plot_denoise_atomic_percentage_mae,
             plot_denoise_spectrum_comparison,
@@ -719,7 +725,9 @@ class TestVisualizationDispatcher(unittest.TestCase):
         """Per-plot 'save_only' closes its figures while True keeps them."""
         import tempfile
         from pathlib import Path
+
         import matplotlib.pyplot as plt
+
         from visualization.registry import PLOT_REGISTRY, PlotSpec, register_plot
 
         plt.close("all")
@@ -769,7 +777,9 @@ class TestVisualizationDispatcher(unittest.TestCase):
         """Global show_plots='save_only' saves active plots and closes figs."""
         import tempfile
         from pathlib import Path
+
         import matplotlib.pyplot as plt
+
         from visualization.registry import PLOT_REGISTRY, PlotSpec, register_plot
 
         plt.close("all")
@@ -828,7 +838,9 @@ class TestVisualizationDispatcher(unittest.TestCase):
     def test_plot_toggles_single_source_parity(self) -> None:
         """DEFAULT_PLOT_TOGGLES, schema defaults, and base YAML must match."""
         from pathlib import Path
+
         import yaml
+
         from schemas.reporting import PlotTogglesConfig
 
         base_yaml = yaml.safe_load(
@@ -885,6 +897,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
     def test_save_only_closes_figures_on_plotter_exception(self) -> None:
         """Figures created before an exception are still closed on save_only."""
         import matplotlib.pyplot as plt
+
         from visualization.registry import PLOT_REGISTRY, PlotSpec, register_plot
 
         plt.close("all")
@@ -917,6 +930,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
     def test_invalid_mode_on_unregistered_toggle_and_tab20_colors(self) -> None:
         """Unregistered toggle modes validate and tab20 uses discrete colors."""
         import matplotlib.pyplot as plt
+
         from visualization.common import build_category_color_map
 
         with self.assertRaises(ValueError):

@@ -1,6 +1,7 @@
 """Unit tests for Stage 4 measurement session splitting."""
 
 import unittest
+
 import pandas as pd
 
 from tests.helpers import wrap_meta_as_bundle
@@ -78,7 +79,7 @@ class TestSplitting(unittest.TestCase):
         self.assertTrue((unpaired_rows["split"] == "none").all())
 
         # All dies and regions of each measurement session must share the same split
-        for meas_id, group in df_split.groupby("measurement_id"):
+        for _meas_id, group in df_split.groupby("measurement_id"):
             self.assertEqual(group["split"].nunique(), 1)
 
         self.assertTrue(len(splits["train"]) > 0)

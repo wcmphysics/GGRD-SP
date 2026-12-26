@@ -469,9 +469,10 @@ class TestSecondStageEndToEnd(unittest.TestCase):
 
     def test_stage_9b_categorical_film_survives_predict_spectra(self) -> None:
         """Stage 9B categorical FiLM trains & predicts using scalar indices."""
+        import torch.nn as nn
+
         from models.inference import predict_spectra
         from utility.preprocessing import preprocess
-        import torch.nn as nn
 
         bundle_target, bundle_pred_1st = _make_three_material_bundles()
         prep_res = preprocess(bundle_target)

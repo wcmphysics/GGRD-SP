@@ -278,7 +278,7 @@ class TestGPFluxPipeline(unittest.TestCase):
 
         # Contributions and baseline must reconstruct the actual posterior mean.
         fig_components, axes = plot_gp_flux_kernel_contributions(gp_res, cfg)
-        for axis, (tool, dataset) in zip(axes, gp_res.datasets.items()):
+        for axis, (tool, dataset) in zip(axes, gp_res.datasets.items(), strict=True):
             total_line = next(line for line in axis.lines if line.get_label() == "Total prediction")
             times = total_line.get_xdata()
             inputs = torch.tensor(np.column_stack([times, np.zeros_like(times)]), dtype=torch.float32)
@@ -465,6 +465,7 @@ class TestGPFluxPipeline(unittest.TestCase):
     def test_convergence_early_stopping_and_thread_restore(self) -> None:
         """Verify GP early stopping, tol=0 override, and thread restore."""
         from unittest.mock import patch
+
         import gpytorch
 
         ds = build_gp_flux_dataset(self.df_meta, "J4", {})

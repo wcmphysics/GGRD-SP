@@ -1,10 +1,10 @@
 """Unit tests for the sliding window model and pipeline in models/."""
 
 import unittest
-import numpy as np
-import torch
 
+import numpy as np
 import pandas as pd
+import torch
 from torch.utils.data import Dataset, Subset
 
 from models.bayesian_opt import optimize_model_hyperparameters
@@ -22,9 +22,9 @@ from models.sw_eval import (
     evaluate_sliding_window_sample_by_sample,
 )
 from models.trainer import train_model_region
-from tests.helpers import make_resnet_test_config
 from schemas.bundle import SpectralDataBundle
 from schemas.contracts import RegionTrainResult, TrainedModelEntry
+from tests.helpers import make_resnet_test_config
 
 _DEFAULT_RESNET_TEST_CONFIG = make_resnet_test_config()
 

@@ -1,13 +1,13 @@
 """Unit tests for spot-overlap metrics, 6 diagnostic plots, and dispatcher."""
 
-from dataclasses import replace
-from pathlib import Path
 import tempfile
-from typing import Any
 import unittest
+from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -18,9 +18,9 @@ from diagnostics.intensity_ratio import (
     compute_spot_distance_spread_summary,
 )
 from diagnostics.orchestration import run_data_diagnostics
-from tests.helpers import make_gaussian_peak
 from schemas.bundle import SpectralDataBundle
 from schemas.contracts import DiagnosticsResult, VisualizationInputs
+from tests.helpers import make_gaussian_peak
 from visualization.dispatcher import DEFAULT_PLOT_TOGGLES, dispatch_visualizations
 from visualization.plot_spot_overlap import (
     plot_overlap_binned_spread,
@@ -240,7 +240,9 @@ class TestSpotOverlapMetrics(unittest.TestCase):
                 "die": 0, "die_x": 0.0, "die_y": 0.0,
             },
         ]
-        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, pd.DataFrame(rows)), config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(
+            SpectralDataBundle(ary_i, ary_e, pd.DataFrame(rows)),
+            config={"source_tool": "K4"},
         )
         s1 = df_ratios[df_ratios["measurement_id"] == "S1"].iloc[0]
         s2 = df_ratios[df_ratios["measurement_id"] == "S2"].iloc[0]
@@ -253,7 +255,9 @@ class TestSpotOverlapMetrics(unittest.TestCase):
     def test_spread_summary_counts_std_and_bootstrap_ci(self) -> None:
         """Verifies bin counts, std_log_ratio, and bootstrap CI ordering."""
         ary_i, ary_e, df_meta = _build_overlap_dataset()
-        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, df_meta), config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(
+            SpectralDataBundle(ary_i, ary_e, df_meta),
+            config={"source_tool": "K4"},
         )
         df_sum = compute_spot_distance_spread_summary(
             df_ratios,
@@ -416,7 +420,9 @@ class TestSpotOverlapPlotsAndDispatcher(unittest.TestCase):
                 "die": 0, "die_x": 0.05, "die_y": 0.0,
             },
         ]
-        df_ratios = compute_paired_intensity_ratios(SpectralDataBundle(ary_i, ary_e, pd.DataFrame(rows)), config={"source_tool": "K4"}
+        df_ratios = compute_paired_intensity_ratios(
+            SpectralDataBundle(ary_i, ary_e, pd.DataFrame(rows)),
+            config={"source_tool": "K4"},
         )
         m3 = df_ratios[df_ratios["measurement_id"] == "M3"].iloc[0]
         self.assertTrue(np.isnan(m3["source_prior_shot_min_distance"]))

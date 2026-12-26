@@ -212,6 +212,7 @@ class TestFluxAndStandardization(unittest.TestCase):
 
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
+
         from visualization.plot_intensity_timeline import (
             plot_flux_and_averaged_intensity_vs_time,
             plot_normalized_max_intensity_vs_time,

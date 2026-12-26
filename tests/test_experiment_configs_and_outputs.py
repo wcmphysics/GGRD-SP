@@ -1,15 +1,20 @@
 """Tests for layered experiment configs, config CLI/notebook tools, and run outputs."""
 
 import io
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import matplotlib
+
 matplotlib.use("Agg")
+from types import UnionType
+from typing import Union, get_args, get_origin
+
 import pandas as pd
 import yaml
+from pydantic import BaseModel
 
 from utility.config_cli import (
     diff_configs,
@@ -17,8 +22,8 @@ from utility.config_cli import (
     show_config,
     validate_experiments,
 )
+from utility.config_io import DEFAULT_CONFIG_DIR
 from utility.config_loader import (
-    DEFAULT_CONFIG_DIR,
     DEFAULT_EXPERIMENTS_DIR,
     load_config,
     resolve_experiment_path,
@@ -31,6 +36,54 @@ from utility.run_output import (
     save_resolved_config_snapshot,
     save_run_metric_tables,
 )
+
+
+def _unwrap_model(annotation: object) -> type[BaseModel] | None:
+    """Return nested Pydantic BaseModel class from a field annotation."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return annotation
+    if get_origin(annotation) in (Union, UnionType):
+        for arg in get_args(annotation):
+            found = _unwrap_model(arg)
+            if found is not None:
+                return found
+    return None
+
+
+def _unwrap_list_item_model(annotation: object) -> type[BaseModel] | None:
+    """Return item BaseModel class for a list[...] or Union[..., list[...]]."""
+    origin = get_origin(annotation)
+    if origin is list:
+        args = get_args(annotation)
+        return _unwrap_model(args[0]) if args else None
+    if origin in (Union, UnionType):
+        for arg in get_args(annotation):
+            found = _unwrap_list_item_model(arg)
+            if found is not None:
+                return found
+    return None
+
+
+def _check_model_fields(
+    model_cls: type[BaseModel],
+    data: dict[str, object],
+    prefix: str,
+    missing: list[str],
+) -> None:
+    """Recursively verify every schema field key exists in data."""
+    for name, field in model_cls.model_fields.items():
+        key = field.alias or name
+        path = f"{prefix}.{key}" if prefix else key
+        if key not in data:
+            missing.append(path)
+            continue
+        val = data[key]
+        sub_model = _unwrap_model(field.annotation)
+        if sub_model is not None and isinstance(val, dict):
+            _check_model_fields(sub_model, val, path, missing)
+        item_model = _unwrap_list_item_model(field.annotation)
+        if item_model is not None and isinstance(val, list) and val and isinstance(val[0], dict):
+            _check_model_fields(item_model, val[0], f"{path}[0]", missing)
 
 
 class TestExperimentConfigsAndOverlays(unittest.TestCase):
@@ -157,68 +210,8 @@ class TestExperimentConfigsAndOverlays(unittest.TestCase):
         self,
     ) -> None:
         """Template YAML validates standalone and lists every schema field."""
-        from types import UnionType
-        from typing import Union, get_args, get_origin
-        from pydantic import BaseModel
         from schemas.data import MaterialGenerationSpec, SplittingConfig
         from schemas.pipeline import PipelineConfig
-
-        def _unwrap_model(annotation: object) -> type[BaseModel] | None:
-            if isinstance(annotation, type) and issubclass(
-                annotation, BaseModel
-            ):
-                return annotation
-            origin = get_origin(annotation)
-            if origin in (Union, UnionType):
-                for arg in get_args(annotation):
-                    found = _unwrap_model(arg)
-                    if found is not None:
-                        return found
-            return None
-
-        def _unwrap_list_item_model(
-            annotation: object,
-        ) -> type[BaseModel] | None:
-            origin = get_origin(annotation)
-            if origin is list:
-                args = get_args(annotation)
-                return _unwrap_model(args[0]) if args else None
-            if origin in (Union, UnionType):
-                for arg in get_args(annotation):
-                    found = _unwrap_list_item_model(arg)
-                    if found is not None:
-                        return found
-            return None
-
-        def _check_single_field(
-            field: object,
-            val: object,
-            path: str,
-            missing: list[str],
-        ) -> None:
-            sub_model = _unwrap_model(field.annotation)
-            if sub_model is not None and isinstance(val, dict):
-                _check_model_fields(sub_model, val, path, missing)
-            item_model = _unwrap_list_item_model(field.annotation)
-            if item_model is not None and isinstance(val, list) and val:
-                if isinstance(val[0], dict):
-                    _check_model_fields(
-                        item_model, val[0], f"{path}[0]", missing
-                    )
-
-        def _check_model_fields(
-            model_cls: type[BaseModel],
-            data: dict[str, object],
-            prefix: str,
-            missing: list[str],
-        ) -> None:
-            for name, field in model_cls.model_fields.items():
-                key = field.alias or name
-                path = f"{prefix}.{key}" if prefix else key
-                if key not in data:
-                    missing.append(path)
-                else:
-                    _check_single_field(field, data[key], path, missing)
 
         template_path = Path("experiments/experiment_template.yaml")
         raw = yaml.safe_load(template_path.read_text(encoding="utf-8"))

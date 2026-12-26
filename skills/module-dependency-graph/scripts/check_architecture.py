@@ -2,11 +2,11 @@
 
 import argparse
 import ast
-from dataclasses import dataclass
-from pathlib import Path
 import re
 import sys
-from typing import Iterator
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
 
 from analyze_dependencies import Module, discover_modules, import_base, read_rules
 
@@ -154,10 +154,10 @@ def check_architecture(
         elif target.tier <= source.tier:
             findings["Tier violations"].append(edge)
     findings["Module cycles"] = [
-        [module_edges[pair] for pair in zip(cycle, cycle[1:])] for cycle in cycle_paths(module_graph)
+        [module_edges[pair] for pair in zip(cycle, cycle[1:], strict=False)] for cycle in cycle_paths(module_graph)
     ]
     findings["Package cycles"] = [
-        [package_edges[pair] for pair in zip(cycle, cycle[1:])] for cycle in cycle_paths(package_graph)
+        [package_edges[pair] for pair in zip(cycle, cycle[1:], strict=False)] for cycle in cycle_paths(package_graph)
     ]
     return findings
 

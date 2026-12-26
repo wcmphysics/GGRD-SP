@@ -1,6 +1,7 @@
 """Unit tests for cost function definitions in models/cost.py."""
 
 import unittest
+
 import torch
 import torch.nn as nn
 

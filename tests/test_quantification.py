@@ -1,6 +1,7 @@
 """Unit tests for utility/quantification.py and Shirley background subtraction."""
 
 import unittest
+
 import numpy as np
 import pandas as pd
 
@@ -26,6 +27,11 @@ from utility.standardize import (
     inverse_standardize_spectral_intensity,
     standardize_spectral_intensity,
 )
+from visualization import (
+    plot_atomic_percentage_distributions,
+    plot_atomic_percentage_mae,
+    plot_shirley_background,
+)
 
 _TEST_RSF_TABLE: dict[str, float] = {
     "Al2p": 0.537,
@@ -35,11 +41,6 @@ _TEST_RSF_TABLE: dict[str, float] = {
     "Cl2p": 0.891,
     "Hf4f": 7.52,
 }
-from visualization import (
-    plot_atomic_percentage_distributions,
-    plot_atomic_percentage_mae,
-    plot_shirley_background,
-)
 
 
 class TestShirleyBackground(unittest.TestCase):
@@ -175,7 +176,6 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
             "n_points": 60,
             "seed": 42,
         }
-        from schemas.bundle import SpectralDataBundle
 
         cls.bundle = generate_pseudo_measurements(config)
         cls.ary_int, cls.ary_ene, cls.meta_df = cls.bundle

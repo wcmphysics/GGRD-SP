@@ -1,10 +1,11 @@
 """Unit tests for cross-tool binding-energy shift diagnostic plots."""
 
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np

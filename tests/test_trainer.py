@@ -4,6 +4,7 @@ models/trainer.py.
 
 import unittest
 from unittest.mock import patch
+
 import numpy as np
 import pandas as pd
 import torch
@@ -316,6 +317,7 @@ class TestCPUExecution(unittest.TestCase):
     def test_sliding_window_edge_cases_and_prebuilt_capabilities(self) -> None:
         """Verify nested Subset, channel checks, 1D bounds, prebuilt caps."""
         from torch.utils.data import Subset
+
         from models.film import FiLMGenerator, build_model_film_condition
         from models.sliding_window_inference import predict_sliding_window_tensor
 
@@ -559,6 +561,8 @@ class TestCPUExecution(unittest.TestCase):
 
     def test_multi_backed_patch_cache_and_cached_l2_parity(self) -> None:
         """Verify multi-backed materialized cache, gather cap, and L2 parity."""
+        from pydantic import ValidationError
+
         from models.epoch_runner import (
             prepare_tensor_epoch_cache,
             run_cached_epoch,
@@ -570,7 +574,7 @@ class TestCPUExecution(unittest.TestCase):
 
         # Schema validates positive sw_patch_cache_max_mb.
         self.assertEqual(TrainConfig().sw_patch_cache_max_mb, 512.0)
-        with self.assertRaises(Exception):
+        with self.assertRaises(ValidationError):
             TrainConfig(sw_patch_cache_max_mb=0.0)
 
         # Concatenated multi-backed SpectrumPatchDataset materializes cleanly.
@@ -717,7 +721,7 @@ class TestCPUExecution(unittest.TestCase):
         packed = gen.pack_condition(cond_dict)
         out_dict = gen(cond_dict)
         out_packed = gen(packed)
-        for (g1, b1), (g2, b2) in zip(out_dict, out_packed):
+        for (g1, b1), (g2, b2) in zip(out_dict, out_packed, strict=True):
             torch.testing.assert_close(g1, g2, rtol=0.0, atol=0.0)
             torch.testing.assert_close(b1, b2, rtol=0.0, atol=0.0)
 

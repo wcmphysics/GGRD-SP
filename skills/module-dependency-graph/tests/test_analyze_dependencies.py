@@ -1,15 +1,20 @@
 """Behavioral tests for the dependency scanner."""
 
+import importlib.util
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SKILL / "scripts"))
-import analyze_dependencies as scanner
+_SCANNER_PATH = SKILL / "scripts" / "analyze_dependencies.py"
+_SPEC = importlib.util.spec_from_file_location("analyze_dependencies", _SCANNER_PATH)
+assert _SPEC is not None and _SPEC.loader is not None
+scanner = importlib.util.module_from_spec(_SPEC)
+sys.modules["analyze_dependencies"] = scanner
+_SPEC.loader.exec_module(scanner)
 
 
 class DependencyScannerTests(unittest.TestCase):

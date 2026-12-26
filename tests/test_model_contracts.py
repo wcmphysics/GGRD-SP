@@ -7,6 +7,8 @@ import torch
 import torch.nn as nn
 
 from models.aspp import ASPPModule1D, ResNet1DBackbone
+from models.cost import SpectralLoss
+from models.dataset import SpectrumPairDataset
 from models.factory import (
     MODEL_REGISTRY,
     NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
@@ -18,9 +20,6 @@ from models.layers import BaseSpectralModel1D, _extract_and_clamp_shortcut_gain
 from models.orchestration import perform_model_training_and_bayesian_optimization
 from models.trainer import train_model_region
 from tests.helpers import make_energy_tensor, make_film_cond, make_film_config
-from schemas.contracts import DatasetBundle
-from models.cost import SpectralLoss
-from models.dataset import SpectrumPairDataset
 
 
 def _hardware_film_cfg() -> dict[str, object]:

@@ -1,6 +1,7 @@
 """Unit tests for Feature-wise Linear Modulation (FiLM) in models/film.py."""
 
 import unittest
+
 import numpy as np
 import pandas as pd
 import torch

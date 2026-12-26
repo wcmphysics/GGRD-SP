@@ -7,6 +7,8 @@ import pandas as pd
 
 from tests.helpers import wrap_meta_as_bundle
 from utility.pairing import pair_source_target_spectra as _pair_bundle
+from utility.pseudo_measurement import generate_pseudo_measurements
+from visualization import plot_pairing_timeline
 
 
 def pair_source_target_spectra(
@@ -16,8 +18,6 @@ def pair_source_target_spectra(
     return _pair_bundle(
         wrap_meta_as_bundle(df_meta, n_points=4), config=config
     ).df_meta
-from utility.pseudo_measurement import generate_pseudo_measurements
-from visualization import plot_pairing_timeline
 
 
 class TestPairing(unittest.TestCase):
@@ -90,9 +90,18 @@ class TestPairing(unittest.TestCase):
         """Verify greedy and optimal assignment resolution under competing sessions."""
         t0 = datetime(2026, 1, 1, 10, 0, 0)
         df_compete = pd.DataFrame([
-            {"spectrum_index": 0, "tool": "J4", "measurement_id": "M_J4_1", "time": t0, "die": 0, "region": "Al2p"},
-            {"spectrum_index": 1, "tool": "J4", "measurement_id": "M_J4_2", "time": t0 + timedelta(hours=1), "die": 0, "region": "Al2p"},
-            {"spectrum_index": 2, "tool": "J5", "measurement_id": "M_J5_1", "time": t0 + timedelta(hours=2), "die": 0, "region": "Al2p"},
+            {
+                "spectrum_index": 0, "tool": "J4", "measurement_id": "M_J4_1",
+                "time": t0, "die": 0, "region": "Al2p",
+            },
+            {
+                "spectrum_index": 1, "tool": "J4", "measurement_id": "M_J4_2",
+                "time": t0 + timedelta(hours=1), "die": 0, "region": "Al2p",
+            },
+            {
+                "spectrum_index": 2, "tool": "J5", "measurement_id": "M_J5_1",
+                "time": t0 + timedelta(hours=2), "die": 0, "region": "Al2p",
+            },
         ])
 
         # Optimal method assigns closest session 1-to-1
@@ -123,9 +132,21 @@ class TestPairing(unittest.TestCase):
         """Verify pairing isolates cross-material sessions and respects t7_code."""
         t0 = datetime(2026, 1, 1, 10, 0, 0)
         df_multi = pd.DataFrame([
-            {"spectrum_index": 0, "material": "MatA", "t7_code": "T1", "tool": "J4", "measurement_id": "M1", "time": t0, "die": 0, "region": "R1"},
-            {"spectrum_index": 1, "material": "MatB", "t7_code": "T2", "tool": "J5", "measurement_id": "M2", "time": t0 + timedelta(hours=1), "die": 0, "region": "R1"},
-            {"spectrum_index": 2, "material": "MatA", "t7_code": "T1", "tool": "J5", "measurement_id": "M3", "time": t0 + timedelta(hours=3), "die": 0, "region": "R1"},
+            {
+                "spectrum_index": 0, "material": "MatA", "t7_code": "T1",
+                "tool": "J4", "measurement_id": "M1", "time": t0,
+                "die": 0, "region": "R1",
+            },
+            {
+                "spectrum_index": 1, "material": "MatB", "t7_code": "T2",
+                "tool": "J5", "measurement_id": "M2",
+                "time": t0 + timedelta(hours=1), "die": 0, "region": "R1",
+            },
+            {
+                "spectrum_index": 2, "material": "MatA", "t7_code": "T1",
+                "tool": "J5", "measurement_id": "M3",
+                "time": t0 + timedelta(hours=3), "die": 0, "region": "R1",
+            },
         ])
         paired = pair_source_target_spectra(df_multi, config={**self.pairing_cfg, "time_threshold_hours": 10.0})
         src_row = paired[paired["measurement_id"] == "M1"].iloc[0]
@@ -137,9 +158,21 @@ class TestPairing(unittest.TestCase):
         """Verify pairing isolates cross-recipe sessions for the same material."""
         t0 = datetime(2026, 1, 1, 10, 0, 0)
         df_rcp = pd.DataFrame([
-            {"spectrum_index": 0, "material": "TiAlC", "recipe": "RCP_A", "tool": "J4", "measurement_id": "M1", "time": t0, "die": 0, "region": "Ti2p"},
-            {"spectrum_index": 1, "material": "TiAlC", "recipe": "RCP_B", "tool": "J5", "measurement_id": "M2", "time": t0 + timedelta(hours=1), "die": 0, "region": "Ti2p"},
-            {"spectrum_index": 2, "material": "TiAlC", "recipe": "RCP_A", "tool": "J5", "measurement_id": "M3", "time": t0 + timedelta(hours=4), "die": 0, "region": "Ti2p"},
+            {
+                "spectrum_index": 0, "material": "TiAlC", "recipe": "RCP_A",
+                "tool": "J4", "measurement_id": "M1", "time": t0,
+                "die": 0, "region": "Ti2p",
+            },
+            {
+                "spectrum_index": 1, "material": "TiAlC", "recipe": "RCP_B",
+                "tool": "J5", "measurement_id": "M2",
+                "time": t0 + timedelta(hours=1), "die": 0, "region": "Ti2p",
+            },
+            {
+                "spectrum_index": 2, "material": "TiAlC", "recipe": "RCP_A",
+                "tool": "J5", "measurement_id": "M3",
+                "time": t0 + timedelta(hours=4), "die": 0, "region": "Ti2p",
+            },
         ])
         paired = pair_source_target_spectra(df_rcp, config={**self.pairing_cfg, "time_threshold_hours": 10.0})
         src_row = paired[paired["measurement_id"] == "M1"].iloc[0]
@@ -166,12 +199,33 @@ class TestPairing(unittest.TestCase):
         """Verify material_time_threshold_hours overrides global threshold per material."""
         t0 = pd.Timestamp("2026-01-01 00:00:00")
         df_multi = pd.DataFrame([
-            {"spectrum_index": 0, "material": "NMG", "tool": "J4", "measurement_id": "A_S", "time": t0, "die": 0, "region": "Ti2p"},
-            {"spectrum_index": 1, "material": "NMG", "tool": "J5", "measurement_id": "A_T", "time": t0 + timedelta(hours=10), "die": 0, "region": "Ti2p"},
-            {"spectrum_index": 2, "material": "NMG_E", "tool": "J4", "measurement_id": "B_S", "time": t0, "die": 0, "region": "Ti2p"},
-            {"spectrum_index": 3, "material": "NMG_E", "tool": "J5", "measurement_id": "B_T", "time": t0 + timedelta(hours=10), "die": 0, "region": "Ti2p"},
-            {"spectrum_index": 4, "material": "PMG", "tool": "J4", "measurement_id": "C_S", "time": t0, "die": 0, "region": "Ti2p"},
-            {"spectrum_index": 5, "material": "PMG", "tool": "J5", "measurement_id": "C_T", "time": t0 + timedelta(hours=10), "die": 0, "region": "Ti2p"},
+            {
+                "spectrum_index": 0, "material": "NMG", "tool": "J4",
+                "measurement_id": "A_S", "time": t0, "die": 0, "region": "Ti2p",
+            },
+            {
+                "spectrum_index": 1, "material": "NMG", "tool": "J5",
+                "measurement_id": "A_T", "time": t0 + timedelta(hours=10),
+                "die": 0, "region": "Ti2p",
+            },
+            {
+                "spectrum_index": 2, "material": "NMG_E", "tool": "J4",
+                "measurement_id": "B_S", "time": t0, "die": 0, "region": "Ti2p",
+            },
+            {
+                "spectrum_index": 3, "material": "NMG_E", "tool": "J5",
+                "measurement_id": "B_T", "time": t0 + timedelta(hours=10),
+                "die": 0, "region": "Ti2p",
+            },
+            {
+                "spectrum_index": 4, "material": "PMG", "tool": "J4",
+                "measurement_id": "C_S", "time": t0, "die": 0, "region": "Ti2p",
+            },
+            {
+                "spectrum_index": 5, "material": "PMG", "tool": "J5",
+                "measurement_id": "C_T", "time": t0 + timedelta(hours=10),
+                "die": 0, "region": "Ti2p",
+            },
         ])
         cfg = {
             **self.pairing_cfg,
@@ -190,6 +244,7 @@ class TestPairing(unittest.TestCase):
     def test_per_material_threshold_validation(self) -> None:
         """Verify invalid per-material thresholds raise ValueError / ValidationError."""
         from pydantic import ValidationError
+
         from schemas.data import PairingConfig
 
         with self.assertRaises(ValueError):

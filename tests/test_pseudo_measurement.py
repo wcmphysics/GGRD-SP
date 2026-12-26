@@ -2,6 +2,7 @@
 
 import copy
 import unittest
+
 import numpy as np
 import pandas as pd
 
@@ -72,7 +73,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         self.assertEqual(set(meta_df["material"].unique()), {"TiAlC", "TiN", "HfO2"})
 
         # Ascending energy grid must be identical within each (recipe, region)
-        for (recipe, region), grp in meta_df.groupby(["recipe", "region"]):
+        for (_recipe, _region), grp in meta_df.groupby(["recipe", "region"]):
             indices = grp["spectrum_index"].to_numpy(dtype=int)
             first_be = ary_energy[indices[0]]
             self.assertTrue(np.all(np.diff(first_be) > 0))

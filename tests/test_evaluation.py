@@ -1,6 +1,7 @@
 """Unit tests for utility/evaluation.py module."""
 
 import unittest
+
 import numpy as np
 import pandas as pd
 

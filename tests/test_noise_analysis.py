@@ -318,9 +318,6 @@ class TestNoiseVisualization(unittest.TestCase):
         """Regression test: save_dir saves noise PNGs without NameError."""
         import tempfile
         from pathlib import Path
-        from visualization.plot_noise_analysis import (
-            plot_spectral_noise_analysis,
-        )
 
         df_meta = self.df_meta.copy()
         df_meta["noise_analysis_index"] = np.arange(len(df_meta))
