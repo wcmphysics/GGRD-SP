@@ -1,11 +1,11 @@
 """Orchestration for spectral noise analysis, denoising, and quantification."""
 
-from collections.abc import Mapping
 import copy
 import math
+import warnings
+from collections.abc import Mapping
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from typing import Any
-import warnings
 
 import numpy as np
 import pandas as pd
@@ -21,34 +21,34 @@ from denoise.comparison import (
     compute_gp_hyperparameter_convergence_data,
 )
 from denoise.fourier import (
-    resolve_fourier_config,
     denoise_batch_fourier,
     get_default_fourier_config,
+    resolve_fourier_config,
 )
 from denoise.gp import (
-    resolve_gp_config,
     denoise_batch_gp,
     get_default_gp_denoise_config,
+    resolve_gp_config,
 )
 from denoise.savgol import (
-    resolve_savgol_config,
     denoise_batch_savgol,
     get_default_savgol_config,
+    resolve_savgol_config,
 )
 from denoise.wavelet import (
-    resolve_wavelet_config,
     denoise_batch_wavelet,
     get_default_wavelet_config,
+    resolve_wavelet_config,
 )
-from schemas.common import GlobalConfig, resolve_subconfig
-from schemas.denoise import DenoiseConfig, NoiseAnalysisConfig
 from schemas.bundle import SpectralDataBundle
+from schemas.common import GlobalConfig, resolve_subconfig
 from schemas.contracts import (
     DenoiseResult,
     NoiseAnalysisResult,
     Stage4NoiseDenoiseSummary,
     VisualizationInputs,
 )
+from schemas.denoise import DenoiseConfig, NoiseAnalysisConfig
 from schemas.reporting import PlotMode, is_plot_active
 from schemas.stage_contracts import (
     thaw_config_copy,
@@ -272,7 +272,7 @@ def perform_spectral_noise_analysis(
     for column in _NEW_META_COLUMNS[1:]:
         df_out[column] = np.nan
     df_out.loc[selected.index, "noise_analysis_index"] = np.arange(len(selected))
-    for column, values in zip(_NEW_META_COLUMNS[1:], summary.T):
+    for column, values in zip(_NEW_META_COLUMNS[1:], summary.T, strict=True):
         df_out.loc[selected.index, column] = values
     bundle_out = SpectralDataBundle(
         ary_intensity, ary_energy, df_out
@@ -546,9 +546,10 @@ def run_stage4_noise_and_denoise(
     selected_den = select_denoise_rows(
         denoise_res.bundle_denoised.df_meta, den_cfg
     )
-    modified_mask = denoise_res.bundle_denoised.df_meta.index.isin(
-        selected_den.index
-    ).to_numpy(dtype=bool)
+    modified_mask = np.asarray(
+        denoise_res.bundle_denoised.df_meta.index.isin(selected_den.index),
+        dtype=bool,
+    )
     bundle_denoised_q = populate_bundle_quantification_columns(
         denoise_res.bundle_denoised,
         quant_cfg,

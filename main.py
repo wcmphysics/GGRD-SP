@@ -18,13 +18,15 @@ explicit typed stage contracts:
 14. Diagnostic computation and visualization dispatching.
 """
 
-from collections.abc import Mapping
 import sys
+from collections.abc import Mapping
 from typing import Any
 
 import denoise
 import diagnostics
 import models
+import utility
+import visualization
 from schemas.bundle import SpectralDataBundle
 from schemas.contracts import (
     GPFluxResult,
@@ -37,8 +39,7 @@ from schemas.contracts import (
     Stage13QuantificationSummary,
     TrainingResult,
 )
-import utility
-import visualization
+from schemas.reporting import is_plot_active
 
 
 def _run_stage14_visualization(
@@ -84,7 +85,7 @@ def _run_stage14_visualization(
         denoise_comparison_config=dispatch_cfg.get("denoise_comparison_config"),
         apply_denoise=bool(config["denoise"]["apply_denoise"]),
         die=int(dispatch_cfg.get("die", 0)),
-        plots_active=bool(run_ctx.show_plots),
+        plots_active=is_plot_active(run_ctx.show_plots),
     )
     return visualization.run_stage14_visualization(
         viz_inputs, config=dispatch_cfg
