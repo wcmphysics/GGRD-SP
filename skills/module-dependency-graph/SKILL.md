@@ -7,13 +7,16 @@ description: Analyze Python module dependencies against tier rules and generate 
 
 Read the repository's `AGENTS.md` and confirm that the tier mapping matches
 its modularity rules. The bundled rules describe GGRD-SP. For another repository,
-provide a rules JSON file with ordered module patterns and tier numbers. Lower
-numbers represent higher tiers. Cross-package imports must satisfy
-`source_tier <= target_tier`. Same-package imports are allowed. The graph's
-explicit forbidden dependencies take precedence over tier ordering.
+provide a rules JSON file with ordered package patterns and tier numbers.
+Tier `0` is the highest (top) tier and larger numbers represent lower tiers
+(Tier `1` is lower than Tier `0`, Tier `2` is lower than Tier `1`, etc.).
+Tiers apply to packages (and standalone top-level modules).
+Intra-package imports are allowed between any modules in the same package as
+long as they form no import cycle. Inter-package imports require the target
+package's tier to be strictly lower than the source package's tier
+(`target_tier > source_tier`, i.e., `source_tier < target_tier`).
 Optional `forbidden_dependencies` rules match source and target module patterns
-before tier ordering. The bundled mapping identifies orchestrators explicitly
-and forbids visualization imports of domain compute modules.
+before tier ordering and take precedence when configured.
 
 For a command-line architecture check, run
 
@@ -22,9 +25,10 @@ For a command-line architecture check, run
 ```
 
 The checker scans all Python files except `.venv`, `.git`, `__pycache__`,
-`output`, `.pytest_cache`, `.agents` and `tests`. It checks cross-package
-tier ordering, module and package cycles, and imports from `schemas` into
-other project packages. Imports within `schemas` and external imports are
+`output`, `.pytest_cache`, `.agents` and `tests`. It checks strict
+inter-package tier ordering (`target_tier > source_tier`), module and package
+cycles (including intra-package cycles), and imports from `schemas` into other
+project packages. Acyclic intra-package imports and external imports are
 allowed. Cross-package dependencies with missing tiers fail the check.
 
 Exit 0 means clean. Exit 1 reports findings with import and target locations.

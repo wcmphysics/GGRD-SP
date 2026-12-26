@@ -74,12 +74,14 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
 - Cyclomatic complexity ≤ 10 per function. Above that, split into single-responsibility helpers.
 
 ### 5. Modularity
-- **Strict tiered dependency hierarchy** (a module cannot import another module of the same or higher tier):
-  - **Tier 0 (Orchestration):** `main.py`
-  - **Tier 1 (Domain orchestrators / compute & rendering):** `models/`, `denoise/`, `diagnostics/`, `visualization/` (pure renderers consuming precomputed data/contracts)
-  - **Tier 2 (Sub-modules):** internal helpers/submodules within a domain package
-  - **Tier 3 (Shared processing & I/O):** `utility/`
-  - **Tier 4 (Pure schemas & contracts):** `schemas/` (imports nothing from any other project package)
+- **Terminology:** A *module* is a single `.py` file; a *package* is a directory containing modules. Standalone top-level `main.py` is treated as its own Tier 0 entry unit.
+- **Package-level tier hierarchy:** Tier `0` is the **highest (top)** tier, Tier `1` is one level lower than Tier `0`, Tier `2` is lower than Tier `1`, and Tier `3` is lower than Tier `2` (larger integer = lower tier):
+  - **Tier 0 (Highest — Orchestration):** `main.py`
+  - **Tier 1 (Domain packages — compute & rendering):** `models/`, `denoise/`, `diagnostics/`, `visualization/` (pure renderers consuming precomputed data/contracts)
+  - **Tier 2 (Shared processing & I/O):** `utility/`
+  - **Tier 3 (Lowest — Pure schemas):** `schemas/` (imports nothing from any other project package)
+- **Intra-package imports:** Any module inside a package may import any other module of that same package as long as there is **no import cycle**.
+- **Inter-package imports:** For two modules from different packages, a source module may import a target module only if the target package's tier is strictly lower than the source package's tier (`target_package_tier > source_package_tier`).
 - **Explicit compute → render separation:** Compute orchestrators (e.g., `diagnostics.run_data_diagnostics`) produce typed contracts in `utility/contracts.py` (e.g., `DiagnosticsResult`), which `main.py` passes explicitly into `visualization.dispatch_visualizations`. Never bury domain computation inside plotting functions.
 - Keep coupling between modules low.
 - When merging or splitting modules, don't leave facade modules or re-exports behind for backward compatibility.
