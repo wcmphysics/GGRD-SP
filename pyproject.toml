@@ -28,6 +28,6 @@ files = [
     "denoise",
     "diagnostics",
     "visualization",
-    "scripts",
+    "skills/audit-all",
     "tests",
 ]

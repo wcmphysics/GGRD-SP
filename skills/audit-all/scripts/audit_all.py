@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _build_steps(full: bool) -> list[tuple[str, list[str]]]:
@@ -18,20 +18,49 @@ def _build_steps(full: bool) -> list[tuple[str, list[str]]]:
             "architecture",
             [
                 py,
-                "skills/module-dependency-graph/scripts/check_architecture.py",
+                "skills/audit-package-dependency/scripts/check_architecture.py",
             ],
         ),
-        ("configs", [py, "scripts/check_configs.py"]),
+        (
+            "config-sync",
+            [py, "-m", "unittest", "tests/contracts/test_config_sync.py"],
+        ),
+        (
+            "test-audit",
+            [py, "skills/audit-test-suite/scripts/audit_tests.py"],
+        ),
         ("mypy", [py, "-m", "mypy"]),
         (
-            "arch-skill-tests",
+            "skill-tests:audit-package-dependency",
             [
                 py,
                 "-m",
                 "unittest",
                 "discover",
                 "-s",
-                "skills/module-dependency-graph/tests",
+                "skills/audit-package-dependency/tests",
+            ],
+        ),
+        (
+            "skill-tests:audit-test-suite",
+            [
+                py,
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "skills/audit-test-suite/tests",
+            ],
+        ),
+        (
+            "skill-tests:audit-all",
+            [
+                py,
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "skills/audit-all/tests",
             ],
         ),
     ]
@@ -66,8 +95,8 @@ def _run_step(label: str, cmd: list[str]) -> bool:
     return proc.returncode == 0
 
 
-def main() -> int:
-    """Run all local static analysis, DAG, and fitness checks."""
+def main(argv: list[str] | None = None) -> int:
+    """Run all local static analysis, DAG, config, audit, and test checks."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--keep-going",
@@ -79,7 +108,7 @@ def main() -> int:
         action="store_true",
         help="Run full unittest discovery across tests/ instead of targeted fitness tests.",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     failed: list[str] = []
     for label, cmd in _build_steps(full=args.full):
