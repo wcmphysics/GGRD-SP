@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from scipy.signal import savgol_filter
 
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 
 __all__ = [
     "estimate_peak_energy",

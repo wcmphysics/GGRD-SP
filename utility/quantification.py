@@ -13,9 +13,9 @@ import pandas as pd
 
 from schemas.common import GlobalConfig, resolve_subconfig
 from schemas.reporting import QuantificationConfig
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 from utility.config_io import load_yaml
-from utility.contracts import ShirleyBackgroundPlotData, ShirleyPanelData
+from schemas.contracts import ShirleyBackgroundPlotData, ShirleyPanelData
 from utility.flux_and_intensity import integrate_spectral_flux
 from utility.reporting import format_split_comparison_table
 from utility.shirley import (

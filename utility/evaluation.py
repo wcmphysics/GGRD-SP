@@ -11,7 +11,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 from utility.reporting import format_split_comparison_table
 
 

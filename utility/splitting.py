@@ -6,8 +6,8 @@ import pandas as pd
 
 from schemas.common import resolve_subconfig
 from schemas.data import SplittingConfig
-from utility.bundle import SpectralDataBundle
-from utility.contracts import SplitResult
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import SplitResult
 
 
 _VALID_SPLIT_NAMES: tuple[str, ...] = ("train", "val", "test")

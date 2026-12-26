@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import linear_sum_assignment
 
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 from schemas.common import resolve_subconfig
 from schemas.data import PairingConfig
 

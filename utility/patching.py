@@ -10,8 +10,8 @@ from typing import Any
 import numpy as np
 import torch
 
-from utility.bundle import SpectralDataBundle
-from utility.contracts import SlidingWindowPlotData
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import SlidingWindowPlotData
 
 
 def _resolve_step_points(

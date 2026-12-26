@@ -31,9 +31,8 @@ import torch
 import denoise
 import diagnostics
 import models
-from schemas.reporting import PlotMode, is_plot_active
-import utility
-from utility import (
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import (
     DatasetEncodingSpec,
     DenoiseResult,
     GPFluxResult,
@@ -41,12 +40,13 @@ from utility import (
     NormalizationResult,
     PreprocessResult,
     SecondStageResult,
-    SpectralDataBundle,
     SplitResult,
     StandardizationResult,
     TrainingResult,
     VisualizationInputs,
 )
+from schemas.reporting import PlotMode, is_plot_active
+import utility
 import visualization
 
 

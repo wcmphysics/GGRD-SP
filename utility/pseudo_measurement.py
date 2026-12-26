@@ -12,7 +12,7 @@ import pandas as pd
 
 from schemas.common import resolve_subconfig
 from schemas.data import DataGenerationConfig
-from utility.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle
 from utility.material_profiles import (
     compute_intrinsic_profile_max,
     resolve_material_region_profile,

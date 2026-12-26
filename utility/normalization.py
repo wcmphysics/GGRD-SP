@@ -5,8 +5,8 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from utility.bundle import SpectralDataBundle
-from utility.contracts import NormalizationResult
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import NormalizationResult
 from utility.flux_and_intensity import compute_die_total_flux
 from utility.quantification import recompute_active_atomic_percentage_from_area
 

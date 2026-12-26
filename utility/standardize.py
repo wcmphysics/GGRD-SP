@@ -6,8 +6,8 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from utility.bundle import SpectralDataBundle
-from utility.contracts import StandardizationResult
+from schemas.bundle import SpectralDataBundle
+from schemas.contracts import StandardizationResult
 
 _ACTIVE_SPLITS: tuple[str, ...] = ("train", "val", "test")
 _RMS_COLUMN: str = "intensity_standardization_rms"
