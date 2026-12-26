@@ -165,7 +165,7 @@ def plot_max_intensity_vs_time(
     check_meta(df_meta, {"time", "spectrum_index", hue})
     return _render_intensity_time_series(
         df_meta,
-        lambda df: np.max(
+        lambda df: np.nanmax(
             ary_intensity[df["spectrum_index"].astype(int).values], axis=1
         ),
         cfg,
@@ -197,7 +197,7 @@ def _compute_die_flux_series(
 ) -> list[float]:
     """Compute max/die_total_flux from precomputed Stage 5 metadata."""
     _require_stage5_columns(df, ("total_flux_single_die",))
-    maxes = np.max(
+    maxes = np.nanmax(
         ary_intensity[df["spectrum_index"].astype(int).values], axis=1
     )
     fluxes = df["total_flux_single_die"].astype(float).to_numpy()
@@ -214,7 +214,7 @@ def _compute_spectrum_area_series(
     areas = np.maximum(
         df["total_flux_single_region"].astype(float).to_numpy(), 1e-4
     )
-    return np.max(ary_intensity[idx], axis=1) / areas
+    return np.nanmax(ary_intensity[idx], axis=1) / areas
 
 
 def plot_normalized_max_intensity_vs_time(

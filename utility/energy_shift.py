@@ -157,6 +157,48 @@ def _compute_savgol_window_lengths(
     return np.where(valid_de & (wins >= 5), wins, 0)
 
 
+def _partition_trailing_nan_lengths(
+    y_arr: np.ndarray, e_arr: np.ndarray
+) -> np.ndarray | None:
+    """Return valid prefix lengths when rows use pure trailing-NaN padding."""
+    n_pts = y_arr.shape[1]
+    both_fin = np.isfinite(y_arr) & np.isfinite(e_arr)
+    counts = np.sum(both_fin, axis=1)
+    if np.all(counts == n_pts) or np.any(counts < 1):
+        return None
+    cols = np.arange(n_pts)[None, :]
+    valid_prefix = cols < counts[:, None]
+    if not np.array_equal(both_fin, valid_prefix):
+        return None
+    if not np.all(np.isnan(np.where(~valid_prefix, y_arr, np.nan))):
+        return None
+    if not np.all(np.isnan(np.where(~valid_prefix, e_arr, np.nan))):
+        return None
+    return counts
+
+
+def _estimate_trailing_nan_batch(
+    y_arr: np.ndarray,
+    e_arr: np.ndarray,
+    trailing_lengths: np.ndarray,
+    *,
+    smooth_window_ev: float,
+    top_fraction: float,
+) -> np.ndarray:
+    """Dispatch strictly trailing-NaN batches grouped by valid prefix length."""
+    out = np.full(y_arr.shape[0], np.nan, dtype=np.float64)
+    for length in np.unique(trailing_lengths):
+        length_int = int(length)
+        grp = np.flatnonzero(trailing_lengths == length_int)
+        out[grp] = _estimate_peak_energies_batch(
+            y_arr[grp, :length_int],
+            e_arr[grp, :length_int],
+            smooth_window_ev=smooth_window_ev,
+            top_fraction=top_fraction,
+        )
+    return out
+
+
 def _estimate_peak_energies_batch(
     ary_y: np.ndarray,
     ary_e: np.ndarray,
@@ -171,6 +213,17 @@ def _estimate_peak_energies_batch(
     out = np.full(n_rows, np.nan, dtype=np.float64)
     if n_rows == 0:
         return out
+
+    # Partition strictly trailing-NaN padded batches by valid prefix length.
+    trailing_lengths = _partition_trailing_nan_lengths(y_arr, e_arr)
+    if trailing_lengths is not None:
+        return _estimate_trailing_nan_batch(
+            y_arr,
+            e_arr,
+            trailing_lengths,
+            smooth_window_ev=smooth_window_ev,
+            top_fraction=top_fraction,
+        )
 
     # Route non-finite, short, or non-monotonic rows to scalar estimator.
     finite = np.all(np.isfinite(y_arr), axis=1) & np.all(

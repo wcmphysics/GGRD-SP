@@ -40,7 +40,7 @@ from denoise.wavelet import (
     get_default_wavelet_config,
     resolve_wavelet_config,
 )
-from schemas.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
 from schemas.common import GlobalConfig, resolve_subconfig
 from schemas.contracts import (
     DenoiseResult,
@@ -173,34 +173,62 @@ def _build_noise_chunks(
     ]
 
 
+def _build_length_grouped_chunks(
+    row_lengths: np.ndarray, batch_size: int, workers: int
+) -> list[tuple[np.ndarray, int]]:
+    """Build (selected_row_positions, n_pts) chunks grouped by valid length."""
+    grouped_chunks: list[tuple[np.ndarray, int]] = []
+    for length in np.unique(row_lengths):
+        length_int = int(length)
+        positions = np.flatnonzero(row_lengths == length_int)
+        for start, stop in _build_noise_chunks(len(positions), batch_size, workers):
+            grouped_chunks.append((positions[start:stop], length_int))
+    return grouped_chunks
+
+
 def _execute_noise_analysis_chunks(
     ary_intensity: np.ndarray,
     ary_energy: np.ndarray,
     selected: pd.DataFrame,
     cfg: dict[str, Any],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Run noise analysis chunks sequentially or with a process pool."""
+    """Run noise analysis chunks grouped by valid length (sequential or pool)."""
     spectrum_indices = selected["spectrum_index"].to_numpy()
     n_rows, n_points = len(selected), ary_intensity.shape[1]
-    ary_signal = np.empty((n_rows, n_points), dtype=np.float64)
-    ary_noise = np.empty((n_rows, n_points), dtype=np.float64)
+    ary_signal = np.full((n_rows, n_points), np.nan, dtype=np.float64)
+    ary_noise = np.full((n_rows, n_points), np.nan, dtype=np.float64)
     summary = np.empty((n_rows, 3), dtype=np.float64)
     metas = selected.to_dict("records")
     workers = cfg["num_workers"]
-    chunks = _build_noise_chunks(n_rows, cfg["batch_size"], workers)
+    row_lengths = resolve_row_valid_lengths(
+        selected, ary_intensity, spectrum_indices
+    )
+    chunks = _build_length_grouped_chunks(
+        row_lengths, cfg["batch_size"], workers
+    )
 
-    def chunk_args(start: int, stop: int) -> tuple[Any, ...]:
-        rows = spectrum_indices[start:stop]
-        return ary_intensity[rows], ary_energy[rows], metas[start:stop], cfg
+    def chunk_args(positions: np.ndarray, length_int: int) -> tuple[Any, ...]:
+        rows = spectrum_indices[positions]
+        pos_metas = [metas[int(p)] for p in positions]
+        return (
+            ary_intensity[rows, :length_int],
+            ary_energy[rows, :length_int],
+            pos_metas,
+            cfg,
+        )
 
     # Execute chunks across worker processes when num_workers > 1.
     desc = f"{cfg['method'].upper()} noise analysis"
     with tqdm(total=n_rows, desc=desc, disable=not cfg["show_progress"]) as bar:
         if workers <= 1:
-            for start, stop in chunks:
-                res = _analyse_chunk_by_method(*chunk_args(start, stop))
-                ary_signal[start:stop], ary_noise[start:stop], summary[start:stop] = res
-                bar.update(stop - start)
+            for positions, length_int in chunks:
+                sig, noise, sum_m = _analyse_chunk_by_method(
+                    *chunk_args(positions, length_int)
+                )
+                ary_signal[positions, :length_int] = sig
+                ary_noise[positions, :length_int] = noise
+                summary[positions] = sum_m
+                bar.update(len(positions))
             return ary_signal, ary_noise, summary
         with ProcessPoolExecutor(
             max_workers=workers, initializer=_init_worker
@@ -211,10 +239,12 @@ def _execute_noise_analysis_chunks(
             }
             try:
                 for future in as_completed(futures):
-                    start, stop = futures[future]
-                    res = future.result()
-                    ary_signal[start:stop], ary_noise[start:stop], summary[start:stop] = res
-                    bar.update(stop - start)
+                    positions, length_int = futures[future]
+                    sig, noise, sum_m = future.result()
+                    ary_signal[positions, :length_int] = sig
+                    ary_noise[positions, :length_int] = noise
+                    summary[positions] = sum_m
+                    bar.update(len(positions))
             except BaseException:
                 pool.shutdown(wait=False, cancel_futures=True)
                 raise
@@ -411,25 +441,36 @@ def _denoise_single_region_group(
     ary_intensity_out: np.ndarray,
     cfg: dict[str, Any],
 ) -> None:
-    """Denoise one region group into ary_intensity_out (chunking large GP)."""
+    """Denoise one region group partitioned by valid n_points."""
     method, method_cfg = _resolve_region_denoise_spec(region_name, cfg)
     reg_indices = df_region["spectrum_index"].to_numpy(dtype=int)
     reg_metas = df_region.to_dict("records")
+    row_lengths = resolve_row_valid_lengths(
+        df_region, ary_intensity_raw, reg_indices
+    )
     runner = _BATCH_DENOISE_REGISTRY[method]
     batch_sz = int(method_cfg.get("batch_size", 0)) if method == "gp" else 0
-    step = batch_sz if (batch_sz > 0 and len(reg_indices) > batch_sz) else len(reg_indices)
-    for start in range(0, len(reg_indices), step):
-        sl = slice(start, start + step)
-        chunk_idx = reg_indices[sl]
-        denoised_chunk, _, _ = runner(
-            ary_intensity_raw[chunk_idx],
-            ary_energy[chunk_idx],
-            reg_metas[sl],
-            method_cfg,
+    for length in np.unique(row_lengths):
+        length_int = int(length)
+        positions = np.flatnonzero(row_lengths == length_int)
+        step = (
+            batch_sz
+            if (batch_sz > 0 and len(positions) > batch_sz)
+            else len(positions)
         )
-        ary_intensity_out[chunk_idx] = denoised_chunk.astype(
-            ary_intensity_out.dtype
-        )
+        for start in range(0, len(positions), step):
+            sub_pos = positions[start : start + step]
+            chunk_idx = reg_indices[sub_pos]
+            sub_metas = [reg_metas[int(p)] for p in sub_pos]
+            denoised_chunk, _, _ = runner(
+                ary_intensity_raw[chunk_idx, :length_int],
+                ary_energy[chunk_idx, :length_int],
+                sub_metas,
+                method_cfg,
+            )
+            ary_intensity_out[chunk_idx, :length_int] = denoised_chunk.astype(
+                ary_intensity_out.dtype
+            )
 
 
 def denoise_regional_spectra(

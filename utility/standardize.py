@@ -125,11 +125,11 @@ def fit_intensity_standardization(
     # Compute scalar RMS in float64 across all points of source training rows.
     idx = train_src_df["spectrum_index"].to_numpy(dtype=int)
     x_train = ary_intensity[idx].astype(np.float64, copy=False)
-    if x_train.size == 0:
+    if x_train.size == 0 or not np.any(np.isfinite(x_train)):
         raise ValueError(
             f"Training intensity slice is empty for source_tool={source_tool!r}."
         )
-    raw_rms = float(np.sqrt(np.mean(np.square(x_train))))
+    raw_rms = float(np.sqrt(np.nanmean(np.square(x_train))))
     if not np.isfinite(raw_rms):
         raise ValueError(
             f"Computed non-finite RMS ({raw_rms!r}) for "

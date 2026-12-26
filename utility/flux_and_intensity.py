@@ -36,7 +36,28 @@ def trapezoid_integral(
     trapz_fn = getattr(np, "trapezoid", None) or getattr(np, "trapz", None)
     if trapz_fn is None:
         raise RuntimeError("NumPy installation provides neither trapezoid nor trapz.")
-    return trapz_fn(y, x, axis=axis)
+    y_arr = np.asarray(y)
+    x_arr = np.asarray(x)
+    if np.all(np.isfinite(y_arr)) and np.all(np.isfinite(x_arr)):
+        return trapz_fn(y_arr, x_arr, axis=axis)
+    if y_arr.ndim == 1 and x_arr.ndim == 1:
+        valid = np.isfinite(y_arr) & np.isfinite(x_arr)
+        if int(np.sum(valid)) < 2:
+            return 0.0
+        return float(trapz_fn(y_arr[valid], x_arr[valid]))
+    y_w = np.moveaxis(y_arr, axis, -1)
+    x_w = np.moveaxis(x_arr, axis, -1)
+    if y_w.shape[-1] < 2:
+        return np.zeros(y_w.shape[:-1], dtype=np.float64)
+    valid_step = (
+        np.isfinite(y_w[..., :-1])
+        & np.isfinite(y_w[..., 1:])
+        & np.isfinite(x_w[..., :-1])
+        & np.isfinite(x_w[..., 1:])
+    )
+    dx = np.where(valid_step, np.diff(x_w, axis=-1), 0.0)
+    y_mid = np.where(valid_step, 0.5 * (y_w[..., :-1] + y_w[..., 1:]), 0.0)
+    return np.sum(y_mid * dx, axis=-1)
 
 
 def integrate_spectral_flux(
@@ -107,7 +128,7 @@ def _populate_hierarchical_flux_and_intensity(
     sub_energy = ary_energy if is_identity else ary_energy[indices]
 
     # 1. Mean and relative intensity metrics.
-    df_res["mean_intensity_single_region"] = np.mean(
+    df_res["mean_intensity_single_region"] = np.nanmean(
         sub_intensity, axis=-1
     ).astype(np.float32)
     # 2. Integrated flux metrics across region, die, and measurement.
@@ -584,7 +605,7 @@ def compute_die_total_flux(
             dtype=np.float64,
         )
     else:
-        areas = np.sum(ary_intensity[idx], axis=1, dtype=np.float64)
+        areas = np.nansum(ary_intensity[idx], axis=1, dtype=np.float64)
 
     grouped = (
         sub_df.assign(_area=areas)

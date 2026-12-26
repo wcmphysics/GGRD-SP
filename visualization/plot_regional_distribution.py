@@ -61,16 +61,29 @@ def _compute_regional_distribution_statistics(
     ary_i_orig: np.ndarray,
     ary_e_orig: np.ndarray,
     ary_i_pred: np.ndarray,
+    region: str = "",
 ) -> dict[str, Any]:
     """Compute target-max-normalized intensity stats and absolute errors."""
+    lengths = {
+        int(np.sum(np.isfinite(ary_e_orig[idx])))
+        for s, t, _ in triplets
+        for idx in (s, t)
+    } | {int(np.sum(np.isfinite(ary_i_pred[p]))) for _, _, p in triplets}
+    if len(lengths) != 1:
+        reg_label = f" for region '{region}'" if region else ""
+        raise ValueError(
+            f"Regional distribution plot requires identical spectrum lengths"
+            f"{reg_label}, got conflicting lengths {sorted(lengths)}."
+        )
+    n_pts = next(iter(lengths))
     src_raw = np.array(
-        [ary_i_orig[s] for s, _, _ in triplets], dtype=np.float64
+        [ary_i_orig[s, :n_pts] for s, _, _ in triplets], dtype=np.float64
     )
     tgt_raw = np.array(
-        [ary_i_orig[t] for _, t, _ in triplets], dtype=np.float64
+        [ary_i_orig[t, :n_pts] for _, t, _ in triplets], dtype=np.float64
     )
     pred_raw = np.array(
-        [ary_i_pred[p] for _, _, p in triplets], dtype=np.float64
+        [ary_i_pred[p, :n_pts] for _, _, p in triplets], dtype=np.float64
     )
 
     # Normalize by target maximum intensity expressed as percentage.
@@ -96,7 +109,7 @@ def _compute_regional_distribution_statistics(
     pred_low = np.maximum(pred_mean - pred_std, 0.0)
     err_low = np.maximum(err_mean - err_std, 0.0)
     return {
-        "energy_arr": ary_e_orig[triplets[0][1]],
+        "energy_arr": ary_e_orig[triplets[0][1], :n_pts],
         "n_samples": len(src_stack),
         "src_mean": src_mean,
         "src_low": src_low,
@@ -409,7 +422,7 @@ def plot_regional_spectrum_distribution(
     inv_x = bool(cfg.get("invert_x", True))
     for row_idx, (row_lbl, triplets) in enumerate(row_entries):
         stats = _compute_regional_distribution_statistics(
-            triplets, ary_i_orig, ary_e_orig, ary_i_pred
+            triplets, ary_i_orig, ary_e_orig, ary_i_pred, region=row_lbl
         )
         _render_regional_distribution_row(
             axes_col[row_idx], row_lbl, stats, die_filter, err_col, inv_x

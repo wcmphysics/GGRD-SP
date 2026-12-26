@@ -122,9 +122,19 @@ def _plot_example_spectrum(data: tuple[Any, ...], example: dict[str, Any]) -> Fi
     else:
         row = row.iloc[0]
     pos, idx = int(row["noise_analysis_index"]), int(row["spectrum_index"])
-    energy, mean, half = ary_energy[idx], ary_signal[pos], ary_noise[pos]
+    n_pts = int(np.sum(np.isfinite(ary_energy[idx])))
+    energy = ary_energy[idx, :n_pts]
+    mean = ary_signal[pos, :n_pts]
+    half = ary_noise[pos, :n_pts]
     fig, ax = plt.subplots(figsize=(8, 5))
-    ax.plot(energy, ary_intensity[idx], ".", color="gray", markersize=4, label="Measured")
+    ax.plot(
+        energy,
+        ary_intensity[idx, :n_pts],
+        ".",
+        color="gray",
+        markersize=4,
+        label="Measured",
+    )
     ax.plot(energy, mean, color="C3", label="GP mean")
     ax.fill_between(energy, mean - half, mean + half, color="C3", alpha=0.25, label="GP confidence band")
     ax.set_xlabel("Binding energy (eV)")
@@ -422,10 +432,11 @@ def plot_denoise_spectrum_comparison(
                 "spectrum_index"
             ]
         )
-        energy_grid = ary_energy[spec_idx]
+        n_pts = int(np.sum(np.isfinite(ary_energy[spec_idx])))
+        energy_grid = ary_energy[spec_idx, :n_pts]
         ax.plot(
             energy_grid,
-            ary_non_denoised[spec_idx],
+            ary_non_denoised[spec_idx, :n_pts],
             color="black",
             linestyle="-",
             linewidth=1.5,
@@ -433,7 +444,7 @@ def plot_denoise_spectrum_comparison(
         )
         ax.plot(
             energy_grid,
-            ary_denoised[spec_idx],
+            ary_denoised[spec_idx, :n_pts],
             color="#C71585",
             linestyle="--",
             linewidth=1.7,

@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
@@ -114,10 +115,23 @@ def run_stage1_data_generation(
     validate_stage_transition(
         "stage_1_generation", (), bundle_raw.df_meta.columns
     )
-    print(
-        f"Generated raw spectra: {bundle_raw.ary_intensity.shape[0]} rows, "
-        f"{bundle_raw.ary_intensity.shape[1]} points"
-    )
+    if (
+        "n_points" in bundle_raw.df_meta.columns
+        and bundle_raw.df_meta["n_points"].nunique() > 1
+    ):
+        uniq_pts = sorted(
+            int(v) for v in bundle_raw.df_meta["n_points"].dropna().unique()
+        )
+        print(
+            f"Generated raw spectra: {bundle_raw.ary_intensity.shape[0]} rows, "
+            f"max {bundle_raw.ary_intensity.shape[1]} points "
+            f"(unique n_points={uniq_pts})"
+        )
+    else:
+        print(
+            f"Generated raw spectra: {bundle_raw.ary_intensity.shape[0]} rows, "
+            f"{bundle_raw.ary_intensity.shape[1]} points"
+        )
     return bundle_raw
 
 
@@ -244,12 +258,13 @@ def run_stage5_preprocessing(
     )
     print(
         f"Normalized intensity by {norm_res.normalization_mode}; "
-        f"max={norm_res.bundle.ary_intensity.max():.4f}"
+        f"max={float(np.nanmax(norm_res.bundle.ary_intensity)):.4f}"
     )
     if std_res.enabled:
         print(
             f"Standardized model intensity by source-train RMS="
-            f"{std_res.rms:.6g}; max={std_res.bundle.ary_intensity.max():.4f}"
+            f"{std_res.rms:.6g}; "
+            f"max={float(np.nanmax(std_res.bundle.ary_intensity)):.4f}"
         )
     return Stage5PreprocessSummary(
         bundle_preprocessed=prep_res.bundle,

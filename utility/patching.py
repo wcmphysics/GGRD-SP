@@ -157,6 +157,36 @@ def extract_sliding_windows(
     return windows, start_indices
 
 
+def resolve_window_weight_mode(cfg: dict[str, Any] | None) -> str:
+    """Return patch blend mode from config, defaulting None to 'uniform'."""
+    raw = (cfg or {}).get("window_weight_mode")
+    if raw is None:
+        return "uniform"
+    return str(raw).lower()
+
+
+def build_patch_blend_weights(
+    window_size: int,
+    mode: str = "uniform",
+) -> np.ndarray:
+    """Build strictly positive 1D overlap-add blending weights for patches."""
+    if isinstance(window_size, bool) or window_size < 1:
+        raise ValueError(
+            f"window_size must be a positive integer, got {window_size!r}."
+        )
+    norm_mode = str(mode).lower()
+    if norm_mode == "uniform":
+        return np.ones(window_size, dtype=np.float32)
+    if norm_mode == "hann":
+        k = np.arange(1, window_size + 1, dtype=np.float64)
+        return (np.sin(np.pi * k / float(window_size + 1)) ** 2).astype(
+            np.float32
+        )
+    raise ValueError(
+        f"window_weight_mode must be 'uniform' or 'hann', got {mode!r}."
+    )
+
+
 def reconstruct_from_patches(
     patches: np.ndarray | torch.Tensor,
     start_indices: list[int],
@@ -202,23 +232,25 @@ def reconstruct_from_patches(
             f"window_size ({w_size}) does not match patch width ({patches_np.shape[1]})."
         )
     clamp_non_negative = bool(cfg.get("clamp_non_negative", False))
+    weight_mode = resolve_window_weight_mode(cfg)
+    weights = build_patch_blend_weights(w_size, mode=weight_mode)
 
     accum = np.zeros(original_length, dtype=np.float32)
     counts = np.zeros(original_length, dtype=np.float32)
 
     for patch, j in zip(patches_np, start_indices, strict=True):
-        accum[j : j + w_size] += patch
-        counts[j : j + w_size] += 1.0
+        accum[j : j + w_size] += patch * weights
+        counts[j : j + w_size] += weights
 
-    if original_length > 0 and np.any(counts == 0.0):
-        missing = np.where(counts == 0.0)[0]
+    if original_length > 0 and np.any(counts <= 0.0):
+        missing = np.where(counts <= 0.0)[0]
         warnings.warn(
             f"Patch reconstruction left {len(missing)} uncovered points in "
             f"spectrum (e.g. index {missing[0]}).",
             stacklevel=2,
         )
 
-    reconstructed = accum / np.maximum(counts, 1.0)
+    reconstructed = accum / np.where(counts > 0.0, counts, 1.0)
     if clamp_non_negative:
         reconstructed = np.clip(reconstructed, 0.0, None)
 
@@ -328,9 +360,10 @@ def compute_sliding_window_plot_data_for_bundle(
         return None
     spec_idx = int(ex_row.iloc[0]["spectrum_index"])
     sw_cfg = _build_sliding_window_config(dataset_config, region)
+    intensity, energy = data.valid_row(spec_idx)
     return compute_sliding_window_plot_data(
-        data.ary_intensity[spec_idx],
-        data.ary_energy[spec_idx],
+        intensity,
+        energy,
         config=sw_cfg,
     )
 

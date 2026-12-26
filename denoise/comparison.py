@@ -400,9 +400,10 @@ def compute_gp_hyperparameter_convergence_data(
     for reg in regions:
         row = matching_df[matching_df["region"] == reg].iloc[0]
         idx = int(row["spectrum_index"])
+        intensity, energy = bundle.valid_row(idx)
         traces[reg] = trace_gp_hyperparameter_convergence(
-            intensity=bundle.ary_intensity[idx],
-            energy=bundle.ary_energy[idx],
+            intensity=intensity,
+            energy=energy,
             config=trace_cfg,
             meta=row.to_dict(),
         )

@@ -245,6 +245,43 @@ def _inject_model_and_training_settings(
     prediction = resolved.setdefault("prediction", {})
     if isinstance(prediction, dict):
         prediction.setdefault("film_config", copy.deepcopy(film))
+    _propagate_window_weight_mode(resolved)
+
+
+def _propagate_window_weight_mode(resolved: dict[str, Any]) -> None:
+    """Propagate model train_config.window_weight_mode to prediction sections."""
+    training = resolved.get("training")
+    train_cfg = (
+        training.get("train_config") if isinstance(training, dict) else None
+    )
+    if isinstance(train_cfg, dict) and "window_weight_mode" in train_cfg:
+        raw_mode = train_cfg["window_weight_mode"]
+        mode = "uniform" if raw_mode is None else raw_mode
+        pred = resolved.setdefault("prediction", {})
+        if isinstance(pred, dict) and pred.get("window_weight_mode") is None:
+            pred["window_weight_mode"] = mode
+    else:
+        mode = None
+
+    second_stage = resolved.get("second_stage")
+    if isinstance(second_stage, dict):
+        sec_train = second_stage.get("training")
+        sec_train_cfg = (
+            sec_train.get("train_config") if isinstance(sec_train, dict) else None
+        )
+        sec_raw = (
+            sec_train_cfg.get("window_weight_mode")
+            if isinstance(sec_train_cfg, dict)
+            else None
+        )
+        sec_mode = sec_raw if sec_raw is not None else mode
+        sec_pred = second_stage.get("prediction")
+        if (
+            sec_mode is not None
+            and isinstance(sec_pred, dict)
+            and sec_pred.get("window_weight_mode") is None
+        ):
+            sec_pred["window_weight_mode"] = sec_mode
 
 
 def _inject_quant_into_downstream_sections(

@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from schemas.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
 from schemas.common import GlobalConfig, resolve_subconfig
 from schemas.contracts import ShirleyBackgroundPlotData, ShirleyPanelData
 from schemas.reporting import QuantificationConfig
@@ -187,20 +187,25 @@ def _compute_batch_areas_by_region(
     df_rows: pd.DataFrame,
     cfg: dict[str, Any],
 ) -> np.ndarray:
-    """Compute 2D vectorized Shirley background-subtracted areas by region."""
+    """Compute 2D vectorized Shirley areas grouped by (region, n_points)."""
     areas = np.zeros(len(df_rows), dtype=np.float64)
     if df_rows.empty:
         return areas
     spec_idx = df_rows["spectrum_index"].to_numpy(dtype=int)
     regions = df_rows["region"].astype(str).to_numpy()
+    row_n_pts = resolve_row_valid_lengths(df_rows, ary_intensity, spec_idx)
     for reg in pd.unique(regions):
-        pos = np.flatnonzero(regions == reg)
-        idx = spec_idx[pos]
-        areas[pos] = calculate_shirley_backgrounds_batch(
-            ary_intensity[idx],
-            ary_energy[idx],
-            config=dict(cfg, region=str(reg)),
-        )
+        reg_mask = regions == reg
+        reg_cfg = dict(cfg, region=str(reg))
+        for n_pts in np.unique(row_n_pts[reg_mask]):
+            n_pts_int = int(n_pts)
+            pos = np.flatnonzero(reg_mask & (row_n_pts == n_pts_int))
+            idx = spec_idx[pos]
+            areas[pos] = calculate_shirley_backgrounds_batch(
+                ary_intensity[idx, :n_pts_int],
+                ary_energy[idx, :n_pts_int],
+                config=reg_cfg,
+            )
     return areas
 
 
@@ -1301,8 +1306,7 @@ def compute_shirley_background_plot_data(
         spec_idx = int(
             subset[subset["region"] == reg].iloc[0]["spectrum_index"]
         )
-        energy = data.ary_energy[spec_idx]
-        intensity = data.ary_intensity[spec_idx]
+        intensity, energy = data.valid_row(spec_idx)
         background, net_area = calculate_shirley_background(
             intensity, energy, {**config, "region": reg}
         )

@@ -262,24 +262,14 @@ def _require_spectral_bundle(
     return value
 
 
-def _compute_region_metrics_batch(
-    ary_orig: np.ndarray,
-    ary_pred: np.ndarray,
-    region: str,
-    triplets: list[tuple[int, int, int]],
-    lookups: tuple[dict[int, Any], dict[int, Any]],
-    metric_opts: tuple[str, bool, float],
-) -> list[dict[str, Any]]:
-    """Vectorize per-sample evaluation metrics for one region batch."""
-    pred_lookup, orig_lookup = lookups
-    mse_col, norm_by_tgt_max, eps = metric_opts
-    tgt_idx = np.array([t for _, t, _ in triplets], dtype=int)
-    pred_idx = np.array([p for _, _, p in triplets], dtype=int)
-    y_true = ary_orig[tgt_idx].astype(np.float64, copy=False)
-    y_pred = ary_pred[pred_idx].astype(np.float64, copy=False)
+def _compute_sliced_metric_arrays(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    norm_by_tgt_max: bool,
+    eps: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Compute vectorized MSE, RMSE, peak error %, and Chebyshev error %."""
     diff = y_pred - y_true
-
-    # Guard near-zero target peak intensities before computing relative errors.
     raw_max_true = np.max(np.abs(y_true), axis=1)
     low_mask = raw_max_true < eps
     if np.any(low_mask):
@@ -289,7 +279,7 @@ def _compute_region_metrics_batch(
                 f"than {eps}; flooring denominator to {eps} to prevent "
                 "division by zero.",
                 UserWarning,
-                stacklevel=3,
+                stacklevel=4,
             )
     max_true = np.where(low_mask, eps, raw_max_true)
     max_pred = np.max(y_pred, axis=1)
@@ -302,6 +292,45 @@ def _compute_region_metrics_batch(
     rmse_vals = np.sqrt(mean_sq)
     peak_err = np.abs(max_pred - max_true) / max_true * 100.0
     cheb_err = np.max(np.abs(diff), axis=1) / max_true * 100.0
+    return mse_vals, rmse_vals, peak_err, cheb_err
+
+
+def _compute_region_metrics_batch(
+    ary_orig: np.ndarray,
+    ary_pred: np.ndarray,
+    region: str,
+    triplets: list[tuple[int, int, int]],
+    lookups: tuple[dict[int, Any], dict[int, Any]],
+    metric_opts: tuple[str, bool, float],
+) -> list[dict[str, Any]]:
+    """Vectorize per-sample evaluation metrics grouped by valid n_points."""
+    pred_lookup, orig_lookup = lookups
+    mse_col, norm_by_tgt_max, eps = metric_opts
+    tgt_idx = np.array([t for _, t, _ in triplets], dtype=int)
+    pred_idx = np.array([p for _, _, p in triplets], dtype=int)
+    n_pts_vec = np.sum(np.isfinite(ary_orig[tgt_idx]), axis=1).astype(int)
+
+    n_items = len(triplets)
+    mse_vals = np.empty(n_items, dtype=np.float64)
+    rmse_vals = np.empty(n_items, dtype=np.float64)
+    peak_err = np.empty(n_items, dtype=np.float64)
+    cheb_err = np.empty(n_items, dtype=np.float64)
+    for n_pts in np.unique(n_pts_vec):
+        n_pts_int = int(n_pts)
+        pos = np.flatnonzero(n_pts_vec == n_pts_int)
+        y_true = ary_orig[tgt_idx[pos], :n_pts_int].astype(
+            np.float64, copy=False
+        )
+        y_pred = ary_pred[pred_idx[pos], :n_pts_int].astype(
+            np.float64, copy=False
+        )
+        m_sub, r_sub, p_sub, c_sub = _compute_sliced_metric_arrays(
+            y_true, y_pred, norm_by_tgt_max, eps
+        )
+        mse_vals[pos] = m_sub
+        rmse_vals[pos] = r_sub
+        peak_err[pos] = p_sub
+        cheb_err[pos] = c_sub
 
     records: list[dict[str, Any]] = []
     for k, (src_i, tgt_i, pred_i) in enumerate(triplets):

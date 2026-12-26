@@ -130,16 +130,18 @@ def mean_anchor_normalized_curve(
     if group.empty:
         return np.array([]), np.array([])
     ref_idx = int(group[idx_col].iloc[0])
-    e_grid = np.asarray(ary_energy[ref_idx], dtype=np.float64)
+    ref_len = int(np.sum(np.isfinite(ary_energy[ref_idx])))
+    e_grid = np.asarray(ary_energy[ref_idx, :ref_len], dtype=np.float64)
     curves: list[np.ndarray] = []
     for row in group.itertuples(index=False):
         s_idx = int(getattr(row, idx_col))
         denom = float(getattr(row, anchor_col))
         if not np.isfinite(denom) or denom <= 1e-12:
             continue
-        spec = np.asarray(ary_intensity[s_idx], dtype=np.float64) / denom
-        e_row = np.asarray(ary_energy[s_idx], dtype=np.float64)
-        if not np.allclose(e_row, e_grid):
+        row_len = int(np.sum(np.isfinite(ary_energy[s_idx])))
+        spec = np.asarray(ary_intensity[s_idx, :row_len], dtype=np.float64) / denom
+        e_row = np.asarray(ary_energy[s_idx, :row_len], dtype=np.float64)
+        if e_row.shape != e_grid.shape or not np.allclose(e_row, e_grid):
             spec = np.interp(e_grid, e_row, spec)
         curves.append(spec)
     if not curves:

@@ -70,9 +70,10 @@ def _collect_paired_indices_by_region_split(
 def _compute_split_band(
     ary_intensity: np.ndarray,
     indices: list[int],
+    n_pts: int,
 ) -> dict[str, np.ndarray | int]:
     """Compute mean and non-negative 1-sigma envelope for a spectrum stack."""
-    stack = np.asarray(ary_intensity[indices], dtype=np.float64)
+    stack = np.asarray(ary_intensity[indices, :n_pts], dtype=np.float64)
     mean = np.mean(stack, axis=0)
     std = np.std(stack, axis=0)
     low = np.maximum(mean - std, 0.0)
@@ -205,6 +206,8 @@ def _render_split_region_row(
     tgt_bands: dict[str, dict[str, np.ndarray | int]] = {}
     first_src_idx: int | None = None
     first_tgt_idx: int | None = None
+    src_n_pts = 0
+    tgt_n_pts = 0
     for sp in SPLIT_ORDER:
         pairs = reg_splits.get(sp)
         if not pairs:
@@ -213,20 +216,38 @@ def _render_split_region_row(
             present_splits.append(sp)
         src_indices = [s for s, _ in pairs]
         tgt_indices = [t for _, t in pairs]
+        src_lengths = {
+            int(np.sum(np.isfinite(ary_e[idx]))) for idx in src_indices
+        }
+        tgt_lengths = {
+            int(np.sum(np.isfinite(ary_e[idx]))) for idx in tgt_indices
+        }
         if first_src_idx is None:
             first_src_idx, first_tgt_idx = src_indices[0], tgt_indices[0]
-        src_bands[sp] = _compute_split_band(ary_i, src_indices)
-        tgt_bands[sp] = _compute_split_band(ary_i, tgt_indices)
+            src_n_pts = int(np.sum(np.isfinite(ary_e[first_src_idx])))
+            tgt_n_pts = int(np.sum(np.isfinite(ary_e[first_tgt_idx])))
+        if src_lengths != {src_n_pts}:
+            raise ValueError(
+                f"Split distribution plot for region '{reg}' has conflicting "
+                f"source lengths {sorted(src_lengths | {src_n_pts})}."
+            )
+        if tgt_lengths != {tgt_n_pts}:
+            raise ValueError(
+                f"Split distribution plot for region '{reg}' has conflicting "
+                f"target lengths {sorted(tgt_lengths | {tgt_n_pts})}."
+            )
+        src_bands[sp] = _compute_split_band(ary_i, src_indices, src_n_pts)
+        tgt_bands[sp] = _compute_split_band(ary_i, tgt_indices, tgt_n_pts)
     _render_split_panel(
         ax_src,
-        ary_e[first_src_idx],
+        ary_e[first_src_idx, :src_n_pts],
         src_bands,
         f"Region: {reg} | Source ({die_desc})",
         invert_x,
     )
     _render_split_panel(
         ax_tgt,
-        ary_e[first_tgt_idx],
+        ary_e[first_tgt_idx, :tgt_n_pts],
         tgt_bands,
         f"Region: {reg} | Target ({die_desc})",
         invert_x,

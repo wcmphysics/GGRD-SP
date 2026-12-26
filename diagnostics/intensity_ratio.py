@@ -15,7 +15,7 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import SplineTransformer, StandardScaler
 
-from schemas.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
 from utility.quantification import has_explicit_shirley_override
 from utility.shirley import calculate_shirley_backgrounds_batch
 
@@ -409,23 +409,33 @@ def _resolve_pair_areas(
         if np.all(np.isfinite(src_areas)) and np.all(np.isfinite(tgt_areas)):
             return src_areas, tgt_areas
 
-    # Standalone fallback: batch 2D Shirley once per region on unique indices.
+    # Standalone fallback: batch 2D Shirley once per (region, n_points).
     regions = paired["region"].astype(str).to_numpy()
+    src_lengths = resolve_row_valid_lengths(paired, ary_intensity, src_indices)
+    tgt_lengths = np.sum(np.isfinite(ary_intensity[tgt_indices]), axis=1).astype(
+        int
+    )
     src_areas = np.empty(len(paired), dtype=np.float64)
     tgt_areas = np.empty(len(paired), dtype=np.float64)
     for reg in pd.unique(regions):
-        pos = np.flatnonzero(regions == reg)
+        reg_mask = regions == reg
         r_cfg = {**quant_cfg, "region": str(reg)}
-        src_areas[pos] = calculate_shirley_backgrounds_batch(
-            ary_intensity[src_indices[pos]],
-            ary_energy[src_indices[pos]],
-            config=r_cfg,
-        )
-        tgt_areas[pos] = calculate_shirley_backgrounds_batch(
-            ary_intensity[tgt_indices[pos]],
-            ary_energy[tgt_indices[pos]],
-            config=r_cfg,
-        )
+        for n_pts in np.unique(src_lengths[reg_mask]):
+            n_int = int(n_pts)
+            pos = np.flatnonzero(reg_mask & (src_lengths == n_int))
+            src_areas[pos] = calculate_shirley_backgrounds_batch(
+                ary_intensity[src_indices[pos], :n_int],
+                ary_energy[src_indices[pos], :n_int],
+                config=r_cfg,
+            )
+        for n_pts in np.unique(tgt_lengths[reg_mask]):
+            n_int = int(n_pts)
+            pos = np.flatnonzero(reg_mask & (tgt_lengths == n_int))
+            tgt_areas[pos] = calculate_shirley_backgrounds_batch(
+                ary_intensity[tgt_indices[pos], :n_int],
+                ary_energy[tgt_indices[pos], :n_int],
+                config=r_cfg,
+            )
     return src_areas, tgt_areas
 
 
@@ -462,8 +472,8 @@ def _compute_paired_row_metrics(
         "die": int(row.die),
         "source_spectrum_index": src_idx,
         "target_spectrum_index": tgt_idx,
-        "source_peak_intensity": float(np.max(ary_intensity[src_idx])),
-        "target_peak_intensity": float(np.max(ary_intensity[tgt_idx])),
+        "source_peak_intensity": float(np.nanmax(ary_intensity[src_idx])),
+        "target_peak_intensity": float(np.nanmax(ary_intensity[tgt_idx])),
         "source_area": float(src_area),
         "target_area": float(tgt_area),
         **_compute_spot_offsets(src_idx, tgt_idx, x_map, y_map),

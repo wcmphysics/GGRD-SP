@@ -146,15 +146,19 @@ def _render_comparison_curves(
     src_t, tgt_t = tools
     is_single = bool(info.get("is_single", False))
 
+    # Slice valid finite prefixes for source, target, and predicted spectra.
+    n_s = int(np.sum(np.isfinite(ary_e_orig[i_s])))
+    n_t = int(np.sum(np.isfinite(ary_e_orig[i_t])))
+    n_p = int(np.sum(np.isfinite(ary_e_pred[i_p])))
     # Build spectral curves with distinct styles for source, target, and pred.
     src_label = f"Source Measured ({src_t})" if is_single else f"Source ({src_t})"
     tgt_label = f"True Target ({tgt_t})" if is_single else f"Target ({tgt_t})"
     for e, i, lbl, color, ls, lw in (
-        (ary_e_orig[i_s], ary_i_orig[i_s], src_label, "black", "-", 1.5),
-        (ary_e_orig[i_t], ary_i_orig[i_t], tgt_label, "red", "-", 1.8),
+        (ary_e_orig[i_s, :n_s], ary_i_orig[i_s, :n_s], src_label, "black", "-", 1.5),
+        (ary_e_orig[i_t, :n_t], ary_i_orig[i_t, :n_t], tgt_label, "red", "-", 1.8),
         (
-            ary_e_pred[i_p],
-            ary_i_pred[i_p],
+            ary_e_pred[i_p, :n_p],
+            ary_i_pred[i_p, :n_p],
             f"Transformed ({src_t}->{tgt_t})",
             "blue",
             ":",
@@ -164,14 +168,19 @@ def _render_comparison_curves(
         ax.plot(e, i, label=lbl, color=color, ls=ls, lw=lw, zorder=3)
 
     # Plot absolute error (% of target max) on right y-axis behind curves.
-    tgt_arr = np.asarray(ary_i_orig[i_t], dtype=np.float64)
-    pred_arr = np.asarray(ary_i_pred[i_p], dtype=np.float64)
+    if n_t != n_p:
+        raise ValueError(
+            f"Target and prediction length mismatch for spectrum pair "
+            f"(target_idx={i_t}, pred_idx={i_p}): {n_t} vs {n_p}."
+        )
+    tgt_arr = np.asarray(ary_i_orig[i_t, :n_t], dtype=np.float64)
+    pred_arr = np.asarray(ary_i_pred[i_p, :n_p], dtype=np.float64)
     tgt_max = float(np.max(tgt_arr)) if tgt_arr.size else 0.0
     denom = tgt_max if (tgt_max > 0.0 and np.isfinite(tgt_max)) else 1e-12
     abs_err_pct = (np.abs(pred_arr - tgt_arr) / denom) * 100.0
     ax_err = ax.twinx()
     ax_err.plot(
-        ary_e_orig[i_t],
+        ary_e_orig[i_t, :n_t],
         abs_err_pct,
         color=str(conf.get("error_color", "#EFC934")),
         ls="-",
@@ -219,9 +228,16 @@ def _render_comparison_residual(
     _, i_t, i_p = triplet
     ary_i_orig, ary_e_orig = data_orig
     ary_i_pred, _ = data_pred
+    n_t = int(np.sum(np.isfinite(ary_e_orig[i_t])))
+    n_p = int(np.sum(np.isfinite(ary_i_pred[i_p])))
+    if n_t != n_p:
+        raise ValueError(
+            f"Target and prediction length mismatch for residual pair "
+            f"(target_idx={i_t}, pred_idx={i_p}): {n_t} vs {n_p}."
+        )
     ax_res.plot(
-        ary_e_orig[i_t],
-        ary_i_orig[i_t] - ary_i_pred[i_p],
+        ary_e_orig[i_t, :n_t],
+        ary_i_orig[i_t, :n_t] - ary_i_pred[i_p, :n_p],
         color="purple",
         lw=1.4,
         label="Target - Transformed",

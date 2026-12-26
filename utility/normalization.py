@@ -73,7 +73,7 @@ def _compute_unpaired_mode_raw_scales(
                 "calculate_flux_and_intensity before normalization."
             )
         return valid_df["mean_intensity_single_die"].to_numpy(dtype=np.float64)
-    return np.max(ary_intensity[idx], axis=1)
+    return np.nanmax(ary_intensity[idx], axis=1)
 
 
 def _apply_paired_source_max_normalization(
@@ -101,7 +101,7 @@ def _apply_paired_source_max_normalization(
         return
     src_idx = paired["spectrum_index"].to_numpy(dtype=int)
     tgt_idx = paired["target_spectrum_index"].to_numpy(dtype=int)
-    raw_scales = np.max(ary_intensity[src_idx], axis=1)
+    raw_scales = np.nanmax(ary_intensity[src_idx], axis=1)
     scales = _clamp_scales(
         raw_scales, eps, "by_regional_max_intensity_of_source", stacklevel=4
     )

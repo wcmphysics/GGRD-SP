@@ -12,7 +12,7 @@ import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
 from schemas.common import resolve_subconfig
-from schemas.data import DataGenerationConfig
+from schemas.data import DataGenerationConfig, compute_delta_e_point_count
 from utility.material_profiles import (
     compute_intrinsic_profile_max,
     resolve_material_region_profile,
@@ -240,6 +240,7 @@ def get_default_measurement_config() -> dict[str, Any]:
         },
         "n_die": 9,
         "n_points": 100,
+        "delta_e_ev": None,
         "measurements_per_t7_code": 3,
         "start_time": "2026-01-01 00:00:00",
         "interval_hours_range": (4.0, 24.0),
@@ -426,16 +427,27 @@ def _synthesize_background_spectrum(
 
 
 def _build_recipe_energy_grids(
-    recipes: dict[str, dict[str, Any]], n_points: int
+    recipes: dict[str, dict[str, Any]],
+    n_points: int,
+    delta_e_ev: float | None = None,
 ) -> dict[tuple[str, str], np.ndarray]:
     """Precompute ascending 1D binding energy grids per (recipe, region)."""
     grids: dict[tuple[str, str], np.ndarray] = {}
     for recipe_name, region_map in recipes.items():
         for region_name, bounds in region_map.items():
             e_min, e_max = float(bounds[0]), float(bounds[1])
-            grids[(recipe_name, region_name)] = np.linspace(
-                e_min, e_max, n_points, dtype=np.float64
-            )
+            if delta_e_ev is not None:
+                step = float(delta_e_ev)
+                n_pts = compute_delta_e_point_count(
+                    e_min, e_max, step, recipe_name, region_name
+                )
+                grids[(recipe_name, region_name)] = (
+                    e_min + np.arange(n_pts, dtype=np.float64) * step
+                )
+            else:
+                grids[(recipe_name, region_name)] = np.linspace(
+                    e_min, e_max, n_points, dtype=np.float64
+                )
     return grids
 
 
@@ -663,7 +675,6 @@ def _synthesize_tool_sessions(
     rng = gen_state["rng"]
     wafer_rng = gen_state["wafer_rng"]
     n_die = gen_state["n_die"]
-    n_points = gen_state["n_points"]
     mat_active = gen_state["active_regions"][mat_name]
     rcp_regions = gen_state["recipes"][rcp_name].keys()
 
@@ -695,11 +706,12 @@ def _synthesize_tool_sessions(
             synth_ctx["total_scale"] = total_scale
             for reg_name in rcp_regions:
                 e_grid = gen_state["recipe_grids"][(rcp_name, reg_name)]
+                reg_n_pts = len(e_grid)
                 spec, rel_strength = _synthesize_single_region_row(
                     mat_name, reg_name, e_grid, reg_name in mat_active, synth_ctx, rng
                 )
-                gen_state["ary_intensity"][spectrum_idx] = spec
-                gen_state["ary_energy"][spectrum_idx] = e_grid
+                gen_state["ary_intensity"][spectrum_idx, :reg_n_pts] = spec
+                gen_state["ary_energy"][spectrum_idx, :reg_n_pts] = e_grid
                 gen_state["meta_records"].append(
                     {
                         "spectrum_index": spectrum_idx,
@@ -713,7 +725,7 @@ def _synthesize_tool_sessions(
                         "die_x": die_x,
                         "die_y": die_y,
                         "region": reg_name,
-                        "n_points": n_points,
+                        "n_points": reg_n_pts,
                         "thickness": thickness,
                         "temperature": temperature,
                         "relative_strength": rel_strength,
@@ -779,6 +791,10 @@ def generate_pseudo_measurements(
         _build_material_resources(materials)
     )
     n_total = _count_total_spectra(material_recipes, recipes, n_die)
+    recipe_grids = _build_recipe_energy_grids(
+        recipes, n_points, delta_e_ev=merged_config.get("delta_e_ev")
+    )
+    max_n_points = max((len(g) for g in recipe_grids.values()), default=n_points)
     gen_state: dict[str, Any] = {
         "merged_config": merged_config,
         "recipes": recipes,
@@ -793,7 +809,7 @@ def generate_pseudo_measurements(
         "base_time": base_time,
         "die_base_factors": die_base_factors,
         "die_rep_std": die_rep_std,
-        "recipe_grids": _build_recipe_energy_grids(recipes, n_points),
+        "recipe_grids": recipe_grids,
         "active_regions": active_regions,
         "mat_wafer_ranges": _resolve_material_wafer_ranges(
             materials, merged_config.get("wafer_properties")
@@ -806,8 +822,8 @@ def generate_pseudo_measurements(
             "bg_rel_strength": float(merged_config["background_relative_strength"]),
             "shirley_cfg": _as_dict(merged_config.get("shirley_background")),
         },
-        "ary_intensity": np.empty((n_total, n_points), dtype=np.float64),
-        "ary_energy": np.empty((n_total, n_points), dtype=np.float64),
+        "ary_intensity": np.full((n_total, max_n_points), np.nan, dtype=np.float64),
+        "ary_energy": np.full((n_total, max_n_points), np.nan, dtype=np.float64),
         "meta_records": [],
         "tool_maint_caches": {},
     }
