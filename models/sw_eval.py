@@ -316,7 +316,7 @@ def evaluate_sw_from_cache(
 
 def evaluate_sliding_window(
     model: nn.Module,
-    full_val_dataset: SpectrumPairDataset,
+    full_val_dataset: Any,
     criterion: SpectralLoss | None = None,
     config: dict[str, Any] | None = None,
 ) -> float:

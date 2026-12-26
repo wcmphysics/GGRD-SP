@@ -6,6 +6,7 @@ libraries.
 """
 
 import warnings
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -194,7 +195,7 @@ def match_prediction_source_target_indices(
     df_meta_orig: pd.DataFrame,
     df_meta_pred: pd.DataFrame,
     regions_filter: list[str] | None = None,
-    die_filter: list[str] | None = None,
+    die_filter: Sequence[int | str] | int | str | None = None,
 ) -> dict[str, list[tuple[int, int, int]]]:
     """Match source, target, and prediction spectrum indices grouped by region.
 
@@ -209,8 +210,8 @@ def match_prediction_source_target_indices(
         Predicted metadata containing prediction records and source links.
     regions_filter : list[str] | None, optional
         List of spectral region names to filter by.
-    die_filter : list[str] | None, optional
-        List of die identifiers or integers to filter by.
+    die_filter : Sequence[int | str] | int | str | None, optional
+        Die identifier(s) or integer(s) to filter by.
 
     Returns
     -------
