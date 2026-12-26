@@ -30,6 +30,7 @@ from schemas.contracts import (
     TrainedModelEntry,
     TrainingResult,
 )
+from schemas.model_specs import FIXED_LENGTH_MODEL_TYPES
 from schemas.reporting import PlotMode, PlotTogglesConfig, is_plot_active
 from schemas.stage_contracts import (
     thaw_config_copy,
@@ -303,6 +304,22 @@ def _train_single_region_pipeline(
     )
 
     is_sw = isinstance(dataset_train, SpectrumPatchDataset)
+    bundle_lengths = (
+        bundle.spectrum_lengths
+        if bundle.spectrum_lengths
+        else (full_spectrum_length,)
+    )
+    if (
+        not is_sw
+        and len(set(bundle_lengths)) > 1
+        and region_model_type in FIXED_LENGTH_MODEL_TYPES
+    ):
+        raise ValueError(
+            f"Fixed-length model_type={region_model_type!r} cannot train with "
+            f"use_sliding_window=False across multiple spectrum lengths "
+            f"{bundle_lengths}. Enable 'use_sliding_window: true' or switch "
+            "to 'basis_mlp' / 'basis_mlp_1homo'."
+        )
     validate_registered_model_capabilities(
         region_model_type,
         use_sliding_window=is_sw

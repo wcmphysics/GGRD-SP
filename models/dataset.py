@@ -1,15 +1,17 @@
 """Dataset classes and regional dataset builders for spectral transfer."""
 
+import bisect
+import math
 import warnings
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Any, Self
 
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Sampler
 
-from schemas.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
 from schemas.contracts import DatasetBundle
 from utility.patching import calculate_window_points
 
@@ -103,6 +105,133 @@ class SpectrumPairDataset(Dataset):
         return item
 
 
+class MultiLengthSpectrumPairDataset(Dataset):
+    """Dataset holding dense SpectrumPairDataset buckets keyed by length L_k.
+
+    Preserves zero-NaN, zero-padding storage across heterogeneous regional
+    spectrum lengths while supporting index access and length-bucketed batching.
+    """
+
+    def __init__(self, buckets: Sequence[SpectrumPairDataset]) -> None:
+        non_empty = [b for b in buckets if len(b) > 0]
+        if not non_empty:
+            raise ValueError(
+                "MultiLengthSpectrumPairDataset requires at least one "
+                "non-empty SpectrumPairDataset bucket."
+            )
+        grouped: dict[int, list[SpectrumPairDataset]] = {}
+        for ds in non_empty:
+            grouped.setdefault(int(ds.x.shape[-1]), []).append(ds)
+
+        merged_buckets: list[SpectrumPairDataset] = []
+        lengths: list[int] = []
+        for seq_len in sorted(grouped):
+            parts = grouped[seq_len]
+            if len(parts) == 1:
+                merged_buckets.append(parts[0])
+            else:
+                all_have_e = _validate_pair_merge_compat(parts)
+                merged_buckets.append(
+                    _concat_present_pair_datasets(parts, all_have_e)
+                )
+            lengths.append(seq_len)
+
+        has_energy = [ds.energy is not None for ds in merged_buckets]
+        if any(has_energy) and not all(has_energy):
+            raise ValueError(
+                "MultiLengthSpectrumPairDataset cannot mix buckets with and "
+                f"without energy grids (has_energy={has_energy})."
+            )
+        self.buckets: tuple[SpectrumPairDataset, ...] = tuple(merged_buckets)
+        self.bucket_lengths: tuple[int, ...] = tuple(lengths)
+        self.min_length: int = lengths[0]
+        self.max_length: int = lengths[-1]
+
+        cum_sizes: list[int] = []
+        metadata: list[dict[str, Any]] = []
+        total = 0
+        for ds in self.buckets:
+            total += len(ds)
+            cum_sizes.append(total)
+            metadata.extend(ds.metadata)
+        self.cum_sizes: list[int] = cum_sizes
+        self.metadata: list[dict[str, Any]] = metadata
+
+    def __len__(self) -> int:
+        return self.cum_sizes[-1]
+
+    def bucket_index_ranges(self) -> list[tuple[int, int]]:
+        """Return contiguous (start, stop) global index ranges per bucket."""
+        ranges: list[tuple[int, int]] = []
+        prev = 0
+        for cum in self.cum_sizes:
+            ranges.append((prev, cum))
+            prev = cum
+        return ranges
+
+    def __getitem__(self, idx: int) -> dict[str, Any]:
+        if idx < 0:
+            idx += len(self)
+        if idx < 0 or idx >= len(self):
+            raise IndexError(
+                f"Index {idx} out of range for dataset of length {len(self)}."
+            )
+        b_idx = bisect.bisect_right(self.cum_sizes, idx)
+        prev = self.cum_sizes[b_idx - 1] if b_idx > 0 else 0
+        return self.buckets[b_idx][idx - prev]
+
+
+class LengthBucketBatchSampler(Sampler[list[int]]):
+    """Yield pure single-length mini-batches across contiguous index buckets."""
+
+    def __init__(
+        self,
+        bucket_ranges: Sequence[tuple[int, int]],
+        batch_size: int,
+        shuffle: bool = True,
+    ) -> None:
+        if (
+            isinstance(batch_size, bool)
+            or not isinstance(batch_size, (int, np.integer))
+            or batch_size < 1
+        ):
+            raise ValueError(
+                f"batch_size must be a positive integer, got {batch_size!r}."
+            )
+        self.bucket_ranges = [(int(s), int(e)) for s, e in bucket_ranges if e > s]
+        self.batch_size = int(batch_size)
+        self.shuffle = bool(shuffle)
+
+    def __iter__(self) -> Iterator[list[int]]:
+        batches: list[list[int]] = []
+        for start, stop in self.bucket_ranges:
+            indices = list(range(start, stop))
+            if self.shuffle:
+                perm = torch.randperm(len(indices)).tolist()
+                indices = [indices[p] for p in perm]
+            for pos in range(0, len(indices), self.batch_size):
+                batches.append(indices[pos : pos + self.batch_size])
+        if self.shuffle and len(batches) > 1:
+            order = torch.randperm(len(batches)).tolist()
+            batches = [batches[i] for i in order]
+        yield from batches
+
+    def __len__(self) -> int:
+        return sum(
+            math.ceil((stop - start) / self.batch_size)
+            for start, stop in self.bucket_ranges
+        )
+
+
+def _iter_source_pair_datasets(
+    full_dataset: SpectrumPairDataset | MultiLengthSpectrumPairDataset,
+) -> list[SpectrumPairDataset]:
+    """Flatten a single- or multi-length pair dataset into dense buckets."""
+    if isinstance(full_dataset, MultiLengthSpectrumPairDataset):
+        return list(full_dataset.buckets)
+    return [full_dataset]
+
+
 class SpectrumPatchDataset(Dataset):
     """PyTorch Dataset yielding paired sliding window spectral patches.
 
@@ -121,11 +250,20 @@ class SpectrumPatchDataset(Dataset):
     """
 
     def __init__(
-        self, full_dataset: SpectrumPairDataset, window_size: int, stride: int
+        self,
+        full_dataset: SpectrumPairDataset | MultiLengthSpectrumPairDataset,
+        window_size: int,
+        stride: int,
     ) -> None:
-        self.full_dataset = full_dataset
-        self.full_datasets: list[SpectrumPairDataset] = [full_dataset]
-        self.cum_dataset_sizes: list[int] = [len(full_dataset)]
+        source_datasets = _iter_source_pair_datasets(full_dataset)
+        self.full_datasets: list[SpectrumPairDataset] = source_datasets
+        self.full_dataset = source_datasets[0]
+        cum_sizes: list[int] = []
+        running = 0
+        for fd in source_datasets:
+            running += len(fd)
+            cum_sizes.append(running)
+        self.cum_dataset_sizes: list[int] = cum_sizes
         self.window_size, self.stride = window_size, stride
         patch_indices: list[tuple[int, int, int]] = []
         max_vals_list: list[float] = []
@@ -133,8 +271,8 @@ class SpectrumPatchDataset(Dataset):
         energy_bounds_list: list[list[float]] = []
         region_energy_bounds_list: list[list[float]] = []
 
-        for idx in range(len(full_dataset)):
-            item = full_dataset[idx]
+        for idx in range(running):
+            item = self._get_full_spectrum_item(idx)
             x_t = item["x"]
             y_t = item["y"]
             start_indices = _compute_window_starts(
@@ -192,8 +330,6 @@ class SpectrumPatchDataset(Dataset):
         """Retrieve full spectrum across single or concatenated datasets."""
         if len(self.full_datasets) == 1:
             return self.full_datasets[0][global_spec_idx]
-        import bisect
-
         ds_idx = bisect.bisect_right(self.cum_dataset_sizes, global_spec_idx)
         prev_cum = self.cum_dataset_sizes[ds_idx - 1] if ds_idx > 0 else 0
         local_idx = global_spec_idx - prev_cum
@@ -350,6 +486,36 @@ def default_spectrum_collate(batch: list[dict[str, Any]]) -> dict[str, Any]:
     return {k: _collate_key(v, k) for k, v in batch[0].items()}
 
 
+def _make_single_dataloader(
+    dataset: Dataset,
+    *,
+    batch_size: int,
+    shuffle: bool,
+    num_workers: int,
+    collate_fn: Any,
+) -> DataLoader:
+    """Create a DataLoader using LengthBucketBatchSampler for multi-length."""
+    if isinstance(dataset, MultiLengthSpectrumPairDataset):
+        sampler = LengthBucketBatchSampler(
+            dataset.bucket_index_ranges(),
+            batch_size=batch_size,
+            shuffle=shuffle,
+        )
+        return DataLoader(
+            dataset,
+            batch_sampler=sampler,
+            num_workers=num_workers,
+            collate_fn=collate_fn,
+        )
+    return DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=shuffle,
+        num_workers=num_workers,
+        collate_fn=collate_fn,
+    )
+
+
 def create_dataloaders(
     train_dataset: Dataset,
     val_dataset: Dataset,
@@ -376,17 +542,89 @@ def create_dataloaders(
         (train_loader, val_loader)
     """
     cfg = config or {}
-    loader_kwargs = {
-        "batch_size": int(cfg.get("batch_size", 16)),
-        "num_workers": int(cfg.get("num_workers", 0)),
-        "collate_fn": cfg.get("collate_fn", default_spectrum_collate),
-    }
-    train_loader = DataLoader(
+    batch_size = int(cfg.get("batch_size", 16))
+    num_workers = int(cfg.get("num_workers", 0))
+    collate_fn = cfg.get("collate_fn", default_spectrum_collate)
+    train_loader = _make_single_dataloader(
         train_dataset,
+        batch_size=batch_size,
         shuffle=bool(cfg.get("shuffle_train", True)),
-        **loader_kwargs,
+        num_workers=num_workers,
+        collate_fn=collate_fn,
     )
-    return train_loader, DataLoader(val_dataset, shuffle=False, **loader_kwargs)
+    val_loader = _make_single_dataloader(
+        val_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        collate_fn=collate_fn,
+    )
+    return train_loader, val_loader
+
+
+def _build_bucketed_pair_dataset(
+    df_subset: pd.DataFrame,
+    x_intensity: np.ndarray,
+    y_intensity: np.ndarray,
+    x_energy: np.ndarray,
+    x_rows: np.ndarray,
+    y_rows: np.ndarray,
+) -> SpectrumPairDataset | MultiLengthSpectrumPairDataset:
+    """Build a dense single- or multi-length pair dataset without padding."""
+    row_lengths = resolve_row_valid_lengths(df_subset, x_intensity, x_rows)
+    unique_lengths = [int(v) for v in np.unique(row_lengths)]
+    if len(unique_lengths) == 1:
+        seq_len = unique_lengths[0]
+        return SpectrumPairDataset(
+            x_intensity[x_rows, :seq_len],
+            y_intensity[y_rows, :seq_len],
+            energy=x_energy[x_rows, :seq_len],
+            metadata=df_subset.to_dict(orient="records"),
+        )
+    buckets = [
+        SpectrumPairDataset(
+            x_intensity[x_rows[pos], :seq_len],
+            y_intensity[y_rows[pos], :seq_len],
+            energy=x_energy[x_rows[pos], :seq_len],
+            metadata=df_subset.iloc[pos].to_dict(orient="records"),
+        )
+        for seq_len in unique_lengths
+        for pos in (np.flatnonzero(row_lengths == seq_len),)
+    ]
+    return MultiLengthSpectrumPairDataset(buckets)
+
+
+def _build_pair_dataset_from_indices(
+    df_split: pd.DataFrame,
+    ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
+    x_idx: np.ndarray,
+    y_idx: np.ndarray,
+) -> SpectrumPairDataset | MultiLengthSpectrumPairDataset:
+    """Build dense single- or multi-length pair dataset without padding."""
+    if len(x_idx) == 0:
+        return SpectrumPairDataset(
+            np.empty((0, ary_intensity.shape[1]), dtype=np.float32),
+            np.empty((0, ary_intensity.shape[1]), dtype=np.float32),
+            energy=np.empty((0, ary_energy.shape[1]), dtype=np.float32),
+            metadata=[],
+        )
+    return _build_bucketed_pair_dataset(
+        df_split, ary_intensity, ary_intensity, ary_energy, x_idx, y_idx
+    )
+
+
+def _collect_split_lengths(
+    datasets: Sequence[Any], fallback_len: int
+) -> tuple[int, ...]:
+    """Return sorted distinct sequence lengths across all non-empty splits."""
+    lengths: set[int] = set()
+    for dataset in datasets:
+        if isinstance(dataset, MultiLengthSpectrumPairDataset):
+            lengths.update(dataset.bucket_lengths)
+        elif isinstance(dataset, SpectrumPairDataset) and len(dataset) > 0:
+            lengths.add(int(dataset.x.shape[-1]))
+    return tuple(sorted(lengths)) if lengths else (int(fallback_len),)
 
 
 def _build_split_dataset_bundle(
@@ -398,34 +636,33 @@ def _build_split_dataset_bundle(
 ) -> DatasetBundle:
     """Slice train/val/test rows and construct paired or patch datasets."""
 
-    def _slice_rows(arr: np.ndarray, indices: np.ndarray) -> np.ndarray:
-        if len(indices) > 0:
-            return arr[indices]
-        return np.empty((0, arr.shape[1]), dtype=np.float32)
-
-    def _make_pair_ds(split_name: str) -> SpectrumPairDataset:
+    def _make_pair_ds(
+        split_name: str,
+    ) -> SpectrumPairDataset | MultiLengthSpectrumPairDataset:
         df_split = df_subset[df_subset["split"] == split_name]
         x_idx = df_split["spectrum_index"].astype(int).to_numpy()
         y_idx = df_split["target_spectrum_index"].astype(int).to_numpy()
-        return SpectrumPairDataset(
-            _slice_rows(ary_intensity, x_idx),
-            _slice_rows(ary_intensity, y_idx),
-            energy=_slice_rows(ary_energy, x_idx),
-            metadata=df_split.to_dict(orient="records"),
+        return _build_pair_dataset_from_indices(
+            df_split, ary_intensity, ary_energy, x_idx, y_idx
         )
 
     dataset_train_full = _make_pair_ds("train")
     dataset_val_full = _make_pair_ds("val")
     dataset_test_full = _make_pair_ds("test")
 
-    full_spectrum_length = (
-        int(dataset_train_full[0]["x"].shape[-1])
-        if len(dataset_train_full) > 0
-        else ary_intensity.shape[1]
+    spectrum_lengths = _collect_split_lengths(
+        (dataset_train_full, dataset_val_full, dataset_test_full),
+        ary_intensity.shape[1],
     )
+    full_spectrum_length = min(spectrum_lengths)
 
     if use_sw and len(dataset_train_full) > 0:
-        sample_energy_tensor = dataset_train_full[0].get("energy")
+        first_bucket = (
+            dataset_train_full.buckets[0]
+            if isinstance(dataset_train_full, MultiLengthSpectrumPairDataset)
+            else dataset_train_full
+        )
+        sample_energy_tensor = first_bucket[0].get("energy")
         energy_grid = (
             sample_energy_tensor.cpu().numpy().ravel()
             if sample_energy_tensor is not None
@@ -451,6 +688,7 @@ def _build_split_dataset_bundle(
         window_size_points=window_size_points,
         sliding_stride_points=sliding_stride_points,
         full_spectrum_length=full_spectrum_length,
+        spectrum_lengths=spectrum_lengths,
     )
 
 
@@ -498,17 +736,23 @@ def _warn_unified_window_spans(
     w_pts: int,
     stacklevel: int = 3,
 ) -> None:
-    """Warn with per-region physical eV spans of a fixed point window."""
+    """Warn when a fixed point window yields mismatched physical eV spans."""
     if df_paired.empty:
         return
     first_region = str(df_paired["region"].iloc[0])
     spans: dict[str, str] = {}
+    num_spans: list[float] = []
     for reg in regions:
         reg_rows = df_paired[df_paired["region"] == reg]
         if not reg_rows.empty:
-            reg_e = ary_energy[int(reg_rows["spectrum_index"].iloc[0])]
+            raw_e = ary_energy[int(reg_rows["spectrum_index"].iloc[0])]
+            reg_e = raw_e[: int(np.sum(np.isfinite(raw_e)))]
             end_idx = min(w_pts - 1, len(reg_e) - 1)
-            spans[reg] = f"{abs(float(reg_e[end_idx] - reg_e[0])):.2f} eV"
+            span_val = abs(float(reg_e[end_idx] - reg_e[0]))
+            num_spans.append(span_val)
+            spans[reg] = f"{span_val:.2f} eV"
+    if len(num_spans) >= 2 and (max(num_spans) - min(num_spans)) <= 1e-3:
+        return
     warnings.warn(
         f"Sliding window in unified dataset: point conversion derived from "
         f"first region '{first_region}'. Physical eV span under {w_pts} "
@@ -653,6 +897,7 @@ def _create_unified_dataset_impl(
         full_spectrum_length=bundle.full_spectrum_length,
         regions=tuple(regions),
         region_index_mapping=dict(region_index_mapping),
+        spectrum_lengths=bundle.spectrum_lengths,
     )
 
 
@@ -666,19 +911,6 @@ def create_unified_dataset(
     return _create_unified_dataset_impl(
         df_meta, ary_intensity, ary_energy, config or {}, warn_stacklevel=4
     )
-
-
-def _require_shared_region_value(
-    bundles: list[DatasetBundle], field_name: str
-) -> int:
-    """Validate that all regional bundles share one scalar geometry value."""
-    values = [int(getattr(b, field_name)) for b in bundles]
-    if len(set(values)) > 1:
-        raise ValueError(
-            f"Regional bundles must share {field_name} for unified merging, "
-            f"got {values}."
-        )
-    return values[0]
 
 
 def _validate_pair_merge_compat(
@@ -720,16 +952,26 @@ def _concat_present_pair_datasets(
 
 
 def _merge_pair_datasets(
-    datasets: list[SpectrumPairDataset | None],
-) -> SpectrumPairDataset | None:
-    """Concatenate compatible SpectrumPairDatasets across regions."""
-    present = [ds for ds in datasets if ds is not None and len(ds) > 0]
-    if not present:
+    datasets: list[SpectrumPairDataset | MultiLengthSpectrumPairDataset | None],
+) -> SpectrumPairDataset | MultiLengthSpectrumPairDataset | None:
+    """Concatenate single- or multi-length pair datasets grouped by length."""
+    flat_buckets: list[SpectrumPairDataset] = []
+    for ds in datasets:
+        if ds is None or len(ds) == 0:
+            continue
+        if isinstance(ds, MultiLengthSpectrumPairDataset):
+            flat_buckets.extend(b for b in ds.buckets if len(b) > 0)
+        else:
+            flat_buckets.append(ds)
+    if not flat_buckets:
         return None
-    if len(present) == 1:
-        return present[0]
-    all_have_energy = _validate_pair_merge_compat(present)
-    return _concat_present_pair_datasets(present, all_have_energy)
+    if len(flat_buckets) == 1:
+        return flat_buckets[0]
+    lengths = {int(ds.x.shape[-1]) for ds in flat_buckets}
+    if len(lengths) == 1:
+        all_have_energy = _validate_pair_merge_compat(flat_buckets)
+        return _concat_present_pair_datasets(flat_buckets, all_have_energy)
+    return MultiLengthSpectrumPairDataset(flat_buckets)
 
 
 def _merge_regional_train_patches(
@@ -750,13 +992,16 @@ def _merge_regional_train_patches(
         merged_patch = SpectrumPatchDataset.concatenate(patch_sets)
         return merged_patch, merged_patch.window_size, merged_patch.stride
     pair_sets = [
-        ds if isinstance(ds, SpectrumPairDataset) else None for ds in train_sets
+        ds
+        if isinstance(ds, (SpectrumPairDataset, MultiLengthSpectrumPairDataset))
+        else None
+        for ds in train_sets
     ]
     merged_train = _merge_pair_datasets(pair_sets)
     if merged_train is None:
         raise ValueError("Cannot merge regional bundles with empty train sets.")
-    w_pts = _require_shared_region_value(bundles, "window_size_points")
-    s_pts = _require_shared_region_value(bundles, "sliding_stride_points")
+    w_pts = min(int(b.window_size_points) for b in bundles)
+    s_pts = min(int(b.sliding_stride_points) for b in bundles)
     return merged_train, w_pts, s_pts
 
 
@@ -783,6 +1028,7 @@ def combine_regional_bundles(
             full_spectrum_length=b.full_spectrum_length,
             regions=regions,
             region_index_mapping=b.region_index_mapping,
+            spectrum_lengths=b.spectrum_lengths or (b.full_spectrum_length,),
         )
 
     merged_train, w_pts, s_pts = _merge_regional_train_patches(bundles)
@@ -791,7 +1037,16 @@ def combine_regional_bundles(
     )
     merged_val = _merge_pair_datasets([b.dataset_val for b in bundles])
     merged_test = _merge_pair_datasets([b.dataset_test for b in bundles])
-    full_len = _require_shared_region_value(bundles, "full_spectrum_length")
+    all_lengths = tuple(
+        sorted(
+            {
+                length
+                for b in bundles
+                for length in (b.spectrum_lengths or (int(b.full_spectrum_length),))
+            }
+        )
+    )
+    full_len = min(all_lengths)
     return DatasetBundle(
         dataset_train=merged_train,
         dataset_val=merged_val,
@@ -803,6 +1058,7 @@ def combine_regional_bundles(
         sliding_stride_points=s_pts,
         full_spectrum_length=full_len,
         regions=regions,
+        spectrum_lengths=all_lengths,
     )
 
 
@@ -821,18 +1077,20 @@ def _make_bundle_pair_dataset(
     bundle_x: SpectralDataBundle,
     bundle_y: SpectralDataBundle,
     target_lookup: dict[int, int],
-) -> SpectrumPairDataset | None:
-    """Construct a full-spectrum SpectrumPairDataset from paired bundles."""
+) -> SpectrumPairDataset | MultiLengthSpectrumPairDataset | None:
+    """Construct a dense single- or multi-length dataset from paired bundles."""
     if df_subset.empty:
         return None
     x_rows = df_subset["spectrum_index"].astype(int).to_numpy()
     tgt_spec_ids = df_subset["target_spectrum_index"].astype(int).to_numpy()
     y_rows = np.array([target_lookup[sid] for sid in tgt_spec_ids], dtype=int)
-    return SpectrumPairDataset(
-        bundle_x.ary_intensity[x_rows],
-        bundle_y.ary_intensity[y_rows],
-        energy=bundle_x.ary_energy[x_rows],
-        metadata=df_subset.to_dict(orient="records"),
+    return _build_bucketed_pair_dataset(
+        df_subset,
+        bundle_x.ary_intensity,
+        bundle_y.ary_intensity,
+        bundle_x.ary_energy,
+        x_rows,
+        y_rows,
     )
 
 
@@ -892,7 +1150,10 @@ def build_pair_datasets_for_split_column(
             bundle_y,
             target_lookup,
         )
-        seq_len = int(ds_train.x.shape[-1])
+        spectrum_lengths = _collect_split_lengths(
+            (ds_train, ds_val, ds_test), bundle_x.ary_intensity.shape[1]
+        )
+        seq_len = min(spectrum_lengths)
         regions = (
             tuple(sorted(df_group["region"].dropna().astype(str).unique()))
             if "region" in df_group.columns
@@ -907,11 +1168,14 @@ def build_pair_datasets_for_split_column(
             sliding_stride_points=seq_len,
             full_spectrum_length=seq_len,
             regions=regions,
+            spectrum_lengths=spectrum_lengths,
         )
     return bundles
 
 
 __all__ = [
+    "LengthBucketBatchSampler",
+    "MultiLengthSpectrumPairDataset",
     "SpectrumPairDataset",
     "SpectrumPatchDataset",
     "build_pair_datasets_for_split_column",

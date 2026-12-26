@@ -10,6 +10,7 @@ from torch.utils.data import DataLoader
 
 from models.cost import SpectralLoss
 from models.dataset import (
+    MultiLengthSpectrumPairDataset,
     SpectrumPairDataset,
     SpectrumPatchDataset,
     create_dataloaders,
@@ -36,7 +37,9 @@ from models.sw_eval import (
 )
 from schemas.common import GlobalConfig
 from schemas.contracts import RegionTrainResult
+from schemas.model_specs import FIXED_LENGTH_MODEL_TYPES
 from schemas.training import CostConfig, FiLMConfig, TrainConfig
+from utility.patching import resolve_window_weight_mode
 
 
 def _validate_scheduler_bounds(
@@ -144,7 +147,11 @@ def _setup_loss_criterion(cfg: dict[str, Any], l2_weight: float) -> SpectralLoss
 
 
 def _build_sliding_window_train_loader(
-    train_dataset: SpectrumPairDataset | SpectrumPatchDataset,
+    train_dataset: (
+        SpectrumPairDataset
+        | MultiLengthSpectrumPairDataset
+        | SpectrumPatchDataset
+    ),
     full_len: int,
     batch_size: int,
     explicit_ws: int | None,
@@ -177,22 +184,30 @@ def _build_sliding_window_train_loader(
 
 
 def _setup_training_dataloaders(
-    train_dataset: SpectrumPairDataset | SpectrumPatchDataset,
-    val_dataset: SpectrumPairDataset | None,
+    train_dataset: (
+        SpectrumPairDataset
+        | MultiLengthSpectrumPairDataset
+        | SpectrumPatchDataset
+    ),
+    val_dataset: SpectrumPairDataset | MultiLengthSpectrumPairDataset | None,
     use_sw: bool,
     cfg: dict[str, Any],
 ) -> tuple[DataLoader, DataLoader | None, int, int, int]:
     """Configure training and validation DataLoaders and spatial lengths."""
     has_val = val_dataset is not None and len(val_dataset) > 0
     batch_size = validate_positive_int(cfg.get("batch_size", 16), "batch_size")
-    full_len = int(train_dataset[0]["x"].shape[-1])
+    full_len = int(
+        getattr(train_dataset, "min_length", train_dataset[0]["x"].shape[-1])
+    )
     explicit_ws = cfg.get("window_size_choice", cfg.get("window_size"))
     if explicit_ws is not None:
         explicit_ws = validate_positive_int(explicit_ws, "window_size")
 
-    val_ds_eff: SpectrumPairDataset | SpectrumPatchDataset = (
-        val_dataset if val_dataset is not None and has_val else train_dataset
-    )
+    val_ds_eff: (
+        SpectrumPairDataset
+        | MultiLengthSpectrumPairDataset
+        | SpectrumPatchDataset
+    ) = val_dataset if val_dataset is not None and has_val else train_dataset
     if use_sw:
         train_loader, w_size, s_step = _build_sliding_window_train_loader(
             train_dataset, full_len, batch_size, explicit_ws, cfg
@@ -251,6 +266,31 @@ def _validate_training_model_mode(
         )
 
 
+def _validate_fixed_length_compat(
+    model_type: str,
+    use_sw: bool,
+    train_dataset: Any,
+    val_dataset: Any,
+    context: str,
+) -> None:
+    """Reject fixed-length models when full-region lengths vary across splits."""
+    if use_sw or model_type not in FIXED_LENGTH_MODEL_TYPES:
+        return
+    lengths: set[int] = set()
+    for ds in (train_dataset, val_dataset):
+        if isinstance(ds, MultiLengthSpectrumPairDataset):
+            lengths.update(ds.bucket_lengths)
+        elif ds is not None and len(ds) > 0:
+            lengths.add(int(ds[0]["x"].shape[-1]))
+    if len(lengths) > 1:
+        raise ValueError(
+            f"Fixed-length model_type={model_type!r} cannot {context} with "
+            f"use_sliding_window=False across multiple spectrum lengths "
+            f"{tuple(sorted(lengths))}. Enable 'use_sliding_window: true' "
+            "or switch to 'basis_mlp' / 'basis_mlp_1homo'."
+        )
+
+
 def _init_training_config(
     train_dataset: SpectrumPairDataset | SpectrumPatchDataset,
     val_dataset: SpectrumPairDataset | None,
@@ -264,6 +304,9 @@ def _init_training_config(
     model_type = str(cfg.get("model_type", "")).lower()
     use_sw = bool(cfg.get("use_sliding_window", False)) or isinstance(
         train_dataset, SpectrumPatchDataset
+    )
+    _validate_fixed_length_compat(
+        model_type, use_sw, train_dataset, val_dataset, "train"
     )
     _validate_training_model_mode(cfg, model_type, use_sw)
 
@@ -377,6 +420,7 @@ def train_model_region(
         "window_size": w_size,
         "stride": s_step,
         "clamp_non_negative": bool(cfg.get("clamp_non_negative", True)),
+        "window_weight_mode": resolve_window_weight_mode(cfg),
         "batch_size": max(batch_size, 256),
     }
     val_eval_fn = (

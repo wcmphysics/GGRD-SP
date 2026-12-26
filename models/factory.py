@@ -12,6 +12,12 @@ from models.cnn_1homo import ASPP1Homo1D, ResNet1Homo1D, UNet1Homo1D
 from models.fpn import FPN1D
 from models.homo1d import Homo1D
 from models.inception import InceptionTime1D
+from models.mlp import (
+    BasisMLP1D,
+    BasisMLP1Homo1D,
+    ResidualMLP1D,
+    ResidualMLP1Homo1D,
+)
 from models.resnet import ResNet1D
 from models.tcn import TCN1D
 from models.unet import UNet1D
@@ -178,6 +184,10 @@ _BUILTIN_MODEL_CLASSES: dict[str, type[nn.Module]] = {
     "fpn": FPN1D,
     "aspp_with_transformer": ASPPWithTransformer1D,
     "1homo": Homo1D,
+    "mlp": ResidualMLP1D,
+    "mlp_1homo": ResidualMLP1Homo1D,
+    "basis_mlp": BasisMLP1D,
+    "basis_mlp_1homo": BasisMLP1Homo1D,
 }
 
 _BUILTIN_HOOKS: dict[str, dict[str, Any]] = {

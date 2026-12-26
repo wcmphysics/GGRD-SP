@@ -12,7 +12,11 @@ from torch.optim.lr_scheduler import CosineAnnealingLR, ReduceLROnPlateau
 from torch.utils.data import DataLoader
 
 from models.cost import SpectralLoss, format_loss_log10
-from models.dataset import SpectrumPairDataset, SpectrumPatchDataset
+from models.dataset import (
+    MultiLengthSpectrumPairDataset,
+    SpectrumPairDataset,
+    SpectrumPatchDataset,
+)
 from models.film import build_model_film_condition
 from models.layers import forward_spectral_model, resolve_model_device
 
@@ -318,6 +322,16 @@ def prepare_tensor_epoch_cache(
         return None
     if isinstance(dataset, SpectrumPairDataset):
         return _prepare_pair_cache(dataset, model, criterion, device)
+    if isinstance(dataset, MultiLengthSpectrumPairDataset):
+        bucket_caches = [
+            _prepare_pair_cache(fd, model, criterion, device)
+            for fd in dataset.buckets
+        ]
+        return {
+            "kind": "multi_pair",
+            "n": len(dataset),
+            "buckets": bucket_caches,
+        }
     if (
         isinstance(dataset, SpectrumPatchDataset)
         and len(dataset.full_datasets) >= 1
@@ -457,6 +471,46 @@ def _step_cached_batch(
     return loss.item(), len(bx)
 
 
+def _run_multi_pair_cached_epoch(
+    model: nn.Module,
+    cache: dict[str, Any],
+    criterion: SpectralLoss,
+    optimizer: torch.optim.Optimizer | None,
+    batch_size: int,
+    pass_model: bool,
+) -> float:
+    """Run one epoch across length-bucketed dense pair caches."""
+    is_train = optimizer is not None
+    bucket_caches: list[dict[str, Any]] = cache["buckets"]
+    # Build mini-batch descriptors inside each length bucket, then shuffle order.
+    perms: list[torch.Tensor | None] = [
+        torch.randperm(int(bc["n"])) if is_train else None
+        for bc in bucket_caches
+    ]
+    descriptors: list[tuple[int, int, int]] = []
+    for b_idx, bc in enumerate(bucket_caches):
+        n_b = int(bc["n"])
+        for start in range(0, n_b, batch_size):
+            descriptors.append((b_idx, start, min(start + batch_size, n_b)))
+    if is_train and len(descriptors) > 1:
+        order = torch.randperm(len(descriptors)).tolist()
+        descriptors = [descriptors[i] for i in order]
+
+    total_loss, seen = 0.0, 0
+    with torch.set_grad_enabled(is_train):
+        for b_idx, start, end in descriptors:
+            bc = bucket_caches[b_idx]
+            perm = perms[b_idx]
+            idx = perm[start:end] if perm is not None else None
+            batch = _slice_cached_batch(bc, idx, start, end)
+            loss_val, count = _step_cached_batch(
+                model, batch, criterion, optimizer, pass_model
+            )
+            total_loss += loss_val * count
+            seen += count
+    return total_loss / seen
+
+
 def run_cached_epoch(
     model: nn.Module,
     cache: dict[str, Any],
@@ -475,6 +529,10 @@ def run_cached_epoch(
         raise ValueError(f"{label} cached dataset is empty.")
 
     model.train(is_train)
+    if cache["kind"] == "multi_pair":
+        return _run_multi_pair_cached_epoch(
+            model, cache, criterion, optimizer, batch_size, pass_model
+        )
     perm = torch.randperm(n_samples) if is_train else None
     total_loss, seen = 0.0, 0
     with torch.set_grad_enabled(is_train):

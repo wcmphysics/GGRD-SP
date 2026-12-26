@@ -73,6 +73,12 @@ def _build_predicted_meta_record(
     session_splits: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """Assemble one standardized prediction metadata record."""
+    raw_row_n = getattr(row, "n_points", None)
+    row_n_points = (
+        int(raw_row_n)
+        if raw_row_n is not None and pd.notna(raw_row_n)
+        else n_points
+    )
     mid = str(row.measurement_id)
     rec: dict[str, Any] = {
         "spectrum_index": idx,
@@ -84,7 +90,7 @@ def _build_predicted_meta_record(
         ),
         "die": getattr(row, "die", 0),
         "region": getattr(row, "region", None),
-        "n_points": n_points,
+        "n_points": row_n_points,
         "time": getattr(row, "time", None),
         "source_tool": source_tool,
         "source_measurement_id": mid,

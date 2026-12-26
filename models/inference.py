@@ -22,9 +22,10 @@ from models.sliding_window_inference import (
     predict_sliding_window_spectra,
     predict_sliding_window_tensor,
 )
-from schemas.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
 from schemas.common import GlobalConfig
 from schemas.contracts import DatasetEncodingSpec, TrainedModelEntry
+from utility.patching import resolve_window_weight_mode
 
 
 def _default_tools() -> tuple[str, str]:
@@ -221,6 +222,7 @@ def _predict_sliding_window_region(
         "stride": s_step,
         "device": m_dev,
         "clamp_non_negative": bool(cfg.get("clamp_non_negative", True)),
+        "window_weight_mode": resolve_window_weight_mode(cfg),
         "batch_size": int(cfg.get("batch_size", 64)),
     }
     energy_arr = cfg.get("ary_energy")
@@ -243,9 +245,9 @@ def _predict_all_regions(
     batch_size: int,
     cfg: dict[str, Any],
 ) -> np.ndarray:
-    """Predict transformed intensities across all spectral regions."""
-    predicted_intensities = np.zeros(
-        (len(source_df), ary_intensity.shape[1]), dtype=np.float32
+    """Predict transformed intensities grouped by (region, n_points)."""
+    predicted_intensities = np.full(
+        (len(source_df), ary_intensity.shape[1]), np.nan, dtype=np.float32
     )
 
     for region, group in source_df.groupby("region"):
@@ -261,28 +263,42 @@ def _predict_all_regions(
             (source_df["region"] == region).to_numpy()
         )
         orig_indices = group["spectrum_index"].astype(int).to_numpy()
-        region_x = ary_intensity[orig_indices]
-
+        row_lengths = resolve_row_valid_lengths(
+            group, ary_intensity, orig_indices
+        )
         is_sw = bool(cfg.get("use_sliding_window", False)) or (
             entry.is_sliding_window
         )
-        if is_sw:
-            sw_cfg = {**cfg, "ary_energy": ary_energy}
-            predicted_intensities[group_new_indices] = (
-                _predict_sliding_window_region(
-                    entry, region_x, orig_indices, group, device, sw_cfg
+
+        # Partition by valid length so PyTorch receives zero-NaN dense slices.
+        for n_pts in np.unique(row_lengths):
+            n_pts_int = int(n_pts)
+            pos = np.flatnonzero(row_lengths == n_pts_int)
+            sub_new = group_new_indices[pos]
+            sub_orig = orig_indices[pos]
+            sub_group = group.iloc[pos]
+            sub_x = ary_intensity[sub_orig, :n_pts_int]
+            if is_sw:
+                sw_cfg = {**cfg, "ary_energy": ary_energy[:, :n_pts_int]}
+                predicted_intensities[sub_new, :n_pts_int] = (
+                    _predict_sliding_window_region(
+                        entry, sub_x, sub_orig, sub_group, device, sw_cfg
+                    )
                 )
-            )
-        else:
-            predicted_intensities[group_new_indices] = (
-                predict_batched_full_spectrum(
-                    entry.model,
-                    region_x,
-                    ary_energy[orig_indices],
-                    group,
-                    config={**cfg, "device": device, "batch_size": batch_size},
+            else:
+                predicted_intensities[sub_new, :n_pts_int] = (
+                    predict_batched_full_spectrum(
+                        entry.model,
+                        sub_x,
+                        ary_energy[sub_orig, :n_pts_int],
+                        sub_group,
+                        config={
+                            **cfg,
+                            "device": device,
+                            "batch_size": batch_size,
+                        },
+                    )
                 )
-            )
     return predicted_intensities
 
 

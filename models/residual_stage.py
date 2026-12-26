@@ -25,7 +25,7 @@ from models.epoch_runner import (
 from models.inference import predict_batched_full_spectrum
 from models.layers import BaseSpectralModel1D, resolve_model_device
 from models.resnet import ResNet1D
-from schemas.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
 from schemas.contracts import (
     DatasetBundle,
     DatasetEncodingSpec,
@@ -275,13 +275,15 @@ def predict_second_stage_spectra(
         )
 
     ary_pred_2nd = bundle_pred_1st.ary_intensity.copy()
-    ary_residual = np.zeros_like(ary_pred_2nd, dtype=np.float32)
+    ary_residual = np.where(
+        np.isfinite(ary_pred_2nd), np.float32(0.0), np.float32(np.nan)
+    )
 
     active_mask = df_meta["split_2nd_model"].isin(["train", "val", "test"])
     df_active = df_meta[active_mask]
     is_unified = "all" in models_2nd
 
-    # Predict residual per region/unified and reconstruct I_pred_1 + r_pred.
+    # Predict residual per (group, n_points) and reconstruct I_pred_1 + r_pred.
     groups = (
         [("all", df_active)]
         if is_unified
@@ -297,19 +299,27 @@ def predict_second_stage_spectra(
                 f"(available keys: {sorted(models_2nd.keys())})."
             )
         row_indices = df_group["spectrum_index"].astype(int).to_numpy()
-        r_np = predict_batched_full_spectrum(
-            models_2nd[key_str],
-            bundle_pred_1st.ary_intensity[row_indices],
-            bundle_pred_1st.ary_energy[row_indices],
-            df_group,
-            config=cfg,
-            residual_only=True,
-        ).astype(np.float32)
-        ary_residual[row_indices] = r_np
-        updated = ary_pred_2nd[row_indices] + r_np
-        if clamp_non_negative:
-            updated = np.clip(updated, 0.0, None)
-        ary_pred_2nd[row_indices] = updated
+        row_lengths = resolve_row_valid_lengths(
+            df_group, bundle_pred_1st.ary_intensity, row_indices
+        )
+        for n_pts in np.unique(row_lengths):
+            n_pts_int = int(n_pts)
+            pos = np.flatnonzero(row_lengths == n_pts_int)
+            sub_rows = row_indices[pos]
+            sub_df = df_group.iloc[pos]
+            r_np = predict_batched_full_spectrum(
+                models_2nd[key_str],
+                bundle_pred_1st.ary_intensity[sub_rows, :n_pts_int],
+                bundle_pred_1st.ary_energy[sub_rows, :n_pts_int],
+                sub_df,
+                config=cfg,
+                residual_only=True,
+            ).astype(np.float32)
+            ary_residual[sub_rows, :n_pts_int] = r_np
+            updated = ary_pred_2nd[sub_rows, :n_pts_int] + r_np
+            if clamp_non_negative:
+                updated = np.clip(updated, 0.0, None)
+            ary_pred_2nd[sub_rows, :n_pts_int] = updated
 
     bundle_pred_2nd = SpectralDataBundle(
         ary_pred_2nd,

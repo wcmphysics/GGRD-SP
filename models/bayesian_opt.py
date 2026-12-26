@@ -758,7 +758,14 @@ def optimize_model_hyperparameters(
         raise ValueError(
             "optimize_model_hyperparameters requires a non-empty train_dataset."
         )
-    full_len = int(train_dataset[0]["x"].shape[-1])
+    from models.trainer import _validate_fixed_length_compat
+
+    _validate_fixed_length_compat(
+        model_type, use_sw, train_dataset, val_dataset, "run BO"
+    )
+    full_len = int(
+        getattr(train_dataset, "min_length", train_dataset[0]["x"].shape[-1])
+    )
     raw_space = cfg.get("search_space")
     if raw_space is None:
         raw_space = {}

@@ -11,7 +11,12 @@ from models.layers import (
     model_encodes_energy,
     resolve_model_device,
 )
-from utility.patching import extract_sliding_windows, reconstruct_from_patches
+from utility.patching import (
+    build_patch_blend_weights,
+    extract_sliding_windows,
+    reconstruct_from_patches,
+    resolve_window_weight_mode,
+)
 
 
 def resolve_window_and_stride(
@@ -168,7 +173,10 @@ def predict_sliding_window_spectrum(
         np.vstack(patches),
         start_indices,
         len(spectrum_1d),
-        {"window_size": w_size},
+        {
+            "window_size": w_size,
+            "window_weight_mode": resolve_window_weight_mode(cfg),
+        },
     )
     return np.clip(recon, 0.0, None) if clamp_non_negative else recon
 
@@ -180,19 +188,25 @@ def _accumulate_overlapping_patches(
     window_size: int,
     device: torch.device,
     clamp_non_negative: bool,
+    window_weight_mode: str = "uniform",
 ) -> torch.Tensor:
-    """Accumulate overlapping window predictions and divide by overlap count."""
+    """Accumulate overlapping window predictions with uniform or Hann weights."""
     n_samples = preds.shape[0]
     accum = torch.zeros(
         n_samples, 1, seq_len, device=device, dtype=preds.dtype
     )
     counts = torch.zeros(1, 1, seq_len, device=device, dtype=preds.dtype)
+    weights = torch.as_tensor(
+        build_patch_blend_weights(window_size, mode=window_weight_mode),
+        device=device,
+        dtype=preds.dtype,
+    ).view(1, 1, window_size)
 
     for k, s in enumerate(start_indices):
-        accum[:, :, s : s + window_size] += preds[:, k, :, :]
-        counts[:, :, s : s + window_size] += 1.0
+        accum[:, :, s : s + window_size] += preds[:, k, :, :] * weights
+        counts[:, :, s : s + window_size] += weights
 
-    recon = accum / counts.clamp(min=1.0)
+    recon = accum / counts.clamp(min=1e-12)
     return torch.clamp(recon, min=0.0) if clamp_non_negative else recon
 
 
@@ -388,6 +402,7 @@ def predict_sw_from_precomputed(
         w_size,
         precomputed["device"],
         clamp_non_negative,
+        window_weight_mode=resolve_window_weight_mode(cfg),
     )
 
 
@@ -483,7 +498,13 @@ def predict_sliding_window_tensor(
 
     preds = flat_preds.view(n_samples, len(start_indices), 1, w_size)
     return _accumulate_overlapping_patches(
-        preds, start_indices, seq_len, w_size, device, clamp_non_negative
+        preds,
+        start_indices,
+        seq_len,
+        w_size,
+        device,
+        clamp_non_negative,
+        window_weight_mode=resolve_window_weight_mode(cfg),
     )
 
 

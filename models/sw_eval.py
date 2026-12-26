@@ -7,7 +7,7 @@ import torch
 import torch.nn as nn
 
 from models.cost import SpectralLoss
-from models.dataset import SpectrumPairDataset
+from models.dataset import MultiLengthSpectrumPairDataset, SpectrumPairDataset
 from models.epoch_runner import build_batch_film_condition, calculate_batch_loss
 from models.film import build_model_film_condition
 from models.layers import model_encodes_energy, resolve_model_device
@@ -18,6 +18,7 @@ from models.sliding_window_inference import (
     prepare_sw_precomputed_patches,
     resolve_window_and_stride,
 )
+from utility.patching import resolve_window_weight_mode
 
 
 def _get_dataset_tensor_attr(
@@ -196,6 +197,7 @@ def evaluate_sliding_window_sample_by_sample(
         "window_size": window_size,
         "stride": stride,
         "clamp_non_negative": bool(config.get("clamp_non_negative", True)),
+        "window_weight_mode": resolve_window_weight_mode(config),
     }
     total = 0.0
     for idx in range(len(full_val_dataset)):
@@ -276,6 +278,14 @@ def prepare_sw_val_cache(
     """Precompute static patches and packed FiLM cond for SW validation."""
     if val_dataset is None or len(val_dataset) == 0:
         return None
+    if isinstance(val_dataset, MultiLengthSpectrumPairDataset):
+        bucket_caches: list[tuple[int, dict[str, Any]]] = []
+        for bucket in val_dataset.buckets:
+            bc = prepare_sw_val_cache(model, bucket, criterion, eval_cfg)
+            if bc is None:
+                return None
+            bucket_caches.append((len(bucket), bc))
+        return {"kind": "multi_sw_val", "buckets": bucket_caches}
     device: torch.device = eval_cfg["device"]
     prepared = _try_prepare_vectorized_sw_inputs(
         model, val_dataset, eval_cfg, device
@@ -305,6 +315,15 @@ def evaluate_sw_from_cache(
     eval_cfg: dict[str, Any],
 ) -> float:
     """Evaluate reconstructed sliding-window loss using cached val patches."""
+    if cache.get("kind") == "multi_sw_val":
+        total_n = 0
+        weighted_loss = 0.0
+        for n_b, bc in cache["buckets"]:
+            weighted_loss += n_b * evaluate_sw_from_cache(
+                model, bc, criterion, eval_cfg
+            )
+            total_n += n_b
+        return weighted_loss / total_n
     recon = predict_sw_from_precomputed(model, cache["precomputed"], eval_cfg)
     val_y_dev = cache["val_y"].to(dtype=recon.dtype)
     return float(
@@ -325,6 +344,16 @@ def evaluate_sliding_window(
         raise ValueError("full_val_dataset is empty.")
     crit = criterion or SpectralLoss()
     cfg = config or {}
+    if isinstance(full_val_dataset, MultiLengthSpectrumPairDataset):
+        total_n = 0
+        weighted_loss = 0.0
+        for bucket in full_val_dataset.buckets:
+            n_b = len(bucket)
+            weighted_loss += n_b * evaluate_sliding_window(
+                model, bucket, crit, config=cfg
+            )
+            total_n += n_b
+        return weighted_loss / total_n
     w_size, s_step = resolve_window_and_stride(cfg)
     device = resolve_model_device(model, cfg)
     model.eval()
@@ -350,6 +379,7 @@ def evaluate_sliding_window(
         "stride": s_step,
         "device": device,
         "clamp_non_negative": bool(cfg.get("clamp_non_negative", True)),
+        "window_weight_mode": resolve_window_weight_mode(cfg),
         "batch_size": int(cfg.get("batch_size", 64)),
     }
     recon = predict_sliding_window_tensor(
