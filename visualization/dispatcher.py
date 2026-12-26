@@ -91,13 +91,21 @@ class _StageEvalView:
 def _resolve_dispatch_context(cfg: dict[str, Any]) -> DispatchContext:
     """Resolve shared defaults and output directory once per dispatch call."""
     global_defaults = GlobalConfig()
+    pred_cmp = cfg.get("prediction_comparison")
+    nested_die = (
+        pred_cmp.get("die")
+        if isinstance(pred_cmp, Mapping)
+        else None
+    )
+    raw_die = cfg.get("die")
+    die_val = raw_die if raw_die is not None else (nested_die if nested_die is not None else 0)
     return DispatchContext(
         source_tool=str(cfg.get("source_tool", global_defaults.source_tool)),
         target_tool=str(cfg.get("target_tool", global_defaults.target_tool)),
         example_region=str(
             cfg.get("example_region", global_defaults.example_region)
         ),
-        die=int(cfg.get("die", 0)),
+        die=int(die_val),
         output_dir=str(cfg.get("output_directory", "output")),
         raw_config=cfg,
     )
@@ -148,7 +156,7 @@ def _select_random_split_measurement_id(
 def _stage_views(
     inputs: VisualizationInputs, ctx: DispatchContext
 ) -> list[_StageEvalView]:
-    """Build evaluation views for 1st model and optional Stage 9B model."""
+    """Build evaluation views for 1st model and optional Stage 11 model."""
     views = [
         _StageEvalView(
             data_original=inputs.data_original,
@@ -440,7 +448,7 @@ def _render_denoise_comparison(
 def _render_training_history(
     inputs: VisualizationInputs, ctx: DispatchContext
 ) -> list[str]:
-    """Render training loss histories for Stage 9 and optional Stage 9B."""
+    """Render training loss histories for Stage 9 and optional Stage 11."""
     rendered: list[str] = []
     for view in _stage_views(inputs, ctx):
         if view.training_results is None or not view.training_results.histories:
@@ -506,7 +514,7 @@ def _render_stage_prediction_splits(
 def _render_prediction_comparison(
     inputs: VisualizationInputs, ctx: DispatchContext
 ) -> list[str]:
-    """Render per-split prediction comparisons for Stage 9 and optional 9B."""
+    """Render per-split prediction comparisons for Stage 9 and optional 11."""
     pred_cmp_cfg = ctx.raw_config.get("prediction_comparison") or {}
     rendered: list[str] = []
     for view in _stage_views(inputs, ctx):
@@ -524,7 +532,7 @@ def _render_prediction_comparison(
 def _render_regional_spectrum_distribution(
     inputs: VisualizationInputs, ctx: DispatchContext
 ) -> list[str]:
-    """Render regional spectrum distribution plots for Stage 9 and 9B."""
+    """Render regional spectrum distribution plots for Stage 9 and 11."""
     rendered: list[str] = []
     for view in _stage_views(inputs, ctx):
         if (
@@ -570,7 +578,7 @@ def _atomic_base_plot_config(ctx: DispatchContext) -> dict[str, Any]:
 def _render_atomic_percentage_distributions(
     inputs: VisualizationInputs, ctx: DispatchContext
 ) -> list[str]:
-    """Render atomic-% distribution boxplots for Stage 9 and optional 9B."""
+    """Render atomic-% distribution boxplots for Stage 9 and optional 11."""
     base_cfg = _atomic_base_plot_config(ctx)
     rendered: list[str] = []
     for view in _stage_views(inputs, ctx):
@@ -593,7 +601,7 @@ def _render_atomic_percentage_distributions(
 def _render_atomic_percentage_mae(
     inputs: VisualizationInputs, ctx: DispatchContext
 ) -> list[str]:
-    """Render atomic-% MAE charts for Stage 9 and optional Stage 9B."""
+    """Render atomic-% MAE charts for Stage 9 and optional Stage 11."""
     base_cfg = _atomic_base_plot_config(ctx)
     rendered: list[str] = []
     for view in _stage_views(inputs, ctx):

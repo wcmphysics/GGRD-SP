@@ -83,8 +83,8 @@ def _run_stage14_visualization(
         plots_cfg=plots_cfg,
         noise_analysis_config=dispatch_cfg.get("noise_analysis_config"),
         denoise_comparison_config=dispatch_cfg.get("denoise_comparison_config"),
-        apply_denoise=bool(config["denoise"]["apply_denoise"]),
-        die=int(dispatch_cfg.get("die", 0)),
+        apply_denoise=config["denoise"]["apply_denoise"],
+        die=dispatch_cfg["die"],
         plots_active=is_plot_active(run_ctx.show_plots),
     )
     return visualization.run_stage14_visualization(

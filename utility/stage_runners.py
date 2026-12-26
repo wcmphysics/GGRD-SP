@@ -44,7 +44,10 @@ from utility.splitting import split_measurement_sessions
 from utility.standardize import standardize_spectral_intensity
 
 __all__ = [
+    "SPECTRAL_COMPARISON_METRIC_COLS",
+    "merge_stage_comparison_tables",
     "prepare_stage14_utility_payloads",
+    "rebind_bundle_split_column",
     "run_stage1_data_generation",
     "run_stage2_pairing",
     "run_stage3_splitting",
@@ -53,8 +56,14 @@ __all__ = [
     "run_stage13_quantification",
 ]
 
+SPECTRAL_COMPARISON_METRIC_COLS: tuple[str, ...] = (
+    "peak_error_percentage_mean",
+    "chebyshev_error_peak_normalized_percentage_mean",
+    "MSE_normalized_by_target_mean",
+)
 
-def _rebind_split_column(
+
+def rebind_bundle_split_column(
     bundle: SpectralDataBundle, split_column: str
 ) -> SpectralDataBundle:
     """Return a validated bundle view with 'split' replaced by split_column."""
@@ -65,7 +74,7 @@ def _rebind_split_column(
     ).validate()
 
 
-def _merge_comparison_tables(
+def merge_stage_comparison_tables(
     df_first: pd.DataFrame,
     df_second: pd.DataFrame,
     group_cols: list[str],
@@ -84,6 +93,16 @@ def _merge_comparison_tables(
             merged[f"{col}_2_layer"] - merged[f"{col}_1st_model"]
         )
     return merged
+
+
+def _resolve_visualization_die(viz_cfg: Mapping[str, Any]) -> int:
+    """Resolve diagnostic die index from top-level or nested viz config."""
+    if viz_cfg.get("die") is not None:
+        return int(viz_cfg["die"])
+    pred_cmp = viz_cfg.get("prediction_comparison")
+    if isinstance(pred_cmp, Mapping) and pred_cmp.get("die") is not None:
+        return int(pred_cmp["die"])
+    return 0
 
 
 def run_stage1_data_generation(
@@ -259,9 +278,11 @@ def _evaluate_second_stage_metrics(
         **dict(second_stage_cfg["metrics_report"]),
         "group_by": ["split", "region"],
     }
-    eval_target = _rebind_split_column(bundle_normalized, "split_2nd_model")
-    eval_1st = _rebind_split_column(bundle_pred_1st, "split_2nd_model")
-    eval_2nd = _rebind_split_column(bundle_pred_2nd, "split_2nd_model")
+    eval_target = rebind_bundle_split_column(
+        bundle_normalized, "split_2nd_model"
+    )
+    eval_1st = rebind_bundle_split_column(bundle_pred_1st, "split_2nd_model")
+    eval_2nd = rebind_bundle_split_column(bundle_pred_2nd, "split_2nd_model")
 
     _, summary_1st = calculate_prediction_metrics(
         eval_target, eval_1st, config=report_cfg
@@ -271,14 +292,10 @@ def _evaluate_second_stage_metrics(
     )
     metric_cols = [
         c
-        for c in (
-            "peak_error_percentage_mean",
-            "chebyshev_error_peak_normalized_percentage_mean",
-            "MSE_normalized_by_target_mean",
-        )
+        for c in SPECTRAL_COMPARISON_METRIC_COLS
         if c in summary_1st.columns and c in summary_2nd.columns
     ]
-    df_cmp = _merge_comparison_tables(
+    df_cmp = merge_stage_comparison_tables(
         summary_1st, summary_2nd, ["split", "region"], metric_cols
     )
     print(
@@ -349,7 +366,7 @@ def _quantify_second_stage_atomic(
         **dict(second_cfg["metrics_report"]),
         "normalization_mode": stage5.normalization_mode,
     }
-    eval_1st = _rebind_split_column(bundle_pred_1st, "split_2nd_model")
+    eval_1st = rebind_bundle_split_column(bundle_pred_1st, "split_2nd_model")
     assert (
         stage12.bundle_target_2nd_eval is not None
         and stage12.bundle_pred_2nd_eval is not None
@@ -372,7 +389,7 @@ def _quantify_second_stage_atomic(
         for c in ("mae", "base_mae")
         if c in sum_1st.columns and c in df_sum_2nd.columns
     ]
-    df_cmp = _merge_comparison_tables(
+    df_cmp = merge_stage_comparison_tables(
         sum_1st, df_sum_2nd, group_cols, atomic_cols
     )
     print(
@@ -574,6 +591,7 @@ def prepare_stage14_utility_payloads(
     )
     dispatch_cfg: dict[str, Any] = {
         **viz_cfg,
+        "die": _resolve_visualization_die(viz_cfg),
         "output_directory": str(run_ctx.run_dir),
         "show_plots": run_ctx.show_plots,
         "session_splits": stage3.split_primary.session_splits,

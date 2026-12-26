@@ -146,7 +146,7 @@ def initialize_run(
     base_output_dir = (
         str(output_directory_override)
         if output_directory_override is not None
-        else str(raw_config["global"].get("output_directory", "output"))
+        else str(raw_config["global"]["output_directory"])
     )
     run_dir, run_timestamp = create_run_output_directory(
         base_output_dir, experiment_path
