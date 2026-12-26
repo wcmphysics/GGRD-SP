@@ -1,0 +1,273 @@
+"""Unit tests for Pydantic configuration schema and domain validators."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import ValidationError
+
+from schemas.common import GlobalConfig
+from schemas.data import DataGenerationConfig, SplittingConfig
+from schemas.denoise import DenoiseSavgolConfig
+from schemas.pipeline import PipelineConfig
+from schemas.reporting import PlotTogglesConfig, VisualizationConfig
+from schemas.training import (
+    BayesianSearchSpaceConfig,
+    FiLMConfig,
+    SecondStageConfig,
+    TrainConfig,
+)
+from utility.config_io import load_layered_raw_config, load_model_yaml
+from utility.config_loader import load_config
+
+
+class TestConfigSchema(unittest.TestCase):
+    """Test suite for Pydantic validation rules across pipeline schemas."""
+
+    def test_odd_kernel_and_savgol_window_validation(self) -> None:
+        """Verify TrainConfig.kernel_size and DenoiseSavgolConfig.window_length."""
+        self.assertEqual(TrainConfig(kernel_size=9).kernel_size, 9)
+        with self.assertRaisesRegex(ValidationError, "kernel_size must be an odd integer"):
+            TrainConfig(kernel_size=8)
+
+        self.assertEqual(DenoiseSavgolConfig(window_length=15).window_length, 15)
+        with self.assertRaisesRegex(ValidationError, "window_length must be an odd integer"):
+            DenoiseSavgolConfig(window_length=16)
+
+    def test_splitting_config_validation_rules(self) -> None:
+        """Verify random, direct, and material SplittingConfig rules."""
+        sc_rand = SplittingConfig(train_ratio=0.6, val_ratio=0.2, test_ratio=0.2)
+        self.assertAlmostEqual(
+            sc_rand.train_ratio + sc_rand.val_ratio + sc_rand.test_ratio, 1.0
+        )
+        with self.assertRaisesRegex(ValidationError, "must sum to 1.0"):
+            SplittingConfig(train_ratio=0.6, val_ratio=0.3, test_ratio=0.3)
+
+        for train, val, test in ((1.0, 0.0, 0.0), (0.0, 0.5, 0.5), (0.0, 1.0, 0.0)):
+            with self.subTest(ratios=(train, val, test)):
+                with self.assertRaisesRegex(ValidationError, "Unsupported random split ratios"):
+                    SplittingConfig(train_ratio=train, val_ratio=val, test_ratio=test)
+        for train, val, test in ((0.7, 0.3, 0.0), (0.7, 0.0, 0.3)):
+            SplittingConfig(train_ratio=train, val_ratio=val, test_ratio=test)
+
+        sc_dir = SplittingConfig(
+            method="direct",
+            direct_assignment={"train": ["S1"], "val": ["S2"], "test": ["S3"]},
+        )
+        self.assertEqual(sc_dir.method, "direct")
+        with self.assertRaisesRegex(ValidationError, "requires 'direct_assignment' mapping"):
+            SplittingConfig(method="direct")
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            SplittingConfig(
+                method="direct",
+                direct_assignment={"train": ["  M1  "], "val": ["M1"], "test": []},
+            )
+        with self.assertRaisesRegex(ValueError, "empty measurement ID"):
+            SplittingConfig(
+                method="direct",
+                direct_assignment={"train": [" "], "val": ["M2"], "test": []},
+            )
+
+        sc_mat = SplittingConfig.model_validate(
+            {
+                "method": "material",
+                "material_splits": {
+                    "PMG": {"train": 0.7, "val": 0.3},
+                    "PMG_E": {"test": 1.0},
+                },
+            }
+        )
+        assert sc_mat.material_splits is not None
+        self.assertAlmostEqual(sc_mat.material_splits["PMG"].train, 0.7)
+        self.assertAlmostEqual(sc_mat.material_splits["PMG_E"].test, 1.0)
+        for bad_mat in (
+            {"method": "material"},
+            {"method": "material", "material_splits": {}},
+            {"method": "material", "material_splits": {"PMG": {"train": 0.5, "val": 0.2}, "PMG_E": {"test": 1.0}}},
+            {"method": "material", "material_splits": {"PMG": {"train": 0.7, "valid": 0.3}, "PMG_E": {"test": 1.0}}},
+            {"method": "material", "material_splits": {"  ": {"train": 1.0}, "PMG_E": {"test": 1.0}}},
+            {"method": "material", "material_splits": {"PMG": {"train": 1.0}, " PMG ": {"test": 1.0}}},
+            {"method": "material", "material_splits": {"PMG": {"val": 0.5, "test": 0.5}}},
+            {"method": "material", "material_splits": {"PMG": {"train": 1.0}}},
+        ):
+            with self.subTest(bad_mat=bad_mat):
+                with self.assertRaises(ValidationError):
+                    SplittingConfig.model_validate(bad_mat)
+
+        with self.assertRaises(ValidationError):
+            DataGenerationConfig.model_validate(
+                {
+                    "materials": {"M": {"regions": ["Ti2p"]}},
+                    "recipes": {"R": {"Ti2p": [450.0, 470.0]}},
+                    "material_recipes": {"M": {"R": {"K4": True, "J5": 2.0}}},
+                }
+            )
+        with self.assertRaises(ValidationError):
+            SplittingConfig.model_validate(
+                {"train_ratio": True, "val_ratio": 0.0, "test_ratio": 0.0}
+            )
+
+    def test_energy_input_channels_compatibility(self) -> None:
+        """Reject early coordinate input on unsupported architectures."""
+        self.assertFalse(GlobalConfig().use_energy_input_channels)
+        for model_type in ("inception_time", "tcn", "fpn"):
+            with self.subTest(model_type=model_type):
+                with self.assertRaisesRegex(ValidationError, "use_energy_input_channels=True"):
+                    GlobalConfig(model_type=model_type, use_energy_input_channels=True)
+                GlobalConfig(model_type=model_type, use_energy_input_channels=False)
+
+        raw_data, _ = load_layered_raw_config("config/config.yaml")
+        raw_data["global"]["model_type"] = "tcn"
+        raw_data["global"]["use_energy_input_channels"] = False
+        raw_data.setdefault("training", {}).setdefault("train_config", {})[
+            "use_energy_input_channels"
+        ] = True
+        with self.assertRaisesRegex(ValidationError, "use_energy_input_channels=True"):
+            PipelineConfig.model_validate(raw_data)
+
+    def test_load_config_validation_toggle(self) -> None:
+        """Verify load_config raises on invalid YAML only when validate=True."""
+        raw_data, _ = load_layered_raw_config("config/config.yaml")
+        raw_data.setdefault("training", {}).setdefault("train_config", {})["kernel_size"] = 4
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".yaml", delete=False, encoding="utf-8"
+        ) as tmp:
+            yaml.safe_dump(raw_data, tmp)
+            tmp_path = tmp.name
+        try:
+            with self.assertRaises(ValidationError):
+                load_config(tmp_path, validate=True)
+            loaded_no_val = load_config(tmp_path, validate=False)
+            self.assertEqual(loaded_no_val["training"]["train_config"]["kernel_size"], 4)
+        finally:
+            Path(tmp_path).unlink(missing_ok=True)
+
+    def test_micro_refinement_schema_validation(self) -> None:
+        """Verify TrainConfig and BayesianSearchSpaceConfig micro_refinement_*."""
+        default_tc = TrainConfig()
+        self.assertEqual(default_tc.micro_refinement_type, "none")
+        self.assertEqual(default_tc.micro_refinement_depth, 2)
+        for micro_type in ("none", "cnn", "unet"):
+            self.assertEqual(
+                TrainConfig.model_validate({"micro_refinement_type": micro_type}).micro_refinement_type,
+                micro_type,
+            )
+        with self.assertRaises(ValidationError):
+            TrainConfig.model_validate({"micro_refinement_type": "resnet"})
+        for bad_depth in (0, -1, "bad"):
+            with self.assertRaises(ValidationError):
+                TrainConfig.model_validate({"micro_refinement_depth": bad_depth})
+
+        ss = BayesianSearchSpaceConfig(
+            micro_refinement_type=["none", "cnn", "unet"],
+            micro_refinement_depth=[1, 2, 3],
+        )
+        self.assertEqual(ss.micro_refinement_type, ["none", "cnn", "unet"])
+        bad_spaces: list[dict[str, Any]] = [
+            {"micro_refinement_type": []},
+            {"micro_refinement_type": ["cnn", "cnn"]},
+            {"micro_refinement_type": ["invalid"]},
+            {"micro_refinement_depth": [0, 1]},
+            {"micro_refinement_depth": [1, 1]},
+            {"use_micro_refinement": [False, True]},
+        ]
+        for bad_ss in bad_spaces:
+            with self.subTest(search_space=bad_ss):
+                with self.assertRaises(ValidationError):
+                    BayesianSearchSpaceConfig.model_validate(bad_ss)
+
+    def test_unknown_model_type_and_1homo_film_schema_guards(self) -> None:
+        """Reject unknown global.model_type and stoichiometry FiLM on 1homo."""
+        with self.assertRaisesRegex(ValidationError, "Unknown global.model_type"):
+            GlobalConfig(model_type="nonexistent_arch")
+
+        raw_data, _ = load_layered_raw_config("config/config.yaml")
+        raw_data["global"]["model_type"] = "1homo"
+        raw_data["global"]["use_sliding_window"] = False
+        raw_data.setdefault("training", {}).setdefault("train_config", {})["use_film"] = True
+        raw_data.setdefault("film", {})["encode_flux"] = True
+        with self.assertRaisesRegex(ValidationError, "forbids intensity-coupled FiLM features"):
+            PipelineConfig.model_validate(raw_data)
+
+        bad_spaces: list[dict[str, Any]] = [
+            {"batch_size": [True]},
+            {"batch_size": [2.0]},
+            {"learning_rate": [True]},
+            {"kernel_sizes": [[True]]},
+            {"use_film": [1]},
+        ]
+        for bad_ss in bad_spaces:
+            with self.subTest(bad_search_space=bad_ss):
+                with self.assertRaises(ValidationError):
+                    BayesianSearchSpaceConfig.model_validate(bad_ss)
+
+    def test_film_die_position_and_hidden_layers_schema(self) -> None:
+        """Verify FiLMConfig defaults and strict validation bounds."""
+        film_def = FiLMConfig()
+        self.assertTrue(film_def.encode_die_position)
+        self.assertEqual(film_def.die_position_scale_mm, 150.0)
+        self.assertEqual(film_def.num_hidden_layers, 2)
+        self.assertFalse(SecondStageConfig().film.encode_die_position)
+
+        for bad_layers in (0, -1, True, False, 1.5, "2"):
+            with self.subTest(num_hidden_layers=bad_layers):
+                with self.assertRaises(ValidationError):
+                    FiLMConfig.model_validate({"num_hidden_layers": bad_layers})
+        for bad_scale in (0.0, -5.0, True, float("nan"), float("inf")):
+            with self.subTest(die_position_scale_mm=bad_scale):
+                with self.assertRaises(ValidationError):
+                    FiLMConfig.model_validate({"die_position_scale_mm": bad_scale})
+
+    def test_load_model_yaml_extends_and_errors(self) -> None:
+        """load_model_yaml resolves extends and rejects missing/cyclic parents."""
+        resolved = load_model_yaml("config/resnet_1homo.yaml")
+        self.assertNotIn("extends", resolved)
+        self.assertFalse(resolved["train_config"]["use_batch_norm"])
+        self.assertEqual(resolved["train_config"]["kernel_size"], 9)
+        self.assertFalse(resolved["film"]["encode_flux"])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            missing_child = tmp / "missing_parent.yaml"
+            missing_child.write_text("extends: nonexistent.yaml\n", encoding="utf-8")
+            with self.assertRaises(FileNotFoundError):
+                load_model_yaml(missing_child)
+
+            cyc_a = tmp / "a.yaml"
+            cyc_b = tmp / "b.yaml"
+            cyc_a.write_text("extends: b.yaml\n", encoding="utf-8")
+            cyc_b.write_text("extends: a.yaml\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Circular 'extends'"):
+                load_model_yaml(cyc_a)
+
+            abs_child = tmp / "abs.yaml"
+            abs_parent = Path("config/resnet.yaml").resolve()
+            abs_child.write_text(f"extends: '{abs_parent}'\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "must be relative"):
+                load_model_yaml(abs_child)
+
+            esc_child = tmp / "esc.yaml"
+            esc_child.write_text("extends: ../outside.yaml\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "escapes"):
+                load_model_yaml(esc_child)
+
+    def test_plot_toggles_config_validation(self) -> None:
+        """PlotTogglesConfig rejects typos/bad modes and allows save_only."""
+        with self.assertRaises(ValidationError):
+            PlotTogglesConfig.model_validate({"train_history": True})
+        with self.assertRaises(ValidationError):
+            PlotTogglesConfig.model_validate({"training_history": "yes"})
+        with self.assertRaises(ValidationError):
+            VisualizationConfig.model_validate({"show_plots": "always"})
+        vis = VisualizationConfig(
+            show_plots="save_only",
+            plots=PlotTogglesConfig(denoise_comparison="save_only"),
+        )
+        self.assertEqual(vis.show_plots, "save_only")
+        self.assertEqual(vis.plots.denoise_comparison, "save_only")
+
+
+if __name__ == "__main__":
+    unittest.main()

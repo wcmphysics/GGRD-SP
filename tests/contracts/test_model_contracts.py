@@ -1,0 +1,355 @@
+"""Parametrized behavioral & scientific-invariant contract tests for all models."""
+
+import unittest
+import warnings
+
+import torch
+import torch.nn as nn
+
+from models.aspp import ASPPModule1D, ResNet1DBackbone
+from models.cost import SpectralLoss
+from models.dataset import SpectrumPairDataset
+from models.factory import (
+    MODEL_REGISTRY,
+    NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
+    NO_SLIDING_WINDOW_MODEL_TYPES,
+    instantiate_model,
+    register_model,
+)
+from models.layers import BaseSpectralModel1D, _extract_and_clamp_shortcut_gain
+from models.orchestration import perform_model_training_and_bayesian_optimization
+from models.trainer import train_model_region
+from tests.helpers import make_energy_tensor, make_film_cond, make_film_config
+
+
+def _hardware_film_cfg() -> dict[str, object]:
+    """Return minimal hardware-only FiLM config compatible with all models."""
+    return make_film_config(
+        hardware_only=True,
+        use_film=True,
+        hidden_dim=8,
+        num_dies=3,
+        num_tools=2,
+        num_regions=4,
+        num_elements=2,
+        encode_region=True,
+        encode_elements=True,
+    )
+
+
+def _make_cond(batch_size: int = 2) -> dict[str, torch.Tensor]:
+    """Return matching FiLM condition dictionary."""
+    return make_film_cond(
+        batch_size=batch_size,
+        num_dies=3,
+        num_tools=2,
+        num_regions=4,
+        num_elements=2,
+    )
+
+
+def _model_cfg(model_type: str, *, use_film: bool = False) -> dict[str, object]:
+    """Return minimal valid config for any registered model_type."""
+    base: dict[str, object] = {
+        "kernel_size": 3,
+        "dropout": 0.0,
+        "use_batch_norm": False,
+        "padding_mode": "reflect",
+        "shortcut": True,
+        "use_film": use_film,
+    }
+    if use_film:
+        base.update(_hardware_film_cfg())
+
+    if model_type in ("resnet", "resnet_1homo"):
+        return {**base, "resnet_channel": 8, "num_layers": 3}
+    if model_type in ("unet", "unet_1homo"):
+        return {**base, "unet_channel": 8, "depth": 2}
+    if model_type in ("aspp", "aspp_1homo"):
+        return {
+            **base,
+            "aspp_backbone_channel": 8,
+            "aspp_channel": 8,
+            "multi_grid": [1, 2],
+            "aspp_rates": [1, 2, 4],
+        }
+    if model_type == "aspp_with_transformer":
+        return {
+            **base,
+            "aspp_backbone_channel": 8,
+            "aspp_channel": 8,
+            "multi_grid": [1, 2],
+            "aspp_rates": [1, 2, 4],
+            "transformer_heads": 2,
+            "transformer_layers": 1,
+            "transformer_dim_feedforward": 16,
+            "energy_scale_ev": 1000.0,
+        }
+    if model_type == "inception_time":
+        return {
+            **base,
+            "inception_channel": 4,
+            "bottleneck_channels": 4,
+            "kernel_sizes": [3, 5],
+            "num_blocks": 1,
+            "modules_per_block": 1,
+        }
+    if model_type == "tcn":
+        return {**base, "tcn_channel": 8, "dilations": [1, 2]}
+    if model_type == "fpn":
+        return {**base, "fpn_base_channel": 8, "fpn_pyramid_channel": 8, "depth": 2}
+    if model_type == "1homo":
+        return {
+            **base,
+            "micro_refinement_type": "cnn",
+            "micro_refinement_channels": 8,
+            "micro_refinement_depth": 2,
+            "micro_refinement_kernel_size": 3,
+            "use_inelastic_tail": True,
+        }
+    raise ValueError(f"Missing test config builder for model_type={model_type!r}")
+
+
+def _forward(model: nn.Module, model_type: str, x: torch.Tensor, **kwargs: object) -> torch.Tensor:
+    """Invoke model forward, passing energy when required by the architecture."""
+    if model_type in ("1homo", "aspp_with_transformer"):
+        e = torch.linspace(452.0, 470.0, x.shape[-1]).unsqueeze(0).expand(x.shape[0], -1)
+        return model(x, energy=e, **kwargs)
+    return model(x, **kwargs)
+
+
+class TestModelContracts(unittest.TestCase):
+    """Cross-architecture behavioral and scientific-invariant contracts."""
+
+    def test_registry_lockstep_and_custom_registration(self) -> None:
+        """MODEL_SPECS stays in lockstep with registry and register_model."""
+        import models.factory as factory_mod
+        import schemas.model_specs as cio
+        from models.bo_search_space import resolve_active_search_keys
+
+        self.assertEqual(set(cio.MODEL_SPECS.keys()), set(MODEL_REGISTRY.keys()))
+        self.assertEqual(
+            set(cio.MODEL_SPECS.keys()),
+            set(factory_mod.MODEL_REGISTRATIONS.keys()),
+        )
+        self.assertEqual(
+            cio.NO_SLIDING_WINDOW_MODEL_TYPES, NO_SLIDING_WINDOW_MODEL_TYPES
+        )
+        self.assertEqual(
+            cio.NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
+            NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
+        )
+        with self.assertRaises(ValueError):
+            instantiate_model("nonexistent_arch", seq_len=32)
+
+        class _DummyModel(BaseSpectralModel1D):
+            def __init__(self, seq_len: int, config: dict | None = None) -> None:
+                super().__init__()
+                self.conv = nn.Conv1d(1, 1, kernel_size=3, padding=1)
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                self.validate_input(x)
+                return self.conv(x)
+
+        name = "_test_dummy_spectral"
+        register_model(name, _DummyModel)
+        try:
+            m = instantiate_model(name, seq_len=24)
+            out = m(torch.randn(2, 1, 24))
+            assert isinstance(out, torch.Tensor)
+            self.assertEqual(out.shape, (2, 1, 24))
+            l2_fn = m.get_l2_regularization
+            assert callable(l2_fn)
+            self.assertGreater(l2_fn().item(), 0.0)
+            with self.assertRaises(ValueError):
+                m(torch.randn(2, 24))
+            self.assertIn("learning_rate", resolve_active_search_keys(name, False))
+        finally:
+            factory_mod.MODEL_REGISTRATIONS.pop(name, None)
+            MODEL_REGISTRY.pop(name, None)
+
+    def test_forward_shapes_l2_and_gradients_all_models(self) -> None:
+        """Every registered model preserves (B, 1, L), rejects 2D, and backprops."""
+        for model_type in sorted(MODEL_REGISTRY):
+            for seq_len in (25, 32):
+                with self.subTest(model_type=model_type, seq_len=seq_len):
+                    model = instantiate_model(model_type, seq_len, _model_cfg(model_type))
+                    with self.assertRaises(ValueError):
+                        _forward(model, model_type, torch.randn(2, seq_len))
+
+                    x = torch.rand(2, 1, seq_len) + 0.2
+                    y = _forward(model, model_type, x)
+                    self.assertEqual(y.shape, (2, 1, seq_len))
+                    self.assertFalse(torch.isnan(y).any())
+
+                    l2_fn = model.get_l2_regularization
+                    assert callable(l2_fn)
+                    l2 = l2_fn()
+                    self.assertTrue(torch.isfinite(l2) and l2.item() >= 0.0)
+                    loss = y.pow(2).mean() + 1e-4 * l2
+                    loss.backward()
+                    self.assertTrue(
+                        any(p.grad is not None and p.grad.abs().sum().item() > 0 for p in model.parameters())
+                    )
+
+    def test_film_identity_init_and_modulation_all_models(self) -> None:
+        """FiLM starts as identity at init and modulates output with gradients when perturbed."""
+        cond = _make_cond(batch_size=2)
+        for model_type in sorted(MODEL_REGISTRY):
+            with self.subTest(model_type=model_type):
+                model = instantiate_model(model_type, 32, _model_cfg(model_type, use_film=True))
+                model.eval()
+                x = torch.rand(2, 1, 32) + 0.2
+                with torch.no_grad():
+                    y_cond = _forward(model, model_type, x, cond=cond)
+                    self.assertEqual(y_cond.shape, (2, 1, 32))
+                    if model_type != "1homo":
+                        y_none = _forward(model, model_type, x, cond=None)
+                        torch.testing.assert_close(y_cond, y_none, atol=1e-5, rtol=1e-5)
+
+                # Perturb FiLM projections and verify gradients reach FiLM
+                film_gen = model.film_gen
+                assert isinstance(film_gen, torch.nn.Module)
+                with torch.no_grad():
+                    for p in film_gen.parameters():
+                        p.add_(0.25)
+                model.train()
+                y_mod = _forward(model, model_type, x, cond=cond)
+                y_mod.pow(2).mean().backward()
+                self.assertTrue(
+                    any(p.grad is not None and p.grad.abs().sum().item() > 0 for p in film_gen.parameters())
+                )
+
+    def test_film_shortcut_contract(self) -> None:
+        """film_shortcut=True works across architectures and clamps negative gain per sample."""
+        cond = _make_cond(batch_size=2)
+        gains = torch.tensor([[1.0], [-1.0]], requires_grad=True)
+        with self.assertWarns(UserWarning):
+            clamped = _extract_and_clamp_shortcut_gain([(gains, torch.zeros_like(gains))], "Test")
+        clamped.sum().backward()
+        self.assertEqual(clamped[0].item(), 1.0)
+        self.assertGreater(clamped[1].item(), 0.0)
+
+        # Independence of batch composition
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            single = torch.tensor([[-1.0]], requires_grad=True)
+            clamped_single = _extract_and_clamp_shortcut_gain([(single, torch.zeros_like(single))], "Test")
+            clamped_single.sum().backward()
+            torch.testing.assert_close(clamped[1], clamped_single[0])
+            assert gains.grad is not None and single.grad is not None
+            torch.testing.assert_close(gains.grad[1], single.grad[0])
+
+        for model_type in ("resnet", "unet", "aspp", "aspp_with_transformer", "fpn", "inception_time", "tcn"):
+            with self.subTest(model_type=model_type):
+                cfg = {**_model_cfg(model_type, use_film=True), "film_shortcut": True}
+                model = instantiate_model(model_type, 32, cfg)
+                y = _forward(model, model_type, torch.randn(2, 1, 32), cond=cond)
+                self.assertEqual(y.shape, (2, 1, 32))
+
+    def test_strict_one_homogeneity_and_structural_guards(self) -> None:
+        """1-homogeneous models satisfy f(c*x) == c*f(x), have no bias/BN, and reject stoichiometry FiLM."""
+        homo_types = ("resnet_1homo", "unet_1homo", "aspp_1homo", "1homo")
+        cond = _make_cond(batch_size=2)
+        torch.manual_seed(17)
+        x = torch.rand(2, 1, 32) + 0.2
+
+        for model_type in homo_types:
+            with self.subTest(model_type=model_type):
+                cfg = _model_cfg(model_type, use_film=True)
+                model = instantiate_model(model_type, 32, cfg)
+
+                convs = [m for m in model.modules() if isinstance(m, nn.Conv1d)]
+                bns = [m for m in model.modules() if isinstance(m, nn.BatchNorm1d)]
+                self.assertTrue(all(c.bias is None for c in convs))
+                self.assertEqual(len(bns), 0)
+
+                # Perturb all parameters (including FiLM beta_projs) to verify structural 1-homogeneity
+                rng = torch.Generator().manual_seed(42)
+                with torch.no_grad():
+                    for p in model.parameters():
+                        p.add_(0.08 * torch.randn(p.shape, generator=rng, dtype=p.dtype))
+                model.eval()
+                with torch.no_grad():
+                    y_1 = _forward(model, model_type, x, cond=cond)
+                    for scale in (0.25, 3.5):
+                        y_s = _forward(model, model_type, scale * x, cond=cond)
+                        torch.testing.assert_close(y_s, scale * y_1, atol=1e-4, rtol=1e-4)
+
+                # Reject stoichiometry-coupled FiLM flags
+                for bad_flag in ("encode_flux", "encode_relative_intensity"):
+                    bad_cfg = {**_model_cfg(model_type, use_film=True), bad_flag: True}
+                    with self.assertRaises(ValueError):
+                        instantiate_model(model_type, 32, bad_cfg)
+
+    def test_capability_guards_sliding_window_and_energy_channels(self) -> None:
+        """Unsupported models reject sliding window and early energy channels."""
+        ds = SpectrumPairDataset(torch.ones(4, 24), torch.ones(4, 24))
+
+        for model_type in sorted(NO_SLIDING_WINDOW_MODEL_TYPES):
+            with self.subTest(guard="sliding_window", model_type=model_type):
+                cfg = {**_model_cfg(model_type), "use_sliding_window": True}
+                with self.assertRaises(ValueError):
+                    instantiate_model(model_type, 24, cfg)
+                with self.assertRaises(ValueError):
+                    train_model_region(ds, ds, config={"model_type": model_type, **cfg})
+                with self.assertRaises(ValueError):
+                    from schemas.contracts import DatasetBundle
+
+                    perform_model_training_and_bayesian_optimization(
+                        {
+                            "Al2p": DatasetBundle(
+                                dataset_train=ds,
+                                dataset_val=ds,
+                                dataset_test=None,
+                                dataset_train_full=ds,
+                                window_size_points=24,
+                                sliding_stride_points=24,
+                                full_spectrum_length=24,
+                            )
+                        },
+                        SpectralLoss(),
+                        config={"model_type": model_type, "use_sliding_window": True, "train_config": cfg},
+                    )
+
+        for model_type in sorted(NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES):
+            with self.subTest(guard="energy_input_channels", model_type=model_type):
+                cfg = {**_model_cfg(model_type), "use_energy_input_channels": True}
+                with self.assertRaises(ValueError):
+                    instantiate_model(model_type, 24, cfg)
+
+    def test_aspp_multi_grid_and_atrous_branches(self) -> None:
+        """ASPP backbone and module adapt to dynamic multi_grid and aspp_rates."""
+        backbone = ResNet1DBackbone(1, 16, multi_grid=(1, 2, 4), kernel_size=3)
+        self.assertEqual(len(backbone.blocks), 3)
+        aspp = ASPPModule1D(16, 16, aspp_rates=(3, 6, 9), kernel_size=3)
+        self.assertEqual(len(aspp.atrous_branches), 3)
+        self.assertEqual(aspp(torch.randn(2, 16, 40)).shape, (2, 16, 40))
+
+    def test_region_disambiguation_without_film(self) -> None:
+        """Verify energy-channel models distinguish regions without FiLM."""
+        x = torch.randn(1, 1, 24)
+        e_hf = make_energy_tensor(1, 24, 14.0, 22.0)
+        e_ti = make_energy_tensor(1, 24, 452.0, 468.0)
+        for model_type in ("resnet", "unet", "aspp"):
+            for use_e in (False, True):
+                with self.subTest(model_type=model_type, use_energy_ch=use_e):
+                    torch.manual_seed(29)
+                    cfg = {
+                        **_model_cfg(model_type, use_film=False),
+                        "use_energy_input_channels": use_e,
+                        "energy_scale_ev": 1000.0,
+                    }
+                    model = instantiate_model(model_type, seq_len=24, config=cfg)
+                    model.eval()
+                    with torch.no_grad():
+                        y_hf = model(x, energy=e_hf)
+                        y_ti = model(x, energy=e_ti)
+                    if use_e:
+                        self.assertFalse(torch.allclose(y_hf, y_ti, atol=1e-5))
+                    else:
+                        self.assertTrue(torch.allclose(y_hf, y_ti, atol=1e-6))
+
+
+if __name__ == "__main__":
+    unittest.main()
