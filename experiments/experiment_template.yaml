@@ -837,7 +837,7 @@ training:
   region_configs: {}
 
 # ==============================================================================
-# Stage 10-12: Inference, metrics reporting, and Shirley quantification
+# Stage 10, 12 & 13: Inference, metrics reporting, and Shirley quantification
 # ==============================================================================
 prediction:
   # Clamp predicted intensities to be >= 0.0
@@ -882,14 +882,14 @@ quantification:
   tol: 1.0e-05
 
 # ==============================================================================
-# Stage 9B: Optional 2nd-stage residual correction model
+# Stage 11: Optional 2nd-stage residual correction model
 # ==============================================================================
 second_stage:
   # Enable 2nd-stage residual CNN correction after primary predictions
   enabled: false
   # Optional unified-model override (null inherits global.unified_model)
   unified_model: null
-  # Splitting settings for Stage 9B (validated when enabled=true)
+  # Splitting settings for Stage 11 (validated when enabled=true)
   splitting:
     method: "material"
     train_ratio: 0.5
@@ -905,7 +905,7 @@ second_stage:
     code_name_assignment: null
     # Example when enabled: {PMG: {train: 0.7, val: 0.3, test: 0.0}}
     material_splits: {}
-  # Training hyperparameters for the Stage 9B residual CNN
+  # Training hyperparameters for the Stage 11 residual CNN
   train_config:
     resnet_channel: 16
     # Number of conv layers in [1, 3] (must be >= 2 when use_film=true)
@@ -926,7 +926,7 @@ second_stage:
     # LR scheduler type: "plateau" or "cosine"
     scheduler_type: "plateau"
     verbose: true
-  # Stage 9B FiLM conditioning (defaults to thickness & temperature only)
+  # Stage 11 FiLM conditioning (defaults to thickness & temperature only)
   film:
     encode_die: false
     encode_die_position: false
@@ -947,17 +947,17 @@ second_stage:
     hidden_dim: 16
     num_hidden_layers: 2
     relative_learning_rate: 0.1
-  # Loss function weights for Stage 9B residual training
+  # Loss function weights for Stage 11 residual training
   cost:
     w_mse: 1.0
     w_shape: 0.0
     w_gradient: 0.0
     l2_weight: 1.0e-05
     normalized_by_target_max: true
-  # Inference settings for Stage 9B
+  # Inference settings for Stage 11
   prediction:
     clamp_non_negative: true
-  # Evaluation report configuration for Stage 9B
+  # Evaluation report configuration for Stage 11
   metrics_report:
     splits: ["train", "val", "test"]
     metrics:
@@ -965,7 +965,7 @@ second_stage:
       - "chebyshev_error_peak_normalized_percentage"
 
 # ==============================================================================
-# Stage 13: Diagnostic visualizations
+# Stage 14: Diagnostic visualizations
 # ==============================================================================
 visualization:
   # Global plot mode: true (show+save), false (skip), or "save_only"

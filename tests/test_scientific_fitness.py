@@ -1,5 +1,7 @@
 """Scientific numerical baseline and invariance fitness tests for GGRD-SP."""
 
+from pathlib import Path
+import tempfile
 from typing import Any
 import unittest
 
@@ -11,6 +13,7 @@ import denoise
 import models
 from schemas.bundle import SpectralDataBundle
 from schemas.model_specs import ONE_HOMO_MODEL_TYPES
+from schemas.stage_contracts import freeze_config
 from tests.helpers import make_film_config
 import utility
 
@@ -240,6 +243,122 @@ def _run_direct_mini_pipeline(
     return out
 
 
+def _run_staged_mini_pipeline(
+    cfg: dict[str, Any],
+    run_dir: Path,
+) -> dict[str, Any]:
+    """Execute miniature CPU pipeline via run_stage1-run_stage13 runners."""
+    torch.manual_seed(12345)
+    np.random.seed(12345)
+    frozen = freeze_config(cfg)
+    s1 = utility.run_stage1_data_generation(frozen["data_generation"])
+    s2 = utility.run_stage2_pairing(s1, frozen["pairing"])
+    s3 = utility.run_stage3_splitting(
+        s2,
+        splitting_config=frozen["splitting"],
+        second_stage_config=frozen["second_stage"],
+        quantification_config=frozen["quantification"],
+    )
+    s4 = denoise.run_stage4_noise_and_denoise(
+        s3.bundle,
+        noise_config=frozen["noise_analysis"],
+        denoise_config=frozen["denoise"],
+        quantification_config=frozen["quantification"],
+    )
+    s5 = utility.run_stage5_preprocessing(s4.bundle_active, frozen)
+    s6 = models.run_stage6_gp_flux(
+        s5.bundle_normalized,
+        gp_flux_config=frozen["gp_flux"],
+        visualization_config=frozen["visualization"],
+        show_plots=False,
+    )
+    s7 = models.run_stage7_datasets(s5.bundle_standardized, frozen["dataset"])
+    s8 = models.run_stage8_loss(frozen["cost"])
+    s9 = models.run_stage9_training(
+        s7,
+        s8,
+        training_config=frozen["training"],
+        bayesian_opt_config=frozen["bayesian_opt"],
+        encoding_spec=s5.encoding_spec,
+        run_dir=run_dir,
+    )
+    s10 = models.run_stage10_prediction(
+        s9,
+        s5,
+        s3.split_primary,
+        prediction_config=frozen["prediction"],
+        quantification_config=frozen["quantification"],
+    )
+    s11 = models.run_stage11_residual_correction(
+        s5, s10, frozen["second_stage"]
+    )
+    s12 = utility.run_stage12_evaluation(
+        s5.bundle_normalized,
+        s10,
+        s11,
+        metrics_config=frozen["metrics_report"],
+        second_stage_config=frozen["second_stage"],
+    )
+    s13 = utility.run_stage13_quantification(
+        s5,
+        s4,
+        s6,
+        s10,
+        s11,
+        s12,
+        config=frozen,
+        run_dir=run_dir,
+    )
+    out: dict[str, Any] = {
+        "raw_shape": s1.ary_intensity.shape,
+        "pred_shape": s10.ary_intensity.shape,
+        "std_rms": s5.standardization.rms,
+        "gp_k4_mae_train": _extract_gp_tool_mean(
+            s6.df_metrics, "K4 (Mean)", "mae_train"
+        ),
+        "gp_k4_mae_val": _extract_gp_tool_mean(
+            s6.df_metrics, "K4 (Mean)", "mae_val"
+        ),
+        "gp_j5_mae_train": _extract_gp_tool_mean(
+            s6.df_metrics, "J5 (Mean)", "mae_train"
+        ),
+        "gp_j5_mae_val": _extract_gp_tool_mean(
+            s6.df_metrics, "J5 (Mean)", "mae_val"
+        ),
+        "pred_intensity_mean": float(s10.ary_intensity.mean()),
+        "peak_error_percentage_mean": float(
+            s12.df_summary_1st["peak_error_percentage_mean"].mean()
+        ),
+        "norm_mse_mean": float(
+            s12.df_summary_1st["MSE_normalized_by_target_mean"].mean()
+        ),
+        "atomic_percentage_mae_mean": float(
+            s13.df_atomic_summary_1st["mae"].mean()
+        ),
+    }
+    if s11.enabled and s11.bundle_predicted_2nd is not None:
+        assert s12.df_summary_2nd is not None
+        assert s13.df_atomic_summary_2nd is not None
+        out.update(
+            {
+                "pred2_shape": s11.bundle_predicted_2nd.ary_intensity.shape,
+                "pred2_intensity_mean": float(
+                    s11.bundle_predicted_2nd.ary_intensity.mean()
+                ),
+                "s2_peak_error_percentage_mean": float(
+                    s12.df_summary_2nd["peak_error_percentage_mean"].mean()
+                ),
+                "s2_norm_mse_mean": float(
+                    s12.df_summary_2nd["MSE_normalized_by_target_mean"].mean()
+                ),
+                "s2_atomic_percentage_mae_mean": float(
+                    s13.df_atomic_summary_2nd["mae"].mean()
+                ),
+            }
+        )
+    return out
+
+
 class TestScientificFitness(unittest.TestCase):
     """Numerical baseline, leakage, reversibility, split, and 1-homo tests."""
 
@@ -261,6 +380,9 @@ class TestScientificFitness(unittest.TestCase):
         cfg = make_mini_experiment_config("experiments/pmg_pmg_e.yaml")
         actual = _run_direct_mini_pipeline(cfg)
         self._assert_matches_baseline(actual, _SINGLE_STAGE_BASELINE)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            staged = _run_staged_mini_pipeline(cfg, Path(tmpdir))
+        self._assert_matches_baseline(staged, _SINGLE_STAGE_BASELINE)
 
     def test_two_stage_residual_numerical_baseline(self) -> None:
         """Two-stage residual miniature pipeline matches pinned baseline."""
@@ -269,6 +391,9 @@ class TestScientificFitness(unittest.TestCase):
         )
         actual = _run_direct_mini_pipeline(cfg)
         self._assert_matches_baseline(actual, _TWO_STAGE_BASELINE)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            staged = _run_staged_mini_pipeline(cfg, Path(tmpdir))
+        self._assert_matches_baseline(staged, _TWO_STAGE_BASELINE)
 
     def test_no_train_to_val_test_leakage(self) -> None:
         """Perturbing val/test rows leaves train scalers bit-identical."""
