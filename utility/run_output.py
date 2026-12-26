@@ -1,5 +1,6 @@
 """Per-run timestamped output directory, metadata, and log management."""
 
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 import re
@@ -8,7 +9,13 @@ import sys
 from typing import Any, TextIO, cast
 
 import pandas as pd
+import torch
 import yaml
+
+from schemas.contracts import RunContext
+from schemas.reporting import PlotMode, is_plot_active
+from schemas.stage_contracts import freeze_config, thaw_config_copy
+from utility.config_loader import load_config, resolve_experiment_path
 
 
 def _sanitize_run_token(value: str) -> str:
@@ -97,22 +104,76 @@ def bind_run_output_directory(config: dict[str, Any], run_dir: Path) -> None:
 
 
 def save_resolved_config_snapshot(
-    config: dict[str, Any],
+    config: Mapping[str, Any],
     run_dir: Path,
-    run_metadata: dict[str, Any],
+    run_metadata: Mapping[str, Any],
 ) -> Path:
     """Persist resolved config and run/git metadata to resolved_config.yaml."""
     run_dir.mkdir(parents=True, exist_ok=True)
     out_path = run_dir / "resolved_config.yaml"
     payload = {
-        "run_metadata": dict(run_metadata),
-        "config": config,
+        "run_metadata": thaw_config_copy(run_metadata),
+        "config": thaw_config_copy(config),
     }
     with open(out_path, "w", encoding="utf-8") as handle:
         yaml.safe_dump(
             payload, handle, sort_keys=False, default_flow_style=False
         )
     return out_path
+
+
+def initialize_run(
+    default_experiment: str = "experiments/pmg_pmg_e.yaml",
+    cli_args: Sequence[str] | None = None,
+    *,
+    base_dir: str | Path = "config",
+    output_directory_override: str | Path | None = None,
+) -> tuple[Mapping[str, Any], RunContext]:
+    """Load config, resolve plot mode, snapshot YAML, and freeze config."""
+    args = list(cli_args or ())
+    experiment_path = resolve_experiment_path(
+        default_experiment, cli_args=args
+    )
+    raw_config = load_config(experiment_path, base_dir=base_dir)
+    cli_allows_plots = "--no-plots" not in args and "--headless" not in args
+    raw_show_plots = raw_config["visualization"]["show_plots"]
+    is_plot_active(raw_show_plots)
+    show_plots: PlotMode = raw_show_plots if cli_allows_plots else False
+
+    if hasattr(torch.sparse, "check_sparse_tensor_invariants"):
+        torch.sparse.check_sparse_tensor_invariants.enable()
+
+    base_output_dir = (
+        str(output_directory_override)
+        if output_directory_override is not None
+        else str(raw_config["global"].get("output_directory", "output"))
+    )
+    run_dir, run_timestamp = create_run_output_directory(
+        base_output_dir, experiment_path
+    )
+    git_info = get_git_revision_info()
+    run_metadata: dict[str, Any] = {
+        "experiment": experiment_path.stem,
+        "experiment_file": experiment_path.as_posix(),
+        "timestamp": run_timestamp,
+        "cli_args": args,
+        **git_info,
+    }
+    resolved_config_path = save_resolved_config_snapshot(
+        raw_config, run_dir, run_metadata
+    )
+    frozen_config = freeze_config(raw_config)
+    run_ctx = RunContext(
+        experiment_name=experiment_path.stem,
+        experiment_path=experiment_path,
+        run_dir=run_dir,
+        run_timestamp=run_timestamp,
+        log_path=run_dir / "terminal_output.log",
+        resolved_config_path=resolved_config_path,
+        show_plots=show_plots,
+        git_info=freeze_config(git_info),
+    )
+    return frozen_config, run_ctx
 
 
 def save_run_metric_tables(

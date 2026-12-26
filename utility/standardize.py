@@ -247,3 +247,21 @@ def inverse_standardize_spectral_intensity(
                 )
 
     return SpectralDataBundle(ary_inv, ary_energy, df_out).validate()
+
+
+def restore_prediction_standardization(
+    bundle_pred_std: SpectralDataBundle,
+    std_res: StandardizationResult,
+) -> SpectralDataBundle:
+    """Invert RMS scaling on predictions or attach rms=1.0 when disabled."""
+    if std_res.enabled:
+        return inverse_standardize_spectral_intensity(
+            bundle_pred_std, rms=std_res.rms
+        )
+    df_meta_pred = bundle_pred_std.df_meta.copy()
+    df_meta_pred["intensity_standardization_rms"] = np.float64(1.0)
+    return SpectralDataBundle(
+        bundle_pred_std.ary_intensity,
+        bundle_pred_std.ary_energy,
+        df_meta_pred,
+    ).validate()

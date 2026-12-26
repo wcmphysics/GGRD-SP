@@ -18,6 +18,7 @@ from utility.run_output import (
     bind_run_output_directory,
     create_run_output_directory,
     get_git_revision_info,
+    initialize_run,
     save_resolved_config_snapshot,
     save_run_metric_tables,
 )
@@ -42,7 +43,17 @@ from utility.normalization import normalize_spectral_data
 from utility.standardize import (
     fit_intensity_standardization,
     inverse_standardize_spectral_intensity,
+    restore_prediction_standardization,
     standardize_spectral_intensity,
+)
+from utility.stage_runners import (
+    prepare_stage14_utility_payloads,
+    run_stage12_evaluation,
+    run_stage13_quantification,
+    run_stage1_data_generation,
+    run_stage2_pairing,
+    run_stage3_splitting,
+    run_stage5_preprocessing,
 )
 from utility.pairing import (
     get_default_pairing_config,
@@ -107,8 +118,17 @@ __all__ = [
     "bind_run_output_directory",
     "create_run_output_directory",
     "get_git_revision_info",
+    "initialize_run",
     "save_resolved_config_snapshot",
     "save_run_metric_tables",
+    # Pipeline stage runners
+    "prepare_stage14_utility_payloads",
+    "run_stage1_data_generation",
+    "run_stage2_pairing",
+    "run_stage3_splitting",
+    "run_stage5_preprocessing",
+    "run_stage12_evaluation",
+    "run_stage13_quantification",
     # Data generation
     "BUILTIN_MATERIAL_PROFILES",
     "BUILTIN_MATERIAL_STRENGTHS",
@@ -130,6 +150,7 @@ __all__ = [
     "fit_intensity_standardization",
     "standardize_spectral_intensity",
     "inverse_standardize_spectral_intensity",
+    "restore_prediction_standardization",
     "pair_source_target_spectra",
     "get_default_pairing_config",
     "split_measurement_sessions",
