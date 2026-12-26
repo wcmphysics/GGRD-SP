@@ -22,7 +22,7 @@ class ArchitectureCheckTests(unittest.TestCase):
             {"pattern": "^main$", "tier": 0, "label": "Entry"},
             {"pattern": "^alpha($|\\.)", "tier": 1, "label": "Alpha"},
             {"pattern": "^beta($|\\.)", "tier": 2, "label": "Beta"},
-            {"pattern": "^schemas($|\\.)", "tier": 4, "label": "Schemas"},
+            {"pattern": "^schemas($|\\.)", "tier": 3, "label": "Schemas"},
         ]}))
 
     def write(self, path: str, content: str) -> None:
@@ -113,6 +113,22 @@ class ArchitectureCheckTests(unittest.TestCase):
         result = self.run_checker()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Module cycles: 0", result.stdout)
+
+    def test_same_tier_inter_package_import_fails(self) -> None:
+        """Reject inter-package imports between packages at the same tier."""
+        self.write("rules.json", json.dumps({"tiers": [
+            {"pattern": "^main$", "tier": 0, "label": "Entry"},
+            {"pattern": "^alpha($|\\.)", "tier": 1, "label": "Alpha"},
+            {"pattern": "^peer($|\\.)", "tier": 1, "label": "Peer"},
+            {"pattern": "^beta($|\\.)", "tier": 2, "label": "Beta"},
+            {"pattern": "^schemas($|\\.)", "tier": 3, "label": "Schemas"},
+        ]}))
+        self.write("alpha/a.py", "import peer\n")
+        self.write("peer/__init__.py", "")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("[TIER VIOLATIONS]", result.stdout)
+        self.assertIn("Exit code: 1", result.stdout)
 
 
 if __name__ == "__main__":

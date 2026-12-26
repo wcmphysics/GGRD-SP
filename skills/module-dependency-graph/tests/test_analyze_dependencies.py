@@ -77,8 +77,58 @@ class DependencyScannerTests(unittest.TestCase):
         self.rules["tiers"].append({"pattern": "^peer$", "tier": 1, "label": "Peer"})
         graph = scanner.analyze(self.root, self.rules)
         statuses = {edge["target"]: edge["status"] for edge in graph["edges"]}
-        self.assertEqual(statuses, {"domain.b": "allowed", "peer": "allowed", "main": "violation",
+        self.assertEqual(statuses, {"domain.b": "allowed", "peer": "violation", "main": "violation",
                                     "shared": "allowed", "other": "warning"})
+
+    def test_intra_package_cycle_is_violation(self) -> None:
+        """Flag intra-package module imports that participate in a cycle."""
+        self.write("domain/a.py", "import domain.b\n")
+        self.write("domain/b.py", "import domain.a\n")
+        edges = scanner.analyze(self.root, self.rules)["edges"]
+        self.assertEqual(len(edges), 2)
+        for edge in edges:
+            self.assertEqual(edge["status"], "violation")
+            self.assertIn("cycle", edge["reason"].lower())
+
+    def test_cross_package_cycle_does_not_mislabel_intra_package_edge(self) -> None:
+        """Keep acyclic intra-package edges allowed when a cycle exits the package."""
+        self.write("domain/a.py", "import domain.b\n")
+        self.write("domain/b.py", "import shared.x\n")
+        self.write("shared/x.py", "import domain.a\n")
+        edges = {(e["source"], e["target"]): e for e in scanner.analyze(self.root, self.rules)["edges"]}
+        self.assertEqual(edges["domain.a", "domain.b"]["status"], "allowed")
+        self.assertEqual(edges["domain.b", "shared.x"]["status"], "allowed")
+        self.assertEqual(edges["shared.x", "domain.a"]["status"], "violation")
+
+    def test_call_only_reexport_edge_not_labeled_cycle(self) -> None:
+        """Flag only the direct import edges forming an intra-package cycle."""
+        self.write("domain/__init__.py", "from .b import f\n")
+        self.write("domain/a.py", "from domain import f\ndef run():\n    f()\n")
+        self.write("domain/b.py", "import domain.a\ndef f():\n    pass\n")
+        edges = {(e["source"], e["target"]): e for e in scanner.analyze(self.root, self.rules)["edges"]}
+        self.assertEqual(edges["domain.a", "domain.b"]["imports"], [])
+        self.assertEqual(edges["domain.a", "domain.b"]["status"], "allowed")
+        for edge_key in (("domain", "domain.b"), ("domain.b", "domain.a"), ("domain.a", "domain")):
+            self.assertEqual(edges[edge_key]["status"], "violation")
+
+    def test_classify_package_ignores_init_and_submodule_only_rules(self) -> None:
+        """Assign one tier per package using only the top-level package name."""
+        rules = {"tiers": [
+            {"pattern": "__init__$", "tier": 0, "label": "Init"},
+            {"pattern": "^schemas($|\\.)", "tier": 3, "label": "Schemas"},
+            {"pattern": "^pkg\\.a$", "tier": 1, "label": "A"},
+        ]}
+        self.assertEqual(scanner.classify_package("schemas.types", rules), (3, "Schemas"))
+        self.assertEqual(scanner.classify_package("pkg.a", rules), (None, "Unclassified"))
+
+    def test_schemas_import_unclassified_package_is_violation(self) -> None:
+        """Keep schemas importing an unclassified package as a violation under GGRD-SP rules."""
+        rules = scanner.read_rules(SKILL / "assets" / "ggrd_sp_rules.json")
+        self.write("schemas/s.py", "import unknown_pkg.u\n")
+        self.write("unknown_pkg/u.py", "")
+        edge = scanner.analyze(self.root, rules)["edges"][0]
+        self.assertEqual(edge["status"], "violation")
+        self.assertIn("Schemas", edge["reason"])
 
     def test_upward_dependency_within_package_is_allowed(self) -> None:
         """Apply tier ordering across package boundaries."""
