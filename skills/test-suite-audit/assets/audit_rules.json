@@ -1,0 +1,47 @@
+{
+  "test_root": "tests",
+  "allowed_subpackages": ["scientific", "contracts", "rendering"],
+  "pure_compute_subpackages": ["scientific"],
+  "forbidden_imports_in_pure_compute": ["matplotlib", "seaborn"],
+  "rendering_subpackage": "rendering",
+  "heavy_rendering_calls": [
+    "plot_spot_overlap_diagnostics",
+    "plot_intensity_ratio_diagnostics",
+    "plot_energy_shift_diagnostics",
+    "plot_denoise_comparison",
+    "plot_spectral_noise_analysis"
+  ],
+  "retired_legacy_literals": [
+    "code_name_level",
+    "code_name_assignment",
+    "peak_err%",
+    "ValidatedSpectrum._fields"
+  ],
+  "retired_legacy_kwarg_values": {
+    "method": ["code_name"]
+  },
+  "duplicated_gate_calls": ["model_json_schema"],
+  "baseline_checks": [
+    {
+      "file": "tests/scientific/test_scientific_fitness.py",
+      "symbols": ["_SINGLE_STAGE_BASELINE", "_TWO_STAGE_BASELINE"]
+    }
+  ],
+  "nn_module_base_suffixes": ["Module", "BaseSpectralModel1D"],
+  "exclude_directories": [
+    ".venv",
+    ".git",
+    "__pycache__",
+    "output",
+    "skills",
+    ".agents",
+    ".pytest_cache",
+    ".test_tmp"
+  ],
+  "profile_budgets": {
+    "max_test_seconds": 2.0,
+    "max_file_seconds": 3.0,
+    "max_total_seconds": 15.0,
+    "exempt_files": ["tests/scientific/test_scientific_fitness.py"]
+  }
+}
