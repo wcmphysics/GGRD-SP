@@ -50,8 +50,8 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
 - Execution is strictly CPU-only (CUDA/GPU is disabled and should not be used).
 - Run Python only through `.\.venv\Scripts\python.exe`, from the repository root.
 - Run tests with `.\.venv\Scripts\python.exe -m unittest discover -s tests`.
-- Run architectural tier and cycle checks with `.\.venv\Scripts\python.exe skills/module-dependency-graph/scripts/check_architecture.py`.
-- Run the single deterministic local quality gate (`ruff`, `check_architecture.py`, `mypy`, architecture & scientific fitness tests) with `.\.venv\Scripts\python.exe scripts/check_quality.py` (pass `--full` to run full `tests/` discovery, `--keep-going` to continue after failures).
+- Run architectural tier and cycle checks with `.\.venv\Scripts\python.exe skills/audit-package-dependency/scripts/check_architecture.py`.
+- Run the single deterministic local quality gate (`ruff`, `check_architecture.py`, `test_config_sync.py`, `audit_tests.py`, `mypy`, skill tests, and scientific fitness tests) with `.\.venv\Scripts\python.exe skills/audit-all/scripts/audit_all.py` (pass `--full` to run full `tests/` discovery, `--keep-going` to continue after failures).
 - Run main.py in headless mode (by passing the argument `--headless`) to suppress plotting window during test, otherwise the program never ends 
 
 ### 2. Workflow
@@ -59,7 +59,7 @@ Production data typically spans two material regimes (e.g., `PMG` vs. `PMG_E`, o
 2. **Propose:** before changing existing code, state what will change and why. Wait for approval.
 3. **Implement:** once approved, implement, test, and commit without further confirmation rounds.
 4. **Review loop:** for new or significant code, launch a reviewer subagent. It critiques the code, probes edge cases, checks error handling, and runs tests. Fix what it finds. Repeat up to 3 iterations.
-5. **Quality gate:** run `.\.venv\Scripts\python.exe scripts/check_quality.py` before declaring work complete. Do not add `# noqa`, `# type: ignore`, broadened exclusions, or modify pinned numerical baselines without explicit user approval.
+5. **Quality gate:** run `.\.venv\Scripts\python.exe skills/audit-all/scripts/audit_all.py` before declaring work complete. Do not add `# noqa`, `# type: ignore`, broadened exclusions, or modify pinned numerical baselines without explicit user approval.
 6. **Commit & push:**
    - Use Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `refactor:`).
    - Split any change over 50 lines into readable, logically grouped commits.
