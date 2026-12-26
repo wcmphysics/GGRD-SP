@@ -43,7 +43,7 @@ class DependencyScannerTests(unittest.TestCase):
         self.assertEqual(edges["main", "shared"]["imports"][0]["line"], 1)
         call = edges["main", "shared.worker"]["calls"][0]
         self.assertEqual((call["line"], call["function"], call["expression"]), (3, "main", "execute"))
-        self.assertEqual(edges["shared", "shared.worker"]["status"], "violation")
+        self.assertEqual(edges["shared", "shared.worker"]["status"], "allowed")
 
     def test_shadowing_external_and_unknown_dependencies(self) -> None:
         """Avoid resolving shadowed names and flag missing local modules."""
@@ -68,15 +68,25 @@ class DependencyScannerTests(unittest.TestCase):
 
     def test_tier_order_and_unclassified_modules(self) -> None:
         """Check upward, equal, downward and unknown tier dependencies."""
-        self.write("domain/a.py", "import domain.b\nimport main\nimport shared\nimport other\n")
+        self.write("domain/a.py", "import domain.b\nimport peer\nimport main\nimport shared\nimport other\n")
         self.write("domain/b.py", "")
         self.write("main.py", "")
+        self.write("peer.py", "")
         self.write("shared.py", "")
         self.write("other.py", "")
+        self.rules["tiers"].append({"pattern": "^peer$", "tier": 1, "label": "Peer"})
         graph = scanner.analyze(self.root, self.rules)
         statuses = {edge["target"]: edge["status"] for edge in graph["edges"]}
-        self.assertEqual(statuses, {"domain.b": "violation", "main": "violation",
+        self.assertEqual(statuses, {"domain.b": "allowed", "peer": "violation", "main": "violation",
                                     "shared": "allowed", "other": "warning"})
+
+    def test_upward_dependency_within_package_is_a_violation(self) -> None:
+        """Allow peers while preserving the hierarchy inside a package."""
+        self.write("domain/helper.py", "import domain.orchestration\n")
+        self.write("domain/orchestration.py", "")
+        self.rules["tiers"].insert(0, {"pattern": "^domain\\.helper$", "tier": 2, "label": "Helper"})
+        edge = scanner.analyze(self.root, self.rules)["edges"][0]
+        self.assertEqual(edge["status"], "violation")
 
     def test_html_escapes_script_terminators(self) -> None:
         """Keep source-derived JSON inside the data script element."""

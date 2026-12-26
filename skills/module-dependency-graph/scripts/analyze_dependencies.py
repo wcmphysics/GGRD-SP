@@ -265,15 +265,18 @@ def resolve_reference(reference: str, collectors: dict[str, BindingCollector]) -
 
 
 def edge_status(source: Module, target: Module | None, rules: dict[str, Any]) -> tuple[str, str]:
-    """Classify a dependency using the configured strict tier ordering."""
+    """Classify dependencies using package boundaries and tier ordering."""
     if target is not None:
         for rule in rules.get("forbidden_dependencies", []):
             if re.search(rule["source"], source.name) and re.search(rule["target"], target.name):
                 return "violation", rule["reason"]
+    if target is not None and source.name == target.name:
+        return "allowed", "Within the same module"
+    if (target is not None and source.tier is not None and source.tier == target.tier
+            and source.name.split(".")[0] == target.name.split(".")[0]):
+        return "allowed", "Within the same package"
     if target is None or source.tier is None or target.tier is None:
         return "warning", "Local dependency has an unknown module or tier"
-    if source.name == target.name:
-        return "allowed", "Within the same module"
     if target.tier <= source.tier:
         return "violation", f"Tier {source.tier} cannot depend on tier {target.tier}"
     return "allowed", f"Tier {source.tier} may depend on tier {target.tier}"

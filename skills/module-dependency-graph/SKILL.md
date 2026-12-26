@@ -8,7 +8,9 @@ description: Analyze Python module dependencies against tier rules and generate 
 Read the repository's `AGENTS.md` and confirm that the tier mapping matches
 its modularity rules. The bundled rules describe GGRD-SP. For another repository,
 provide a rules JSON file with ordered module patterns and tier numbers. Lower
-numbers represent higher tiers. Equal-tier and upward imports are violations.
+numbers represent higher tiers. Equal-tier dependencies within the same
+top-level package are allowed. Upward dependencies and equal-tier dependencies
+across packages violate the rules. Explicit forbidden dependencies take precedence.
 Optional `forbidden_dependencies` rules match source and target module patterns
 before tier ordering. The bundled mapping identifies orchestrators explicitly
 and forbids visualization imports of domain compute modules.
@@ -32,6 +34,8 @@ call locations, including the enclosing calling function. Green means allowed,
 red means a tier violation, and yellow means a local dependency has no known
 tier. The graph reports unresolved dynamic calls separately. Static analysis
 cannot establish all runtime targets. Imports are checked even if unused.
+The graph runs top-down and displays modules only. Function details appear
+when an arrow is selected.
 
 The scanner does not infer architectural rules from prose or execute project
 code. Review its mapping, unresolved calls and findings before drawing conclusions.
