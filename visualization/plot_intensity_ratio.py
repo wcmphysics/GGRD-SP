@@ -1,7 +1,7 @@
 """Diagnostic plots for varying cross-tool XPS intensity ratios.
 
 Implements the six diagnostic figures specified in
-``docs/intensity_ratio_diagnostic_plots.md``:
+``docs/2026-12-26_intensity_ratio_diagnostics.md``:
 1. Tool-separated calendar timeline with ``t7_code`` wafer-swap markers.
 2. Spatial ``(die_x, die_y)`` time-confounding and beam-overlap check.
 3. Normal vs. excursion spectral shape and difference overlays.
