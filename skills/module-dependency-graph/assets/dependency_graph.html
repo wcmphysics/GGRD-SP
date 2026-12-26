@@ -108,27 +108,37 @@
       });
       const tiers = [...groups.keys()].sort((a, b) => a - b);
       const positions = new Map();
-      tiers.forEach((tier, column) => groups.get(tier).forEach((node, row) => {
-        positions.set(node.id, {x: 22 + column * 310, y: 68 + row * 42, node});
-      }));
-      width = Math.max(320, tiers.length * 310 + 20);
-      height = Math.max(150, ...[...groups.values()].map(group => group.length * 42 + 90));
-      return {positions, tiers, groups};
+      const bands = new Map();
+      const columns = 5;
+      let top = 10;
+      tiers.forEach(tier => {
+        const group = groups.get(tier);
+        const bandHeight = 55 + Math.ceil(group.length / columns) * 46;
+        bands.set(tier, {top, height: bandHeight});
+        group.forEach((node, index) => {
+          positions.set(node.id, {x: 22 + (index % columns) * 260,
+            y: top + 40 + Math.floor(index / columns) * 46, node});
+        });
+        top += bandHeight + 14;
+      });
+      const usedColumns = Math.max(1, ...[...groups.values()].map(group => Math.min(columns, group.length)));
+      width = usedColumns * 260 + 24;
+      height = Math.max(150, top);
+      return {positions, tiers, groups, bands};
     }
     function edgePath(start, end, reciprocal) {
-      const nodeWidth = 242, center = 14;
-      if (start.x === end.x) {
-        const x = start.x + nodeWidth;
-        const offset = reciprocal ? (start.y < end.y ? 28 : 65) : 35;
-        const bend = x + offset;
-        return `M ${x} ${start.y + center} C ${bend} ${start.y + center}, ${bend} ${end.y + center}, ${x} ${end.y + center}`;
+      const center = 121;
+      if (start.y === end.y) {
+        const y = start.y + 28;
+        const bend = y + (reciprocal ? (start.x < end.x ? 12 : 28) : 18);
+        return `M ${start.x + center} ${y} C ${start.x + center} ${bend}, ${end.x + center} ${bend}, ${end.x + center} ${y}`;
       }
-      const forward = start.x < end.x;
-      const x1 = start.x + (forward ? nodeWidth : 0);
-      const x2 = end.x + (forward ? 0 : nodeWidth);
-      const middle = (x1 + x2) / 2;
+      const forward = start.y < end.y;
+      const y1 = start.y + (forward ? 28 : 0);
+      const y2 = end.y + (forward ? 0 : 28);
+      const middle = (y1 + y2) / 2;
       const offset = reciprocal ? (forward ? 32 : -32) : 0;
-      return `M ${x1} ${start.y + center} C ${middle} ${start.y + center + offset}, ${middle} ${end.y + center + offset}, ${x2} ${end.y + center}`;
+      return `M ${start.x + center} ${y1} C ${start.x + center + offset} ${middle}, ${end.x + center + offset} ${middle}, ${end.x + center} ${y2}`;
     }
     function activate(item, callback) {
       item.setAttribute("tabindex", "0");
@@ -157,6 +167,23 @@
       showLocations("Import statements", edge.imports, item => item.symbol);
       draw();
     }
+    function selectEdge(edge, event) {
+      const hits = event?.type === "click"
+        ? document.elementsFromPoint(event.clientX, event.clientY).map(item => item.edgeData).filter(Boolean)
+        : [];
+      const choices = [...new Set([edge, ...hits])];
+      if (choices.length === 1) { showEdge(edge); return; }
+      selected = null;
+      details.replaceChildren();
+      textElement("h2", "Overlapping dependencies", details);
+      textElement("p", "Choose an arrow to inspect.", details, "muted");
+      choices.forEach(choice => {
+        const entry = textElement("div", "", details, "entry");
+        const button = textElement("button", `${choice.source} → ${choice.target}`, entry, choice.status);
+        button.addEventListener("click", () => showEdge(choice));
+      });
+      draw();
+    }
     function showNode(node) {
       selected = {type: "node", node};
       details.replaceChildren();
@@ -177,7 +204,7 @@
     }
     function draw() {
       svg.replaceChildren();
-      const {positions, tiers, groups} = layout();
+      const {positions, tiers, groups, bands} = layout();
       svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
       const defs = element("defs", {}, svg);
       Object.entries(colors).forEach(([status, color]) => {
@@ -185,10 +212,10 @@
           markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse"}, defs);
         element("path", {d: "M 0 0 L 10 5 L 0 10 z", fill: color}, marker);
       });
-      tiers.forEach((tier, column) => {
-        const x = 10 + column * 310;
-        element("rect", {x, y: 10, width: 290, height: height - 20, rx: 8, class: "tier-bg"}, svg);
-        const title = element("text", {x: x + 12, y: 34, class: "tier-title"}, svg);
+      tiers.forEach(tier => {
+        const band = bands.get(tier);
+        element("rect", {x: 10, y: band.top, width: width - 20, height: band.height, rx: 8, class: "tier-bg"}, svg);
+        const title = element("text", {x: 22, y: band.top + 25, class: "tier-title"}, svg);
         title.textContent = tier === Infinity ? "Unclassified" : `Tier ${tier} · ${groups.get(tier)[0].label}`;
       });
       const enabled = new Set([...document.querySelectorAll("[data-status]:checked")].map(item => item.dataset.status));
@@ -206,7 +233,8 @@
           "marker-end": `url(#arrow-${edge.status})`}, edgeLayer);
         if (!matches || (selected?.type === "node" && !related)) line.classList.add("dim");
         const hit = element("path", {d: path, class: "edge-hit", "aria-label": `${edge.source} to ${edge.target}, ${edge.status}`}, edgeLayer);
-        activate(hit, () => showEdge(edge));
+        hit.edgeData = edge;
+        activate(hit, event => selectEdge(edge, event));
       });
       positions.forEach(({x, y, node}) => {
         const active = selected?.type === "node" && selected.node.id === node.id;
