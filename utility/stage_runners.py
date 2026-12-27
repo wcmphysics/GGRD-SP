@@ -129,6 +129,12 @@ def run_stage1_recipe_region_metadata(
         f"Planned {len(plan.df_meta)} regional scans "
         f"(raw recipe-region n_points={uniq_raw})"
     )
+    if plan.tool_shift_coefficients:
+        cal_summary = ", ".join(
+            f"{tool}=[{', '.join(f'{c:+.4f}' for c in coeffs)}]"
+            for tool, coeffs in plan.tool_shift_coefficients.items()
+        )
+        print(f"Tool energy calibration (E_ref=1000 eV): {cal_summary}")
     return plan
 
 

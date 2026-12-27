@@ -16,7 +16,12 @@ from scipy.interpolate import CubicSpline
 from schemas.bundle import SpectralDataBundle
 from schemas.common import resolve_subconfig
 from schemas.contracts import RaggedSpectralData, Stage1RecipeRegionMetadata
-from schemas.data import DataGenerationConfig, compute_delta_e_point_count
+from schemas.data import (
+    CALIBRATION_ENERGY_REFERENCE_EV,
+    DataGenerationConfig,
+    compute_delta_e_point_count,
+    validate_peak_window_containment,
+)
 from schemas.stage_contracts import thaw_config_copy
 from utility.material_profiles import (
     compute_intrinsic_profile_max,
@@ -252,8 +257,8 @@ def get_default_measurement_config() -> dict[str, Any]:
         "start_time": "2026-01-01 00:00:00",
         "interval_hours_range": (4.0, 24.0),
         "tool_offsets": {
-            "J4": {"shift_ev": 0.0, "scale": 1.0},
-            "J5": {"shift_ev": 0.2, "scale": 1.1},
+            "J4": {"shift_coefficient_ranges": [(0.0, 0.0)], "scale": 1.0},
+            "J5": {"shift_coefficient_ranges": [(0.2, 0.2)], "scale": 1.1},
         },
         "die_variation_std": 0.015,
         "die_base_factors": DEFAULT_DIE_FACTORS_NMG,
@@ -376,6 +381,311 @@ def _calculate_shirley_step(
     return step_work[::-1] if is_descending else step_work
 
 
+def _normalize_shift_coefficients(
+    shift_coefficients: tuple[float, ...] | list[float],
+) -> tuple[float, ...]:
+    """Validate and convert shift coefficients to a non-empty float tuple."""
+    if (
+        not isinstance(shift_coefficients, (tuple, list))
+        or len(shift_coefficients) == 0
+    ):
+        raise ValueError(
+            "shift_coefficients must be a non-empty tuple or list of finite "
+            f"numbers, got {shift_coefficients!r}."
+        )
+    normalized: list[float] = []
+    for order, value in enumerate(shift_coefficients):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float, np.integer, np.floating))
+            or not np.isfinite(float(value))
+        ):
+            raise ValueError(
+                f"shift_coefficients[{order}] must be a finite number, "
+                f"got {value!r}."
+            )
+        normalized.append(float(value))
+    return tuple(normalized)
+
+
+def evaluate_tool_energy_calibration(
+    energy_true: np.ndarray,
+    shift_coefficients: tuple[float, ...] | list[float],
+) -> np.ndarray:
+    """Evaluate normalized tool energy calibration g(E_true) via Horner."""
+    coeffs = _normalize_shift_coefficients(shift_coefficients)
+    e_true = np.asarray(energy_true, dtype=np.float64)
+    u = e_true / CALIBRATION_ENERGY_REFERENCE_EV
+    shift = np.zeros_like(e_true, dtype=np.float64)
+    for coef in reversed(coeffs):
+        shift = shift * u + coef
+    return e_true + shift
+
+
+def _evaluate_calibration_and_derivative(
+    energy_true: np.ndarray,
+    coeffs: tuple[float, ...],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Evaluate g(E_true) and g'(E_true) simultaneously via Horner's method."""
+    u = energy_true / CALIBRATION_ENERGY_REFERENCE_EV
+    shift = np.zeros_like(energy_true, dtype=np.float64)
+    deriv_u = np.zeros_like(energy_true, dtype=np.float64)
+    for coef in reversed(coeffs):
+        deriv_u = deriv_u * u + shift
+        shift = shift * u + coef
+    g_val = energy_true + shift
+    g_deriv = 1.0 + deriv_u / CALIBRATION_ENERGY_REFERENCE_EV
+    return g_val, g_deriv
+
+
+def _advance_monotone_endpoint(
+    current: np.ndarray,
+    step: np.ndarray,
+    need_move: np.ndarray,
+    direction: float,
+    e_tool: np.ndarray,
+    coeffs: tuple[float, ...],
+    *,
+    floor_zero: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Advance bracket endpoint along monotone side, halving past vertices."""
+    if not np.any(need_move):
+        return current, step
+    cand = current + direction * step
+    if floor_zero is not None:
+        cand = np.where(floor_zero, np.maximum(0.0, cand), cand)
+    _, d_cand = _evaluate_calibration_and_derivative(cand, coeffs)
+    valid = np.isfinite(d_cand) & (d_cand > 0.0)
+    next_val = np.where(need_move & valid, cand, current)
+    next_step = np.where(
+        need_move, np.where(valid, step * 1.5, step * 0.5), step
+    )
+    return next_val, next_step
+
+
+def _bracket_calibration_roots(
+    e_tool: np.ndarray,
+    coeffs: tuple[float, ...],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Expand initial brackets [lo, hi] within monotone side g'(E) > 0."""
+    g_zero = np.full_like(e_tool, coeffs[0])
+    above_zero = e_tool >= g_zero
+    lo = np.where(above_zero, 0.0, e_tool - coeffs[0])
+    hi = np.where(above_zero, np.maximum(0.0, e_tool - coeffs[0]), 0.0)
+
+    # Ensure starting endpoints lie inside the monotone derivative domain.
+    _, d_lo0 = _evaluate_calibration_and_derivative(lo, coeffs)
+    _, d_hi0 = _evaluate_calibration_and_derivative(hi, coeffs)
+    hi = np.where(above_zero & ~(np.isfinite(d_hi0) & (d_hi0 > 0.0)), 0.0, hi)
+    lo = np.where(~above_zero & ~(np.isfinite(d_lo0) & (d_lo0 > 0.0)), 0.0, lo)
+
+    step_lo = np.maximum(1.0, 0.1 * np.abs(e_tool))
+    step_hi = step_lo.copy()
+    for _ in range(80):
+        g_lo, d_lo = _evaluate_calibration_and_derivative(lo, coeffs)
+        g_hi, d_hi = _evaluate_calibration_and_derivative(hi, coeffs)
+        if not np.all(np.isfinite(d_lo) & (d_lo > 0.0)) or not np.all(
+            np.isfinite(d_hi) & (d_hi > 0.0)
+        ):
+            raise ValueError(
+                "Non-positive or non-finite calibration derivative encountered "
+                f"at bracket endpoints for shift_coefficients={coeffs!r} over "
+                f"bounds [{float(np.min(e_tool))}, {float(np.max(e_tool))}] eV."
+            )
+        need_lo = g_lo > e_tool
+        need_hi = g_hi < e_tool
+        if not np.any(need_lo | need_hi):
+            return lo, hi
+        lo, step_lo = _advance_monotone_endpoint(
+            lo, step_lo, need_lo, -1.0, e_tool, coeffs, floor_zero=above_zero
+        )
+        hi, step_hi = _advance_monotone_endpoint(
+            hi, step_hi, need_hi, 1.0, e_tool, coeffs
+        )
+    raise ValueError(
+        "Failed to bracket root while inverting tool energy calibration "
+        f"(shift_coefficients={coeffs!r}, bounds="
+        f"[{float(np.min(e_tool))}, {float(np.max(e_tool))}] eV)."
+    )
+
+
+def _validate_inversion_residual(
+    e_true: np.ndarray,
+    e_tool: np.ndarray,
+    coeffs: tuple[float, ...],
+) -> None:
+    """Verify final forward calibration residual is within relative tolerance."""
+    g_final, _ = _evaluate_calibration_and_derivative(e_true, coeffs)
+    max_err = float(np.max(np.abs(g_final - e_tool)))
+    tol_final = 1e-10 * max(1.0, float(np.max(np.abs(e_tool))))
+    if not np.isfinite(max_err) or max_err > tol_final:
+        raise ValueError(
+            "Safeguarded Newton-Raphson failed to invert tool energy "
+            f"calibration (shift_coefficients={coeffs!r}, "
+            f"max_residual_ev={max_err:.3e}, expected <= {tol_final:.3e})."
+        )
+
+
+def invert_tool_energy_calibration(
+    energy_tool: np.ndarray,
+    shift_coefficients: tuple[float, ...] | list[float],
+) -> np.ndarray:
+    """Invert E_tool = g(E_true) via bracketed safeguarded Newton-Raphson."""
+    coeffs = _normalize_shift_coefficients(shift_coefficients)
+    e_tool = np.asarray(energy_tool, dtype=np.float64)
+    if e_tool.size == 0:
+        return e_tool.copy()
+    if not np.all(np.isfinite(e_tool)):
+        bad_count = int(np.sum(~np.isfinite(e_tool)))
+        raise ValueError(
+            "energy_tool must contain only finite values when inverting tool "
+            f"energy calibration; found {bad_count} non-finite value(s)."
+        )
+    if all(c == 0.0 for c in coeffs[1:]):
+        return e_tool - coeffs[0]
+
+    lo, hi = _bracket_calibration_roots(e_tool, coeffs)
+    e_true = 0.5 * (lo + hi)
+    tol = 1e-13 * np.maximum(1.0, np.abs(e_tool))
+    for _ in range(64):
+        g_val, g_deriv = _evaluate_calibration_and_derivative(e_true, coeffs)
+        if not np.all(np.isfinite(g_deriv) & (g_deriv > 0.0)):
+            raise ValueError(
+                "Non-positive or non-finite calibration derivative encountered "
+                f"while inverting shift_coefficients={coeffs!r} over energy "
+                f"bounds [{float(np.min(e_tool))}, {float(np.max(e_tool))}] eV."
+            )
+        residual = g_val - e_tool
+        if np.all(np.abs(residual) <= tol):
+            break
+        lo = np.where(residual < 0.0, e_true, lo)
+        hi = np.where(residual > 0.0, e_true, hi)
+        cand = e_true - residual / g_deriv
+        use_newton = np.isfinite(cand) & (cand > lo) & (cand < hi)
+        e_true = np.where(use_newton, cand, 0.5 * (lo + hi))
+
+    _validate_inversion_residual(e_true, e_tool, coeffs)
+    return e_true
+
+
+def _resolve_tool_shift_ranges(
+    tool_offsets: Mapping[str, Any],
+    tool: str,
+) -> list[tuple[float, float]]:
+    """Extract normalized [(min_k, max_k), ...] shift ranges for one tool."""
+    t_off = _as_dict(tool_offsets.get(tool, {}))
+    raw_ranges = t_off.get("shift_coefficient_ranges", [(0.0, 0.0)])
+    return [(float(pair[0]), float(pair[1])) for pair in raw_ranges]
+
+
+def _validate_group_resolved_peaks(
+    merged_config: Mapping[str, Any],
+    mat_name: str,
+    rcp_name: str,
+    tool_counts: Mapping[str, int],
+    common_regions: set[str],
+    mat_profiles: Mapping[tuple[str, str], dict[str, Any]],
+) -> None:
+    """Validate resolved peak containment across all active tools in a group."""
+    rcp_regions = merged_config["recipes"][rcp_name]
+    tool_offsets = merged_config.get("tool_offsets", {})
+    fluct_ev = float(merged_config["boundary_fluctuation_ev"])
+    for tool_name, count in tool_counts.items():
+        if count <= 0:
+            continue
+        ranges = _resolve_tool_shift_ranges(tool_offsets, tool_name)
+        for reg_name in common_regions:
+            peaks = mat_profiles[(mat_name, reg_name)].get("peaks", [])
+            validate_peak_window_containment(
+                material_name=mat_name,
+                recipe_name=rcp_name,
+                tool_name=tool_name,
+                region_name=reg_name,
+                region_bounds=rcp_regions[reg_name],
+                boundary_fluctuation_ev=fluct_ev,
+                shift_coefficient_ranges=ranges,
+                peaks=peaks,
+            )
+
+
+def _validate_all_resolved_peaks_in_windows(
+    merged_config: Mapping[str, Any],
+    active_regions: Mapping[str, set[str]],
+    mat_profiles: Mapping[tuple[str, str], dict[str, Any]],
+) -> None:
+    """Validate all resolved (custom + built-in) peaks fit in recipe windows."""
+    recipes = merged_config["recipes"]
+    for mat_name, rcp_map in merged_config["material_recipes"].items():
+        mat_active = active_regions[mat_name]
+        for rcp_name, tool_counts in rcp_map.items():
+            common_regions = mat_active & set(recipes[rcp_name])
+            _validate_group_resolved_peaks(
+                merged_config,
+                mat_name,
+                rcp_name,
+                tool_counts,
+                common_regions,
+                mat_profiles,
+            )
+
+
+def _collect_calibration_tools(merged_config: Mapping[str, Any]) -> list[str]:
+    """Collect active tools in schedule order plus any extra tool_offsets keys."""
+    tools: list[str] = []
+    seen: set[str] = set()
+    for rcp_map in merged_config["material_recipes"].values():
+        for tool_counts in rcp_map.values():
+            for tool_name, count in tool_counts.items():
+                if count > 0 and tool_name not in seen:
+                    seen.add(tool_name)
+                    tools.append(tool_name)
+    for tool_name in merged_config.get("tool_offsets", {}):
+        if tool_name not in seen:
+            seen.add(tool_name)
+            tools.append(tool_name)
+    return tools
+
+
+def _sample_tool_shift_coefficients(
+    merged_config: Mapping[str, Any],
+) -> dict[str, tuple[float, ...]]:
+    """Sample one static normalized shift polynomial per tool using stream 5."""
+    seed = merged_config.get("seed")
+    cal_rng = np.random.default_rng(
+        None if seed is None else np.random.SeedSequence([int(seed), 5])
+    )
+    tool_offsets = merged_config.get("tool_offsets", {})
+    sampled: dict[str, tuple[float, ...]] = {}
+    for tool_name in _collect_calibration_tools(merged_config):
+        ranges = _resolve_tool_shift_ranges(tool_offsets, tool_name)
+        coeffs = tuple(
+            float(lo) if lo == hi else float(cal_rng.uniform(lo, hi))
+            for lo, hi in ranges
+        )
+        sampled[tool_name] = coeffs
+    return sampled
+
+
+def _resolve_shirley_step_params(
+    profile: dict[str, Any],
+    synth_params: dict[str, Any],
+) -> tuple[bool, float]:
+    """Extract (is_enabled, step_ratio) for synthetic Shirley step addition."""
+    shirley_cfg = synth_params.get("shirley_background") or {}
+    if hasattr(shirley_cfg, "model_dump"):
+        shirley_cfg = shirley_cfg.model_dump()
+    elif not isinstance(shirley_cfg, dict):
+        shirley_cfg = {}
+    is_enabled = bool(
+        profile.get("shirley_enabled", shirley_cfg.get("enabled", True))
+    )
+    step_ratio_raw = profile.get(
+        "shirley_step_ratio", shirley_cfg.get("step_ratio", 0.10)
+    )
+    step_ratio = float(step_ratio_raw) if step_ratio_raw is not None else 0.0
+    return is_enabled, step_ratio
+
+
 def _synthesize_regional_spectrum(
     e_grid: np.ndarray,
     profile: dict[str, Any],
@@ -383,37 +693,37 @@ def _synthesize_regional_spectrum(
     rng: np.random.Generator | None = None,
     unit_noise: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Synthesize a regional XPS spectrum with peaks, baseline, and noise."""
-    tool_shift = float(synth_params["tool_shift"])
+    """Synthesize a regional XPS spectrum with warped energy axis and noise."""
+    coeffs = _normalize_shift_coefficients(
+        synth_params["tool_shift_coefficients"]
+    )
     total_scale = float(synth_params["total_scale"])
     noise_relative_std = float(synth_params["noise_relative_std"])
     intensity = np.zeros_like(e_grid)
 
-    # 1. Synthesize pure pseudo-Voigt peaks
+    # Preserve bit-identical degree-0 path; invert g(E_true) for higher orders.
+    is_constant_shift = all(c == 0.0 for c in coeffs[1:])
+    eval_energy = (
+        e_grid
+        if is_constant_shift
+        else invert_tool_energy_calibration(e_grid, coeffs)
+    )
+    center_offset = coeffs[0] if is_constant_shift else 0.0
+
+    # 1. Synthesize pure pseudo-Voigt peaks on the true energy coordinate
     for peak in profile["peaks"]:
         peak_shifted = {
-            "center": peak["center"] + tool_shift,
+            "center": peak["center"] + center_offset,
             "amplitude": peak["amplitude"] * total_scale,
             "fwhm": peak["fwhm"],
             "eta": peak.get("eta", 0.3),
         }
-        intensity += pseudo_voigt(energy=e_grid, peak_params=peak_shifted)
+        intensity += pseudo_voigt(energy=eval_energy, peak_params=peak_shifted)
 
     # 2. Add Shirley inelastic scattering background step if enabled
-    shirley_cfg = synth_params.get("shirley_background") or {}
-    if hasattr(shirley_cfg, "model_dump"):
-        shirley_cfg = shirley_cfg.model_dump()
-    elif not isinstance(shirley_cfg, dict):
-        shirley_cfg = {}
-
-    is_enabled = bool(profile.get("shirley_enabled", shirley_cfg.get("enabled", True)))
-    step_ratio_raw = profile.get(
-        "shirley_step_ratio", shirley_cfg.get("step_ratio", 0.10)
-    )
-    step_ratio = float(step_ratio_raw) if step_ratio_raw is not None else 0.0
-
+    is_enabled, step_ratio = _resolve_shirley_step_params(profile, synth_params)
     if is_enabled:
-        intensity += _calculate_shirley_step(e_grid, intensity, step_ratio)
+        intensity += _calculate_shirley_step(eval_energy, intensity, step_ratio)
 
     # 3. Add flat baseline and Gaussian noise
     intensity += profile.get("baseline", 10.0) * total_scale
@@ -652,7 +962,7 @@ def _synthesize_single_region_row(
             e_grid=e_grid,
             profile=ctx["mat_profiles"][(mat_name, reg_name)],
             synth_params={
-                "tool_shift": ctx["tool_shift"],
+                "tool_shift_coefficients": ctx["tool_shift_coefficients"],
                 "total_scale": total_scale * reg_factor,
                 "noise_relative_std": noise_rel_std,
                 "shirley_background": ctx["shirley_cfg"],
@@ -778,7 +1088,13 @@ def build_pseudo_measurement_metadata(
     die_base_factors, die_rep_std = _resolve_die_scales_config(
         merged_config, config
     )
-    active_regions, _, mat_strengths, _ = _build_material_resources(materials)
+    active_regions, mat_profiles, mat_strengths, _ = _build_material_resources(
+        materials
+    )
+    _validate_all_resolved_peaks_in_windows(
+        merged_config, active_regions, mat_profiles
+    )
+    tool_shift_coefficients = _sample_tool_shift_coefficients(merged_config)
     recipe_region_n_points = _sample_recipe_region_point_counts(
         recipes, n_points, variation_ratio, seed
     )
@@ -833,6 +1149,7 @@ def build_pseudo_measurement_metadata(
         df_meta=pd.DataFrame(plan_state["meta_records"]),
         recipe_region_n_points=MappingProxyType(dict(recipe_region_n_points)),
         unit_noise_draws=tuple(plan_state["unit_noise_draws"]),
+        tool_shift_coefficients=MappingProxyType(tool_shift_coefficients),
     ).validate()
 
 
@@ -898,10 +1215,13 @@ def synthesize_fluctuated_raw_spectra(
     plan.validate()
     merged_config = _resolve_validated_generation_config(config)
     recipes = merged_config["recipes"]
-    tool_offsets = merged_config.get("tool_offsets", {})
     active_regions, mat_profiles, mat_strengths, mat_norm_factors = (
         _build_material_resources(merged_config["materials"])
     )
+    _validate_all_resolved_peaks_in_windows(
+        merged_config, active_regions, mat_profiles
+    )
+    tool_shift_map = plan.tool_shift_coefficients
     half_fluct = 0.5 * float(merged_config["boundary_fluctuation_ev"])
     seed = merged_config.get("seed")
     boundary_rng = np.random.default_rng(
@@ -939,8 +1259,12 @@ def synthesize_fluctuated_raw_spectra(
             rcp_name,
             reg_name,
         )
-        t_off = _as_dict(tool_offsets.get(tool, {}))
-        synth_ctx["tool_shift"] = float(t_off.get("shift_ev", 0.0))
+        if tool not in tool_shift_map:
+            raise KeyError(
+                f"plan.tool_shift_coefficients missing entry for tool {tool!r}; "
+                f"available tools: {sorted(tool_shift_map)}."
+            )
+        synth_ctx["tool_shift_coefficients"] = tool_shift_map[tool]
         synth_ctx["total_scale"] = float(row.scale_total)
         spec = _synthesize_single_region_row(
             mat_name,
