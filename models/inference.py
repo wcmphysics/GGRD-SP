@@ -25,7 +25,10 @@ from models.sliding_window_inference import (
 from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
 from schemas.common import GlobalConfig
 from schemas.contracts import DatasetEncodingSpec, TrainedModelEntry
-from utility.patching import resolve_window_weight_mode
+from utility.patching import (
+    resolve_sw_context_halo,
+    resolve_window_weight_mode,
+)
 
 
 def _default_tools() -> tuple[str, str]:
@@ -217,12 +220,18 @@ def _predict_sliding_window_region(
     w_size = int(entry.window_size or cfg.get("window_size", 15))
     s_step = int(entry.stride or cfg.get("stride", max(1, w_size // 2)))
     m_dev = next((p.device for p in m_obj.parameters()), device)
+    use_context_halo = (
+        resolve_sw_context_halo(cfg)
+        if cfg.get("use_sliding_window_context_halo") is not None
+        else entry.use_sliding_window_context_halo
+    )
     sw_cfg = {
         "window_size": w_size,
         "stride": s_step,
         "device": m_dev,
         "clamp_non_negative": bool(cfg.get("clamp_non_negative", True)),
         "window_weight_mode": resolve_window_weight_mode(cfg),
+        "use_sliding_window_context_halo": use_context_halo,
         "batch_size": int(cfg.get("batch_size", 64)),
     }
     energy_arr = cfg.get("ary_energy")

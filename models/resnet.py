@@ -11,6 +11,7 @@ import torch
 import torch.nn as nn
 
 from models.film import FiLMGenerator
+from models.halo import HaloBounds, apply_halo_conv1d, crop_center_halo
 from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
@@ -125,6 +126,7 @@ class ResNet1D(BaseSpectralModel1D):
 
     _conv_bias: bool = True
     _film_scale_only: bool = False
+    accepts_halo_bounds: bool = True
 
     def __init__(self, n_points_generalized: int, config: dict[str, Any] | None = None) -> None:
 
@@ -149,6 +151,8 @@ class ResNet1D(BaseSpectralModel1D):
                 f"ResNet1D requires num_layers >= 1, got {num_layers}."
             )
         self.num_layers = num_layers
+        self.kernel_size = int(cfg["kernel_size"])
+        self.padding_mode = str(cfg["padding_mode"])
         self.shortcut = bool(cfg.get("shortcut", True))
         self.use_film = cfg["use_film"]
         if self.use_film and self.num_layers < 2:
@@ -217,12 +221,44 @@ class ResNet1D(BaseSpectralModel1D):
 
         return self.conv_out(hidden_features)
 
+    def get_context_halo_radius(self) -> int:
+        """Return multi-layer receptive-field halo radius per patch side."""
+        return self.num_layers * ((self.kernel_size - 1) // 2)
+
+    def _forward_delta_halo(
+        self,
+        x: torch.Tensor,
+        halo_bounds: HaloBounds,
+        film_modulations: list[tuple[torch.Tensor, torch.Tensor]] | None = None,
+    ) -> torch.Tensor:
+        """Execute residual branch with true-boundary halo convolutions."""
+        hidden_features = x
+        cur_bounds = halo_bounds
+        layer_pairs = zip(self.hidden_convs, self.hidden_bns, strict=True)
+        for layer_index, (conv_layer, batch_norm_layer) in enumerate(layer_pairs):
+            hidden_features, cur_bounds = apply_halo_conv1d(
+                hidden_features, conv_layer, cur_bounds, self.padding_mode
+            )
+            hidden_features = batch_norm_layer(hidden_features)
+            if film_modulations is not None:
+                gamma, beta = film_modulations[layer_index]
+                if self._film_scale_only:
+                    hidden_features = gamma.unsqueeze(-1) * hidden_features
+                else:
+                    hidden_features = gamma.unsqueeze(-1) * hidden_features + beta.unsqueeze(-1)
+            hidden_features = self.dropout(self.activation(hidden_features))
+        out, _ = apply_halo_conv1d(
+            hidden_features, self.conv_out, cur_bounds, self.padding_mode
+        )
+        return out
+
     def forward(
         self,
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
         energy: torch.Tensor | None = None,
         shortcut_cond: dict[str, torch.Tensor] | None = None,
+        halo_bounds: HaloBounds | None = None,
     ) -> torch.Tensor:
         """Apply residual or FiLM-scaled shortcut transformation."""
         validate_3d_spectrum_tensor(x)
@@ -232,6 +268,7 @@ class ResNet1D(BaseSpectralModel1D):
             use_energy_input_channels=self.use_energy_input_channels,
             energy_scale_ev=self.energy_scale_ev,
             model_name=type(self).__name__,
+            halo_bounds=halo_bounds,
         )
         if self.film_shortcut and not isinstance(cond, dict):
             got_type = type(cond).__name__ if cond is not None else "None"
@@ -240,9 +277,17 @@ class ResNet1D(BaseSpectralModel1D):
                 f"metadata conditioning dictionary 'cond', got {got_type}."
             )
         film_modulations = self._get_film_modulations(cond)
-        delta = self._forward_delta(stem_in, film_modulations)
+        halo = self.get_context_halo_radius()
+        if halo_bounds is not None and halo > 0:
+            delta = self._forward_delta_halo(
+                stem_in, halo_bounds, film_modulations
+            )
+            x_target = crop_center_halo(x, halo)
+        else:
+            delta = self._forward_delta(stem_in, film_modulations)
+            x_target = x
         return self._apply_shortcut(
-            x, delta, cond=cond, shortcut_cond=shortcut_cond
+            x_target, delta, cond=cond, shortcut_cond=shortcut_cond
         )
 
     def get_l2_regularization(self) -> torch.Tensor:

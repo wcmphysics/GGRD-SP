@@ -6,6 +6,11 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from models.halo import (
+    HaloBounds,
+    extract_batched_halo_patches,
+    resolve_effective_halo_radius,
+)
 from models.layers import (
     forward_spectral_model,
     model_encodes_energy,
@@ -13,8 +18,10 @@ from models.layers import (
 )
 from utility.patching import (
     build_patch_blend_weights,
+    extract_halo_windows_1d,
     extract_sliding_windows,
     reconstruct_from_patches,
+    resolve_sw_context_halo,
     resolve_window_weight_mode,
 )
 
@@ -46,8 +53,9 @@ def _slice_energy_windows(
     spectrum_len: int,
     w_size: int,
     s_step: int,
+    halo: int = 0,
 ) -> tuple[np.ndarray | None, np.ndarray | None]:
-    """Validate 1D energy grid and slice matching sliding-window patches."""
+    """Validate 1D energy grid and slice matching (optional halo) windows."""
     if energy is None:
         return None, None
     energy_np = (
@@ -60,9 +68,15 @@ def _slice_energy_windows(
             f"Length mismatch: spectrum has {spectrum_len} points "
             f"but energy has {len(energy_np)} points."
         )
-    energy_windows, _ = extract_sliding_windows(
-        energy_np, window_size=w_size, stride=s_step
-    )
+    if halo > 0:
+        starts = _right_anchored_starts(spectrum_len, w_size, s_step)
+        energy_windows, _, _ = extract_halo_windows_1d(
+            energy_np, starts, w_size, halo
+        )
+    else:
+        energy_windows, _ = extract_sliding_windows(
+            energy_np, window_size=w_size, stride=s_step
+        )
     return energy_np, energy_windows
 
 
@@ -134,8 +148,17 @@ def predict_sliding_window_spectrum(
     windows, start_indices = extract_sliding_windows(
         spectrum_1d, window_size=w_size, stride=s_step
     )
+    halo = resolve_effective_halo_radius(model, resolve_sw_context_halo(cfg))
+    b_left_t: torch.Tensor | None = None
+    b_right_t: torch.Tensor | None = None
+    if halo > 0:
+        windows, b_left_np, b_right_np = extract_halo_windows_1d(
+            spectrum_1d, start_indices, w_size, halo
+        )
+        b_left_t = torch.as_tensor(b_left_np, dtype=torch.long, device=device)
+        b_right_t = torch.as_tensor(b_right_np, dtype=torch.long, device=device)
     energy_np, energy_windows = _slice_energy_windows(
-        energy, len(spectrum_1d), w_size, s_step
+        energy, len(spectrum_1d), w_size, s_step, halo=halo
     )
 
     # Evaluate window batches with optional FiLM bounds and energy coordinates.
@@ -164,8 +187,13 @@ def predict_sliding_window_spectrum(
                 if energy_windows is not None
                 else None
             )
+            b_halo: HaloBounds | None = (
+                (b_left_t[i : i + bs], b_right_t[i : i + bs])
+                if b_left_t is not None and b_right_t is not None
+                else None
+            )
             out = forward_spectral_model(
-                model, b_wins, cond=b_cond, energy=b_energy
+                model, b_wins, cond=b_cond, energy=b_energy, halo_bounds=b_halo
             )
             patches.append(out.squeeze(1).cpu().numpy())
 
@@ -237,10 +265,16 @@ def _slice_energy_patches(
     model: nn.Module,
     start_indices: list[int],
     window_size: int,
+    halo: int = 0,
 ) -> torch.Tensor | None:
-    """Slice preformatted energy tensor into flattened patches when used."""
+    """Slice preformatted energy tensor into flattened (optional halo) patches."""
     if e_dev is None or not getattr(model, "accepts_energy", False):
         return None
+    if halo > 0:
+        flat_e, _ = extract_batched_halo_patches(
+            e_dev, start_indices, window_size, halo
+        )
+        return flat_e
     e_patches = torch.stack(
         [e_dev[:, :, s : s + window_size] for s in start_indices], dim=1
     )
@@ -294,11 +328,17 @@ def _predict_patch_batches(
     flat_e_patches: torch.Tensor | None,
     batch_size: int,
     flat_cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
+    flat_halo_bounds: HaloBounds | None = None,
 ) -> torch.Tensor:
     """Evaluate flattened sliding-window patches in mini-batches."""
 
     def _call_batch(start: int, end: int) -> torch.Tensor:
         eb = flat_e_patches[start:end] if flat_e_patches is not None else None
+        hb: HaloBounds | None = (
+            (flat_halo_bounds[0][start:end], flat_halo_bounds[1][start:end])
+            if flat_halo_bounds is not None
+            else None
+        )
         if isinstance(flat_cond, torch.Tensor):
             bc: dict[str, torch.Tensor] | torch.Tensor | None = flat_cond[
                 start:end
@@ -311,7 +351,7 @@ def _predict_patch_batches(
         else:
             bc = None
         return forward_spectral_model(
-            model, flat_patches[start:end], cond=bc, energy=eb
+            model, flat_patches[start:end], cond=bc, energy=eb, halo_bounds=hb
         )
 
     if flat_patches.shape[0] <= batch_size:
@@ -341,14 +381,24 @@ def prepare_sw_precomputed_patches(
     model_dtype = next((p.dtype for p in model.parameters()), torch.float32)
     x_dev = x_tensor.to(device=device, dtype=model_dtype)
     start_indices = _right_anchored_starts(seq_len, w_size, s_step)
-    patches = torch.stack(
-        [x_dev[:, :, s : s + w_size] for s in start_indices], dim=1
-    )
+    halo = resolve_effective_halo_radius(model, resolve_sw_context_halo(cfg))
+    flat_halo_bounds: HaloBounds | None = None
+    if halo > 0:
+        flat_patches, flat_halo_bounds = extract_batched_halo_patches(
+            x_dev, start_indices, w_size, halo
+        )
+    else:
+        patches = torch.stack(
+            [x_dev[:, :, s : s + w_size] for s in start_indices], dim=1
+        )
+        flat_patches = patches.view(-1, 1, w_size)
     raw_energy = energy if energy is not None else cfg.get("energy")
     e_dev = _resolve_batched_energy(
         model, raw_energy, (n_samples, 1, seq_len), device, model_dtype
     )
-    flat_e_patches = _slice_energy_patches(e_dev, model, start_indices, w_size)
+    flat_e_patches = _slice_energy_patches(
+        e_dev, model, start_indices, w_size, halo=halo
+    )
     raw_flat_cond = _expand_cond_for_patches(
         model, cond, e_dev, start_indices, w_size, device
     )
@@ -366,9 +416,10 @@ def prepare_sw_precomputed_patches(
         "window_size": w_size,
         "start_indices": start_indices,
         "device": device,
-        "flat_patches": patches.view(-1, 1, w_size),
+        "flat_patches": flat_patches,
         "flat_e_patches": flat_e_patches,
         "flat_cond": flat_cond,
+        "flat_halo_bounds": flat_halo_bounds,
     }
 
 
@@ -389,6 +440,7 @@ def predict_sw_from_precomputed(
             precomputed["flat_e_patches"],
             batch_size,
             flat_cond=precomputed["flat_cond"],
+            flat_halo_bounds=precomputed.get("flat_halo_bounds"),
         )
     start_indices = precomputed["start_indices"]
     w_size = precomputed["window_size"]
@@ -474,14 +526,24 @@ def predict_sliding_window_tensor(
 
     # Extract patches, expand FiLM cond, evaluate in mini-batches, and average.
     start_indices = _right_anchored_starts(seq_len, w_size, s_step)
-    patches = torch.stack(
-        [x_dev[:, :, s : s + w_size] for s in start_indices], dim=1
-    )
+    halo = resolve_effective_halo_radius(model, resolve_sw_context_halo(cfg))
+    flat_halo_bounds: HaloBounds | None = None
+    if halo > 0:
+        flat_patches, flat_halo_bounds = extract_batched_halo_patches(
+            x_dev, start_indices, w_size, halo
+        )
+    else:
+        patches = torch.stack(
+            [x_dev[:, :, s : s + w_size] for s in start_indices], dim=1
+        )
+        flat_patches = patches.view(-1, 1, w_size)
     raw_energy = energy if energy is not None else cfg.get("energy")
     e_dev = _resolve_batched_energy(
         model, raw_energy, (n_samples, 1, seq_len), device, model_dtype
     )
-    flat_e_patches = _slice_energy_patches(e_dev, model, start_indices, w_size)
+    flat_e_patches = _slice_energy_patches(
+        e_dev, model, start_indices, w_size, halo=halo
+    )
     flat_cond = _expand_cond_for_patches(
         model, cond, e_dev, start_indices, w_size, device
     )
@@ -490,10 +552,11 @@ def predict_sliding_window_tensor(
     with torch.no_grad():
         flat_preds = _predict_patch_batches(
             model,
-            patches.view(-1, 1, w_size),
+            flat_patches,
             flat_e_patches,
             batch_size,
             flat_cond=flat_cond,
+            flat_halo_bounds=flat_halo_bounds,
         )
 
     preds = flat_preds.view(n_samples, len(start_indices), 1, w_size)

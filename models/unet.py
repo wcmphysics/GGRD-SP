@@ -11,6 +11,11 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from models.film import FiLMGenerator
+from models.halo import (
+    HaloBounds,
+    apply_length_preserving_halo_conv1d,
+    crop_center_halo,
+)
 from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
@@ -74,10 +79,26 @@ class UNetConvBlock1D(nn.Module):
             if idx == 0 and dropout > 0.0:
                 layers.append(nn.Dropout(dropout))
 
+        self.padding_mode = padding_mode
         self.block = nn.Sequential(*layers)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.block(x)
+    def forward(
+        self,
+        x: torch.Tensor,
+        halo_bounds: HaloBounds | None = None,
+    ) -> torch.Tensor:
+        """Run double conv block, enforcing true-boundary padding if given."""
+        if halo_bounds is None:
+            return self.block(x)
+        out = x
+        for layer in self.block:
+            if isinstance(layer, (nn.Conv1d, nn.Sequential)):
+                out = apply_length_preserving_halo_conv1d(
+                    out, layer, halo_bounds, self.padding_mode
+                )
+            else:
+                out = layer(out)
+        return out
 
 
 class UNet1D(BaseSpectralModel1D):
@@ -118,6 +139,7 @@ class UNet1D(BaseSpectralModel1D):
 
     _conv_bias: bool = True
     _film_scale_only: bool = False
+    accepts_halo_bounds: bool = True
 
     def __init__(self, n_points: int, config: dict[str, Any] | None = None) -> None:
         super().__init__()
@@ -214,45 +236,86 @@ class UNet1D(BaseSpectralModel1D):
             dec_current, 1, kernel_size=1, bias=self._conv_bias
         )
 
+    def get_context_halo_radius(self) -> int:
+        """Return 2**depth-aligned receptive-field halo radius per side."""
+        r0 = (self.kernel_size - 1) // 2
+        if r0 == 0:
+            return 0
+        step_max = 2**self.depth
+        raw_rf = 2 * r0 * step_max + sum(
+            (4 * r0 + 1) * (2**i) for i in range(self.depth)
+        )
+        return ((raw_rf + step_max - 1) // step_max) * step_max
+
+    def _forward_halo(
+        self,
+        x: torch.Tensor,
+        stem_in: torch.Tensor,
+        halo_bounds: HaloBounds,
+        cond: dict[str, torch.Tensor] | torch.Tensor | None,
+        shortcut_cond: dict[str, torch.Tensor] | None,
+    ) -> torch.Tensor:
+        """Execute U-Net forward pass tracking true bounds at each scale."""
+        halo = self.get_context_halo_radius()
+        skips: list[tuple[torch.Tensor, HaloBounds]] = []
+        feat = stem_in
+        cur_bounds = halo_bounds
+        for encoder, pool in zip(self.encoders, self.pools, strict=True):
+            feat = encoder(feat, halo_bounds=cur_bounds)
+            skips.append((feat, cur_bounds))
+            feat = pool(feat)
+            max_idx = feat.shape[-1] - 1
+            cur_bounds = (
+                cur_bounds[0] // 2,
+                torch.clamp(cur_bounds[1] // 2, max=max_idx),
+            )
+        feat = self.bottleneck(feat, halo_bounds=cur_bounds)
+        if self.use_film and cond is not None and self.film_gen is not None:
+            gamma, beta = self.film_gen(cond)[0]
+            if self._film_scale_only:
+                feat = gamma.unsqueeze(-1) * feat
+            else:
+                feat = gamma.unsqueeze(-1) * feat + beta.unsqueeze(-1)
+        for (skip, skip_bounds), up_conv, decoder in zip(
+            reversed(skips), self.up_convs, self.decoders, strict=True
+        ):
+            feat = F.interpolate(
+                feat, size=skip.shape[-1], mode="linear", align_corners=False
+            )
+            feat = up_conv(feat)
+            feat = decoder(
+                torch.cat([feat, skip], dim=1), halo_bounds=skip_bounds
+            )
+        delta = crop_center_halo(self.final_conv(feat), halo)
+        return self._apply_shortcut(
+            crop_center_halo(x, halo),
+            delta,
+            cond=cond,
+            shortcut_cond=shortcut_cond,
+        )
+
     def forward(
         self,
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
         energy: torch.Tensor | None = None,
         shortcut_cond: dict[str, torch.Tensor] | None = None,
+        halo_bounds: HaloBounds | None = None,
     ) -> torch.Tensor:
-        """Forward pass through 1D U-Net.
-
-        Parameters
-        ----------
-        x : torch.Tensor
-            Input tensor of shape (batch_size, 1, n_points).
-        cond : dict[str, torch.Tensor] | torch.Tensor | None, optional
-            Optional metadata conditioning features for FiLM modulation.
-        energy : torch.Tensor | None, optional
-            Optional binding-energy tensor for early coordinate input.
-
-        Returns
-        -------
-        torch.Tensor
-            Transformed spectrum of shape (batch_size, 1, n_points).
-
-        Raises
-        ------
-        ValueError
-            If x is not a 3D tensor of shape (batch_size, 1, n_points).
-        """
+        """Forward pass through 1D U-Net."""
         validate_3d_spectrum_tensor(x)
-
-        skips: list[torch.Tensor] = []
         feat = prepare_energy_stem_input(
             x,
             energy,
             use_energy_input_channels=self.use_energy_input_channels,
             energy_scale_ev=self.energy_scale_ev,
             model_name=type(self).__name__,
+            halo_bounds=halo_bounds,
         )
+        if halo_bounds is not None and self.get_context_halo_radius() > 0:
+            return self._forward_halo(x, feat, halo_bounds, cond, shortcut_cond)
 
+        skips: list[torch.Tensor] = []
         for encoder, pool in zip(self.encoders, self.pools, strict=True):
             feat = encoder(feat)
             skips.append(feat)

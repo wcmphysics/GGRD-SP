@@ -18,7 +18,10 @@ from models.sliding_window_inference import (
     prepare_sw_precomputed_patches,
     resolve_window_and_stride,
 )
-from utility.patching import resolve_window_weight_mode
+from utility.patching import (
+    resolve_sw_context_halo,
+    resolve_window_weight_mode,
+)
 
 
 def _get_dataset_tensor_attr(
@@ -198,6 +201,7 @@ def evaluate_sliding_window_sample_by_sample(
         "stride": stride,
         "clamp_non_negative": bool(config.get("clamp_non_negative", True)),
         "window_weight_mode": resolve_window_weight_mode(config),
+        "use_sliding_window_context_halo": resolve_sw_context_halo(config),
     }
     total = 0.0
     for idx in range(len(full_val_dataset)):
@@ -380,6 +384,7 @@ def evaluate_sliding_window(
         "device": device,
         "clamp_non_negative": bool(cfg.get("clamp_non_negative", True)),
         "window_weight_mode": resolve_window_weight_mode(cfg),
+        "use_sliding_window_context_halo": resolve_sw_context_halo(cfg),
         "batch_size": int(cfg.get("batch_size", 64)),
     }
     recon = predict_sliding_window_tensor(

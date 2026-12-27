@@ -5,6 +5,7 @@ reconstruction utilities independent of neural network models.
 """
 
 import warnings
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -163,6 +164,78 @@ def resolve_window_weight_mode(cfg: dict[str, Any] | None) -> str:
     if raw is None:
         return "uniform"
     return str(raw).lower()
+
+
+def resolve_sw_context_halo(
+    cfg: Mapping[str, Any] | None, default: bool = True
+) -> bool:
+    """Return validated boolean use_sliding_window_context_halo flag."""
+    raw = (cfg or {}).get("use_sliding_window_context_halo")
+    if raw is None:
+        return default
+    if not isinstance(raw, bool):
+        raise ValueError(
+            "use_sliding_window_context_halo must be a boolean or None, "
+            f"got {raw!r}."
+        )
+    return raw
+
+
+def compute_window_overlap_counts(
+    seq_len: int,
+    start_indices: Sequence[int],
+    window_size: int,
+) -> np.ndarray:
+    """Return float32 overlap coverage counts (>= 1) per spectrum index."""
+    if seq_len < 1:
+        raise ValueError(f"seq_len must be >= 1, got {seq_len}.")
+    if window_size < 1 or window_size > seq_len:
+        raise ValueError(
+            f"window_size must be in [1, {seq_len}], got {window_size}."
+        )
+    counts = np.zeros(seq_len, dtype=np.float32)
+    max_start = seq_len - window_size
+    for start in start_indices:
+        if start < 0 or start > max_start:
+            raise ValueError(
+                f"Window start {start} out of valid range [0, {max_start}] "
+                f"(seq_len={seq_len}, window_size={window_size})."
+            )
+        counts[start : start + window_size] += 1.0
+    if np.any(counts <= 0.0):
+        missing = int(np.argmax(counts <= 0.0))
+        raise ValueError(
+            f"Sliding windows leave uncovered index {missing} in length "
+            f"{seq_len} (window_size={window_size})."
+        )
+    return counts
+
+
+def extract_halo_windows_1d(
+    arr_1d: np.ndarray,
+    start_indices: Sequence[int],
+    window_size: int,
+    halo: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Slice 1D halo-extended windows with edge-clamped fill and true bounds.
+
+    Target window [s, s + window_size) sits at [halo, halo + window_size)
+    inside each buffer of length window_size + 2 * halo. Returned true boundary
+    indices (b_left, b_right) locate original endpoints 0 and N - 1 in buffer.
+    """
+    if halo < 0:
+        raise ValueError(f"halo must be >= 0, got {halo}.")
+    src = np.asarray(arr_1d, dtype=np.float32).ravel()
+    seq_len = int(src.shape[0])
+    if seq_len < 1:
+        raise ValueError("Cannot extract halo windows from an empty array.")
+    starts = np.asarray(list(start_indices), dtype=np.int64)
+    offsets = np.arange(-halo, window_size + halo, dtype=np.int64)
+    indices = np.clip(starts[:, None] + offsets[None, :], 0, seq_len - 1)
+    windows = src[indices].astype(np.float32, copy=False)
+    b_left = (halo - starts).astype(np.int64)
+    b_right = (halo + (seq_len - 1) - starts).astype(np.int64)
+    return windows, b_left, b_right
 
 
 def build_patch_blend_weights(

@@ -19,6 +19,7 @@ import torch
 import torch.nn as nn
 
 from models.film import FiLMGenerator
+from models.halo import HaloBounds, apply_halo_conv1d, crop_center_halo
 from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
@@ -61,6 +62,20 @@ def _conv_block(
     return nn.Sequential(conv, bn, nn.ReLU(inplace=True), *drop)
 
 
+def _apply_conv_block_halo(
+    block: nn.Sequential,
+    h: torch.Tensor,
+    bounds: HaloBounds,
+    padding_mode: str,
+) -> tuple[torch.Tensor, HaloBounds]:
+    """Run Conv-BN-ReLU(-Dropout) block using true-boundary halo conv."""
+    layers = list(block.children())
+    out, next_bounds = apply_halo_conv1d(h, layers[0], bounds, padding_mode)
+    for layer in layers[1:]:
+        out = layer(out)
+    return out, next_bounds
+
+
 class ResidualBlock1D(nn.Module):
     """1D Residual block with dilated convolutions and shortcut."""
 
@@ -75,6 +90,9 @@ class ResidualBlock1D(nn.Module):
         bias: bool = True,
     ) -> None:
         super().__init__()
+        self.kernel_size = int(kernel_size)
+        self.dilation = int(dilation)
+        self.padding_mode = str(padding_mode)
         self.conv1 = build_conv1d_layer(
             (channels, channels), kernel_size, dilation, padding_mode, bias=bias
         )
@@ -90,6 +108,21 @@ class ResidualBlock1D(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = self.dropout(self.relu1(self.bn1(self.conv1(x))))
         return self.relu2(self.bn2(self.conv2(out)) + x)
+
+    def forward_halo(
+        self, x: torch.Tensor, bounds: HaloBounds
+    ) -> tuple[torch.Tensor, HaloBounds]:
+        """Run dilated residual block with true-boundary halo convolutions."""
+        pad = (self.kernel_size - 1) * self.dilation // 2
+        out, cur_bounds = apply_halo_conv1d(
+            x, self.conv1, bounds, self.padding_mode
+        )
+        out = self.dropout(self.relu1(self.bn1(out)))
+        out, cur_bounds = apply_halo_conv1d(
+            out, self.conv2, cur_bounds, self.padding_mode
+        )
+        skip = crop_center_halo(x, 2 * pad)
+        return self.relu2(self.bn2(out) + skip), cur_bounds
 
 
 class ResNet1DBackbone(nn.Module):
@@ -113,6 +146,7 @@ class ResNet1DBackbone(nn.Module):
         super().__init__()
         if not multi_grid:
             raise ValueError("multi_grid sequence must not be empty.")
+        self.padding_mode = str(padding_mode)
         self.stem = _conv_block(
             in_channels,
             out_channels,
@@ -141,6 +175,18 @@ class ResNet1DBackbone(nn.Module):
         return functools.reduce(
             lambda feat, block: block(feat), self.blocks, self.stem(x)
         )
+
+    def forward_halo(
+        self, x: torch.Tensor, bounds: HaloBounds
+    ) -> tuple[torch.Tensor, HaloBounds]:
+        """Run stem and dilated residual blocks with true-boundary halo."""
+        feat, cur_bounds = _apply_conv_block_halo(
+            self.stem, x, bounds, self.padding_mode
+        )
+        for block in self.blocks:
+            assert isinstance(block, ResidualBlock1D)
+            feat, cur_bounds = block.forward_halo(feat, cur_bounds)
+        return feat, cur_bounds
 
 
 class ASPPModule1D(nn.Module):
@@ -171,6 +217,9 @@ class ASPPModule1D(nn.Module):
             raise ValueError(
                 f"aspp_rates must contain exactly 3 dilation rates, got {aspp_rates}"
             )
+        self.aspp_rates = tuple(int(r) for r in aspp_rates)
+        self.kernel_size = int(kernel_size)
+        self.padding_mode = str(padding_mode)
 
         self.branch_1x1 = _conv_block(
             in_channels, out_channels, use_batch_norm=use_batch_norm, bias=False
@@ -225,6 +274,47 @@ class ASPPModule1D(nn.Module):
                 projected = gamma.unsqueeze(-1) * projected + beta.unsqueeze(-1)
         return self.project_dropout(self.project_relu(projected))
 
+    def forward_halo(
+        self,
+        x: torch.Tensor,
+        bounds: HaloBounds,
+        h_aspp: int,
+        project_film: tuple[torch.Tensor, torch.Tensor] | None = None,
+        scale_only: bool = False,
+    ) -> torch.Tensor:
+        """Run ASPP branches with halo convolutions and central pooling."""
+        r0 = (self.kernel_size - 1) // 2
+        x_center = crop_center_halo(x, h_aspp)
+        feat_1x1 = self.branch_1x1(x_center)
+        atrous_feats: list[torch.Tensor] = []
+        for rate, branch in zip(
+            self.aspp_rates, self.atrous_branches, strict=True
+        ):
+            pad = rate * r0
+            crop = h_aspp - pad
+            x_b = crop_center_halo(x, crop)
+            bounds_b = (bounds[0] - crop, bounds[1] - crop)
+            assert isinstance(branch, nn.Sequential)
+            branch_out, _ = _apply_conv_block_halo(
+                branch, x_b, bounds_b, self.padding_mode
+            )
+            atrous_feats.append(branch_out)
+        glob_feat = self.global_pooling(x_center).expand(
+            -1, -1, x_center.shape[-1]
+        )
+        projected = self.project_bn(
+            self.project_conv(
+                torch.cat([feat_1x1, *atrous_feats, glob_feat], dim=1)
+            )
+        )
+        if project_film is not None:
+            gamma, beta = project_film
+            if scale_only:
+                projected = gamma.unsqueeze(-1) * projected
+            else:
+                projected = gamma.unsqueeze(-1) * projected + beta.unsqueeze(-1)
+        return self.project_dropout(self.project_relu(projected))
+
 
 class ASPP1D(BaseSpectralModel1D):
     """1D ASPP architecture for spectral transformation.
@@ -259,6 +349,7 @@ class ASPP1D(BaseSpectralModel1D):
 
     _conv_bias: bool = True
     _film_scale_only: bool = False
+    accepts_halo_bounds: bool = True
 
     def __init__(self, n_points: int, config: dict[str, Any] | None = None) -> None:
         super().__init__()
@@ -288,6 +379,9 @@ class ASPP1D(BaseSpectralModel1D):
 
         multi_grid = tuple(cfg.get("multi_grid", (1, 2, 4)))
         aspp_rates = tuple(cfg.get("aspp_rates", (2, 4, 6)))
+        self.kernel_size = int(kernel_size)
+        self.multi_grid = tuple(int(d) for d in multi_grid)
+        self.aspp_rates = tuple(int(r) for r in aspp_rates)
         dropout = float(cfg.get("dropout", defaults.dropout))
         use_batch_norm = bool(
             cfg.get("use_batch_norm", defaults.use_batch_norm)
@@ -337,34 +431,26 @@ class ASPP1D(BaseSpectralModel1D):
             aspp_channels, 1, kernel_size=1, bias=self._conv_bias
         )
 
+    def _aspp_halo_radius(self) -> int:
+        """Return halo radius consumed by the ASPP atrous branches."""
+        r0 = (self.kernel_size - 1) // 2
+        return max(self.aspp_rates, default=0) * r0
+
+    def get_context_halo_radius(self) -> int:
+        """Return total backbone + ASPP receptive-field halo per side."""
+        r0 = (self.kernel_size - 1) // 2
+        h_backbone = r0 + sum(2 * d * r0 for d in self.multi_grid)
+        return h_backbone + self._aspp_halo_radius()
+
     def forward(
         self,
         x: torch.Tensor,
         cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
         energy: torch.Tensor | None = None,
         shortcut_cond: dict[str, torch.Tensor] | None = None,
+        halo_bounds: HaloBounds | None = None,
     ) -> torch.Tensor:
-        """Transform input spectrum x to target spectrum y.
-
-        Parameters
-        ----------
-        x : torch.Tensor
-            Input tensor of shape (batch_size, 1, n_points).
-        cond : dict[str, torch.Tensor] | torch.Tensor | None, optional
-            Optional metadata conditioning for two-stage FiLM modulation.
-        energy : torch.Tensor | None, optional
-            Optional binding-energy tensor for early coordinate input.
-
-        Returns
-        -------
-        torch.Tensor
-            Transformed spectrum of shape (batch_size, 1, n_points).
-
-        Raises
-        ------
-        ValueError
-            If x is not a 3D tensor of shape (batch_size, 1, n_points).
-        """
+        """Transform input spectrum x to target spectrum y."""
         validate_3d_spectrum_tensor(x)
         stem_in = prepare_energy_stem_input(
             x,
@@ -372,8 +458,17 @@ class ASPP1D(BaseSpectralModel1D):
             use_energy_input_channels=self.use_energy_input_channels,
             energy_scale_ev=self.energy_scale_ev,
             model_name=type(self).__name__,
+            halo_bounds=halo_bounds,
         )
-        feat = self.backbone(stem_in)
+        halo = self.get_context_halo_radius()
+        use_halo = halo_bounds is not None and halo > 0
+        if use_halo:
+            assert halo_bounds is not None
+            feat, cur_bounds = self.backbone.forward_halo(stem_in, halo_bounds)
+        else:
+            feat = self.backbone(stem_in)
+            cur_bounds = None
+
         project_film: tuple[torch.Tensor, torch.Tensor] | None = None
         if self.use_film and cond is not None and self.film_gen is not None:
             film_params = self.film_gen(cond)
@@ -383,15 +478,26 @@ class ASPP1D(BaseSpectralModel1D):
             else:
                 feat = gamma_pre.unsqueeze(-1) * feat + beta_pre.unsqueeze(-1)
             project_film = film_params[1]
-        delta = self.head(
-            self.aspp(
+
+        if use_halo and cur_bounds is not None:
+            aspp_out = self.aspp.forward_halo(
+                feat,
+                cur_bounds,
+                self._aspp_halo_radius(),
+                project_film=project_film,
+                scale_only=self._film_scale_only,
+            )
+            x_target = crop_center_halo(x, halo)
+        else:
+            aspp_out = self.aspp(
                 feat,
                 project_film=project_film,
                 scale_only=self._film_scale_only,
             )
-        )
+            x_target = x
+        delta = self.head(aspp_out)
         return self._apply_shortcut(
-            x, delta, cond=cond, shortcut_cond=shortcut_cond
+            x_target, delta, cond=cond, shortcut_cond=shortcut_cond
         )
 
     def get_l2_regularization(self) -> torch.Tensor:

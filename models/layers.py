@@ -91,8 +91,13 @@ class BaseSpectralModel1D(nn.Module):
     supports_energy_input_channels: bool = True
     accepts_energy: bool = False
     requires_energy: bool = False
+    accepts_halo_bounds: bool = False
     film_gen: FiLMGenerator | None
     shortcut_film_gen: FiLMGenerator | None
+
+    def get_context_halo_radius(self) -> int:
+        """Return multi-layer receptive-field halo radius per patch side."""
+        return 0
 
     def _init_film_shortcut(self, cfg: dict[str, Any]) -> None:
         """Initialize optional FiLM-scaled global shortcut generator."""
@@ -332,10 +337,37 @@ def validate_and_format_energy(
     return e_2d
 
 
+def _fix_clamped_energy_gradient(
+    step_e: torch.Tensor,
+    e_2d: torch.Tensor,
+    halo_bounds: tuple[torch.Tensor, torch.Tensor],
+) -> torch.Tensor:
+    """Restore one-sided dE at true boundaries inside edge-clamped halo buffers."""
+    b_left, b_right = halo_bounds
+    seq_len = e_2d.shape[-1]
+    left_active = (b_left > 0) & (b_left < seq_len - 1)
+    right_active = (b_right > 0) & (b_right < seq_len - 1)
+    if not bool(left_active.any()) and not bool(right_active.any()):
+        return step_e
+    out = step_e.clone()
+    if bool(left_active.any()):
+        for bl_val in torch.unique(b_left[left_active]).tolist():
+            bl = int(bl_val)
+            m = b_left == bl_val
+            out[m, 0, bl] = e_2d[m, bl + 1] - e_2d[m, bl]
+    if bool(right_active.any()):
+        for br_val in torch.unique(b_right[right_active]).tolist():
+            br = int(br_val)
+            m = b_right == br_val
+            out[m, 0, br] = e_2d[m, br] - e_2d[m, br - 1]
+    return out
+
+
 def build_energy_stem_input(
     x: torch.Tensor,
     energy_2d: torch.Tensor,
     energy_scale_ev: float,
+    halo_bounds: tuple[torch.Tensor, torch.Tensor] | None = None,
 ) -> torch.Tensor:
     """Concatenate [intensity, E_B / energy_scale_ev, dE_B] into (B, 3, L)."""
     scale = validate_positive_finite_float(energy_scale_ev, "energy_scale_ev")
@@ -344,6 +376,8 @@ def build_energy_stem_input(
         step_e = torch.zeros_like(x)
     else:
         step_e = torch.gradient(energy_2d, dim=-1)[0].unsqueeze(1)
+        if halo_bounds is not None:
+            step_e = _fix_clamped_energy_gradient(step_e, energy_2d, halo_bounds)
     return torch.cat([x, scaled_e, step_e], dim=1)
 
 
@@ -354,6 +388,7 @@ def prepare_energy_stem_input(
     use_energy_input_channels: bool,
     energy_scale_ev: float,
     model_name: str,
+    halo_bounds: tuple[torch.Tensor, torch.Tensor] | None = None,
 ) -> torch.Tensor:
     """Return (B, 3, L) coordinate stem when enabled, else 1-channel x."""
     if not use_energy_input_channels:
@@ -361,7 +396,9 @@ def prepare_energy_stem_input(
     e_2d = validate_and_format_energy(
         energy, x, model_name, "use_energy_input_channels=True"
     )
-    return build_energy_stem_input(x, e_2d, energy_scale_ev)
+    return build_energy_stem_input(
+        x, e_2d, energy_scale_ev, halo_bounds=halo_bounds
+    )
 
 
 def resolve_model_device(
@@ -401,9 +438,15 @@ def forward_spectral_model(
     x: torch.Tensor,
     cond: dict[str, torch.Tensor] | torch.Tensor | None = None,
     energy: torch.Tensor | None = None,
+    halo_bounds: tuple[torch.Tensor, torch.Tensor] | None = None,
 ) -> torch.Tensor:
-    """Invoke model forward pass with optional FiLM conditioning and energy."""
+    """Invoke model forward pass with optional FiLM, energy, and halo."""
+    kwargs: dict[str, Any] = {}
     if getattr(model, "accepts_energy", False):
-        return model(x, cond=cond, energy=energy)
-    return model(x, cond=cond) if cond is not None else model(x)
+        kwargs["energy"] = energy
+    if halo_bounds is not None and getattr(model, "accepts_halo_bounds", False):
+        kwargs["halo_bounds"] = halo_bounds
+    if cond is not None or kwargs:
+        return model(x, cond=cond, **kwargs)
+    return model(x)
 
