@@ -9,7 +9,7 @@ import yaml
 from pydantic import ValidationError
 
 from schemas.common import GlobalConfig
-from schemas.data import DataGenerationConfig, SplittingConfig
+from schemas.data import DataGenerationConfig, SplittingConfig, ToolOffsetConfig
 from schemas.denoise import DenoiseSavgolConfig
 from schemas.pipeline import PipelineConfig
 from schemas.reporting import PlotTogglesConfig, VisualizationConfig
@@ -267,6 +267,67 @@ class TestConfigSchema(unittest.TestCase):
         )
         self.assertEqual(vis.show_plots, "save_only")
         self.assertEqual(vis.plots.denoise_comparison, "save_only")
+
+    def test_tool_offset_and_peak_containment_validation(self) -> None:
+        """Verify ToolOffsetConfig ranges, monotonicity, and window containment."""
+        default_off = ToolOffsetConfig()
+        self.assertEqual(default_off.shift_coefficient_ranges, [(0.0, 0.0)])
+        valid_off = ToolOffsetConfig(
+            shift_coefficient_ranges=[[0.1, 1.0], [-1.0, 1.2], [-0.1, 0.1]],
+            scale=12000.0,
+        )
+        self.assertEqual(len(valid_off.shift_coefficient_ranges), 3)
+
+        bad_offsets: list[dict[str, Any]] = [
+            {"shift_coefficient_ranges": []},
+            {"shift_coefficient_ranges": [[True, 0.1]]},
+            {"shift_coefficient_ranges": [[0.5, 0.2]]},
+            {"shift_coefficient_ranges": [[0.0, 1.0, 2.0]]},
+            {"shift_coefficient_ranges": [[0.0, float("nan")]]},
+            {"shift_coefficient_ranges": [[0.0, 0.0], [-1500.0, -1000.0]]},
+            # Narrow sub-grid dip below 0.05 caught by interval branch-and-bound.
+            {
+                "shift_coefficient_ranges": [
+                    [0.0, 0.0],
+                    [33083.29864724245, 33083.29864724245],
+                    [-60939.188345473456, -60939.188345473456],
+                    [36371.00242802636, 36371.00242802636],
+                ]
+            },
+            {"shift_coefficient_ranges": [[0.0, 0.0]], "scale": True},
+        ]
+        for bad_cfg in bad_offsets:
+            with self.subTest(bad_offset=bad_cfg):
+                with self.assertRaises(ValidationError):
+                    ToolOffsetConfig.model_validate(bad_cfg)
+
+        # Peak pushed past worst-case fluctuated boundary minus 0.5*FWHM fails fast.
+        bad_gen: dict[str, Any] = {
+            "materials": {
+                "TiN": {
+                    "regions": ["O1s"],
+                    "region_profiles": {
+                        "O1s": {
+                            "baseline": 10.0,
+                            "peaks": [
+                                {"center": 532.0, "amplitude": 100.0, "fwhm": 1.6}
+                            ],
+                        }
+                    },
+                }
+            },
+            "recipes": {"RCP": {"O1s": [526.0, 536.0]}},
+            "material_recipes": {"TiN": {"RCP": {"K4": 1}}},
+            "boundary_fluctuation_ev": 1.0,
+            "tool_offsets": {
+                "K4": {
+                    "shift_coefficient_ranges": [[0.5, 0.5], [5.0, 5.0]],
+                    "scale": 1000.0,
+                }
+            },
+        }
+        with self.assertRaisesRegex(ValueError, "outside required window"):
+            DataGenerationConfig.model_validate(bad_gen)
 
 
 if __name__ == "__main__":

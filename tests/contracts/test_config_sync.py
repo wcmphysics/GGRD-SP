@@ -12,7 +12,7 @@ from pydantic import BaseModel
 import models.factory as factory_mod
 import schemas.model_specs as model_specs
 from schemas.common import GlobalConfig, strip_required_recursive
-from schemas.data import MaterialGenerationSpec, SplittingConfig
+from schemas.data import MaterialGenerationSpec, SplittingConfig, ToolOffsetConfig
 from schemas.model_specs import MODEL_CONFIG_MAP
 from schemas.pipeline import PipelineConfig
 from schemas.reporting import PlotTogglesConfig
@@ -137,6 +137,13 @@ class TestConfigSync(unittest.TestCase):
                 MaterialGenerationSpec,
                 raw_template["data_generation"]["materials"][mat_name],
                 f"data_generation.materials.{mat_name}",
+                missing,
+            )
+        for tool_name in ("K4", "J5"):
+            _check_model_fields(
+                ToolOffsetConfig,
+                raw_template["data_generation"]["tool_offsets"][tool_name],
+                f"data_generation.tool_offsets.{tool_name}",
                 missing,
             )
         _check_model_fields(

@@ -64,6 +64,10 @@ def make_mini_experiment_config(
     cfg["data_generation"]["boundary_fluctuation_ev"] = 0.0
     cfg["data_generation"]["delta_e_ev"] = None
     cfg["data_generation"]["n_die"] = 3
+    cfg["data_generation"]["tool_offsets"] = {
+        "K4": {"shift_coefficient_ranges": [[1.1, 1.1]], "scale": 14000.0},
+        "J5": {"shift_coefficient_ranges": [[0.2, 0.2]], "scale": 11000.0},
+    }
     mat_recipes = cfg["data_generation"]["material_recipes"]
     mat_recipes["PMG"]["TiN_RCP"] = {"K4": 6, "J5": 6}
     if "PMG_E" in mat_recipes:

@@ -15,9 +15,11 @@ from utility.pseudo_measurement import (
     _calculate_shirley_step,
     _synthesize_regional_spectrum,
     build_pseudo_measurement_metadata,
+    evaluate_tool_energy_calibration,
     generate_pseudo_measurements,
     get_default_measurement_config,
     interpolate_ragged_spectra_to_common_grids,
+    invert_tool_energy_calibration,
     pad_ragged_spectra_to_bundle,
     pseudo_voigt,
     synthesize_fluctuated_raw_spectra,
@@ -176,8 +178,8 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             },
             tool_counts={"J4": 1, "J5": 1},
             tool_offsets={
-                "J4": {"shift_ev": 0.0, "scale": 1000.0},
-                "J5": {"shift_ev": 0.5, "scale": 2000.0},
+                "J4": {"shift_coefficient_ranges": [[0.0, 0.0]], "scale": 1000.0},
+                "J5": {"shift_coefficient_ranges": [[0.5, 0.5]], "scale": 2000.0},
             },
             n_die=1,
             n_points=100,
@@ -370,7 +372,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             "baseline": 0.0,
         }
         params = {
-            "tool_shift": 0.0,
+            "tool_shift_coefficients": (0.0,),
             "total_scale": 1.0,
             "noise_relative_std": 0.0,
             "shirley_background": {"enabled": True, "step_ratio": 0.10},
@@ -591,7 +593,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             ti_grid,
             ti_profile,
             {
-                "tool_shift": 0.0,
+                "tool_shift_coefficients": (0.0,),
                 "total_scale": float(ti_row["scale_total"]) * reg_factor,
                 "noise_relative_std": 0.0,
                 "shirley_background": {"enabled": True, "step_ratio": 0.10},
@@ -719,6 +721,200 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
                 "run_stage1_nan_padding",
             ],
         )
+
+    def test_polynomial_calibration_inversion_and_energy_axis_warp(self) -> None:
+        """Verify inversion precision, energy-dependent shifts, and FWHM scaling."""
+        energy_asc = np.linspace(10.0, 900.0, 200)
+        energy_desc = energy_asc[::-1]
+        for coeffs in (
+            (0.4,),
+            (0.2, 1.5),
+            (0.15, -0.8, 0.25),
+            (-0.1, 1.2, -0.2, 0.05),
+        ):
+            with self.subTest(coeffs=coeffs):
+                for grid in (energy_asc, energy_desc):
+                    warped = evaluate_tool_energy_calibration(grid, coeffs)
+                    recovered = invert_tool_energy_calibration(warped, coeffs)
+                    np.testing.assert_allclose(
+                        recovered, grid, rtol=1e-12, atol=1e-12
+                    )
+        # High-degree and tight-vertex monotonic polynomials must invert cleanly.
+        coeffs_quartic = (0.0, 0.0, 0.0, 0.0, 10000.0)
+        warped_q = evaluate_tool_energy_calibration(energy_asc, coeffs_quartic)
+        recovered_q = invert_tool_energy_calibration(warped_q, coeffs_quartic)
+        np.testing.assert_allclose(
+            recovered_q, energy_asc, rtol=1e-12, atol=1e-12
+        )
+        energy_tight = np.linspace(0.0, 1500.0, 301)
+        coeffs_tight = (0.0, 0.0, -316.0)
+        warped_t = evaluate_tool_energy_calibration(energy_tight, coeffs_tight)
+        recovered_t = invert_tool_energy_calibration(warped_t, coeffs_tight)
+        np.testing.assert_allclose(
+            recovered_t, energy_tight, rtol=1e-10, atol=1e-10
+        )
+        # Non-monotonic polynomial and non-finite inputs must fail fast.
+        with self.assertRaisesRegex(ValueError, "derivative"):
+            invert_tool_energy_calibration(np.array([500.0]), (0.0, -1200.0))
+        with self.assertRaisesRegex(ValueError, "finite"):
+            invert_tool_energy_calibration(np.array([np.nan]), (1.0,))
+        with self.assertRaisesRegex(ValueError, "finite"):
+            invert_tool_energy_calibration(np.array([500.0, np.inf]), (0.0, 1.0))
+
+        # Verify peak centers move to g(center) and FWHM stretches by g'(center).
+        true_center = 500.0
+        true_fwhm = 2.0
+        coeffs_lin = (0.1, 20.0)
+        e_dense = np.linspace(490.0, 530.0, 4001)
+        profile = {
+            "peaks": [
+                {
+                    "center": true_center,
+                    "amplitude": 100.0,
+                    "fwhm": true_fwhm,
+                    "eta": 0.3,
+                }
+            ],
+            "baseline": 0.0,
+        }
+        warped_spec = _synthesize_regional_spectrum(
+            e_dense,
+            profile,
+            {
+                "tool_shift_coefficients": coeffs_lin,
+                "total_scale": 1.0,
+                "noise_relative_std": 0.0,
+                "shirley_background": {"enabled": False},
+            },
+        )
+        expected_center = float(
+            evaluate_tool_energy_calibration(np.array([true_center]), coeffs_lin)[0]
+        )
+        observed_center = float(e_dense[np.argmax(warped_spec)])
+        self.assertAlmostEqual(observed_center, expected_center, delta=0.02)
+        half_max = 0.5 * float(np.max(warped_spec))
+        above_half = e_dense[warped_spec >= half_max]
+        observed_fwhm = float(above_half[-1] - above_half[0])
+        expected_slope = 1.0 + coeffs_lin[1] / 1000.0
+        self.assertAlmostEqual(
+            observed_fwhm, true_fwhm * expected_slope, delta=0.03
+        )
+
+    def test_cross_region_shift_and_static_tool_sampling_determinism(self) -> None:
+        """Verify inter-tool shift grows with binding energy and is deterministic."""
+        cfg: dict[str, Any] = {
+            "materials": {
+                "TiAlC": {"regions": ["Al2p", "Cl2p", "Ti2p", "O1s"]},
+            },
+            "recipes": {
+                "RCP_WIDE": {
+                    "Al2p": (69.0, 79.0),
+                    "Cl2p": (195.0, 205.0),
+                    "Ti2p": (451.0, 470.0),
+                    "O1s": (526.0, 537.0),
+                },
+            },
+            "material_recipes": {"TiAlC": {"RCP_WIDE": {"K4": 2, "J5": 2}}},
+            "tool_offsets": {
+                "K4": {
+                    "shift_coefficient_ranges": [
+                        [0.0, 0.0],
+                        [0.0, 0.0],
+                        [0.0, 0.0],
+                    ],
+                    "scale": 1000.0,
+                },
+                "J5": {
+                    "shift_coefficient_ranges": [
+                        [0.1, 0.1],
+                        [1.5, 1.5],
+                        [0.5, 0.5],
+                    ],
+                    "scale": 1000.0,
+                },
+            },
+            "n_die": 1,
+            "n_points": 400,
+            "noise_relative_std": 0.0,
+            "shirley_background": {"enabled": False},
+            "seed": 314,
+        }
+        plan1 = build_pseudo_measurement_metadata(cfg)
+        plan2 = build_pseudo_measurement_metadata(cfg)
+        self.assertEqual(
+            dict(plan1.tool_shift_coefficients),
+            dict(plan2.tool_shift_coefficients),
+        )
+        self.assertEqual(plan1.tool_shift_coefficients["J5"], (0.1, 1.5, 0.5))
+
+        bundle = generate_pseudo_measurements(cfg)
+        shifts_by_region: list[tuple[float, float]] = []
+        for region in ("Al2p", "Cl2p", "Ti2p", "O1s"):
+            k4_idx = int(
+                bundle.df_meta[
+                    (bundle.df_meta["tool"] == "K4")
+                    & (bundle.df_meta["region"] == region)
+                ]["spectrum_index"].iloc[0]
+            )
+            j5_idx = int(
+                bundle.df_meta[
+                    (bundle.df_meta["tool"] == "J5")
+                    & (bundle.df_meta["region"] == region)
+                ]["spectrum_index"].iloc[0]
+            )
+            e_k4 = bundle.ary_energy[k4_idx]
+            e_j5 = bundle.ary_energy[j5_idx]
+            peak_k4 = float(e_k4[np.argmax(bundle.ary_intensity[k4_idx])])
+            peak_j5 = float(e_j5[np.argmax(bundle.ary_intensity[j5_idx])])
+            shifts_by_region.append((peak_k4, peak_j5 - peak_k4))
+            expected_delta = (
+                float(
+                    evaluate_tool_energy_calibration(
+                        np.array([peak_k4]), (0.1, 1.5, 0.5)
+                    )[0]
+                )
+                - peak_k4
+            )
+            self.assertAlmostEqual(peak_j5 - peak_k4, expected_delta, delta=0.08)
+
+        deltas = [d for _, d in shifts_by_region]
+        self.assertTrue(all(b > a for a, b in zip(deltas, deltas[1:], strict=False)))
+
+    def test_builtin_profile_peak_containment_and_metadata_validation(self) -> None:
+        """Verify built-in profile peaks and Stage 1 contract validate strictly."""
+        # No region_profiles override: built-in O1s peak must still fail containment.
+        bad_builtin = _single_material_cfg(
+            material="TiN",
+            active_regions=["O1s"],
+            recipe_regions={"O1s": (526.0, 536.0)},
+            tool_counts={"K4": 1},
+            tool_offsets={
+                "K4": {
+                    "shift_coefficient_ranges": [[0.0, 0.0], [6.0, 6.0]],
+                    "scale": 1000.0,
+                }
+            },
+            boundary_fluctuation_ev=1.0,
+        )
+        with self.assertRaisesRegex(ValueError, "outside required window"):
+            build_pseudo_measurement_metadata(bad_builtin)
+
+        # Missing tool entry in Stage1RecipeRegionMetadata.tool_shift_coefficients.
+        good_plan = build_pseudo_measurement_metadata(
+            _single_material_cfg(tool_counts={"K4": 1, "J5": 1}, n_die=1)
+        )
+        from dataclasses import replace
+
+        with self.assertRaisesRegex(ValueError, "missing entries for tools"):
+            replace(
+                good_plan,
+                tool_shift_coefficients={"K4": (0.0,)},
+            ).validate()
+        with self.assertRaisesRegex(ValueError, "finite number"):
+            replace(
+                good_plan,
+                tool_shift_coefficients={"K4": (True,), "J5": (0.0,)},
+            ).validate()
 
 
 if __name__ == "__main__":

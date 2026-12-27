@@ -42,8 +42,8 @@ class TestOrchestrationPipeline(unittest.TestCase):
             "n_points": 24,
             "interval_hours_range": (1.0, 4.0),
             "tool_offsets": {
-                "J4": {"shift_ev": 0.0, "scale": 1000.0},
-                "H1": {"shift_ev": 0.5, "scale": 1200.0},
+                "J4": {"shift_coefficient_ranges": [[0.0, 0.0]], "scale": 1000.0},
+                "H1": {"shift_coefficient_ranges": [[0.5, 0.5]], "scale": 1200.0},
             },
             "seed": 123,
         }
