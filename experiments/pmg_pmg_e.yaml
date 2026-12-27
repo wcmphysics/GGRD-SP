@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=../config/experiment.schema.json
 # Paired PMG (train/val) -> PMG_E (test) cross-material experiment
 global:
-  model_type: 1homo
+  model_type: resnet_1homo
 
 data_generation:
   material_recipes:
