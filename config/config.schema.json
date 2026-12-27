@@ -1035,6 +1035,11 @@
           "default": true,
           "title": "Normalized By Target Max",
           "type": "boolean"
+        },
+        "balance_sliding_window_loss": {
+          "default": true,
+          "title": "Balance Sliding Window Loss",
+          "type": "boolean"
         }
       },
       "title": "CostConfig",
@@ -2957,6 +2962,18 @@
           ],
           "default": null,
           "title": "Window Weight Mode"
+        },
+        "use_sliding_window_context_halo": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Sliding Window Context Halo"
         }
       },
       "title": "PredictionConfig",
@@ -3802,6 +3819,11 @@
           ],
           "title": "Window Weight Mode",
           "type": "string"
+        },
+        "use_sliding_window_context_halo": {
+          "default": true,
+          "title": "Use Sliding Window Context Halo",
+          "type": "boolean"
         }
       },
       "title": "TrainConfig",

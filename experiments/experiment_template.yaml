@@ -355,6 +355,8 @@ cost:
   l2_weight: 1.0e-06
   # Normalize spectrum error by target peak intensity before averaging
   normalized_by_target_max: true
+  # Weight SW patch points by M_mean / (N_region * overlap_count)
+  balance_sliding_window_loss: true
 
 # ==============================================================================
 # Stage 4: Noise analysis, spectral de-noising, and diagnostic noise plots
@@ -847,6 +849,8 @@ training:
     basis_modes: 64
     # Patch overlap blending weights: "uniform" or "hann"
     window_weight_mode: "uniform"
+    # Pull real neighbor context halo and pad strictly at true spectrum bounds
+    use_sliding_window_context_halo: true
   # Optional per-region train_config overrides (e.g. {Ti2p: {epochs: 50}})
   region_configs: {}
 
@@ -858,6 +862,8 @@ prediction:
   clamp_non_negative: true
   # Patch overlap blending weights: "uniform" or "hann" (null inherits train_config)
   window_weight_mode: null
+  # True-context halo padding (null inherits train_config)
+  use_sliding_window_context_halo: null
 
 metrics_report:
   # Dataset splits included in quantitative metric tables
@@ -968,10 +974,12 @@ second_stage:
     w_gradient: 0.0
     l2_weight: 1.0e-05
     normalized_by_target_max: true
+    balance_sliding_window_loss: true
   # Inference settings for Stage 11
   prediction:
     clamp_non_negative: true
     window_weight_mode: null
+    use_sliding_window_context_halo: null
   # Evaluation report configuration for Stage 11
   metrics_report:
     splits: ["train", "val", "test"]

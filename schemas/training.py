@@ -33,6 +33,7 @@ class CostConfig(BaseModel):
     w_gradient: float = Field(0.0, ge=0.0)
     l2_weight: float = Field(1e-6, ge=0.0)
     normalized_by_target_max: bool = True
+    balance_sliding_window_loss: bool = True
     model_config = ConfigDict(extra="allow")
 
 
@@ -530,6 +531,7 @@ class TrainConfig(BaseModel):
     mlp_num_layers: int = Field(3, ge=2)
     basis_modes: int = Field(64, gt=0)
     window_weight_mode: Literal["uniform", "hann"] = "uniform"
+    use_sliding_window_context_halo: bool = True
     model_config = ConfigDict(extra="allow")
 
     @field_validator(
@@ -601,6 +603,7 @@ class PredictionConfig(BaseModel):
 
     clamp_non_negative: bool = True
     window_weight_mode: Literal["uniform", "hann"] | None = None
+    use_sliding_window_context_halo: bool | None = None
     model_config = ConfigDict(extra="allow")
 
 

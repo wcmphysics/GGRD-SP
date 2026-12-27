@@ -167,6 +167,7 @@ class TrainedModelEntry:
     model: Any
     window_size: int | None = None
     stride: int | None = None
+    use_sliding_window_context_halo: bool = True
 
     def __post_init__(self) -> None:
         if (self.window_size is None) != (self.stride is None):

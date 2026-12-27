@@ -8,6 +8,7 @@ bayesian_opt:
   verbose: true
   output_directory: "output"
 cost:
+  balance_sliding_window_loss: true
   l2_weight: 1.0e-06
   normalized_by_target_max: true
   w_gradient: 0.0
@@ -110,6 +111,7 @@ quantification:
   tol: 1.0e-05
 second_stage:
   cost:
+    balance_sliding_window_loss: true
     l2_weight: 1.0e-05
     normalized_by_target_max: true
     w_gradient: 0.0
@@ -197,6 +199,7 @@ training:
     learning_rate_scheduler_patience: 10
     early_stopping_patience: 20
     verbose: true
+    use_sliding_window_context_halo: true
   region_configs: {}
 visualization:
   atomic_percentage:
