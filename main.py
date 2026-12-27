@@ -104,7 +104,16 @@ def main() -> None:
             f"version={run_ctx.git_info['version_label']}, "
             f"output_dir={run_ctx.run_dir.as_posix()}"
         )
-        s1_raw = utility.run_stage1_data_generation(config["data_generation"])
+        s1_plan = utility.run_stage1_recipe_region_metadata(
+            config["data_generation"]
+        )
+        s1_fluctuated = utility.run_stage1_fluctuated_raw_spectra(
+            s1_plan, config["data_generation"]
+        )
+        s1_interpolated = utility.run_stage1_spline_grid_interpolation(
+            s1_fluctuated, config["data_generation"]
+        )
+        s1_raw = utility.run_stage1_nan_padding(s1_interpolated)
         s2_paired = utility.run_stage2_pairing(s1_raw, config["pairing"])
         s3_split = utility.run_stage3_splitting(
             s2_paired,

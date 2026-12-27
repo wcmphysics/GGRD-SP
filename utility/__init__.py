@@ -49,9 +49,13 @@ from utility.patching import (
 )
 from utility.preprocessing import preprocess
 from utility.pseudo_measurement import (
+    build_pseudo_measurement_metadata,
     generate_pseudo_measurements,
     generate_tool_timeline,
     get_default_measurement_config,
+    interpolate_ragged_spectra_to_common_grids,
+    pad_ragged_spectra_to_bundle,
+    synthesize_fluctuated_raw_spectra,
 )
 from utility.quantification import (
     calculate_atomic_percentage_split_statistics,
@@ -86,7 +90,10 @@ from utility.shirley import (
 from utility.splitting import split_measurement_sessions
 from utility.stage_runners import (
     prepare_stage14_utility_payloads,
-    run_stage1_data_generation,
+    run_stage1_fluctuated_raw_spectra,
+    run_stage1_nan_padding,
+    run_stage1_recipe_region_metadata,
+    run_stage1_spline_grid_interpolation,
     run_stage2_pairing,
     run_stage3_splitting,
     run_stage5_preprocessing,
@@ -125,7 +132,10 @@ __all__ = [
     "save_run_metric_tables",
     # Pipeline stage runners
     "prepare_stage14_utility_payloads",
-    "run_stage1_data_generation",
+    "run_stage1_fluctuated_raw_spectra",
+    "run_stage1_nan_padding",
+    "run_stage1_recipe_region_metadata",
+    "run_stage1_spline_grid_interpolation",
     "run_stage2_pairing",
     "run_stage3_splitting",
     "run_stage5_preprocessing",
@@ -134,12 +144,16 @@ __all__ = [
     # Data generation
     "BUILTIN_MATERIAL_PROFILES",
     "BUILTIN_MATERIAL_STRENGTHS",
+    "build_pseudo_measurement_metadata",
     "compute_intrinsic_profile_max",
+    "interpolate_ragged_spectra_to_common_grids",
+    "pad_ragged_spectra_to_bundle",
     "resolve_material_region_profile",
     "resolve_material_region_strength",
     "generate_pseudo_measurements",
     "generate_tool_timeline",
     "get_default_measurement_config",
+    "synthesize_fluctuated_raw_spectra",
     # Flux & Intensity
     "calculate_flux_and_intensity",
     "calculate_standardized_time",

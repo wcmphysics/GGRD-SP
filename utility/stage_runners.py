@@ -10,8 +10,10 @@ import pandas as pd
 from schemas.bundle import SpectralDataBundle
 from schemas.contracts import (
     GPFluxResult,
+    RaggedSpectralData,
     RunContext,
     SplitResult,
+    Stage1RecipeRegionMetadata,
     Stage3SplitSummary,
     Stage4NoiseDenoiseSummary,
     Stage5PreprocessSummary,
@@ -21,6 +23,7 @@ from schemas.contracts import (
     TrainingResult,
     VisualizationInputs,
 )
+from schemas.data import DataGenerationConfig
 from schemas.reporting import PlotMode, is_plot_active
 from schemas.stage_contracts import thaw_config_copy, validate_stage_transition
 from utility.energy_shift import compute_paired_energy_shifts
@@ -33,7 +36,12 @@ from utility.normalization import normalize_spectral_data
 from utility.pairing import pair_source_target_spectra
 from utility.patching import compute_sliding_window_plot_data_for_bundle
 from utility.preprocessing import preprocess
-from utility.pseudo_measurement import generate_pseudo_measurements
+from utility.pseudo_measurement import (
+    build_pseudo_measurement_metadata,
+    interpolate_ragged_spectra_to_common_grids,
+    pad_ragged_spectra_to_bundle,
+    synthesize_fluctuated_raw_spectra,
+)
 from utility.quantification import (
     calculate_atomic_percentage_split_statistics,
     compute_shirley_background_plot_data,
@@ -49,7 +57,10 @@ __all__ = [
     "merge_stage_comparison_tables",
     "prepare_stage14_utility_payloads",
     "rebind_bundle_split_column",
-    "run_stage1_data_generation",
+    "run_stage1_fluctuated_raw_spectra",
+    "run_stage1_nan_padding",
+    "run_stage1_recipe_region_metadata",
+    "run_stage1_spline_grid_interpolation",
     "run_stage2_pairing",
     "run_stage3_splitting",
     "run_stage5_preprocessing",
@@ -106,30 +117,88 @@ def _resolve_visualization_die(viz_cfg: Mapping[str, Any]) -> int:
     return 0
 
 
-def run_stage1_data_generation(
+def run_stage1_recipe_region_metadata(
     data_gen_config: Mapping[str, Any],
-) -> SpectralDataBundle:
-    """Execute Stage 1 synthetic spectral data generation."""
+) -> Stage1RecipeRegionMetadata:
+    """Execute Stage 1 step 1: session/wafer metadata and recipe point counts."""
     print("=== Stage 1: Data Generation ===")
-    bundle_raw = generate_pseudo_measurements(thaw_config_copy(data_gen_config))
-    validate_stage_transition(
-        "stage_1_generation", (), bundle_raw.df_meta.columns
+    plan = build_pseudo_measurement_metadata(thaw_config_copy(data_gen_config))
+    validate_stage_transition("stage_1_generation", (), plan.df_meta.columns)
+    uniq_raw = sorted(int(v) for v in plan.df_meta["n_points"].unique())
+    print(
+        f"Planned {len(plan.df_meta)} regional scans "
+        f"(raw recipe-region n_points={uniq_raw})"
     )
-    if (
-        "n_points" in bundle_raw.df_meta.columns
-        and bundle_raw.df_meta["n_points"].nunique() > 1
-    ):
+    return plan
+
+
+def run_stage1_fluctuated_raw_spectra(
+    plan: Stage1RecipeRegionMetadata,
+    data_gen_config: Mapping[str, Any],
+) -> RaggedSpectralData:
+    """Execute Stage 1 step 2: boundary fluctuation and raw 1D synthesis."""
+    cfg = thaw_config_copy(data_gen_config)
+    fluctuated = synthesize_fluctuated_raw_spectra(plan, cfg)
+    validate_stage_transition(
+        "stage_1_fluctuated_spectra",
+        plan.df_meta.columns,
+        fluctuated.df_meta.columns,
+    )
+    default_fluct = float(
+        DataGenerationConfig.model_fields["boundary_fluctuation_ev"].default
+    )
+    fluct_ev = float(cfg.get("boundary_fluctuation_ev", default_fluct))
+    print(
+        f"Synthesized raw 1D spectra with boundary_fluctuation_ev={fluct_ev:.2f} eV"
+    )
+    return fluctuated
+
+
+def run_stage1_spline_grid_interpolation(
+    fluctuated: RaggedSpectralData,
+    data_gen_config: Mapping[str, Any],
+) -> RaggedSpectralData:
+    """Execute Stage 1 step 3: overlap-range canonical grid spline alignment."""
+    interpolated = interpolate_ragged_spectra_to_common_grids(
+        fluctuated, thaw_config_copy(data_gen_config)
+    )
+    validate_stage_transition(
+        "stage_1_spline_interpolation",
+        fluctuated.df_meta.columns,
+        interpolated.df_meta.columns,
+    )
+    uniq_aligned = sorted(
+        int(v) for v in interpolated.df_meta["n_points"].unique()
+    )
+    print(
+        f"Spline-interpolated spectra onto common recipe-region grids "
+        f"(n_points={uniq_aligned})"
+    )
+    return interpolated
+
+
+def run_stage1_nan_padding(
+    interpolated: RaggedSpectralData,
+) -> SpectralDataBundle:
+    """Execute Stage 1 step 4: right-pad ragged 1D arrays with NaN to bundle."""
+    bundle_raw = pad_ragged_spectra_to_bundle(interpolated)
+    validate_stage_transition(
+        "stage_1_nan_padding",
+        interpolated.df_meta.columns,
+        bundle_raw.df_meta.columns,
+    )
+    if bundle_raw.df_meta["n_points"].nunique() > 1:
         uniq_pts = sorted(
             int(v) for v in bundle_raw.df_meta["n_points"].dropna().unique()
         )
         print(
-            f"Generated raw spectra: {bundle_raw.ary_intensity.shape[0]} rows, "
+            f"Padded raw spectra bundle: {bundle_raw.ary_intensity.shape[0]} rows, "
             f"max {bundle_raw.ary_intensity.shape[1]} points "
             f"(unique n_points={uniq_pts})"
         )
     else:
         print(
-            f"Generated raw spectra: {bundle_raw.ary_intensity.shape[0]} rows, "
+            f"Padded raw spectra bundle: {bundle_raw.ary_intensity.shape[0]} rows, "
             f"{bundle_raw.ary_intensity.shape[1]} points"
         )
     return bundle_raw
