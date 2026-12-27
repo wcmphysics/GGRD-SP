@@ -161,6 +161,10 @@ data_generation:
   n_die: 9
   # Number of binding-energy points sampled per regional spectrum (> 1)
   n_points: 100
+  # Relative ±spread around n_points for per-(recipe, region) raw counts [0, 1)
+  region_point_variation_ratio: 0.25
+  # Binding-energy window start/end fluctuation span in eV (>= 0; ±0.5*span)
+  boundary_fluctuation_ev: 1.0
   # Fixed binding-energy step in eV (overrides n_points when non-null)
   delta_e_ev: 0.10
   # Measurements grouped under each T7 code batch (> 0)

@@ -3,12 +3,12 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
 import pandas as pd
 
-from schemas.bundle import SpectralDataBundle
+from schemas.bundle import SpectralDataBundle, _validate_strict_int_array
 from schemas.reporting import PlotMode
 
 __all__ = [
@@ -24,6 +24,7 @@ __all__ = [
     "NoiseAnalysisResult",
     "NormalizationResult",
     "PreprocessResult",
+    "RaggedSpectralData",
     "RegionTrainResult",
     "RunContext",
     "SavgolComparisonData",
@@ -33,6 +34,7 @@ __all__ = [
     "ShirleyPanelData",
     "SlidingWindowPlotData",
     "SplitResult",
+    "Stage1RecipeRegionMetadata",
     "Stage11ResidualSummary",
     "Stage12EvaluationSummary",
     "Stage13QuantificationSummary",
@@ -46,6 +48,185 @@ __all__ = [
     "WaveletComparisonData",
     "WaveletFilterComparisonEntry",
 ]
+
+
+def _validate_stage1_index_alignment(
+    df_meta: pd.DataFrame, expected_rows: int, label: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """Validate spectrum_index permutation [0..N-1] and positive n_points."""
+    if len(df_meta) != expected_rows:
+        raise ValueError(
+            f"{label}.df_meta row count ({len(df_meta)}) does not match "
+            f"sequence length ({expected_rows})."
+        )
+    if expected_rows == 0:
+        return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.int64)
+    idx_vals = _validate_strict_int_array(
+        df_meta["spectrum_index"], "spectrum_index"
+    )
+    if (
+        (idx_vals < 0).any()
+        or (idx_vals >= expected_rows).any()
+        or len(np.unique(idx_vals)) != expected_rows
+    ):
+        raise ValueError(
+            f"{label} requires unique 'spectrum_index' values covering "
+            f"[0, {expected_rows})."
+        )
+    n_pts = _validate_strict_int_array(df_meta["n_points"], "n_points")
+    bad_pts = np.flatnonzero(n_pts < 2)
+    if bad_pts.size > 0:
+        pos = int(bad_pts[0])
+        raise ValueError(
+            f"{label} df_meta['n_points'] must be >= 2, got {int(n_pts[pos])} "
+            f"at row {pos}."
+        )
+    return idx_vals, n_pts
+
+
+def _validate_1d_spectrum_pair(
+    intensity: np.ndarray,
+    energy: np.ndarray,
+    expected_len: int,
+    spectrum_index: int,
+) -> None:
+    """Validate 1D shape, finiteness, and ascending energy for one row."""
+    if intensity.ndim != 1 or energy.ndim != 1:
+        raise ValueError(
+            f"RaggedSpectralData expects 1D arrays at spectrum_index="
+            f"{spectrum_index}, got shapes {intensity.shape} and {energy.shape}."
+        )
+    if len(intensity) != expected_len or len(energy) != expected_len:
+        raise ValueError(
+            f"RaggedSpectralData length mismatch at spectrum_index="
+            f"{spectrum_index}: intensity={len(intensity)}, "
+            f"energy={len(energy)}, expected n_points={expected_len}."
+        )
+    if not np.all(np.isfinite(intensity)):
+        raise ValueError(
+            f"RaggedSpectralData intensity has non-finite values at "
+            f"spectrum_index={spectrum_index}."
+        )
+    if not np.all(np.isfinite(energy)):
+        raise ValueError(
+            f"RaggedSpectralData energy has non-finite values at "
+            f"spectrum_index={spectrum_index}."
+        )
+    if expected_len >= 2 and not np.all(np.diff(energy) > 0):
+        raise ValueError(
+            f"RaggedSpectralData energy must be strictly ascending at "
+            f"spectrum_index={spectrum_index}."
+        )
+    intensity.flags.writeable = False
+    energy.flags.writeable = False
+
+
+@dataclass(frozen=True)
+class Stage1RecipeRegionMetadata:
+    """Output contract of Stage 1 recipe-region point counts and metadata."""
+
+    df_meta: pd.DataFrame
+    recipe_region_n_points: Mapping[tuple[str, str], int]
+    unit_noise_draws: tuple[np.ndarray, ...]
+
+    def validate(self) -> Self:
+        """Validate metadata columns, recipe-region counts, and noise draws."""
+        req = {
+            "measurement_id",
+            "material",
+            "recipe",
+            "tool",
+            "die",
+            "region",
+            "spectrum_index",
+            "n_points",
+            "thickness",
+            "temperature",
+            "scale_total",
+        }
+        missing = req - set(self.df_meta.columns)
+        if missing:
+            raise ValueError(
+                "Stage1RecipeRegionMetadata.df_meta missing required columns: "
+                f"{sorted(missing)}"
+            )
+        for str_col in ("measurement_id", "material", "recipe", "tool", "region"):
+            if self.df_meta[str_col].isna().any():
+                raise ValueError(
+                    f"Stage1RecipeRegionMetadata.df_meta['{str_col}'] contains "
+                    "NaN values."
+                )
+        scale_vals = self.df_meta["scale_total"].to_numpy(dtype=np.float64)
+        if len(scale_vals) > 0 and not np.all(np.isfinite(scale_vals)):
+            raise ValueError(
+                "Stage1RecipeRegionMetadata.df_meta['scale_total'] contains "
+                "non-finite values."
+            )
+        idx_vals, n_pts = _validate_stage1_index_alignment(
+            self.df_meta,
+            len(self.unit_noise_draws),
+            "Stage1RecipeRegionMetadata",
+        )
+        recipes = self.df_meta["recipe"].tolist()
+        regions = self.df_meta["region"].tolist()
+        for pos, (arr_idx, n_pt) in enumerate(
+            zip(idx_vals.tolist(), n_pts.tolist(), strict=True)
+        ):
+            key = (str(recipes[pos]), str(regions[pos]))
+            expected_pt = self.recipe_region_n_points.get(key)
+            if expected_pt != n_pt:
+                raise ValueError(
+                    f"df_meta['n_points']={n_pt} does not match "
+                    f"recipe_region_n_points[{key!r}]={expected_pt!r} at row {pos}."
+                )
+            noise = self.unit_noise_draws[arr_idx]
+            if noise.ndim != 1 or len(noise) != n_pt or not np.all(np.isfinite(noise)):
+                raise ValueError(
+                    f"Invalid unit_noise_draws[{arr_idx}] (shape={noise.shape}, "
+                    f"expected ({n_pt},) finite)."
+                )
+            noise.flags.writeable = False
+        return self
+
+
+@dataclass(frozen=True)
+class RaggedSpectralData:
+    """Unpadded 1D per-row spectral intensities, energy grids, and metadata."""
+
+    intensities: tuple[np.ndarray, ...]
+    energies: tuple[np.ndarray, ...]
+    df_meta: pd.DataFrame
+
+    def validate(self) -> Self:
+        """Validate 1D array lengths, finiteness, ascending energy; freeze."""
+        if len(self.intensities) != len(self.energies):
+            raise ValueError(
+                f"RaggedSpectralData length mismatch: intensities="
+                f"{len(self.intensities)} vs energies={len(self.energies)}."
+            )
+        req = {"measurement_id", "die", "region", "spectrum_index", "n_points"}
+        missing = req - set(self.df_meta.columns)
+        if missing:
+            raise ValueError(
+                f"RaggedSpectralData.df_meta missing required columns: "
+                f"{sorted(missing)}"
+            )
+        check_cols = ["measurement_id", "region"]
+        if "recipe" in self.df_meta.columns:
+            check_cols.append("recipe")
+        for col in check_cols:
+            if self.df_meta[col].isna().any():
+                raise ValueError(
+                    f"RaggedSpectralData.df_meta['{col}'] contains NaN values."
+                )
+        idx_vals, n_pts = _validate_stage1_index_alignment(
+            self.df_meta, len(self.intensities), "RaggedSpectralData"
+        )
+        for arr_idx, n_pt in zip(idx_vals.tolist(), n_pts.tolist(), strict=True):
+            _validate_1d_spectrum_pair(
+                self.intensities[arr_idx], self.energies[arr_idx], n_pt, arr_idx
+            )
+        return self
 
 
 @dataclass(frozen=True)

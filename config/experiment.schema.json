@@ -1099,6 +1099,19 @@
           "title": "N Points",
           "type": "integer"
         },
+        "region_point_variation_ratio": {
+          "default": 0.0,
+          "exclusiveMaximum": 1.0,
+          "minimum": 0.0,
+          "title": "Region Point Variation Ratio",
+          "type": "number"
+        },
+        "boundary_fluctuation_ev": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Boundary Fluctuation Ev",
+          "type": "number"
+        },
         "delta_e_ev": {
           "anyOf": [
             {
@@ -1167,6 +1180,7 @@
         "seed": {
           "anyOf": [
             {
+              "minimum": 0,
               "type": "integer"
             },
             {

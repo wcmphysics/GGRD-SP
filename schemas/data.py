@@ -306,6 +306,45 @@ def _validate_interval_hours_range(
         )
 
 
+def _validate_boundary_fluctuation_and_delta_e(
+    recipes: dict[str, dict[str, tuple[float, float] | list[float]]],
+    boundary_fluctuation_ev: float,
+    delta_e_ev: float | None,
+    n_points: int,
+) -> None:
+    """Validate worst-case overlap span (> 0) and target grid strictly ascending."""
+    half_fluct = 0.5 * float(boundary_fluctuation_ev)
+    step = float(delta_e_ev) if delta_e_ev is not None else None
+    for recipe_name, region_map in recipes.items():
+        for region_name, bounds in region_map.items():
+            e_min, e_max = float(bounds[0]), float(bounds[1])
+            span = e_max - e_min
+            e_start_worst = e_min + half_fluct
+            e_end_worst = e_max - half_fluct
+            if boundary_fluctuation_ev >= span or e_start_worst >= e_end_worst:
+                raise ValueError(
+                    f"Recipe '{recipe_name}' region '{region_name}' nominal "
+                    f"span ({span} eV) must exceed boundary_fluctuation_ev "
+                    f"({boundary_fluctuation_ev} eV)."
+                )
+            if step is not None:
+                compute_delta_e_point_count(
+                    e_start_worst,
+                    e_end_worst,
+                    step,
+                    recipe_name,
+                    region_name,
+                )
+            elif (e_end_worst - e_start_worst) / (n_points - 1) <= math.ulp(
+                max(abs(e_start_worst), abs(e_end_worst))
+            ):
+                raise ValueError(
+                    f"Recipe '{recipe_name}' region '{region_name}' worst-case "
+                    f"overlap [{e_start_worst}, {e_end_worst}] cannot resolve "
+                    f"{n_points} distinct float64 grid points."
+                )
+
+
 class DataGenerationConfig(BaseModel):
     """Synthetic multi-material and recipe-driven generation parameters."""
 
@@ -318,13 +357,15 @@ class DataGenerationConfig(BaseModel):
     )
     n_die: int = Field(9, ge=1)
     n_points: int = Field(100, gt=1)
+    region_point_variation_ratio: float = Field(0.0, ge=0.0, lt=1.0)
+    boundary_fluctuation_ev: float = Field(0.0, ge=0.0)
     delta_e_ev: float | None = Field(None, gt=0.0)
     measurements_per_t7_code: int = Field(10, gt=0)
     interval_hours_range: tuple[float, float] | list[float] = (4.0, 24.0)
     die_variation_std: float = Field(0.03, ge=0.0)
     noise_relative_std: float = Field(0.015, ge=0.0)
     background_relative_strength: float = Field(0.5, gt=0.0)
-    seed: int | None = None
+    seed: int | None = Field(None, ge=0)
     tool_offsets: dict[str, ToolOffsetConfig] = Field(default_factory=dict)
     shirley_background: ShirleyGenerationConfig = Field(
         default_factory=ShirleyGenerationConfig
@@ -337,9 +378,20 @@ class DataGenerationConfig(BaseModel):
     _strict_ints = field_validator(
         "n_die", "n_points", "measurements_per_t7_code", mode="before"
     )(_reject_bool_int)
-    _strict_bg = field_validator(
-        "background_relative_strength", mode="before"
+    _strict_floats = field_validator(
+        "background_relative_strength",
+        "region_point_variation_ratio",
+        "boundary_fluctuation_ev",
+        mode="before",
     )(_reject_bool_number)
+
+    @field_validator("seed", mode="before")
+    @classmethod
+    def validate_strict_seed(cls, val: Any, info: Any) -> Any:
+        """Reject booleans and non-integers when seed is set."""
+        if val is None:
+            return None
+        return _reject_bool_int(val, info)
 
     @field_validator("delta_e_ev", mode="before")
     @classmethod
@@ -379,20 +431,21 @@ class DataGenerationConfig(BaseModel):
             _validate_identifier_token(tool_name, "Tool", forbid_underscore=True)
         _validate_recipe_bounds(self.recipes)
         _validate_interval_hours_range(self.interval_hours_range)
+        if self.region_point_variation_ratio > 0.0 and self.n_points < 4:
+            raise ValueError(
+                f"n_points must be >= 4 when region_point_variation_ratio > 0.0, "
+                f"got n_points={self.n_points} with "
+                f"region_point_variation_ratio={self.region_point_variation_ratio}."
+            )
         _validate_material_recipe_schedule(
             self.materials, self.recipes, self.material_recipes
         )
-        if self.delta_e_ev is not None:
-            step = float(self.delta_e_ev)
-            for recipe_name, region_map in self.recipes.items():
-                for region_name, bounds in region_map.items():
-                    compute_delta_e_point_count(
-                        float(bounds[0]),
-                        float(bounds[1]),
-                        step,
-                        recipe_name,
-                        region_name,
-                    )
+        _validate_boundary_fluctuation_and_delta_e(
+            self.recipes,
+            self.boundary_fluctuation_ev,
+            self.delta_e_ev,
+            self.n_points,
+        )
         return self
 
 
