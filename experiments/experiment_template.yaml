@@ -179,13 +179,20 @@ data_generation:
   background_relative_strength: 0.5
   # Optional RNG seed for reproducible synthesis (null = non-deterministic)
   seed: null
-  # Per-tool energy shift (eV) and multiplicative intensity scale (> 0)
+  # Per-tool normalized shift polynomial ranges (E_ref=1000 eV) and scale (> 0)
+  # E_tool = E_true + sum_k c_k * (E_true / 1000)^k, c_k ~ Uniform[min_k, max_k]
   tool_offsets:
     K4:
-      shift_ev: 1.1
+      shift_coefficient_ranges:
+        - [0.1, 1.0]
+        - [-1.0, 1.2]
+        - [-0.1, 0.1]
       scale: 14000.0
     J5:
-      shift_ev: 0.2
+      shift_coefficient_ranges:
+        - [0.1, 1.0]
+        - [-1.0, 1.2]
+        - [-0.1, 0.1]
       scale: 11000.0
   # Global synthetic Shirley inelastic-step background settings
   shirley_background:

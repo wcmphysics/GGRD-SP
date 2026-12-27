@@ -518,10 +518,16 @@ data_generation:
   seed: null
   tool_offsets:
     K4:
-      shift_ev: 1.1
+      shift_coefficient_ranges:
+        - [0.1, 1.0]
+        - [-1.0, 1.2]
+        - [-0.1, 0.1]
       scale: 14000.0
     J5:
-      shift_ev: 0.2
+      shift_coefficient_ranges:
+        - [0.1, 1.0]
+        - [-1.0, 1.2]
+        - [-0.1, 0.1]
       scale: 11000.0
   shirley_background:
     enabled: true

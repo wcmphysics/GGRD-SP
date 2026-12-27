@@ -49,12 +49,232 @@ def _reject_non_bool(val: Any, info: Any) -> bool:
     return val
 
 
-class ToolOffsetConfig(BaseModel):
-    """Synthetic spectral drift and scale offsets per measurement tool."""
+CALIBRATION_ENERGY_REFERENCE_EV: float = 1000.0
+MIN_CALIBRATION_DERIVATIVE: float = 0.05
 
-    shift_ev: float = 0.0
+
+def _validate_shift_coefficient_pair(pair: Any, order: int) -> tuple[float, float]:
+    """Validate one [min_k, max_k] calibration coefficient range pair."""
+    if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+        raise ValueError(
+            f"shift_coefficient_ranges[{order}] must be a 2-element "
+            f"[min, max] range, got {pair!r}."
+        )
+    lo_raw, hi_raw = pair
+    for side, bound in (("min", lo_raw), ("max", hi_raw)):
+        if (
+            isinstance(bound, bool)
+            or not isinstance(bound, (int, float))
+            or not math.isfinite(float(bound))
+        ):
+            raise ValueError(
+                f"shift_coefficient_ranges[{order}] {side} bound must be a "
+                f"finite number, got {bound!r}."
+            )
+    lo, hi = float(lo_raw), float(hi_raw)
+    if lo > hi:
+        raise ValueError(
+            f"shift_coefficient_ranges[{order}] must satisfy min <= max, "
+            f"got ({lo}, {hi})."
+        )
+    return lo, hi
+
+
+def _validate_shift_coefficient_ranges(val: Any) -> list[tuple[float, float]]:
+    """Validate a non-empty list of [min_k, max_k] shift coefficient ranges."""
+    if not isinstance(val, (list, tuple)) or len(val) == 0:
+        raise ValueError(
+            "shift_coefficient_ranges must be a non-empty list of "
+            f"[min, max] pairs, got {val!r}."
+        )
+    return [
+        _validate_shift_coefficient_pair(pair, order)
+        for order, pair in enumerate(val)
+    ]
+
+
+def _monomial_power_bounds(u_lo: float, u_hi: float, power: int) -> tuple[float, float]:
+    """Return exact (min, max) of u**power over the interval [u_lo, u_hi]."""
+    if power == 0:
+        return 1.0, 1.0
+    p_lo = u_lo**power
+    p_hi = u_hi**power
+    if power % 2 == 0 and u_lo <= 0.0 <= u_hi:
+        return 0.0, max(p_lo, p_hi)
+    return min(p_lo, p_hi), max(p_lo, p_hi)
+
+
+def _interval_derivative_lower_bound(
+    u_lo: float,
+    u_hi: float,
+    ranges: list[tuple[float, float]],
+) -> float:
+    """Compute certified lower bound on g'(E) over u in [u_lo, u_hi]."""
+    sum_min = 0.0
+    for order in range(1, len(ranges)):
+        lo, hi = ranges[order]
+        p_lo, p_hi = _monomial_power_bounds(u_lo, u_hi, order - 1)
+        scale = float(order)
+        sum_min += min(
+            lo * scale * p_lo,
+            lo * scale * p_hi,
+            hi * scale * p_lo,
+            hi * scale * p_hi,
+        )
+    return 1.0 + sum_min / CALIBRATION_ENERGY_REFERENCE_EV
+
+
+def _worst_case_calibration_derivative(
+    energy_ev: float,
+    ranges: list[tuple[float, float]],
+) -> float:
+    """Compute lower bound on g'(E) over all coefficient draws in ranges."""
+    u = energy_ev / CALIBRATION_ENERGY_REFERENCE_EV
+    sum_min = 0.0
+    for order in range(1, len(ranges)):
+        lo, hi = ranges[order]
+        basis_deriv = order * (u ** (order - 1))
+        sum_min += min(lo * basis_deriv, hi * basis_deriv)
+    return 1.0 + sum_min / CALIBRATION_ENERGY_REFERENCE_EV
+
+
+def _upper_bound_calibration_derivative(
+    energy_ev: float,
+    ranges: list[tuple[float, float]] | tuple[tuple[float, float], ...],
+) -> float:
+    """Compute upper bound on g'(E) over all coefficient draws in ranges."""
+    u = energy_ev / CALIBRATION_ENERGY_REFERENCE_EV
+    sum_max = 0.0
+    for order in range(1, len(ranges)):
+        lo, hi = ranges[order]
+        basis_deriv = order * (u ** (order - 1))
+        sum_max += max(lo * basis_deriv, hi * basis_deriv)
+    return 1.0 + sum_max / CALIBRATION_ENERGY_REFERENCE_EV
+
+
+def _validate_calibration_monotonicity(
+    ranges: list[tuple[float, float]],
+    *,
+    min_energy_ev: float = -50.0,
+    max_energy_ev: float = 1500.0,
+    tool_name: str | None = None,
+) -> None:
+    """Certify worst-case g'(E) >= MIN_CALIBRATION_DERIVATIVE via interval B&B."""
+    if len(ranges) <= 1:
+        return
+    tool_label = f" for tool {tool_name!r}" if tool_name else ""
+    u_stack: list[tuple[float, float]] = [
+        (
+            float(min_energy_ev) / CALIBRATION_ENERGY_REFERENCE_EV,
+            float(max_energy_ev) / CALIBRATION_ENERGY_REFERENCE_EV,
+        )
+    ]
+    max_boxes = 4096
+    checked = 0
+    while u_stack:
+        u_lo, u_hi = u_stack.pop()
+        if _interval_derivative_lower_bound(u_lo, u_hi, ranges) >= MIN_CALIBRATION_DERIVATIVE:
+            continue
+        u_mid = 0.5 * (u_lo + u_hi)
+        e_mid = u_mid * CALIBRATION_ENERGY_REFERENCE_EV
+        deriv_mid = _worst_case_calibration_derivative(e_mid, ranges)
+        if deriv_mid < MIN_CALIBRATION_DERIVATIVE:
+            raise ValueError(
+                f"shift_coefficient_ranges{tool_label} ({ranges!r}) violates "
+                f"strict monotonicity at E={e_mid:.2f} eV: worst-case "
+                f"derivative={deriv_mid:.6f} < {MIN_CALIBRATION_DERIVATIVE}."
+            )
+        checked += 1
+        if checked >= max_boxes or u_hi - u_lo <= 1e-12:
+            raise ValueError(
+                f"shift_coefficient_ranges{tool_label} ({ranges!r}) could not "
+                f"be certified strictly monotonic (>= {MIN_CALIBRATION_DERIVATIVE}) "
+                f"over [{u_lo * CALIBRATION_ENERGY_REFERENCE_EV:.2f}, "
+                f"{u_hi * CALIBRATION_ENERGY_REFERENCE_EV:.2f}] eV."
+            )
+        u_stack.append((u_mid, u_hi))
+        u_stack.append((u_lo, u_mid))
+
+
+def _interval_shift_bounds(
+    energy_ev: float,
+    shift_coefficient_ranges: list[tuple[float, float]]
+    | tuple[tuple[float, float], ...],
+) -> tuple[float, float]:
+    """Compute exact (min, max) polynomial shift at energy_ev over ranges."""
+    u = energy_ev / CALIBRATION_ENERGY_REFERENCE_EV
+    shift_min = 0.0
+    shift_max = 0.0
+    for order, (lo, hi) in enumerate(shift_coefficient_ranges):
+        basis = u**order
+        t_lo = lo * basis
+        t_hi = hi * basis
+        shift_min += min(t_lo, t_hi)
+        shift_max += max(t_lo, t_hi)
+    return shift_min, shift_max
+
+
+def validate_peak_window_containment(
+    *,
+    material_name: str,
+    recipe_name: str,
+    tool_name: str,
+    region_name: str,
+    region_bounds: tuple[float, float] | list[float],
+    boundary_fluctuation_ev: float,
+    shift_coefficient_ranges: list[tuple[float, float]]
+    | tuple[tuple[float, float], ...],
+    peaks: list[dict[str, Any]],
+) -> None:
+    """Ensure every peak stays within worst-case overlap bounds +/- 0.5*FWHM."""
+    half_fluct = 0.5 * float(boundary_fluctuation_ev)
+    e_start_worst = float(region_bounds[0]) + half_fluct
+    e_end_worst = float(region_bounds[1]) - half_fluct
+    for peak in peaks:
+        center = float(peak["center"])
+        fwhm = float(peak["fwhm"])
+        shift_min, shift_max = _interval_shift_bounds(
+            center, shift_coefficient_ranges
+        )
+        shifted_min = center + shift_min
+        shifted_max = center + shift_max
+        observed_fwhm_max = fwhm * _upper_bound_calibration_derivative(
+            center, shift_coefficient_ranges
+        )
+        allowed_lo = e_start_worst + 0.5 * observed_fwhm_max
+        allowed_hi = e_end_worst - 0.5 * observed_fwhm_max
+        if shifted_min < allowed_lo or shifted_max > allowed_hi:
+            raise ValueError(
+                f"Calibration ranges {shift_coefficient_ranges!r} for "
+                f"tool={tool_name!r}, material={material_name!r}, "
+                f"recipe={recipe_name!r}, region={region_name!r} can shift "
+                f"peak center={center} eV (FWHM={fwhm} eV) to "
+                f"[{shifted_min:.4f}, {shifted_max:.4f}] eV, outside required "
+                f"window [{allowed_lo:.4f}, {allowed_hi:.4f}] eV."
+            )
+
+
+class ToolOffsetConfig(BaseModel):
+    """Synthetic energy calibration polynomial ranges and scale per tool."""
+
+    shift_coefficient_ranges: list[tuple[float, float]] = Field(
+        default_factory=lambda: [(0.0, 0.0)],
+        min_length=1,
+    )
     scale: float = Field(10000.0, gt=0.0)
     model_config = ConfigDict(extra="allow")
+
+    _strict_scale = field_validator("scale", mode="before")(_reject_bool_number)
+
+    @field_validator("shift_coefficient_ranges", mode="before")
+    @classmethod
+    def validate_shift_ranges(cls, val: Any) -> list[tuple[float, float]]:
+        """Validate coefficient range pairs and default-domain monotonicity."""
+        validated = _validate_shift_coefficient_ranges(val)
+        _validate_calibration_monotonicity(
+            validated, min_energy_ev=-50.0, max_energy_ev=1500.0
+        )
+        return validated
 
 
 class ShirleyGenerationConfig(BaseModel):
@@ -345,6 +565,64 @@ def _validate_boundary_fluctuation_and_delta_e(
                 )
 
 
+def _validate_configured_profile_peaks_in_windows(
+    cfg: "DataGenerationConfig",
+) -> None:
+    """Validate peaks in explicitly configured region_profiles against windows."""
+    for mat_name, recipe_map in cfg.material_recipes.items():
+        mat_spec = cfg.materials[mat_name]
+        if not mat_spec.region_profiles:
+            continue
+        active_mat_regions = set(mat_spec.regions)
+        for recipe_name, tool_counts in recipe_map.items():
+            rcp_regions = cfg.recipes[recipe_name]
+            common_regions = active_mat_regions & set(rcp_regions)
+            _validate_material_recipe_profiles_for_tools(
+                cfg,
+                mat_name,
+                recipe_name,
+                tool_counts,
+                common_regions,
+                mat_spec.region_profiles,
+            )
+
+
+def _validate_material_recipe_profiles_for_tools(
+    cfg: "DataGenerationConfig",
+    mat_name: str,
+    recipe_name: str,
+    tool_counts: dict[str, int],
+    common_regions: set[str],
+    region_profiles: dict[str, dict[str, Any]],
+) -> None:
+    """Check explicit region_profile peaks for all active tools in one group."""
+    rcp_regions = cfg.recipes[recipe_name]
+    for tool_name, count in tool_counts.items():
+        if count <= 0:
+            continue
+        tool_cfg = cfg.tool_offsets.get(tool_name)
+        ranges = (
+            tool_cfg.shift_coefficient_ranges
+            if tool_cfg is not None
+            else [(0.0, 0.0)]
+        )
+        for region_name in common_regions:
+            profile = region_profiles.get(region_name)
+            peaks = profile.get("peaks") if isinstance(profile, dict) else None
+            if not isinstance(peaks, list) or not peaks:
+                continue
+            validate_peak_window_containment(
+                material_name=mat_name,
+                recipe_name=recipe_name,
+                tool_name=tool_name,
+                region_name=region_name,
+                region_bounds=rcp_regions[region_name],
+                boundary_fluctuation_ev=cfg.boundary_fluctuation_ev,
+                shift_coefficient_ranges=ranges,
+                peaks=peaks,
+            )
+
+
 class DataGenerationConfig(BaseModel):
     """Synthetic multi-material and recipe-driven generation parameters."""
 
@@ -446,6 +724,30 @@ class DataGenerationConfig(BaseModel):
             self.delta_e_ev,
             self.n_points,
         )
+        min_recipe_energy = min(
+            (
+                float(bounds[0])
+                for region_map in self.recipes.values()
+                for bounds in region_map.values()
+            ),
+            default=0.0,
+        )
+        max_recipe_energy = max(
+            (
+                float(bounds[1])
+                for region_map in self.recipes.values()
+                for bounds in region_map.values()
+            ),
+            default=1500.0,
+        )
+        for tool_name, tool_cfg in self.tool_offsets.items():
+            _validate_calibration_monotonicity(
+                tool_cfg.shift_coefficient_ranges,
+                min_energy_ev=min(-50.0, min_recipe_energy - 100.0),
+                max_energy_ev=max(1500.0, max_recipe_energy + 100.0),
+                tool_name=tool_name,
+            )
+        _validate_configured_profile_peaks_in_windows(self)
         return self
 
 

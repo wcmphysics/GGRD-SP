@@ -1,8 +1,9 @@
 """Typed stage contract containers for explicit GGRD-SP data flow."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Self
 
 import numpy as np
@@ -121,6 +122,106 @@ def _validate_1d_spectrum_pair(
     energy.flags.writeable = False
 
 
+def _validate_stage1_meta_values(df_meta: pd.DataFrame) -> None:
+    """Validate non-null string identifiers and finite scale_total values."""
+    for str_col in ("measurement_id", "material", "recipe", "tool", "region"):
+        if df_meta[str_col].isna().any():
+            raise ValueError(
+                f"Stage1RecipeRegionMetadata.df_meta['{str_col}'] contains "
+                "NaN values."
+            )
+    scale_vals = df_meta["scale_total"].to_numpy(dtype=np.float64)
+    if len(scale_vals) > 0 and not np.all(np.isfinite(scale_vals)):
+        raise ValueError(
+            "Stage1RecipeRegionMetadata.df_meta['scale_total'] contains "
+            "non-finite values."
+        )
+
+
+def _validate_stage1_noise_and_counts(
+    df_meta: pd.DataFrame,
+    recipe_region_n_points: Mapping[tuple[str, str], int],
+    unit_noise_draws: tuple[np.ndarray, ...],
+    idx_vals: np.ndarray,
+    n_pts: np.ndarray,
+) -> None:
+    """Validate per-row n_points matches recipe counts and noise draws."""
+    recipes = df_meta["recipe"].tolist()
+    regions = df_meta["region"].tolist()
+    for pos, (arr_idx, n_pt) in enumerate(
+        zip(idx_vals.tolist(), n_pts.tolist(), strict=True)
+    ):
+        key = (str(recipes[pos]), str(regions[pos]))
+        expected_pt = recipe_region_n_points.get(key)
+        if expected_pt != n_pt:
+            raise ValueError(
+                f"df_meta['n_points']={n_pt} does not match "
+                f"recipe_region_n_points[{key!r}]={expected_pt!r} at row {pos}."
+            )
+        noise = unit_noise_draws[arr_idx]
+        if (
+            noise.ndim != 1
+            or len(noise) != n_pt
+            or not np.all(np.isfinite(noise))
+        ):
+            raise ValueError(
+                f"Invalid unit_noise_draws[{arr_idx}] (shape={noise.shape}, "
+                f"expected ({n_pt},) finite)."
+            )
+        noise.flags.writeable = False
+
+
+def _validate_single_tool_coefficients(
+    tool_name: str,
+    coeffs: tuple[float, ...],
+) -> None:
+    """Validate one tool's non-empty tuple of finite calibration coefficients."""
+    if not isinstance(tool_name, str) or not tool_name.strip():
+        raise ValueError(
+            "tool_shift_coefficients tool key must be a non-empty string, "
+            f"got {tool_name!r}."
+        )
+    if not isinstance(coeffs, tuple) or len(coeffs) == 0:
+        raise ValueError(
+            f"tool_shift_coefficients[{tool_name!r}] must be a non-empty "
+            f"tuple of finite floats, got {coeffs!r}."
+        )
+    for order, value in enumerate(coeffs):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float, np.integer, np.floating))
+            or not np.isfinite(float(value))
+        ):
+            raise ValueError(
+                f"tool_shift_coefficients[{tool_name!r}][{order}] must be "
+                f"a finite number, got {value!r}."
+            )
+
+
+def _validate_stage1_tool_shift_coefficients(
+    tool_shift_coefficients: Mapping[str, tuple[float, ...]],
+    df_meta: pd.DataFrame,
+) -> None:
+    """Validate sampled per-tool energy calibration coefficient tuples."""
+    if not isinstance(tool_shift_coefficients, Mapping):
+        raise ValueError(
+            "Stage1RecipeRegionMetadata.tool_shift_coefficients must be a "
+            f"mapping, got {type(tool_shift_coefficients).__name__}."
+        )
+    for tool_name, coeffs in tool_shift_coefficients.items():
+        _validate_single_tool_coefficients(tool_name, coeffs)
+    if len(df_meta) > 0:
+        missing_tools = sorted(
+            set(df_meta["tool"].astype(str).unique())
+            - set(tool_shift_coefficients.keys())
+        )
+        if missing_tools:
+            raise ValueError(
+                "Stage1RecipeRegionMetadata.tool_shift_coefficients missing "
+                f"entries for tools present in df_meta: {missing_tools}."
+            )
+
+
 @dataclass(frozen=True)
 class Stage1RecipeRegionMetadata:
     """Output contract of Stage 1 recipe-region point counts and metadata."""
@@ -128,6 +229,9 @@ class Stage1RecipeRegionMetadata:
     df_meta: pd.DataFrame
     recipe_region_n_points: Mapping[tuple[str, str], int]
     unit_noise_draws: tuple[np.ndarray, ...]
+    tool_shift_coefficients: Mapping[str, tuple[float, ...]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     def validate(self) -> Self:
         """Validate metadata columns, recipe-region counts, and noise draws."""
@@ -150,42 +254,22 @@ class Stage1RecipeRegionMetadata:
                 "Stage1RecipeRegionMetadata.df_meta missing required columns: "
                 f"{sorted(missing)}"
             )
-        for str_col in ("measurement_id", "material", "recipe", "tool", "region"):
-            if self.df_meta[str_col].isna().any():
-                raise ValueError(
-                    f"Stage1RecipeRegionMetadata.df_meta['{str_col}'] contains "
-                    "NaN values."
-                )
-        scale_vals = self.df_meta["scale_total"].to_numpy(dtype=np.float64)
-        if len(scale_vals) > 0 and not np.all(np.isfinite(scale_vals)):
-            raise ValueError(
-                "Stage1RecipeRegionMetadata.df_meta['scale_total'] contains "
-                "non-finite values."
-            )
+        _validate_stage1_meta_values(self.df_meta)
         idx_vals, n_pts = _validate_stage1_index_alignment(
             self.df_meta,
             len(self.unit_noise_draws),
             "Stage1RecipeRegionMetadata",
         )
-        recipes = self.df_meta["recipe"].tolist()
-        regions = self.df_meta["region"].tolist()
-        for pos, (arr_idx, n_pt) in enumerate(
-            zip(idx_vals.tolist(), n_pts.tolist(), strict=True)
-        ):
-            key = (str(recipes[pos]), str(regions[pos]))
-            expected_pt = self.recipe_region_n_points.get(key)
-            if expected_pt != n_pt:
-                raise ValueError(
-                    f"df_meta['n_points']={n_pt} does not match "
-                    f"recipe_region_n_points[{key!r}]={expected_pt!r} at row {pos}."
-                )
-            noise = self.unit_noise_draws[arr_idx]
-            if noise.ndim != 1 or len(noise) != n_pt or not np.all(np.isfinite(noise)):
-                raise ValueError(
-                    f"Invalid unit_noise_draws[{arr_idx}] (shape={noise.shape}, "
-                    f"expected ({n_pt},) finite)."
-                )
-            noise.flags.writeable = False
+        _validate_stage1_noise_and_counts(
+            self.df_meta,
+            self.recipe_region_n_points,
+            self.unit_noise_draws,
+            idx_vals,
+            n_pts,
+        )
+        _validate_stage1_tool_shift_coefficients(
+            self.tool_shift_coefficients, self.df_meta
+        )
         return self
 
 

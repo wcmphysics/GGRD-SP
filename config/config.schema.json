@@ -3393,12 +3393,25 @@
     },
     "ToolOffsetConfig": {
       "additionalProperties": true,
-      "description": "Synthetic spectral drift and scale offsets per measurement tool.",
+      "description": "Synthetic energy calibration polynomial ranges and scale per tool.",
       "properties": {
-        "shift_ev": {
-          "default": 0.0,
-          "title": "Shift Ev",
-          "type": "number"
+        "shift_coefficient_ranges": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "minItems": 1,
+          "title": "Shift Coefficient Ranges",
+          "type": "array"
         },
         "scale": {
           "default": 10000.0,
