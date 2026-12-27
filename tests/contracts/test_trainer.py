@@ -276,7 +276,16 @@ class TestRegionalLossTraining(unittest.TestCase):
         ds_sw.y[:, :, -1] *= 10.0
         patches = SpectrumPatchDataset(ds_sw, window_size=5, stride=2)
         loader = DataLoader(patches, batch_size=4, collate_fn=default_spectrum_collate)
-        self.assertAlmostEqual(evaluate(_ZeroPrediction(), loader, crit_sw), 0.19, places=6)
+        # Default balanced loss matches exact full-spectrum weighted MSE (0.30).
+        self.assertAlmostEqual(evaluate(_ZeroPrediction(), loader, crit_sw), 0.30, places=6)
+        # Disabling balanced loss reproduces legacy endpoint-underweighted MSE (0.19).
+        crit_legacy = SpectralLoss(
+            {
+                "region_weights": {"Al2p": 2.0, "Ti2p": 3.0},
+                "balance_sliding_window_loss": False,
+            }
+        )
+        self.assertAlmostEqual(evaluate(_ZeroPrediction(), loader, crit_legacy), 0.19, places=6)
 
 
 class TestCPUExecution(unittest.TestCase):
