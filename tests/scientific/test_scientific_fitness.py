@@ -25,10 +25,10 @@ _SINGLE_STAGE_BASELINE: dict[str, Any] = {
     "gp_k4_mae_val": 41128.71,
     "gp_j5_mae_train": 19588.79,
     "gp_j5_mae_val": 29242.51,
-    "pred_intensity_mean": 0.8676609396934509,
-    "peak_error_percentage_mean": 14.394090096890062,
-    "norm_mse_mean": 0.03312776399796834,
-    "atomic_percentage_mae_mean": 0.7592999999999999,
+    "pred_intensity_mean": 0.9971590042114258,
+    "peak_error_percentage_mean": 5.0092345123613615,
+    "norm_mse_mean": 0.055044933457042866,
+    "atomic_percentage_mae_mean": 1.2471,
 }
 
 _TWO_STAGE_BASELINE: dict[str, Any] = {

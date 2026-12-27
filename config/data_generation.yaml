@@ -50,7 +50,7 @@ data_generation:
       relative_strengths:
         Ti2p: 8.5
         N1s: 5.5
-        O1s: 7.0
+        O1s: 11.2
         Cl2p: 0.8
         Si2p: 2.0
       region_profiles:
@@ -85,7 +85,7 @@ data_generation:
           peaks:
             - {center: 99.3, amplitude: 90.0, fwhm: 0.9, eta: 0.25}
             - {center: 99.9, amplitude: 45.0, fwhm: 0.9, eta: 0.25}
-            - {center: 102.8, amplitude: 75.0, fwhm: 1.5, eta: 0.3}
+            - {center: 102.8, amplitude: 125.0, fwhm: 1.5, eta: 0.3}
     NMG:
       regions: ["Ti2p", "Al2p", "C1s", "O1s", "Cl2p"]
       relative_strengths:
