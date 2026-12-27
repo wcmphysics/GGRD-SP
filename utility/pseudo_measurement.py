@@ -4,15 +4,20 @@ Generates synthetic XPS regional spectra and associated metadata according to
 project specifications in AGENTS.md.
 """
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
 import pandas as pd
+from scipy.interpolate import CubicSpline
 
 from schemas.bundle import SpectralDataBundle
 from schemas.common import resolve_subconfig
+from schemas.contracts import RaggedSpectralData, Stage1RecipeRegionMetadata
 from schemas.data import DataGenerationConfig, compute_delta_e_point_count
+from schemas.stage_contracts import thaw_config_copy
 from utility.material_profiles import (
     compute_intrinsic_profile_max,
     resolve_material_region_profile,
@@ -240,6 +245,8 @@ def get_default_measurement_config() -> dict[str, Any]:
         },
         "n_die": 9,
         "n_points": 100,
+        "region_point_variation_ratio": 0.0,
+        "boundary_fluctuation_ev": 0.0,
         "delta_e_ev": None,
         "measurements_per_t7_code": 3,
         "start_time": "2026-01-01 00:00:00",
@@ -373,7 +380,8 @@ def _synthesize_regional_spectrum(
     e_grid: np.ndarray,
     profile: dict[str, Any],
     synth_params: dict[str, Any],
-    rng: np.random.Generator,
+    rng: np.random.Generator | None = None,
+    unit_noise: np.ndarray | None = None,
 ) -> np.ndarray:
     """Synthesize a regional XPS spectrum with peaks, baseline, and noise."""
     tool_shift = float(synth_params["tool_shift"])
@@ -410,45 +418,31 @@ def _synthesize_regional_spectrum(
     # 3. Add flat baseline and Gaussian noise
     intensity += profile.get("baseline", 10.0) * total_scale
     noise_sigma = float(np.max(intensity)) * noise_relative_std
-    intensity += rng.normal(0.0, noise_sigma, size=len(e_grid))
+    if unit_noise is not None:
+        intensity += unit_noise * noise_sigma
+    else:
+        active_rng = rng if rng is not None else np.random.default_rng()
+        intensity += active_rng.normal(0.0, noise_sigma, size=len(e_grid))
     return np.clip(intensity, 0.0, None)
 
 
 def _synthesize_background_spectrum(
     e_grid: np.ndarray,
     synth_params: dict[str, Any],
-    rng: np.random.Generator,
+    rng: np.random.Generator | None = None,
+    unit_noise: np.ndarray | None = None,
 ) -> np.ndarray:
     """Synthesize flat XPS continuum baseline and noise for absent regions."""
     baseline_level = float(synth_params["total_scale"])
     noise_sigma = baseline_level * float(synth_params["noise_relative_std"])
-    intensity = baseline_level + rng.normal(0.0, noise_sigma, size=len(e_grid))
+    if unit_noise is not None:
+        intensity = baseline_level + unit_noise * noise_sigma
+    else:
+        active_rng = rng if rng is not None else np.random.default_rng()
+        intensity = baseline_level + active_rng.normal(
+            0.0, noise_sigma, size=len(e_grid)
+        )
     return np.clip(intensity, 0.0, None)
-
-
-def _build_recipe_energy_grids(
-    recipes: dict[str, dict[str, Any]],
-    n_points: int,
-    delta_e_ev: float | None = None,
-) -> dict[tuple[str, str], np.ndarray]:
-    """Precompute ascending 1D binding energy grids per (recipe, region)."""
-    grids: dict[tuple[str, str], np.ndarray] = {}
-    for recipe_name, region_map in recipes.items():
-        for region_name, bounds in region_map.items():
-            e_min, e_max = float(bounds[0]), float(bounds[1])
-            if delta_e_ev is not None:
-                step = float(delta_e_ev)
-                n_pts = compute_delta_e_point_count(
-                    e_min, e_max, step, recipe_name, region_name
-                )
-                grids[(recipe_name, region_name)] = (
-                    e_min + np.arange(n_pts, dtype=np.float64) * step
-                )
-            else:
-                grids[(recipe_name, region_name)] = np.linspace(
-                    e_min, e_max, n_points, dtype=np.float64
-                )
-    return grids
 
 
 def _build_material_resources(
@@ -535,22 +529,8 @@ def _sample_wafer_properties(
     return thickness, temperature
 
 
-def _count_total_spectra(
-    material_recipes: dict[str, dict[str, dict[str, int]]],
-    recipes: dict[str, dict[str, Any]],
-    n_die: int,
-) -> int:
-    """Count total regional spectra across all (material, recipe, tool)."""
-    total = 0
-    for rcp_map in material_recipes.values():
-        for rcp_name, tool_counts in rcp_map.items():
-            n_regions = len(recipes[rcp_name])
-            total += sum(tool_counts.values()) * n_die * n_regions
-    return total
-
-
 def _resolve_die_scales_config(
-    merged_config: dict[str, Any], config: dict[str, Any] | None
+    merged_config: Mapping[str, Any], config: Mapping[str, Any] | None
 ) -> tuple[dict[int, float], float]:
     """Resolve per-die base factors and repeatability standard deviation."""
     n_die = int(merged_config["n_die"])
@@ -618,21 +598,57 @@ def _sample_die_scale(
     return float(np.clip(base_die * (1.0 + die_noise), 0.1, 3.0))
 
 
+def _resolve_validated_generation_config(
+    config: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Merge user overrides onto defaults and validate DataGenerationConfig."""
+    merged_config = get_default_measurement_config()
+    if config is not None:
+        merged_config.update(thaw_config_copy(config))
+    return resolve_subconfig(DataGenerationConfig, merged_config)
+
+
+def _sample_recipe_region_point_counts(
+    recipes: dict[str, dict[str, Any]],
+    n_points: int,
+    variation_ratio: float,
+    seed: int | None,
+) -> dict[tuple[str, str], int]:
+    """Sample fixed raw point counts per (recipe, region) around n_points."""
+    counts: dict[tuple[str, str], int] = {}
+    if variation_ratio <= 0.0:
+        for recipe_name, region_map in recipes.items():
+            for region_name in region_map:
+                counts[(recipe_name, region_name)] = n_points
+        return counts
+
+    point_rng = np.random.default_rng(
+        None if seed is None else np.random.SeedSequence([int(seed), 3])
+    )
+    min_pts = max(4, int(round((1.0 - variation_ratio) * n_points)))
+    max_pts = max(min_pts, int(round((1.0 + variation_ratio) * n_points)))
+    for recipe_name, region_map in recipes.items():
+        for region_name in region_map:
+            counts[(recipe_name, region_name)] = int(
+                point_rng.integers(min_pts, max_pts + 1)
+            )
+    return counts
+
+
 def _synthesize_single_region_row(
     mat_name: str,
     reg_name: str,
     e_grid: np.ndarray,
     is_present: bool,
     ctx: dict[str, Any],
-    rng: np.random.Generator,
-) -> tuple[np.ndarray, float]:
+    unit_noise: np.ndarray,
+) -> np.ndarray:
     """Synthesize one regional spectrum (peaks or continuum background)."""
     total_scale = float(ctx["total_scale"])
     noise_rel_std = float(ctx["noise_rel_std"])
     if is_present:
         reg_factor = ctx["mat_norm_factors"][(mat_name, reg_name)]
-        rel_strength = ctx["mat_strengths"][(mat_name, reg_name)]
-        spec = _synthesize_regional_spectrum(
+        return _synthesize_regional_spectrum(
             e_grid=e_grid,
             profile=ctx["mat_profiles"][(mat_name, reg_name)],
             synth_params={
@@ -641,78 +657,76 @@ def _synthesize_single_region_row(
                 "noise_relative_std": noise_rel_std,
                 "shirley_background": ctx["shirley_cfg"],
             },
-            rng=rng,
+            unit_noise=unit_noise,
         )
-        return spec, float(rel_strength)
 
     bg_strength = float(ctx["bg_rel_strength"])
-    spec = _synthesize_background_spectrum(
+    return _synthesize_background_spectrum(
         e_grid=e_grid,
         synth_params={
             "total_scale": total_scale * bg_strength,
             "noise_relative_std": noise_rel_std,
         },
-        rng=rng,
+        unit_noise=unit_noise,
     )
-    return spec, bg_strength
 
 
-def _synthesize_tool_sessions(
-    gen_state: dict[str, Any],
+def _plan_tool_sessions(
+    plan_state: dict[str, Any],
     mat_name: str,
     rcp_name: str,
     tool: str,
     tool_times: list[datetime],
     spectrum_idx: int,
 ) -> int:
-    """Synthesize all sessions, dies, and regions for one tool in a group."""
-    synth_ctx = gen_state["synth_ctx"]
-    merged_config = gen_state["merged_config"]
-    t_off = _as_dict(gen_state["tool_offsets"].get(tool, {}))
-    synth_ctx["tool_shift"] = float(t_off.get("shift_ev", 0.0))
+    """Populate df_meta records and unit-noise draws for one tool group."""
+    merged_config = plan_state["merged_config"]
+    t_off = _as_dict(plan_state["tool_offsets"].get(tool, {}))
     tool_scale = float(t_off.get("scale", 1.0))
-    maint_cache = gen_state["tool_maint_caches"].setdefault(tool, {})
-    rng = gen_state["rng"]
-    wafer_rng = gen_state["wafer_rng"]
-    n_die = gen_state["n_die"]
-    mat_active = gen_state["active_regions"][mat_name]
-    rcp_regions = gen_state["recipes"][rcp_name].keys()
+    maint_cache = plan_state["tool_maint_caches"].setdefault(tool, {})
+    rng = plan_state["rng"]
+    wafer_rng = plan_state["wafer_rng"]
+    n_die = plan_state["n_die"]
+    mat_active = plan_state["active_regions"][mat_name]
+    rcp_regions = plan_state["recipes"][rcp_name].keys()
+    bg_strength = float(merged_config["background_relative_strength"])
 
     # Preserve exact RNG call order across sessions, dies, and regions.
     for meas_num, meas_time in enumerate(tool_times):
         meas_id = f"{mat_name}-{rcp_name}-M-{tool}-{meas_num:05d}"
-        t7_code = f"T7_{(meas_num // gen_state['meas_per_t7']) + 1:03d}"
-        thickness_range, temperature_range = gen_state["mat_wafer_ranges"][mat_name]
+        t7_code = f"T7_{(meas_num // plan_state['meas_per_t7']) + 1:03d}"
+        thickness_range, temperature_range = plan_state["mat_wafer_ranges"][mat_name]
         thickness, temperature = _sample_wafer_properties(
             thickness_range, temperature_range, wafer_rng
         )
         time_scale = calculate_time_decay_factor(
             meas_time=meas_time,
-            base_time=gen_state["base_time"],
+            base_time=plan_state["base_time"],
             config=merged_config,
             rng=rng,
             cycle_cache=maint_cache,
         )
         for die_idx in range(n_die):
             die_scale = _sample_die_scale(
-                die_idx, gen_state["die_base_factors"], gen_state["die_rep_std"], rng
+                die_idx, plan_state["die_base_factors"], plan_state["die_rep_std"], rng
             )
             die_x, die_y = _sample_die_position(
                 die_idx,
-                gen_state["nominal_die_positions"],
-                gen_state["die_pos_rng"],
+                plan_state["nominal_die_positions"],
+                plan_state["die_pos_rng"],
             )
             total_scale = float(tool_scale * time_scale * die_scale)
-            synth_ctx["total_scale"] = total_scale
             for reg_name in rcp_regions:
-                e_grid = gen_state["recipe_grids"][(rcp_name, reg_name)]
-                reg_n_pts = len(e_grid)
-                spec, rel_strength = _synthesize_single_region_row(
-                    mat_name, reg_name, e_grid, reg_name in mat_active, synth_ctx, rng
+                reg_n_pts = plan_state["recipe_region_n_points"][(rcp_name, reg_name)]
+                unit_noise = rng.normal(0.0, 1.0, size=reg_n_pts)
+                unit_noise.flags.writeable = False
+                plan_state["unit_noise_draws"].append(unit_noise)
+                rel_strength = (
+                    float(plan_state["mat_strengths"][(mat_name, reg_name)])
+                    if reg_name in mat_active
+                    else bg_strength
                 )
-                gen_state["ary_intensity"][spectrum_idx, :reg_n_pts] = spec
-                gen_state["ary_energy"][spectrum_idx, :reg_n_pts] = e_grid
-                gen_state["meta_records"].append(
+                plan_state["meta_records"].append(
                     {
                         "spectrum_index": spectrum_idx,
                         "material": mat_name,
@@ -739,38 +753,17 @@ def _synthesize_tool_sessions(
     return spectrum_idx
 
 
-def generate_pseudo_measurements(
-    config: dict[str, Any] | None = None,
-) -> SpectralDataBundle:
-    """Generate multi-material, recipe-driven synthetic XPS spectra.
-
-    Fulfills Stage 1 of the program structure defined in AGENTS.md.
-    Binding energy grids are defined per (recipe, region) in ascending order.
-    Regions absent from a material's active region list are synthesized as
-    scaled XPS continuum background plus Gaussian noise.
-
-    Parameters
-    ----------
-    config : dict[str, Any] | None, optional
-        Configuration dictionary. If None, default settings from
-        `get_default_measurement_config()` are used.
-
-    Returns
-    -------
-    SpectralDataBundle
-        Validated bundle of (ary_intensity, ary_energy, df_meta).
-    """
-    # Merge user overrides onto defaults and validate via DataGenerationConfig.
-    merged_config = get_default_measurement_config()
-    if config is not None:
-        merged_config.update(config)
-    merged_config = resolve_subconfig(DataGenerationConfig, merged_config)
-
+def build_pseudo_measurement_metadata(
+    config: Mapping[str, Any] | None = None,
+) -> Stage1RecipeRegionMetadata:
+    """Build Stage 1 session/wafer metadata and per-(recipe, region) point counts."""
+    merged_config = _resolve_validated_generation_config(config)
     materials = merged_config["materials"]
     recipes = merged_config["recipes"]
     material_recipes = merged_config["material_recipes"]
     n_die = int(merged_config["n_die"])
     n_points = int(merged_config["n_points"])
+    variation_ratio = float(merged_config["region_point_variation_ratio"])
     seed = merged_config.get("seed")
     rng = np.random.default_rng(seed)
     wafer_rng = np.random.default_rng(
@@ -785,22 +778,16 @@ def generate_pseudo_measurements(
     die_base_factors, die_rep_std = _resolve_die_scales_config(
         merged_config, config
     )
+    active_regions, _, mat_strengths, _ = _build_material_resources(materials)
+    recipe_region_n_points = _sample_recipe_region_point_counts(
+        recipes, n_points, variation_ratio, seed
+    )
 
-    # Precompute recipe energy grids and material-specific spectral resources.
-    active_regions, mat_profiles, mat_strengths, mat_norm_factors = (
-        _build_material_resources(materials)
-    )
-    n_total = _count_total_spectra(material_recipes, recipes, n_die)
-    recipe_grids = _build_recipe_energy_grids(
-        recipes, n_points, delta_e_ev=merged_config.get("delta_e_ev")
-    )
-    max_n_points = max((len(g) for g in recipe_grids.values()), default=n_points)
-    gen_state: dict[str, Any] = {
+    plan_state: dict[str, Any] = {
         "merged_config": merged_config,
         "recipes": recipes,
         "tool_offsets": merged_config.get("tool_offsets", {}),
         "n_die": n_die,
-        "n_points": n_points,
         "meas_per_t7": int(merged_config.get("measurements_per_t7_code", 10)),
         "rng": rng,
         "wafer_rng": wafer_rng,
@@ -809,26 +796,18 @@ def generate_pseudo_measurements(
         "base_time": base_time,
         "die_base_factors": die_base_factors,
         "die_rep_std": die_rep_std,
-        "recipe_grids": recipe_grids,
+        "recipe_region_n_points": recipe_region_n_points,
         "active_regions": active_regions,
+        "mat_strengths": mat_strengths,
         "mat_wafer_ranges": _resolve_material_wafer_ranges(
             materials, merged_config.get("wafer_properties")
         ),
-        "synth_ctx": {
-            "mat_profiles": mat_profiles,
-            "mat_strengths": mat_strengths,
-            "mat_norm_factors": mat_norm_factors,
-            "noise_rel_std": float(merged_config["noise_relative_std"]),
-            "bg_rel_strength": float(merged_config["background_relative_strength"]),
-            "shirley_cfg": _as_dict(merged_config.get("shirley_background")),
-        },
-        "ary_intensity": np.full((n_total, max_n_points), np.nan, dtype=np.float64),
-        "ary_energy": np.full((n_total, max_n_points), np.nan, dtype=np.float64),
         "meta_records": [],
+        "unit_noise_draws": [],
         "tool_maint_caches": {},
     }
 
-    # Synthesize spectra per (material, recipe, tool) measurement group.
+    # Build session timelines, wafer properties, and metadata per group.
     spectrum_idx = 0
     pair_idx = 0
     for mat_name, rcp_map in material_recipes.items():
@@ -846,14 +825,319 @@ def generate_pseudo_measurements(
             )
             pair_idx += 1
             for tool in active_tools:
-                spectrum_idx = _synthesize_tool_sessions(
-                    gen_state, mat_name, rcp_name, tool, timelines[tool], spectrum_idx
+                spectrum_idx = _plan_tool_sessions(
+                    plan_state, mat_name, rcp_name, tool, timelines[tool], spectrum_idx
                 )
 
-    return SpectralDataBundle(
-        gen_state["ary_intensity"],
-        gen_state["ary_energy"],
-        pd.DataFrame(gen_state["meta_records"]),
+    return Stage1RecipeRegionMetadata(
+        df_meta=pd.DataFrame(plan_state["meta_records"]),
+        recipe_region_n_points=MappingProxyType(dict(recipe_region_n_points)),
+        unit_noise_draws=tuple(plan_state["unit_noise_draws"]),
     ).validate()
+
+
+def _sample_fluctuated_energy_grid(
+    bounds: tuple[float, float] | list[float],
+    n_pts: int,
+    half_fluctuation_ev: float,
+    boundary_rng: np.random.Generator,
+    recipe_name: str,
+    region_name: str,
+) -> np.ndarray:
+    """Sample a 1D ascending energy grid with independent boundary jitter."""
+    e_min, e_max = float(bounds[0]), float(bounds[1])
+    if half_fluctuation_ev > 0.0:
+        e_start = e_min + float(
+            boundary_rng.uniform(-half_fluctuation_ev, half_fluctuation_ev)
+        )
+        e_end = e_max + float(
+            boundary_rng.uniform(-half_fluctuation_ev, half_fluctuation_ev)
+        )
+    else:
+        e_start, e_end = e_min, e_max
+    if e_start >= e_end:
+        raise ValueError(
+            f"Fluctuated energy bounds [{e_start}, {e_end}] inverted for "
+            f"recipe={recipe_name!r}, region={region_name!r}."
+        )
+    return np.linspace(e_start, e_end, n_pts, dtype=np.float64)
+
+
+def _resolve_row_nominal_bounds(
+    recipes: Mapping[str, Mapping[str, Any]],
+    active_regions: Mapping[str, set[str]],
+    mat_name: str,
+    rcp_name: str,
+    reg_name: str,
+) -> tuple[float, float] | list[float]:
+    """Validate material/recipe/region lookup in config and return bounds."""
+    if mat_name not in active_regions:
+        raise ValueError(
+            f"plan.df_meta references unknown material {mat_name!r}; "
+            f"configured materials: {sorted(active_regions)}."
+        )
+    if rcp_name not in recipes:
+        raise ValueError(
+            f"plan.df_meta references unknown recipe {rcp_name!r}; "
+            f"configured recipes: {sorted(recipes)}."
+        )
+    if reg_name not in recipes[rcp_name]:
+        raise ValueError(
+            f"plan.df_meta references unknown region {reg_name!r} for "
+            f"recipe {rcp_name!r}; configured regions: "
+            f"{sorted(recipes[rcp_name])}."
+        )
+    return recipes[rcp_name][reg_name]
+
+
+def synthesize_fluctuated_raw_spectra(
+    plan: Stage1RecipeRegionMetadata,
+    config: Mapping[str, Any] | None = None,
+) -> RaggedSpectralData:
+    """Synthesize ragged 1D spectra on per-row fluctuated energy boundaries."""
+    plan.validate()
+    merged_config = _resolve_validated_generation_config(config)
+    recipes = merged_config["recipes"]
+    tool_offsets = merged_config.get("tool_offsets", {})
+    active_regions, mat_profiles, mat_strengths, mat_norm_factors = (
+        _build_material_resources(merged_config["materials"])
+    )
+    half_fluct = 0.5 * float(merged_config["boundary_fluctuation_ev"])
+    seed = merged_config.get("seed")
+    boundary_rng = np.random.default_rng(
+        None if seed is None else np.random.SeedSequence([int(seed), 4])
+    )
+    synth_ctx: dict[str, Any] = {
+        "mat_profiles": mat_profiles,
+        "mat_strengths": mat_strengths,
+        "mat_norm_factors": mat_norm_factors,
+        "noise_rel_std": float(merged_config["noise_relative_std"]),
+        "bg_rel_strength": float(merged_config["background_relative_strength"]),
+        "shirley_cfg": _as_dict(merged_config.get("shirley_background")),
+    }
+
+    # Synthesize each row on its own fluctuated energy grid in index order.
+    n_rows = len(plan.df_meta)
+    intensities: list[np.ndarray] = [np.empty(0)] * n_rows
+    energies: list[np.ndarray] = [np.empty(0)] * n_rows
+    df_ordered = plan.df_meta.sort_values("spectrum_index", kind="mergesort")
+    for row in df_ordered.itertuples(index=False):
+        idx = int(row.spectrum_index)
+        mat_name = str(row.material)
+        rcp_name = str(row.recipe)
+        reg_name = str(row.region)
+        tool = str(row.tool)
+        n_pts = int(row.n_points)
+        bounds = _resolve_row_nominal_bounds(
+            recipes, active_regions, mat_name, rcp_name, reg_name
+        )
+        e_grid = _sample_fluctuated_energy_grid(
+            bounds,
+            n_pts,
+            half_fluct,
+            boundary_rng,
+            rcp_name,
+            reg_name,
+        )
+        t_off = _as_dict(tool_offsets.get(tool, {}))
+        synth_ctx["tool_shift"] = float(t_off.get("shift_ev", 0.0))
+        synth_ctx["total_scale"] = float(row.scale_total)
+        spec = _synthesize_single_region_row(
+            mat_name,
+            reg_name,
+            e_grid,
+            reg_name in active_regions[mat_name],
+            synth_ctx,
+            plan.unit_noise_draws[idx],
+        )
+        intensities[idx] = spec
+        energies[idx] = e_grid
+
+    return RaggedSpectralData(
+        intensities=tuple(intensities),
+        energies=tuple(energies),
+        df_meta=plan.df_meta.copy(deep=True),
+    ).validate()
+
+
+def _build_common_target_energy_grid(
+    energies: tuple[np.ndarray, ...],
+    indices: np.ndarray,
+    n_points: int,
+    delta_e_ev: float | None,
+    recipe_name: str,
+    region_name: str,
+) -> np.ndarray:
+    """Build canonical overlap energy grid [max(starts), min(ends)] for group."""
+    e_start_common = max(float(energies[int(idx)][0]) for idx in indices)
+    e_end_common = min(float(energies[int(idx)][-1]) for idx in indices)
+    if (
+        not (np.isfinite(e_start_common) and np.isfinite(e_end_common))
+        or e_start_common >= e_end_common
+    ):
+        raise ValueError(
+            f"Empty or inverted overlap energy range "
+            f"[{e_start_common}, {e_end_common}] for recipe={recipe_name!r}, "
+            f"region={region_name!r}."
+        )
+    if delta_e_ev is not None:
+        step = float(delta_e_ev)
+        n_target = compute_delta_e_point_count(
+            e_start_common, e_end_common, step, recipe_name, region_name
+        )
+        grid = e_start_common + np.arange(n_target, dtype=np.float64) * step
+    else:
+        grid = np.linspace(
+            e_start_common, e_end_common, n_points, dtype=np.float64
+        )
+    grid.flags.writeable = False
+    return grid
+
+
+def _spline_interpolate_single_spectrum(
+    e_raw: np.ndarray,
+    i_raw: np.ndarray,
+    e_target: np.ndarray,
+) -> np.ndarray:
+    """Resample one 1D spectrum onto e_target via not-a-knot cubic spline."""
+    if np.array_equal(e_raw, e_target):
+        return i_raw.copy()
+    scale = max(
+        1.0,
+        float(e_target[-1] - e_target[0]),
+        abs(float(e_raw[0])),
+        abs(float(e_raw[-1])),
+    )
+    tol = 2e-9 * scale
+    if e_target[0] < e_raw[0] - tol or e_target[-1] > e_raw[-1] + tol:
+        raise ValueError(
+            f"Target energy grid [{e_target[0]}, {e_target[-1]}] exceeds raw "
+            f"spectrum bounds [{e_raw[0]}, {e_raw[-1]}]; extrapolation is "
+            "forbidden."
+        )
+    e_eval = np.clip(e_target, e_raw[0], e_raw[-1])
+    spline = CubicSpline(e_raw, i_raw, bc_type="not-a-knot", extrapolate=False)
+    return np.clip(np.asarray(spline(e_eval), dtype=np.float64), 0.0, None)
+
+
+def _resolve_interpolation_grid_params(
+    config: Mapping[str, Any] | None,
+) -> tuple[int, float | None]:
+    """Validate and extract (n_points, delta_e_ev) using schema defaults."""
+    cfg = config if config is not None else {}
+    default_n_pts = int(DataGenerationConfig.model_fields["n_points"].default)
+    n_pts_raw = cfg.get("n_points", default_n_pts)
+    if (
+        isinstance(n_pts_raw, bool)
+        or not isinstance(n_pts_raw, (int, np.integer))
+        or int(n_pts_raw) <= 1
+    ):
+        raise ValueError(
+            f"n_points must be an integer > 1, got {n_pts_raw!r}."
+        )
+    delta_default = DataGenerationConfig.model_fields["delta_e_ev"].default
+    delta_raw = cfg.get("delta_e_ev", delta_default)
+    if delta_raw is None:
+        return int(n_pts_raw), None
+    if (
+        isinstance(delta_raw, bool)
+        or not isinstance(delta_raw, (int, float, np.number))
+        or not np.isfinite(float(delta_raw))
+        or float(delta_raw) <= 0.0
+    ):
+        raise ValueError(
+            f"delta_e_ev must be a positive finite float or None, got {delta_raw!r}."
+        )
+    return int(n_pts_raw), float(delta_raw)
+
+
+def interpolate_ragged_spectra_to_common_grids(
+    ragged: RaggedSpectralData,
+    config: Mapping[str, Any] | None = None,
+) -> RaggedSpectralData:
+    """Align ragged spectra per (recipe, region) via spline interpolation."""
+    ragged.validate()
+    if "recipe" not in ragged.df_meta.columns:
+        raise ValueError(
+            "interpolate_ragged_spectra_to_common_grids requires 'recipe' "
+            "column in ragged.df_meta."
+        )
+    n_points, delta_e_ev = _resolve_interpolation_grid_params(config)
+
+    df_out = ragged.df_meta.copy(deep=True)
+    n_rows = len(df_out)
+    out_intensities: list[np.ndarray] = [np.empty(0)] * n_rows
+    out_energies: list[np.ndarray] = [np.empty(0)] * n_rows
+    new_n_pts_by_idx = np.empty(n_rows, dtype=np.int64)
+
+    for (rcp_raw, reg_raw), grp in df_out.groupby(["recipe", "region"], sort=False):
+        rcp_name, reg_name = str(rcp_raw), str(reg_raw)
+        indices = grp["spectrum_index"].to_numpy(dtype=np.int64)
+        e_target = _build_common_target_energy_grid(
+            ragged.energies, indices, n_points, delta_e_ev, rcp_name, reg_name
+        )
+        target_len = int(len(e_target))
+        for idx in indices.tolist():
+            out_intensities[idx] = _spline_interpolate_single_spectrum(
+                ragged.energies[idx], ragged.intensities[idx], e_target
+            )
+            out_energies[idx] = e_target.copy()
+            new_n_pts_by_idx[idx] = target_len
+
+    spec_idx_col = df_out["spectrum_index"].to_numpy(dtype=np.int64)
+    df_out["n_points"] = new_n_pts_by_idx[spec_idx_col]
+    return RaggedSpectralData(
+        intensities=tuple(out_intensities),
+        energies=tuple(out_energies),
+        df_meta=df_out,
+    ).validate()
+
+
+def pad_ragged_spectra_to_bundle(
+    ragged: RaggedSpectralData,
+) -> SpectralDataBundle:
+    """Right-pad ragged 1D spectra and energies with NaN into a 2D bundle."""
+    ragged.validate()
+    n_rows = len(ragged.df_meta)
+    max_n_points = max((len(e) for e in ragged.energies), default=0)
+    ary_intensity = np.full((n_rows, max_n_points), np.nan, dtype=np.float64)
+    ary_energy = np.full((n_rows, max_n_points), np.nan, dtype=np.float64)
+    for idx in range(n_rows):
+        n_pt = len(ragged.energies[idx])
+        ary_intensity[idx, :n_pt] = ragged.intensities[idx]
+        ary_energy[idx, :n_pt] = ragged.energies[idx]
+    return SpectralDataBundle(
+        ary_intensity,
+        ary_energy,
+        ragged.df_meta.copy(deep=True),
+    ).validate()
+
+
+def generate_pseudo_measurements(
+    config: Mapping[str, Any] | None = None,
+) -> SpectralDataBundle:
+    """Generate multi-material, recipe-driven synthetic XPS spectra.
+
+    Executes the 4-step Stage 1 pipeline:
+    1. Build session/wafer metadata and per-(recipe, region) raw point counts.
+    2. Perturb binding-energy boundaries and synthesize ragged 1D raw spectra.
+    3. Resample onto canonical overlap energy grids via cubic spline.
+    4. Right-pad ragged 1D arrays with NaN into a 2D SpectralDataBundle.
+
+    Parameters
+    ----------
+    config : Mapping[str, Any] | None, optional
+        Configuration mapping. If None, default settings from
+        `get_default_measurement_config()` are used.
+
+    Returns
+    -------
+    SpectralDataBundle
+        Validated bundle of (ary_intensity, ary_energy, df_meta).
+    """
+    plan = build_pseudo_measurement_metadata(config)
+    fluctuated = synthesize_fluctuated_raw_spectra(plan, config)
+    interpolated = interpolate_ragged_spectra_to_common_grids(fluctuated, config)
+    return pad_ragged_spectra_to_bundle(interpolated)
 
 
