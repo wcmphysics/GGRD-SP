@@ -1,19 +1,26 @@
 """Unit tests for utility/pseudo_measurement.py, material_profiles.py, and plots."""
 
+import ast
 import copy
 import unittest
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from schemas.contracts import RaggedSpectralData
 from utility.material_profiles import resolve_material_region_profile
 from utility.pseudo_measurement import (
     _calculate_shirley_step,
     _synthesize_regional_spectrum,
+    build_pseudo_measurement_metadata,
     generate_pseudo_measurements,
     get_default_measurement_config,
+    interpolate_ragged_spectra_to_common_grids,
+    pad_ragged_spectra_to_bundle,
     pseudo_voigt,
+    synthesize_fluctuated_raw_spectra,
 )
 
 
@@ -483,6 +490,235 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             self.assertGreater(grp["die_y"].nunique(), 1)
             self.assertLessEqual(grp["die_x"].max() - grp["die_x"].min(), 1.500001)
             self.assertLessEqual(grp["die_y"].max() - grp["die_y"].min(), 1.500001)
+
+    def test_four_step_stage1_pipeline_fixed_delta_e_and_n_points(self) -> None:
+        """Verify recipe-region point counts, per-row boundary jitter, spline, and NaN pad."""
+        cfg: dict[str, Any] = {
+            "materials": {
+                "TiAlC": {
+                    "regions": ["Ti2p", "O1s", "C1s", "Si2p"],
+                    "wafer_properties": {
+                        "thickness_range": (1.0, 5.0),
+                        "temperature_range": (300.0, 450.0),
+                    },
+                },
+                "TiN": {"regions": ["Ti2p", "O1s", "C1s", "Si2p"]},
+            },
+            "recipes": {
+                "RCP_SHARED": {
+                    "Ti2p": (452.0, 470.0),
+                    "O1s": (526.0, 536.0),
+                    "C1s": (280.0, 292.0),
+                    "Si2p": (97.0, 107.0),
+                },
+            },
+            "material_recipes": {
+                "TiAlC": {"RCP_SHARED": {"J4": 3, "J5": 3}},
+                "TiN": {"RCP_SHARED": {"J4": 2, "J5": 2}},
+            },
+            "n_die": 2,
+            "n_points": 120,
+            "region_point_variation_ratio": 0.25,
+            "boundary_fluctuation_ev": 1.0,
+            "delta_e_ev": 0.10,
+            "noise_relative_std": 0.0,
+            "seed": 2026,
+        }
+
+        # Step 1: per-(recipe, region) raw point counts and wafer metadata.
+        plan = build_pseudo_measurement_metadata(cfg)
+        self.assertIn("thickness", plan.df_meta.columns)
+        self.assertIn("temperature", plan.df_meta.columns)
+        self.assertGreater(
+            plan.df_meta[plan.df_meta["material"] == "TiAlC"]["thickness"].nunique(),
+            1,
+        )
+        raw_counts = dict(plan.recipe_region_n_points)
+        self.assertGreater(len(set(raw_counts.values())), 1)
+        for count in raw_counts.values():
+            self.assertGreaterEqual(count, 90)
+            self.assertLessEqual(count, 150)
+        for (rcp, reg), grp in plan.df_meta.groupby(["recipe", "region"]):
+            self.assertEqual(grp["n_points"].nunique(), 1)
+            self.assertEqual(int(grp["n_points"].iloc[0]), raw_counts[(str(rcp), str(reg))])
+
+        # Step 2: independent per-row < 1 eV boundary fluctuations at fixed raw length.
+        fluct = synthesize_fluctuated_raw_spectra(plan, cfg)
+        for (rcp, reg), grp in fluct.df_meta.groupby(["recipe", "region"]):
+            idxs = grp["spectrum_index"].to_numpy(dtype=int)
+            nom_lo, nom_hi = cfg["recipes"][str(rcp)][str(reg)]
+            starts = [float(fluct.energies[i][0]) for i in idxs]
+            ends = [float(fluct.energies[i][-1]) for i in idxs]
+            self.assertGreater(len(set(starts)), 1)
+            self.assertGreater(len(set(ends)), 1)
+            self.assertTrue(all(nom_lo - 0.5 <= s <= nom_lo + 0.5 for s in starts))
+            self.assertTrue(all(nom_hi - 0.5 <= e <= nom_hi + 0.5 for e in ends))
+            self.assertTrue(
+                all(len(fluct.energies[i]) == raw_counts[(str(rcp), str(reg))] for i in idxs)
+            )
+
+        # Step 3 (fixed delta_e_ev): overlap [max(starts), min(ends)] + cubic spline.
+        interp_de = interpolate_ragged_spectra_to_common_grids(fluct, cfg)
+        for (_rcp, _reg), grp in interp_de.df_meta.groupby(["recipe", "region"]):
+            idxs = grp["spectrum_index"].to_numpy(dtype=int)
+            exp_start = max(float(fluct.energies[i][0]) for i in idxs)
+            exp_end = min(float(fluct.energies[i][-1]) for i in idxs)
+            ref_grid = interp_de.energies[idxs[0]]
+            self.assertAlmostEqual(float(ref_grid[0]), exp_start, places=12)
+            self.assertLessEqual(float(ref_grid[-1]), exp_end + 1e-9)
+            np.testing.assert_allclose(np.diff(ref_grid), 0.10, rtol=1e-6, atol=1e-9)
+            for i in idxs[1:]:
+                np.testing.assert_array_equal(interp_de.energies[i], ref_grid)
+
+        # Verify spline accuracy against exact analytic evaluation on common grid.
+        ti_row = interp_de.df_meta[
+            (interp_de.df_meta["material"] == "TiN")
+            & (interp_de.df_meta["tool"] == "J4")
+            & (interp_de.df_meta["region"] == "Ti2p")
+        ].iloc[0]
+        ti_idx = int(ti_row["spectrum_index"])
+        ti_grid = interp_de.energies[ti_idx]
+        ti_profile = resolve_material_region_profile("TiN", "Ti2p")
+        from utility.material_profiles import (
+            compute_intrinsic_profile_max,
+            resolve_material_region_strength,
+        )
+
+        reg_factor = resolve_material_region_strength(
+            "TiN", "Ti2p"
+        ) / compute_intrinsic_profile_max(ti_profile)
+        exact_ti = _synthesize_regional_spectrum(
+            ti_grid,
+            ti_profile,
+            {
+                "tool_shift": 0.0,
+                "total_scale": float(ti_row["scale_total"]) * reg_factor,
+                "noise_relative_std": 0.0,
+                "shirley_background": {"enabled": True, "step_ratio": 0.10},
+            },
+            np.random.default_rng(0),
+        )
+        np.testing.assert_allclose(
+            interp_de.intensities[ti_idx], exact_ti, rtol=2e-3, atol=1e-2
+        )
+
+        # Step 4: NaN right-padding matches generate_pseudo_measurements exactly.
+        bundle = pad_ragged_spectra_to_bundle(interp_de)
+        direct = generate_pseudo_measurements(cfg)
+        np.testing.assert_array_equal(bundle.ary_intensity, direct.ary_intensity)
+        np.testing.assert_array_equal(bundle.ary_energy, direct.ary_energy)
+        pd.testing.assert_frame_equal(bundle.df_meta, direct.df_meta)
+
+        # Step 3 (delta_e_ev=None): uniform n_points per region without NaN tail.
+        cfg_npts = {**cfg, "delta_e_ev": None}
+        interp_npts = interpolate_ragged_spectra_to_common_grids(fluct, cfg_npts)
+        bundle_npts = pad_ragged_spectra_to_bundle(interp_npts)
+        self.assertEqual(bundle_npts.ary_intensity.shape[1], 120)
+        self.assertTrue(np.all(np.isfinite(bundle_npts.ary_intensity)))
+
+    def test_stage1_variation_validation_and_main_explicit_calls(self) -> None:
+        """Verify validation of new Stage 1 parameters and 4 explicit main.py calls."""
+        bad_cases = [
+            ("negative ratio", _single_material_cfg(region_point_variation_ratio=-0.1)),
+            ("ratio >= 1", _single_material_cfg(region_point_variation_ratio=1.0)),
+            ("bool ratio", _single_material_cfg(region_point_variation_ratio=True)),
+            (
+                "small n_points with ratio > 0",
+                _single_material_cfg(n_points=3, region_point_variation_ratio=0.25),
+            ),
+            ("negative fluctuation", _single_material_cfg(boundary_fluctuation_ev=-0.2)),
+            ("bool fluctuation", _single_material_cfg(boundary_fluctuation_ev=False)),
+            ("bool seed", _single_material_cfg(seed=True)),
+            ("negative seed", _single_material_cfg(seed=-1)),
+            (
+                "fluctuation >= span",
+                _single_material_cfg(
+                    active_regions=["Al2p"],
+                    recipe_regions={"Al2p": (70.0, 78.0)},
+                    boundary_fluctuation_ev=8.0,
+                ),
+            ),
+        ]
+        for label, bad_cfg in bad_cases:
+            with self.subTest(case=label):
+                with self.assertRaises(ValueError):
+                    generate_pseudo_measurements(bad_cfg)
+
+        # Verify large delta_e_ev (> 1 eV) rounding tolerance and duplicate df_meta index.
+        dup_idx_ragged = RaggedSpectralData(
+            intensities=(
+                np.linspace(1.0, 5.0, 5),
+                np.linspace(2.0, 6.0, 8),
+            ),
+            energies=(
+                np.linspace(100.0, 120.0 - 4e-9, 5),
+                np.linspace(200.0, 230.0, 8),
+            ),
+            df_meta=pd.DataFrame(
+                {
+                    "spectrum_index": [0, 1],
+                    "measurement_id": ["M0", "M0"],
+                    "recipe": ["RCP", "RCP"],
+                    "die": [0, 0],
+                    "region": ["R_A", "R_B"],
+                    "n_points": [5, 8],
+                },
+                index=[0, 0],
+            ),
+        ).validate()
+        aligned_dup = interpolate_ragged_spectra_to_common_grids(
+            dup_idx_ragged, {"delta_e_ev": 5.0}
+        )
+        self.assertEqual(aligned_dup.df_meta["n_points"].tolist(), [5, 7])
+        for bad_interp_cfg in (
+            {"n_points": 10.5},
+            {"n_points": None},
+            {"delta_e_ev": "abc"},
+            {"delta_e_ev": False},
+        ):
+            with self.assertRaises(ValueError):
+                interpolate_ragged_spectra_to_common_grids(
+                    dup_idx_ragged, bad_interp_cfg
+                )
+
+        # Disjoint raw energy grids fail fast during Step 3 overlap computation.
+        disjoint = RaggedSpectralData(
+            intensities=(np.array([1.0, 2.0, 3.0]), np.array([1.0, 2.0, 3.0])),
+            energies=(np.array([10.0, 11.0, 12.0]), np.array([13.0, 14.0, 15.0])),
+            df_meta=pd.DataFrame(
+                {
+                    "spectrum_index": [0, 1],
+                    "measurement_id": ["M0", "M1"],
+                    "recipe": ["RCP", "RCP"],
+                    "die": [0, 0],
+                    "region": ["O1s", "O1s"],
+                    "n_points": [3, 3],
+                }
+            ),
+        ).validate()
+        with self.assertRaisesRegex(ValueError, "overlap energy range"):
+            interpolate_ragged_spectra_to_common_grids(disjoint, {"n_points": 5})
+
+        # Verify main.py explicitly invokes all 4 descriptive Stage 1 runners in order.
+        main_path = Path(__file__).resolve().parents[2] / "main.py"
+        tree = ast.parse(main_path.read_text(encoding="utf-8"))
+        stage1_calls: list[str] = []
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr.startswith("run_stage1_")
+            ):
+                stage1_calls.append(node.func.attr)
+        self.assertEqual(
+            stage1_calls,
+            [
+                "run_stage1_recipe_region_metadata",
+                "run_stage1_fluctuated_raw_spectra",
+                "run_stage1_spline_grid_interpolation",
+                "run_stage1_nan_padding",
+            ],
+        )
 
 
 if __name__ == "__main__":

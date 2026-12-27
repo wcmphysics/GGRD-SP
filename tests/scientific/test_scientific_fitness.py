@@ -60,6 +60,8 @@ def make_mini_experiment_config(
     cfg = utility.load_config(experiment_path, base_dir="config")
     cfg["data_generation"]["seed"] = 42
     cfg["data_generation"]["n_points"] = 32
+    cfg["data_generation"]["region_point_variation_ratio"] = 0.0
+    cfg["data_generation"]["boundary_fluctuation_ev"] = 0.0
     cfg["data_generation"]["delta_e_ev"] = None
     cfg["data_generation"]["n_die"] = 3
     mat_recipes = cfg["data_generation"]["material_recipes"]
@@ -105,7 +107,16 @@ def _run_staged_mini_pipeline(
     torch.manual_seed(12345)
     np.random.seed(12345)
     frozen = freeze_config(cfg)
-    s1 = utility.run_stage1_data_generation(frozen["data_generation"])
+    s1_plan = utility.run_stage1_recipe_region_metadata(
+        frozen["data_generation"]
+    )
+    s1_fluct = utility.run_stage1_fluctuated_raw_spectra(
+        s1_plan, frozen["data_generation"]
+    )
+    s1_interp = utility.run_stage1_spline_grid_interpolation(
+        s1_fluct, frozen["data_generation"]
+    )
+    s1 = utility.run_stage1_nan_padding(s1_interp)
     s2 = utility.run_stage2_pairing(s1, frozen["pairing"])
     s3 = utility.run_stage3_splitting(
         s2,

@@ -37,6 +37,9 @@ def _make_fast_contract_config(
         experiment_path, second_stage_epochs=second_stage_epochs
     )
     cfg["data_generation"]["n_points"] = 16
+    cfg["data_generation"]["region_point_variation_ratio"] = 0.25
+    cfg["data_generation"]["boundary_fluctuation_ev"] = 1.0
+    cfg["data_generation"]["delta_e_ev"] = 0.50
     cfg["data_generation"]["n_die"] = 2
     keep_regions = ["Ti2p", "Cl2p"]
     for mat_spec in cfg["data_generation"]["materials"].values():
@@ -101,7 +104,16 @@ def _run_mini_pipeline_with_stage14(
         show_plots=show_plots,
         git_info=freeze_config({"version_label": "test"}),
     )
-    s1 = utility.run_stage1_data_generation(frozen["data_generation"])
+    s1_plan = utility.run_stage1_recipe_region_metadata(
+        frozen["data_generation"]
+    )
+    s1_fluct = utility.run_stage1_fluctuated_raw_spectra(
+        s1_plan, frozen["data_generation"]
+    )
+    s1_interp = utility.run_stage1_spline_grid_interpolation(
+        s1_fluct, frozen["data_generation"]
+    )
+    s1 = utility.run_stage1_nan_padding(s1_interp)
     s2 = utility.run_stage2_pairing(s1, frozen["pairing"])
     s3 = utility.run_stage3_splitting(
         s2,
@@ -214,7 +226,39 @@ class TestPipelineContracts(unittest.TestCase):
         np.random.seed(12345)
         with tempfile.TemporaryDirectory() as tmpdir:
             run_dir = Path(tmpdir)
-            s1 = utility.run_stage1_data_generation(frozen["data_generation"])
+            s1_plan = utility.run_stage1_recipe_region_metadata(
+                frozen["data_generation"]
+            )
+            self.assertTrue(
+                all(not arr.flags.writeable for arr in s1_plan.unit_noise_draws)
+            )
+            s1_plan_snap = s1_plan.df_meta.copy(deep=True)
+            s1_fluct = utility.run_stage1_fluctuated_raw_spectra(
+                s1_plan, frozen["data_generation"]
+            )
+            pd.testing.assert_frame_equal(s1_plan.df_meta, s1_plan_snap)
+            self.assertTrue(
+                all(not arr.flags.writeable for arr in s1_fluct.intensities)
+            )
+            self.assertTrue(
+                all(not arr.flags.writeable for arr in s1_fluct.energies)
+            )
+
+            s1_fluct_snap = s1_fluct.df_meta.copy(deep=True)
+            s1_interp = utility.run_stage1_spline_grid_interpolation(
+                s1_fluct, frozen["data_generation"]
+            )
+            pd.testing.assert_frame_equal(s1_fluct.df_meta, s1_fluct_snap)
+            self.assertTrue(
+                all(not arr.flags.writeable for arr in s1_interp.intensities)
+            )
+            self.assertTrue(
+                all(not arr.flags.writeable for arr in s1_interp.energies)
+            )
+
+            s1_interp_snap = s1_interp.df_meta.copy(deep=True)
+            s1 = utility.run_stage1_nan_padding(s1_interp)
+            pd.testing.assert_frame_equal(s1_interp.df_meta, s1_interp_snap)
             _assert_bundle_frozen(self, s1, "s1")
             validate_stage_transition("stage_1_generation", (), s1.df_meta.columns)
 
