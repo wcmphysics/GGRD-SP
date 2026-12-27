@@ -18,6 +18,7 @@ from models.dataset import (
     SpectrumPatchDataset,
 )
 from models.film import build_model_film_condition
+from models.halo import HaloBounds, resolve_effective_halo_radius
 from models.layers import forward_spectral_model, resolve_model_device
 
 
@@ -75,8 +76,14 @@ def calculate_batch_loss(
     """Pass regional context to the loss while retaining sample averaging."""
     model = context.get("model")
     max_val = context.get("max_val")
+    point_weights = context.get("point_weights")
     if not criterion.region_weights:
-        return criterion(y_pred, y_true, model=model, loss_context=max_val)
+        loss_ctx: dict[str, Any] | torch.Tensor | None = (
+            {"max_val": max_val, "point_weights": point_weights}
+            if isinstance(point_weights, torch.Tensor)
+            else max_val
+        )
+        return criterion(y_pred, y_true, model=model, loss_context=loss_ctx)
 
     metadata = context.get("meta")
     if isinstance(metadata, dict):
@@ -98,6 +105,11 @@ def calculate_batch_loss(
             "region": region,
             "max_val": (
                 max_val[indices] if isinstance(max_val, torch.Tensor) else None
+            ),
+            "point_weights": (
+                point_weights[indices]
+                if isinstance(point_weights, torch.Tensor)
+                else None
             ),
         }
         regional_loss = criterion(
@@ -187,23 +199,56 @@ def _resolve_patch_source_dataset(
     return dataset.full_datasets, cum_sizes
 
 
+def _slice_tensor_clamped_halo(
+    tensor: torch.Tensor,
+    row_idx: int,
+    start: int,
+    end: int,
+    halo: int,
+) -> torch.Tensor:
+    """Slice one sample row with edge-clamped halo neighbors."""
+    seq_len = int(tensor.shape[-1])
+    idx = torch.arange(
+        start - halo, end + halo, dtype=torch.long, device=tensor.device
+    ).clamp(0, seq_len - 1)
+    return tensor[row_idx, :, idx]
+
+
 def _materialize_patches(
     dataset: SpectrumPatchDataset,
     full_datasets: list[SpectrumPairDataset],
     cum_sizes: list[int],
     device: torch.device,
     has_energy: bool,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
-    """Pre-slice sliding-window patches into contiguous (N, 1, W) tensors."""
+    halo: int = 0,
+) -> tuple[
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor | None,
+    torch.Tensor | None,
+    torch.Tensor | None,
+]:
+    """Pre-slice patches (with optional halo) into contiguous tensors."""
     import bisect
 
     n_patches = len(dataset.patch_indices)
     w_size = int(dataset.window_size)
-    px = torch.empty((n_patches, 1, w_size), dtype=torch.float32, device=device)
+    in_width = w_size + 2 * halo
+    px = torch.empty((n_patches, 1, in_width), dtype=torch.float32, device=device)
     py = torch.empty((n_patches, 1, w_size), dtype=torch.float32, device=device)
     pe = (
-        torch.empty((n_patches, 1, w_size), dtype=torch.float32, device=device)
+        torch.empty((n_patches, 1, in_width), dtype=torch.float32, device=device)
         if has_energy
+        else None
+    )
+    b_left = (
+        torch.empty(n_patches, dtype=torch.long, device=device)
+        if halo > 0
+        else None
+    )
+    b_right = (
+        torch.empty(n_patches, dtype=torch.long, device=device)
+        if halo > 0
         else None
     )
     single_ds = len(full_datasets) == 1
@@ -215,11 +260,21 @@ def _materialize_patches(
             prev = cum_sizes[ds_idx - 1] if ds_idx > 0 else 0
             local_i = spec_idx - prev
         fd = full_datasets[ds_idx]
-        px[out_i] = fd.x[local_i, :, s:e]
+        if halo > 0:
+            px[out_i] = _slice_tensor_clamped_halo(fd.x, local_i, s, e, halo)
+            assert b_left is not None and b_right is not None
+            b_left[out_i] = halo - s
+            b_right[out_i] = halo + (int(fd.x.shape[-1]) - 1) - s
+        else:
+            px[out_i] = fd.x[local_i, :, s:e]
         py[out_i] = fd.y[local_i, :, s:e]
         if pe is not None and fd.energy is not None:
-            pe[out_i] = fd.energy[local_i, :, s:e]
-    return px, py, pe
+            pe[out_i] = (
+                _slice_tensor_clamped_halo(fd.energy, local_i, s, e, halo)
+                if halo > 0
+                else fd.energy[local_i, :, s:e]
+            )
+    return px, py, pe, b_left, b_right
 
 
 def _build_gather_patch_cache(
@@ -227,6 +282,7 @@ def _build_gather_patch_cache(
     full_datasets: list[SpectrumPairDataset],
     device: torch.device,
     has_energy: bool,
+    halo: int = 0,
 ) -> dict[str, Any] | None:
     """Build vectorized 2D torch.gather cache when patches exceed memory cap."""
     lengths = {int(fd.x.shape[-1]) for fd in full_datasets}
@@ -235,6 +291,7 @@ def _build_gather_patch_cache(
     full_ds = (
         full_datasets[0] if len(full_datasets) == 1 else dataset.full_dataset
     )
+    seq_len = int(full_ds.x.shape[-1])
     w_size = int(dataset.window_size)
     spec_idx = torch.tensor(
         [p[0] for p in dataset.patch_indices], dtype=torch.long, device=device
@@ -242,17 +299,30 @@ def _build_gather_patch_cache(
     starts = torch.tensor(
         [p[1] for p in dataset.patch_indices], dtype=torch.long, device=device
     )
-    offsets = torch.arange(w_size, dtype=torch.long, device=device).unsqueeze(0)
-    gather_idx = (starts.unsqueeze(1) + offsets).unsqueeze(1)
+    y_offsets = torch.arange(w_size, dtype=torch.long, device=device).unsqueeze(0)
+    y_gather_idx = (starts.unsqueeze(1) + y_offsets).unsqueeze(1)
+    x_offsets = torch.arange(
+        -halo, w_size + halo, dtype=torch.long, device=device
+    ).unsqueeze(0)
+    x_gather_idx = (
+        (starts.unsqueeze(1) + x_offsets).clamp(0, seq_len - 1).unsqueeze(1)
+    )
+    b_left = (halo - starts) if halo > 0 else None
+    b_right = (halo + (seq_len - 1) - starts) if halo > 0 else None
     return {
         "kind": "patch_gather",
         "full_x": full_ds.x.to(device),
         "full_y": full_ds.y.to(device),
         "full_energy": (
-            full_ds.energy.to(device) if has_energy and full_ds.energy is not None else None
+            full_ds.energy.to(device)
+            if has_energy and full_ds.energy is not None
+            else None
         ),
         "spec_idx": spec_idx,
-        "gather_idx": gather_idx,
+        "x_gather_idx": x_gather_idx,
+        "y_gather_idx": y_gather_idx,
+        "halo_b_left": b_left,
+        "halo_b_right": b_right,
     }
 
 
@@ -262,27 +332,32 @@ def _prepare_patch_cache(
     criterion: SpectralLoss,
     device: torch.device,
     sw_patch_cache_max_mb: float = 512.0,
+    use_context_halo: bool = True,
 ) -> dict[str, Any] | None:
     """Build materialized or torch.gather cache for single/multi-backed SW."""
     n_samples = len(dataset)
     full_datasets, cum_sizes = _resolve_patch_source_dataset(dataset)
     has_energy = all(fd.energy is not None for fd in full_datasets)
-    est_bytes = n_samples * int(dataset.window_size) * 4 * (3 if has_energy else 2)
-    est_mb = est_bytes / (1024.0 * 1024.0)
+    halo = resolve_effective_halo_radius(model, use_context_halo)
+    in_w = int(dataset.window_size) + 2 * halo
+    bytes_per_patch = (in_w * (2 if has_energy else 1) + int(dataset.window_size)) * 4
+    est_mb = (n_samples * bytes_per_patch) / (1024.0 * 1024.0)
 
     if est_mb <= sw_patch_cache_max_mb:
-        px, py, pe = _materialize_patches(
-            dataset, full_datasets, cum_sizes, device, has_energy
+        px, py, pe, b_left, b_right = _materialize_patches(
+            dataset, full_datasets, cum_sizes, device, has_energy, halo=halo
         )
         payload: dict[str, Any] = {
             "kind": "patch_materialized",
             "x": px,
             "y": py,
             "energy": pe,
+            "halo_b_left": b_left,
+            "halo_b_right": b_right,
         }
     else:
         gather_payload = _build_gather_patch_cache(
-            dataset, full_datasets, device, has_energy
+            dataset, full_datasets, device, has_energy, halo=halo
         )
         if gather_payload is None:
             return None
@@ -304,6 +379,7 @@ def _prepare_patch_cache(
         **payload,
         "n": n_samples,
         "max_vals": dataset.max_vals.to(device),
+        "point_weights": dataset.point_weights.to(device),
         "cond": _maybe_pack_film_condition(model, cond),
         "meta": dataset.meta_list if criterion.region_weights else None,
     }
@@ -316,6 +392,7 @@ def prepare_tensor_epoch_cache(
     device: torch.device,
     *,
     sw_patch_cache_max_mb: float = 512.0,
+    use_context_halo: bool = True,
 ) -> dict[str, Any] | None:
     """Cache in-memory pair/patch tensors and FiLM cond, or return None."""
     if dataset is None or len(dataset) == 0:
@@ -345,6 +422,7 @@ def prepare_tensor_epoch_cache(
             criterion,
             device,
             sw_patch_cache_max_mb=sw_patch_cache_max_mb,
+            use_context_halo=use_context_halo,
         )
     return None
 
@@ -384,27 +462,43 @@ def _slice_patch_batch(
     idx_tensor: torch.Tensor | None,
     start: int,
     end: int,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor]:
-    """Slice or gather patch tensors and max scales from a patch cache."""
+) -> tuple[
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor | None,
+    torch.Tensor,
+    torch.Tensor,
+    HaloBounds | None,
+]:
+    """Slice or gather patch tensors, weights, and optional halo bounds."""
     sel: slice | torch.Tensor = (
         slice(start, end) if idx_tensor is None else idx_tensor
     )
+    bl_all = cache.get("halo_b_left")
+    br_all = cache.get("halo_b_right")
+    halo_bounds: HaloBounds | None = (
+        (bl_all[sel], br_all[sel])
+        if bl_all is not None and br_all is not None
+        else None
+    )
+    pw = cache["point_weights"][sel]
     if cache["kind"] == "patch_materialized":
         e_all = cache["energy"]
         be = e_all[sel] if e_all is not None else None
-        return cache["x"][sel], cache["y"][sel], be, cache["max_vals"][sel]
+        return cache["x"][sel], cache["y"][sel], be, cache["max_vals"][sel], pw, halo_bounds
 
     spec_sel = cache["spec_idx"][sel]
-    g_idx = cache["gather_idx"][sel]
-    bx = torch.gather(cache["full_x"][spec_sel], 2, g_idx)
-    by = torch.gather(cache["full_y"][spec_sel], 2, g_idx)
+    x_idx = cache["x_gather_idx"][sel]
+    y_idx = cache["y_gather_idx"][sel]
+    bx = torch.gather(cache["full_x"][spec_sel], 2, x_idx)
+    by = torch.gather(cache["full_y"][spec_sel], 2, y_idx)
     full_e = cache["full_energy"]
     be = (
-        torch.gather(full_e[spec_sel], 2, g_idx)
+        torch.gather(full_e[spec_sel], 2, x_idx)
         if full_e is not None
         else None
     )
-    return bx, by, be, cache["max_vals"][sel]
+    return bx, by, be, cache["max_vals"][sel], pw, halo_bounds
 
 
 def _slice_cached_batch(
@@ -419,6 +513,8 @@ def _slice_cached_batch(
     torch.Tensor | None,
     dict[str, torch.Tensor] | torch.Tensor | None,
     list[Any] | None,
+    torch.Tensor | None,
+    HaloBounds | None,
 ]:
     """Slice one mini-batch directly from a precomputed pair or patch cache."""
     b_cond, b_meta = _slice_cond_and_meta(
@@ -430,10 +526,12 @@ def _slice_cached_batch(
         )
         e_all = cache["energy"]
         be = e_all[sel] if e_all is not None else None
-        return cache["x"][sel], cache["y"][sel], be, None, b_cond, b_meta
+        return cache["x"][sel], cache["y"][sel], be, None, b_cond, b_meta, None, None
 
-    bx, by, be, bmax = _slice_patch_batch(cache, idx_tensor, start, end)
-    return bx, by, be, bmax, b_cond, b_meta
+    bx, by, be, bmax, bpw, bhalo = _slice_patch_batch(
+        cache, idx_tensor, start, end
+    )
+    return bx, by, be, bmax, b_cond, b_meta, bpw, bhalo
 
 
 def _step_cached_batch(
@@ -445,16 +543,20 @@ def _step_cached_batch(
         torch.Tensor | None,
         dict[str, torch.Tensor] | torch.Tensor | None,
         list[Any] | None,
+        torch.Tensor | None,
+        HaloBounds | None,
     ],
     criterion: SpectralLoss,
     optimizer: torch.optim.Optimizer | None,
     pass_model: bool,
 ) -> tuple[float, int]:
     """Execute one forward/loss (and optional backward) cached batch step."""
-    bx, by, be, bmax, bcond, bmeta = batch
+    bx, by, be, bmax, bcond, bmeta, bpw, bhalo = batch
     if optimizer is not None:
         optimizer.zero_grad(set_to_none=True)
-    yp = forward_spectral_model(model, bx, cond=bcond, energy=be)
+    yp = forward_spectral_model(
+        model, bx, cond=bcond, energy=be, halo_bounds=bhalo
+    )
     loss = calculate_batch_loss(
         criterion,
         yp,
@@ -462,6 +564,7 @@ def _step_cached_batch(
         {
             "model": model if pass_model else None,
             "max_val": bmax,
+            "point_weights": bpw,
             "meta": bmeta,
         },
     )
@@ -570,10 +673,22 @@ def run_dataloader_epoch(
             energy_dev = (
                 raw_e.to(device) if isinstance(raw_e, torch.Tensor) else None
             )
+            raw_pw = batch.get("point_weights")
+            point_w = (
+                raw_pw.to(device) if isinstance(raw_pw, torch.Tensor) else None
+            )
+            raw_hb = batch.get("halo_bounds")
+            halo_bounds: HaloBounds | None = (
+                (raw_hb[:, 0].to(device), raw_hb[:, 1].to(device))
+                if isinstance(raw_hb, torch.Tensor)
+                else None
+            )
             cond = build_batch_film_condition(model, batch, device)
             if optimizer is not None:
                 optimizer.zero_grad(set_to_none=True)
-            yp = forward_spectral_model(model, x, cond=cond, energy=energy_dev)
+            yp = forward_spectral_model(
+                model, x, cond=cond, energy=energy_dev, halo_bounds=halo_bounds
+            )
             loss = calculate_batch_loss(
                 criterion,
                 yp,
@@ -581,6 +696,7 @@ def run_dataloader_epoch(
                 {
                     "model": model if is_train else None,
                     "max_val": max_v,
+                    "point_weights": point_w,
                     "meta": batch.get("meta"),
                 },
             )
@@ -792,12 +908,14 @@ def _init_training_caches(
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Build contiguous tensor caches for train and optional val splits."""
     cap_mb = float(config.get("sw_patch_cache_max_mb", 512.0))
+    use_context_halo = bool(config.get("use_sliding_window_context_halo", True))
     train_cache = prepare_tensor_epoch_cache(
         config.get("train_dataset"),
         model,
         criterion,
         device,
         sw_patch_cache_max_mb=cap_mb,
+        use_context_halo=use_context_halo,
     )
     should_cache_val = has_val and config.get("val_eval_fn") is None
     val_cache = (
@@ -807,6 +925,7 @@ def _init_training_caches(
             criterion,
             device,
             sw_patch_cache_max_mb=cap_mb,
+            use_context_halo=use_context_halo,
         )
         if should_cache_val
         else None

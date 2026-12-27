@@ -36,6 +36,7 @@ from schemas.stage_contracts import (
     thaw_config_copy,
     validate_stage_transition,
 )
+from utility.patching import resolve_sw_context_halo
 from utility.quantification import populate_bundle_quantification_columns
 from utility.standardize import restore_prediction_standardization
 
@@ -387,6 +388,9 @@ def _train_single_region_pipeline(
             model=train_res.model,
             window_size=window_size_points,
             stride=stride_points,
+            use_sliding_window_context_halo=resolve_sw_context_halo(
+                train_res.config
+            ),
         )
         if is_sw
         else TrainedModelEntry(model=train_res.model)

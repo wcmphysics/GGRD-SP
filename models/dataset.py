@@ -13,7 +13,10 @@ from torch.utils.data import DataLoader, Dataset, Sampler
 
 from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
 from schemas.contracts import DatasetBundle
-from utility.patching import calculate_window_points
+from utility.patching import (
+    calculate_window_points,
+    compute_window_overlap_counts,
+)
 
 
 def _compute_window_starts(n_points: int, window_size: int, stride: int) -> list[int]:
@@ -270,18 +273,28 @@ class SpectrumPatchDataset(Dataset):
         meta_list: list[dict[str, Any]] = []
         energy_bounds_list: list[list[float]] = []
         region_energy_bounds_list: list[list[float]] = []
+        raw_weights_list: list[np.ndarray] = []
+        spec_lengths_list: list[int] = []
 
         for idx in range(running):
             item = self._get_full_spectrum_item(idx)
             x_t = item["x"]
             y_t = item["y"]
+            spec_len = int(x_t.shape[-1])
             start_indices = _compute_window_starts(
-                int(x_t.shape[-1]), window_size, stride
+                spec_len, window_size, stride
             )
             n_win = len(start_indices)
+            counts = compute_window_overlap_counts(
+                spec_len, start_indices, window_size
+            )
 
             for s in start_indices:
                 patch_indices.append((idx, s, s + window_size))
+                raw_weights_list.append(
+                    1.0 / (float(spec_len) * counts[s : s + window_size])
+                )
+                spec_lengths_list.append(spec_len)
 
             scale_ref = float(torch.amax(torch.abs(y_t)).item())
             max_val = max(scale_ref, 1e-12)
@@ -312,6 +325,16 @@ class SpectrumPatchDataset(Dataset):
             raise ValueError("No patches could be extracted from the dataset.")
 
         self.patch_indices = patch_indices
+        self.num_source_spectra = running
+        self.context_halo = 0
+        self.spectrum_lengths = torch.tensor(
+            spec_lengths_list, dtype=torch.long
+        )
+        self._raw_point_weights = torch.as_tensor(
+            np.stack(raw_weights_list, axis=0), dtype=torch.float32
+        ).unsqueeze(1)
+        scale = float(len(patch_indices)) / float(max(running, 1))
+        self.point_weights = self._raw_point_weights * scale
         self.max_vals = torch.tensor(
             max_vals_list, dtype=torch.float32
         ).view(-1, 1, 1)
@@ -325,6 +348,14 @@ class SpectrumPatchDataset(Dataset):
 
     def __len__(self) -> int:
         return len(self.patch_indices)
+
+    def set_context_halo(self, halo: int) -> None:
+        """Configure true-context halo points fetched per patch side."""
+        if isinstance(halo, bool) or not isinstance(halo, int) or halo < 0:
+            raise ValueError(
+                f"context_halo must be a non-negative integer, got {halo!r}."
+            )
+        self.context_halo = halo
 
     def _get_full_spectrum_item(self, global_spec_idx: int) -> dict[str, Any]:
         """Retrieve full spectrum across single or concatenated datasets."""
@@ -442,6 +473,20 @@ class SpectrumPatchDataset(Dataset):
         merged.full_dataset = cls._build_merged_full_dataset(merged.full_datasets)
 
         merged.patch_indices = cls._offset_patch_indices(datasets)
+        merged.num_source_spectra = sum(
+            d.num_source_spectra for d in datasets
+        )
+        merged.context_halo = datasets[0].context_halo
+        merged.spectrum_lengths = torch.cat(
+            [d.spectrum_lengths for d in datasets], dim=0
+        )
+        merged._raw_point_weights = torch.cat(
+            [d._raw_point_weights for d in datasets], dim=0
+        )
+        scale = float(len(merged.patch_indices)) / float(
+            max(merged.num_source_spectra, 1)
+        )
+        merged.point_weights = merged._raw_point_weights * scale
         merged.max_vals = torch.cat([d.max_vals for d in datasets], dim=0)
         merged.energy_bounds = torch.cat(
             [d.energy_bounds for d in datasets], dim=0
@@ -452,18 +497,48 @@ class SpectrumPatchDataset(Dataset):
         merged.meta_list = [m for d in datasets for m in d.meta_list]
         return merged
 
+    def _slice_with_halo(
+        self,
+        tensor: torch.Tensor,
+        start: int,
+        end: int,
+        halo: int,
+    ) -> torch.Tensor:
+        """Slice tensor with clamped halo neighbors on both ends."""
+        seq_len = int(tensor.shape[-1])
+        idx = torch.arange(
+            start - halo, end + halo, dtype=torch.long, device=tensor.device
+        ).clamp(0, seq_len - 1)
+        return tensor[..., idx]
+
     def __getitem__(self, idx: int) -> dict[str, Any]:
         spec_idx, s, e = self.patch_indices[idx]
         item = self._get_full_spectrum_item(spec_idx)
+        halo = self.context_halo
+        x_slice = (
+            self._slice_with_halo(item["x"], s, e, halo)
+            if halo > 0
+            else item["x"][..., s:e]
+        )
         ret: dict[str, Any] = {
-            "x": item["x"][..., s:e],
+            "x": x_slice,
             "y": item["y"][..., s:e],
             "max_val": self.max_vals[idx],
+            "point_weights": self.point_weights[idx],
             "energy_bounds": self.energy_bounds[idx],
             "region_energy_bounds": self.region_energy_bounds[idx],
         }
+        if halo > 0:
+            spec_len = int(item["x"].shape[-1])
+            ret["halo_bounds"] = torch.tensor(
+                [halo - s, halo + (spec_len - 1) - s], dtype=torch.long
+            )
         if item.get("energy") is not None:
-            ret["energy"] = item["energy"][..., s:e]
+            ret["energy"] = (
+                self._slice_with_halo(item["energy"], s, e, halo)
+                if halo > 0
+                else item["energy"][..., s:e]
+            )
         if self.meta_list and idx < len(self.meta_list):
             ret["meta"] = self.meta_list[idx]
         return ret

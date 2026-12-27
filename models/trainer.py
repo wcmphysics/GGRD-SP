@@ -25,6 +25,7 @@ from models.factory import (
     instantiate_model,
     validate_registered_model_capabilities,
 )
+from models.halo import resolve_effective_halo_radius
 from models.layers import (
     resolve_model_device,
     validate_odd_kernel_size,
@@ -39,7 +40,10 @@ from schemas.common import GlobalConfig
 from schemas.contracts import RegionTrainResult
 from schemas.model_specs import FIXED_LENGTH_MODEL_TYPES
 from schemas.training import CostConfig, FiLMConfig, TrainConfig
-from utility.patching import resolve_window_weight_mode
+from utility.patching import (
+    resolve_sw_context_halo,
+    resolve_window_weight_mode,
+)
 
 
 def _validate_scheduler_bounds(
@@ -142,6 +146,12 @@ def _setup_loss_criterion(cfg: dict[str, Any], l2_weight: float) -> SpectralLoss
         criterion = copy.copy(passed_criterion)
         if "l2_weight" in cfg and hasattr(criterion, "l2_weight"):
             criterion.l2_weight = l2_weight
+        if "balance_sliding_window_loss" in cfg and hasattr(
+            criterion, "balance_sliding_window_loss"
+        ):
+            criterion.balance_sliding_window_loss = bool(
+                cfg["balance_sliding_window_loss"]
+            )
         return criterion
     return SpectralLoss(config={**cfg, "l2_weight": l2_weight})
 
@@ -366,6 +376,7 @@ def _package_training_result(
             "window_size": exec_meta["w_size"],
             "stride": exec_meta["s_step"],
             "seq_len": exec_meta["seq_len"],
+            "use_sliding_window_context_halo": exec_meta["use_context_halo"],
         }
     )
     return RegionTrainResult(
@@ -415,12 +426,20 @@ def train_model_region(
     train_defaults = TrainConfig()
     epochs = int(cfg.get("epochs", train_defaults.epochs))
     batch_size = int(cfg.get("batch_size", train_defaults.batch_size))
+    use_context_halo = resolve_sw_context_halo(
+        cfg, default=train_defaults.use_sliding_window_context_halo
+    )
+    if use_sw and isinstance(train_loader.dataset, SpectrumPatchDataset):
+        train_loader.dataset.set_context_halo(
+            resolve_effective_halo_radius(model, use_context_halo)
+        )
     eval_cfg = {
         "device": device,
         "window_size": w_size,
         "stride": s_step,
         "clamp_non_negative": bool(cfg.get("clamp_non_negative", True)),
         "window_weight_mode": resolve_window_weight_mode(cfg),
+        "use_sliding_window_context_halo": use_context_halo,
         "batch_size": max(batch_size, 256),
     }
     val_eval_fn = (
@@ -441,6 +460,7 @@ def train_model_region(
                 "sw_patch_cache_max_mb", train_defaults.sw_patch_cache_max_mb
             )
         ),
+        "use_sliding_window_context_halo": use_context_halo,
         "train_dataset": train_loader.dataset,
         "val_dataset": val_dataset,
         "val_eval_fn": val_eval_fn,
@@ -458,6 +478,7 @@ def train_model_region(
         "w_size": w_size,
         "s_step": s_step,
         "seq_len": seq_len,
+        "use_context_halo": use_context_halo,
     }
     return _package_training_result(
         model, best_loss, best_epoch, history, cfg, lr_params, exec_meta
