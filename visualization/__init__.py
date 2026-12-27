@@ -9,6 +9,7 @@ from visualization.dispatcher import (
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_energy_shift import (
     plot_energy_shift_diagnostics,
+    plot_energy_shift_vs_binding_energy,
     plot_energy_shift_vs_die,
     plot_energy_shift_vs_time,
     plot_target_vs_source_peak_energy,
@@ -95,6 +96,7 @@ __all__ = [
     "plot_denoise_comparison",
     "plot_denoise_spectrum_comparison",
     "plot_energy_shift_diagnostics",
+    "plot_energy_shift_vs_binding_energy",
     "plot_energy_shift_vs_die",
     "plot_energy_shift_vs_time",
     "plot_flux_and_averaged_intensity_vs_time",

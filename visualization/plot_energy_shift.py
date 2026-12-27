@@ -1,10 +1,10 @@
 """Diagnostic plots for cross-tool XPS binding-energy shifts.
 
-Provides three region-faceted diagnostic figures grouped by measurement
-code (``material``):
+Provides four diagnostic figures grouped by measurement code (``material``):
 1. ``delta_e`` vs. measurement ``time``
 2. ``delta_e`` vs. ``die``
 3. ``target_peak_energy`` vs. ``source_peak_energy``
+4. ``delta_e`` vs. ``source_peak_energy`` across all regions
 """
 
 from typing import Any
@@ -25,6 +25,7 @@ __all__ = [
     "plot_energy_shift_vs_time",
     "plot_energy_shift_vs_die",
     "plot_target_vs_source_peak_energy",
+    "plot_energy_shift_vs_binding_energy",
     "plot_energy_shift_diagnostics",
 ]
 
@@ -242,11 +243,96 @@ def plot_target_vs_source_peak_energy(
     return fig
 
 
+def _annotate_region_shift_clusters(
+    ax: plt.Axes,
+    df_shifts: pd.DataFrame,
+) -> None:
+    """Place each region label near its mean (source_peak_energy, delta_e)."""
+    grouped = df_shifts.groupby("region", observed=True)[
+        ["source_peak_energy", "delta_e"]
+    ].mean()
+    for region_name, row in grouped.iterrows():
+        x_val = float(row["source_peak_energy"])
+        y_val = float(row["delta_e"])
+        if np.isfinite(x_val) and np.isfinite(y_val):
+            ax.annotate(
+                str(region_name),
+                xy=(x_val, y_val),
+                xytext=(0, 8),
+                textcoords="offset points",
+                ha="center",
+                va="bottom",
+                fontsize=9,
+                fontweight="bold",
+                color="#333333",
+            )
+
+
+def plot_energy_shift_vs_binding_energy(
+    df_shifts: pd.DataFrame,
+    plot_config: dict[str, Any] | None = None,
+) -> plt.Figure:
+    """Plot peak energy shift (target - source) vs. binding energy across regions."""
+    check_meta(
+        df_shifts,
+        {"region", "source_peak_energy", "delta_e", "material"},
+        name="df_shifts",
+    )
+    cfg = plot_config or {}
+    codes = sorted(df_shifts["material"].astype(str).unique())
+    colors = _code_color_map(codes)
+
+    fig, ax = plt.subplots(figsize=(8.2, 5.2))
+    for code in codes:
+        c_sub = df_shifts[df_shifts["material"].astype(str) == code]
+        if c_sub.empty:
+            continue
+        ax.scatter(
+            c_sub["source_peak_energy"],
+            c_sub["delta_e"],
+            color=colors[code],
+            s=24,
+            alpha=0.55,
+            edgecolors="none",
+        )
+        means = (
+            c_sub.groupby("region", observed=True)[
+                ["source_peak_energy", "delta_e"]
+            ]
+            .mean()
+            .sort_values("source_peak_energy")
+        )
+        ax.plot(
+            means["source_peak_energy"].to_numpy(dtype=float),
+            means["delta_e"].to_numpy(dtype=float),
+            color=colors[code],
+            marker="D",
+            markersize=6,
+            linewidth=1.5,
+            alpha=0.95,
+        )
+
+    _annotate_region_shift_clusters(ax, df_shifts)
+    _apply_delta_e_ylim_and_zero_line(ax, df_shifts["delta_e"])
+    ax.set_xlabel("Source Peak Binding Energy (eV)")
+    ax.set_ylabel("Delta E (eV) [target - source]")
+    ax.grid(True, linestyle="--", alpha=0.4)
+
+    _add_shared_code_legend(fig, codes, colors)
+    finish_fig(
+        fig,
+        cfg,
+        title=cfg.get("title", "Energy Shift vs. Binding Energy Across Regions"),
+        tight_layout_rect=(0.0, 0.0, 0.86, 0.94),
+    )
+    return fig
+
+
 def plot_energy_shift_diagnostics(
     df_shifts: pd.DataFrame,
     plot_config: dict[str, Any] | None = None,
 ) -> list[plt.Figure]:
-    """Render all three binding-energy shift diagnostic figures."""
+    """Render all four binding-energy shift diagnostic figures."""
     if not isinstance(df_shifts, pd.DataFrame):
         raise TypeError(
             "plot_energy_shift_diagnostics requires df_shifts to be a "
@@ -260,13 +346,16 @@ def plot_energy_shift_diagnostics(
     time_cfg = {**cfg}
     die_cfg = {**cfg}
     scatter_cfg = {**cfg}
+    be_cfg = {**cfg}
     if out_dir:
         time_cfg["save_path"] = f"{out_dir}/energy_shift_vs_time.png"
         die_cfg["save_path"] = f"{out_dir}/energy_shift_vs_die.png"
         scatter_cfg["save_path"] = f"{out_dir}/energy_shift_target_vs_source.png"
+        be_cfg["save_path"] = f"{out_dir}/energy_shift_vs_binding_energy.png"
 
     return [
         plot_energy_shift_vs_time(df_shifts, time_cfg),
         plot_energy_shift_vs_die(df_shifts, die_cfg),
         plot_target_vs_source_peak_energy(df_shifts, scatter_cfg),
+        plot_energy_shift_vs_binding_energy(df_shifts, be_cfg),
     ]
