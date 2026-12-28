@@ -581,6 +581,10 @@ film:
   encode_relative_intensity: false
   # Encode subject element vocabulary vector
   encode_elements: true
+  # Encode per-die major peak binding energies scaled by energy_scale_ev
+  encode_peak_positions: false
+  # Encode per-die Shirley chemical composition fractions (MUST be false for 1homo)
+  encode_chemical_composition: false
   # Encode film thickness metadata (nm)
   encode_thickness: false
   # Encode deposition temperature metadata (deg C)
@@ -995,6 +999,8 @@ second_stage:
     encode_region: false
     encode_relative_intensity: false
     encode_elements: false
+    encode_peak_positions: false
+    encode_chemical_composition: false
     encode_thickness: true
     encode_temperature: true
     die_position_scale_mm: 150.0

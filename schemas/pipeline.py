@@ -80,7 +80,11 @@ def _validate_one_homo_film(
         return
     forbidden = [
         k
-        for k in ("encode_flux", "encode_relative_intensity")
+        for k in (
+            "encode_flux",
+            "encode_relative_intensity",
+            "encode_chemical_composition",
+        )
         if getattr(film, k)
     ]
     if forbidden:

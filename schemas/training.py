@@ -49,6 +49,8 @@ class FiLMConfig(BaseModel):
     encode_region: bool = True
     encode_relative_intensity: bool = True
     encode_elements: bool = True
+    encode_peak_positions: bool = False
+    encode_chemical_composition: bool = False
     encode_thickness: bool = False
     encode_temperature: bool = False
     die_position_scale_mm: float = Field(150.0, gt=0.0)
@@ -688,6 +690,8 @@ def _default_second_stage_film() -> FiLMConfig:
         encode_region=False,
         encode_relative_intensity=False,
         encode_elements=False,
+        encode_peak_positions=False,
+        encode_chemical_composition=False,
         encode_thickness=True,
         encode_temperature=True,
         hidden_dim=16,

@@ -27,11 +27,13 @@ film:
   die_position_scale_mm: 150.0
   die_z_offset_mm: 0.0
   die_z_scale_mm: 1.0
+  encode_chemical_composition: false
   encode_die: true
   encode_die_position: true
   encode_elements: true
   encode_energy: true
   encode_flux: true
+  encode_peak_positions: false
   encode_region: true
   encode_relative_intensity: true
   encode_temperature: false
@@ -125,11 +127,13 @@ second_stage:
     die_position_scale_mm: 150.0
     die_z_offset_mm: 0.0
     die_z_scale_mm: 1.0
+    encode_chemical_composition: false
     encode_die: false
     encode_die_position: false
     encode_elements: false
     encode_energy: false
     encode_flux: false
+    encode_peak_positions: false
     encode_region: false
     encode_relative_intensity: false
     encode_temperature: true

@@ -1835,6 +1835,16 @@
           "title": "Encode Elements",
           "type": "boolean"
         },
+        "encode_peak_positions": {
+          "default": false,
+          "title": "Encode Peak Positions",
+          "type": "boolean"
+        },
+        "encode_chemical_composition": {
+          "default": false,
+          "title": "Encode Chemical Composition",
+          "type": "boolean"
+        },
         "encode_thickness": {
           "default": false,
           "title": "Encode Thickness",

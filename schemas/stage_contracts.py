@@ -90,6 +90,8 @@ _STAGE_10_OPTIONAL_PRODUCES: frozenset[str] = frozenset(
         "target_tool_index",
         "region_index",
         "element_bitmask",
+        "die_peak_positions",
+        "die_chemical_composition",
         "die_x",
         "die_y",
         "die_z",
@@ -280,10 +282,12 @@ STAGE_COLUMN_CONTRACTS: Mapping[str, StageColumnContract] = MappingProxyType(
                     "target_tool_index",
                     "region_index",
                     "element_bitmask",
+                    "die_peak_positions",
                     "time_standardized",
                     "total_flux_single_die_standardized",
                 }
             ),
+            optional_produces=frozenset({"die_chemical_composition"}),
         ),
         "stage_5b_normalization": StageColumnContract(
             stage_id="stage_5b_normalization",

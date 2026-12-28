@@ -7,3 +7,4 @@ train_config:
 film:
   encode_relative_intensity: false
   encode_flux: false
+  encode_chemical_composition: false
