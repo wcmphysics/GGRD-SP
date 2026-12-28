@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=../config/experiment.schema.json
-# Paired PMG (1st train/val) -> PMG_E1 (2nd train) -> PMG_E2 (2nd val/test)
+# Paired PMG_QC (1st train/val) -> PMG_E1 (2nd train) -> PMG_E2 (2nd val/test)
 global:
   model_type: resnet
 
 data_generation:
   seed: 42
-  materials:
+  subjects:
     PMG_E1:
       regions: ["Ti2p", "N1s", "O1s", "Cl2p", "Si2p"]
       wafer_properties:
@@ -94,8 +94,8 @@ data_generation:
             - {center: 99.3, amplitude: 88.0, fwhm: 0.9, eta: 0.25}
             - {center: 99.9, amplitude: 44.0, fwhm: 0.9, eta: 0.25}
             - {center: 102.8, amplitude: 78.0, fwhm: 1.5, eta: 0.3}
-  material_recipes:
-    PMG:
+  subject_recipes:
+    PMG_QC:
       TiN_RCP:
         K4: 24
         J5: 22
@@ -109,16 +109,16 @@ data_generation:
         J5: 10
 
 pairing:
-  material_time_threshold_hours:
-    PMG: 12.0
+  subject_time_threshold_hours:
+    PMG_QC: 12.0
     PMG_E1: 12.0
     PMG_E2: 12.0
 
 splitting:
-  method: material
+  method: subject
   seed: 42
-  material_splits:
-    PMG:
+  subject_splits:
+    PMG_QC:
       train: 0.7
       val: 0.3
     PMG_E1:
@@ -129,9 +129,9 @@ splitting:
 second_stage:
   enabled: true
   splitting:
-    method: material
+    method: subject
     seed: 42
-    material_splits:
+    subject_splits:
       PMG_E1:
         train: 1.0
       PMG_E2:

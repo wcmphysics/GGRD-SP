@@ -1,12 +1,12 @@
 # yaml-language-server: $schema=../config/experiment.schema.json
-# Paired ALO (train/val) -> ALO_E (test) cross-material experiment
+# Paired ALO_QC (train/val) -> ALO_E (test) cross-subject experiment
 global:
   model_type: 1homo
   example_region: Al2p
 
 data_generation:
-  material_recipes:
-    ALO:
+  subject_recipes:
+    ALO_QC:
       ALO_RCP:
         K4: 30
         J5: 28
@@ -16,14 +16,14 @@ data_generation:
         J5: 14
 
 pairing:
-  material_time_threshold_hours:
-    ALO: 12.0
+  subject_time_threshold_hours:
+    ALO_QC: 12.0
     ALO_E: 12.0
 
 splitting:
-  method: material
-  material_splits:
-    ALO:
+  method: subject
+  subject_splits:
+    ALO_QC:
       train: 0.7
       val: 0.3
     ALO_E:

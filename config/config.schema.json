@@ -1047,14 +1047,14 @@
     },
     "DataGenerationConfig": {
       "additionalProperties": true,
-      "description": "Synthetic multi-material and recipe-driven generation parameters.",
+      "description": "Synthetic multi-subject and recipe-driven generation parameters.",
       "properties": {
-        "materials": {
+        "subjects": {
           "additionalProperties": {
-            "$ref": "#/$defs/MaterialGenerationSpec"
+            "$ref": "#/$defs/SubjectGenerationSpec"
           },
           "minProperties": 1,
-          "title": "Materials",
+          "title": "Subjects",
           "type": "object"
         },
         "recipes": {
@@ -1088,7 +1088,7 @@
           "title": "Recipes",
           "type": "object"
         },
-        "material_recipes": {
+        "subject_recipes": {
           "additionalProperties": {
             "additionalProperties": {
               "additionalProperties": {
@@ -1099,7 +1099,7 @@
             "type": "object"
           },
           "minProperties": 1,
-          "title": "Material Recipes",
+          "title": "Subject Recipes",
           "type": "object"
         },
         "n_die": {
@@ -1220,9 +1220,9 @@
         }
       },
       "required": [
-        "materials",
+        "subjects",
         "recipes",
-        "material_recipes"
+        "subject_recipes"
       ],
       "title": "DataGenerationConfig",
       "type": "object"
@@ -1433,7 +1433,7 @@
           "default": null,
           "title": "Target Tool"
         },
-        "material": {
+        "subject": {
           "anyOf": [
             {
               "type": "string"
@@ -1443,7 +1443,7 @@
             }
           ],
           "default": null,
-          "title": "Material"
+          "title": "Subject"
         },
         "snr_definition": {
           "default": "range",
@@ -2140,9 +2140,9 @@
       "additionalProperties": true,
       "description": "Global experiment and pipeline execution parameters.",
       "properties": {
-        "material": {
+        "subject": {
           "default": "all",
-          "title": "Material",
+          "title": "Subject",
           "type": "string"
         },
         "model_type": {
@@ -2192,80 +2192,6 @@
         }
       },
       "title": "GlobalConfig",
-      "type": "object"
-    },
-    "MaterialGenerationSpec": {
-      "additionalProperties": true,
-      "description": "Active spectral regions and optional physics overrides for a material.",
-      "properties": {
-        "regions": {
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "title": "Regions",
-          "type": "array"
-        },
-        "relative_strengths": {
-          "additionalProperties": {
-            "type": "number"
-          },
-          "title": "Relative Strengths",
-          "type": "object"
-        },
-        "region_profiles": {
-          "additionalProperties": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "title": "Region Profiles",
-          "type": "object"
-        },
-        "wafer_properties": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WaferPropertiesOverrideConfig"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        }
-      },
-      "required": [
-        "regions"
-      ],
-      "title": "MaterialGenerationSpec",
-      "type": "object"
-    },
-    "MaterialSplitRatios": {
-      "additionalProperties": false,
-      "description": "Per-material train/val/test split ratios summing to 1.0.",
-      "properties": {
-        "train": {
-          "default": 0.0,
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Train",
-          "type": "number"
-        },
-        "val": {
-          "default": 0.0,
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Val",
-          "type": "number"
-        },
-        "test": {
-          "default": 0.0,
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Test",
-          "type": "number"
-        }
-      },
-      "title": "MaterialSplitRatios",
       "type": "object"
     },
     "MetricsReportConfig": {
@@ -2528,11 +2454,11 @@
           "title": "Time Threshold Hours",
           "type": "number"
         },
-        "material_time_threshold_hours": {
+        "subject_time_threshold_hours": {
           "additionalProperties": {
             "type": "number"
           },
-          "title": "Material Time Threshold Hours",
+          "title": "Subject Time Threshold Hours",
           "type": "object"
         },
         "method": {
@@ -2568,7 +2494,7 @@
           "default": null,
           "title": "Target Tool"
         },
-        "material": {
+        "subject": {
           "anyOf": [
             {
               "type": "string"
@@ -2578,7 +2504,7 @@
             }
           ],
           "default": null,
-          "title": "Material"
+          "title": "Subject"
         },
         "match_t7_code": {
           "default": true,
@@ -2997,7 +2923,7 @@
       "additionalProperties": true,
       "description": "Shirley background subtraction and atomic percentage calculation.",
       "properties": {
-        "material": {
+        "subject": {
           "anyOf": [
             {
               "type": "string"
@@ -3007,7 +2933,7 @@
             }
           ],
           "default": null,
-          "title": "Material"
+          "title": "Subject"
         },
         "measurement_id": {
           "anyOf": [
@@ -3251,7 +3177,7 @@
           "enum": [
             "random",
             "direct",
-            "material"
+            "subject"
           ],
           "title": "Method",
           "type": "string"
@@ -3341,11 +3267,11 @@
           "default": null,
           "title": "Direct Assignment"
         },
-        "material_splits": {
+        "subject_splits": {
           "anyOf": [
             {
               "additionalProperties": {
-                "$ref": "#/$defs/MaterialSplitRatios"
+                "$ref": "#/$defs/SubjectSplitRatios"
               },
               "type": "object"
             },
@@ -3354,7 +3280,7 @@
             }
           ],
           "default": null,
-          "title": "Material Splits"
+          "title": "Subject Splits"
         }
       },
       "title": "SplittingConfig",
@@ -3389,6 +3315,95 @@
         }
       },
       "title": "StandardizationConfig",
+      "type": "object"
+    },
+    "SubjectGenerationSpec": {
+      "additionalProperties": true,
+      "description": "Active spectral regions and optional physics/element overrides for a subject.",
+      "properties": {
+        "regions": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Regions",
+          "type": "array"
+        },
+        "elements": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Elements"
+        },
+        "relative_strengths": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Relative Strengths",
+          "type": "object"
+        },
+        "region_profiles": {
+          "additionalProperties": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Region Profiles",
+          "type": "object"
+        },
+        "wafer_properties": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaferPropertiesOverrideConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "regions"
+      ],
+      "title": "SubjectGenerationSpec",
+      "type": "object"
+    },
+    "SubjectSplitRatios": {
+      "additionalProperties": false,
+      "description": "Per-subject train/val/test split ratios summing to 1.0.",
+      "properties": {
+        "train": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Train",
+          "type": "number"
+        },
+        "val": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Val",
+          "type": "number"
+        },
+        "test": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Test",
+          "type": "number"
+        }
+      },
+      "title": "SubjectSplitRatios",
       "type": "object"
     },
     "ToolOffsetConfig": {
@@ -3968,7 +3983,7 @@
     },
     "WaferPropertiesOverrideConfig": {
       "additionalProperties": true,
-      "description": "Optional per-material override for wafer property ranges.",
+      "description": "Optional per-subject override for wafer property ranges.",
       "properties": {
         "thickness_range": {
           "anyOf": [

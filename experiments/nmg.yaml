@@ -1,20 +1,20 @@
 # yaml-language-server: $schema=../config/experiment.schema.json
-# Standalone NMG experiment (train=0.5, val=0.2, test=0.3)
+# Standalone NMG_QC experiment (train=0.5, val=0.2, test=0.3)
 data_generation:
-  material_recipes:
-    NMG:
+  subject_recipes:
+    NMG_QC:
       NMG_RCP:
         K4: 30
         J5: 28
 
 pairing:
-  material_time_threshold_hours:
-    NMG: 12.0
+  subject_time_threshold_hours:
+    NMG_QC: 12.0
 
 splitting:
-  method: material
-  material_splits:
-    NMG:
+  method: subject
+  subject_splits:
+    NMG_QC:
       train: 0.5
       val: 0.2
       test: 0.3

@@ -1,24 +1,24 @@
 # yaml-language-server: $schema=../config/experiment.schema.json
-# Standalone ALO experiment (train=0.5, val=0.2, test=0.3)
+# Standalone ALO_QC experiment (train=0.5, val=0.2, test=0.3)
 global:
   model_type: 1homo
   example_region: Al2p
 
 data_generation:
-  material_recipes:
-    ALO:
+  subject_recipes:
+    ALO_QC:
       ALO_RCP:
         K4: 30
         J5: 28
 
 pairing:
-  material_time_threshold_hours:
-    ALO: 12.0
+  subject_time_threshold_hours:
+    ALO_QC: 12.0
 
 splitting:
-  method: material
-  material_splits:
-    ALO:
+  method: subject
+  subject_splits:
+    ALO_QC:
       train: 0.5
       val: 0.2
       test: 0.3

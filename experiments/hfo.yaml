@@ -1,24 +1,24 @@
 # yaml-language-server: $schema=../config/experiment.schema.json
-# Standalone HFO experiment (train=0.5, val=0.2, test=0.3)
+# Standalone HFO_QC experiment (train=0.5, val=0.2, test=0.3)
 global:
   model_type: 1homo
   example_region: Hf4f
 
 data_generation:
-  material_recipes:
-    HFO:
+  subject_recipes:
+    HFO_QC:
       HFO_RCP:
         K4: 30
         J5: 28
 
 pairing:
-  material_time_threshold_hours:
-    HFO: 12.0
+  subject_time_threshold_hours:
+    HFO_QC: 12.0
 
 splitting:
-  method: material
-  material_splits:
-    HFO:
+  method: subject
+  subject_splits:
+    HFO_QC:
       train: 0.5
       val: 0.2
       test: 0.3

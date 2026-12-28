@@ -46,7 +46,7 @@ film:
 global:
   apply_denoise: false
   example_region: Ti2p
-  material: all
+  subject: all
   model_type: resnet
   output_directory: output
   source_tool: K4
@@ -86,8 +86,8 @@ normalization:
   eps: 1.0e-06
   normalization_mode: by_mean_intensity_single_die
 pairing:
-  material_time_threshold_hours:
-    PMG: 12.0
+  subject_time_threshold_hours:
+    PMG_QC: 12.0
     PMG_E: 12.0
   method: optimal
   time_threshold_hours: 12.0
@@ -149,8 +149,8 @@ second_stage:
   prediction:
     clamp_non_negative: true
   splitting:
-    material_splits: {}
-    method: material
+    subject_splits: {}
+    method: subject
     seed: null
   train_config:
     batch_size: 32
@@ -169,13 +169,13 @@ second_stage:
     verbose: true
   unified_model: null
 splitting:
-  material_splits:
-    PMG:
+  subject_splits:
+    PMG_QC:
       train: 0.7
       val: 0.3
     PMG_E:
       test: 1.0
-  method: material
+  method: subject
   seed: null
 standardization:
   enabled: true

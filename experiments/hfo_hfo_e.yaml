@@ -1,12 +1,12 @@
 # yaml-language-server: $schema=../config/experiment.schema.json
-# Paired HFO (train/val) -> HFO_E (test) cross-material experiment
+# Paired HFO_QC (train/val) -> HFO_E (test) cross-subject experiment
 global:
   model_type: 1homo
   example_region: Hf4f
 
 data_generation:
-  material_recipes:
-    HFO:
+  subject_recipes:
+    HFO_QC:
       HFO_RCP:
         K4: 30
         J5: 28
@@ -16,14 +16,14 @@ data_generation:
         J5: 14
 
 pairing:
-  material_time_threshold_hours:
-    HFO: 12.0
+  subject_time_threshold_hours:
+    HFO_QC: 12.0
     HFO_E: 12.0
 
 splitting:
-  method: material
-  material_splits:
-    HFO:
+  method: subject
+  subject_splits:
+    HFO_QC:
       train: 0.7
       val: 0.3
     HFO_E:

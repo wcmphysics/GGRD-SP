@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=../config/experiment.schema.json
-# Full reference experiment template for GGRD-SP (model_type: 1homo, PMG/PMG_E).
+# Full reference experiment template for GGRD-SP (model_type: 1homo, PMG_QC/PMG_E).
 # Lists EVERY configurable variable defined in schemas/ with brief comments.
 # Copy to experiments/<name>.yaml (trimming unchanged keys if desired) and run:
 #   .\.venv\Scripts\python.exe main.py --experiment '<name>.yaml'
@@ -8,8 +8,8 @@
 # Stage 0: Global pipeline settings
 # ==============================================================================
 global:
-  # Material filter ("all" uses all scheduled materials, or e.g. "PMG")
-  material: "all"
+  # Subject filter ("all" uses all scheduled subjects, or e.g. "PMG_QC")
+  subject: "all"
   # Architecture key: resnet, resnet_1homo, unet, unet_1homo, aspp, aspp_1homo,
   # inception_time, tcn, fpn, aspp_with_transformer, 1homo, mlp, mlp_1homo,
   # basis_mlp, or basis_mlp_1homo
@@ -32,14 +32,16 @@ global:
   output_directory: "output"
 
 # ==============================================================================
-# Stage 1: Synthetic data generation (PMG and PMG_E)
+# Stage 1: Synthetic data generation (PMG_QC and PMG_E)
 # ==============================================================================
 data_generation:
-  # Per-material orbital regions, relative strengths, peaks, and wafer ranges
-  materials:
-    PMG:
-      # Ordered core-level regions measured on PMG (QC recipe)
+  # Per-subject orbital regions, relative strengths, peaks, and wafer ranges
+  subjects:
+    PMG_QC:
+      # Ordered core-level regions measured on PMG_QC (QC recipe)
       regions: ["Ti2p", "N1s", "O1s", "Cl2p", "Si2p"]
+      # Optional explicit element symbols overriding SUBJECT_COMPOSITIONS
+      elements: null
       # Relative signal intensity scaling per region
       relative_strengths:
         Ti2p: 8.5
@@ -47,7 +49,7 @@ data_generation:
         O1s: 5.5
         Cl2p: 0.8
         Si2p: 2.0
-      # Optional per-material wafer property range override (min <= max)
+      # Optional per-subject wafer property range override (min <= max)
       wafer_properties:
         # Film thickness range in nm (must satisfy 0 < min <= max)
         thickness_range: [3.0, 3.0]
@@ -94,6 +96,8 @@ data_generation:
     PMG_E:
       # Ordered core-level regions measured on PMG_E (EXP shifted composition)
       regions: ["Ti2p", "N1s", "O1s", "Cl2p", "Si2p"]
+      # Optional explicit element symbols overriding SUBJECT_COMPOSITIONS
+      elements: null
       # Relative signal intensity scaling per region
       relative_strengths:
         Ti2p: 8.5
@@ -147,9 +151,9 @@ data_generation:
       O1s: [526.0, 536.0]
       Cl2p: [196.0, 206.0]
       Si2p: [97.0, 107.0]
-  # Measurement schedule: material -> recipe -> {tool: session_count}
-  material_recipes:
-    PMG:
+  # Measurement schedule: subject -> recipe -> {tool: session_count}
+  subject_recipes:
+    PMG_QC:
       TiN_RCP:
         K4: 30
         J5: 28
@@ -200,7 +204,7 @@ data_generation:
     enabled: true
     # Step height fraction relative to peak integral in [0.0, 1.0]
     step_ratio: 0.10
-  # Default wafer property ranges when not overridden per material
+  # Default wafer property ranges when not overridden per subject
   wafer_properties:
     # Default film thickness range [min, max] in nm (min > 0)
     thickness_range: [3.0, 3.0]
@@ -213,9 +217,9 @@ data_generation:
 pairing:
   # Default maximum time gap between paired source/target sessions (hours)
   time_threshold_hours: 12.0
-  # Per-material pairing time threshold overrides (hours, > 0)
-  material_time_threshold_hours:
-    PMG: 12.0
+  # Per-subject pairing time threshold overrides (hours, > 0)
+  subject_time_threshold_hours:
+    PMG_QC: 12.0
     PMG_E: 12.0
   # Bipartite matching strategy: "optimal" or "greedy"
   method: "optimal"
@@ -223,8 +227,8 @@ pairing:
   source_tool: null
   # Optional target tool override (null inherits global.target_tool)
   target_tool: null
-  # Optional material override (null inherits global.material)
-  material: null
+  # Optional subject override (null inherits global.subject)
+  subject: null
   # Require paired sessions to share the same T7 code
   match_t7_code: true
   # Require paired sessions to share the same recipe
@@ -253,8 +257,8 @@ standardization:
 # Stage 5b: Session-level train / val / test splitting
 # ==============================================================================
 splitting:
-  # Split strategy: "random", "direct", or "material"
-  method: "material"
+  # Split strategy: "random", "direct", or "subject"
+  method: "subject"
   # Global train fraction (used when method="random" or multi-split groups)
   train_ratio: 0.5
   # Global val fraction (used when method="random" or multi-split groups)
@@ -273,9 +277,9 @@ splitting:
   split_column: "split"
   # Explicit ID mapping for method="direct" (keys: train, val, test)
   direct_assignment: null
-  # Per-material split ratios for method="material" (each sums to 1.0)
-  material_splits:
-    PMG:
+  # Per-subject split ratios for method="subject" (each sums to 1.0)
+  subject_splits:
+    PMG_QC:
       train: 0.7
       val: 0.3
       test: 0.0
@@ -414,8 +418,8 @@ denoise:
   source_tool: null
   # Optional target tool override (null inherits global.target_tool)
   target_tool: null
-  # Optional material override (null inherits global.material)
-  material: null
+  # Optional subject override (null inherits global.subject)
+  subject: null
   # SNR signal definition: "range" or "std"
   snr_definition: "range"
   # Gaussian z-multiplier for confidence bands (> 0)
@@ -558,7 +562,7 @@ film:
   encode_region: true
   # Encode relative regional intensity (MUST be false for 1homo with use_film)
   encode_relative_intensity: false
-  # Encode material element vocabulary vector
+  # Encode subject element vocabulary vector
   encode_elements: true
   # Encode film thickness metadata (nm)
   encode_thickness: false
@@ -885,8 +889,8 @@ metrics_report:
     - "chebyshev_error_peak_normalized_percentage"
 
 quantification:
-  # Optional material filter (null inherits global.material)
-  material: null
+  # Optional subject filter (null inherits global.subject)
+  subject: null
   # Optional single measurement ID filter (null = all sessions)
   measurement_id: null
   # Relative Sensitivity Factors (RSF) for atomic percentage computation
@@ -924,7 +928,7 @@ second_stage:
   unified_model: null
   # Splitting settings for Stage 11 (validated when enabled=true)
   splitting:
-    method: "material"
+    method: "subject"
     train_ratio: 0.5
     val_ratio: 0.2
     test_ratio: 0.3
@@ -934,8 +938,8 @@ second_stage:
     allow_unassigned: false
     split_column: "split"
     direct_assignment: null
-    # Example when enabled: {PMG: {train: 0.7, val: 0.3, test: 0.0}}
-    material_splits: {}
+    # Example when enabled: {PMG_QC: {train: 0.7, val: 0.3, test: 0.0}}
+    subject_splits: {}
   # Training hyperparameters for the Stage 11 residual CNN
   train_config:
     resnet_channel: 16
