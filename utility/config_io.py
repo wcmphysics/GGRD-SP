@@ -150,8 +150,9 @@ def merge_stage_configs(
     raw_config: dict[str, Any],
     config_dir: str | Path | None = None,
 ) -> None:
-    """Merge stage configurations (data_generation, gp_flux, denoise)."""
+    """Merge stage configurations (subjects, data_generation, gp_flux, denoise)."""
     stage_files = {
+        "subjects": "subjects.yaml",
         "data_generation": "data_generation.yaml",
         "gp_flux": "gp_flux.yaml",
         "denoise": "denoise.yaml",
@@ -287,11 +288,27 @@ def _collect_active_catalog_keys(
     return active_subjs, active_recipes
 
 
+def _validate_active_catalog_keys(
+    catalog: Any,
+    active_keys: set[str],
+    section_name: str,
+) -> None:
+    """Validate that all active_keys exist in catalog without pruning."""
+    if not isinstance(catalog, dict):
+        return
+    missing = sorted(active_keys - set(catalog.keys()))
+    if missing:
+        raise ValueError(
+            f"Unknown {section_name}(s) in data_generation.subject_recipes: "
+            f"{missing}. Available: {sorted(catalog.keys())}."
+        )
+
+
 def scope_active_data_generation_catalog(
     raw_config: dict[str, Any],
     overlay_raw: dict[str, Any],
 ) -> None:
-    """Filter data_generation subjects and recipes to active selections."""
+    """Filter data_generation recipes to active selections; keep full subjects."""
     data_gen = raw_config.get("data_generation")
     if not isinstance(data_gen, dict):
         return
@@ -301,11 +318,12 @@ def scope_active_data_generation_catalog(
     active_subjs, active_recipes = _collect_active_catalog_keys(
         subj_recipes, overlay_raw
     )
-    filtered_subjs = _filter_catalog_section(
-        data_gen.get("subjects"), active_subjs, "subject"
+    subj_catalog = (
+        raw_config.get("subjects")
+        if isinstance(raw_config.get("subjects"), dict)
+        else data_gen.get("subjects")
     )
-    if filtered_subjs is not None:
-        data_gen["subjects"] = filtered_subjs
+    _validate_active_catalog_keys(subj_catalog, active_subjs, "subject")
     filtered_recipes = _filter_catalog_section(
         data_gen.get("recipes"), active_recipes, "recipe"
     )

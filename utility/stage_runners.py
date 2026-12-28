@@ -1,6 +1,6 @@
 """Typed sequential stage orchestrators for utility-owned pipeline stages."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,7 @@ from utility.patching import compute_sliding_window_plot_data_for_bundle
 from utility.preprocessing import preprocess
 from utility.pseudo_measurement import (
     build_pseudo_measurement_metadata,
+    ingest_raw_ragged_spectra,
     interpolate_ragged_spectra_to_common_grids,
     pad_ragged_spectra_to_bundle,
     synthesize_fluctuated_raw_spectra,
@@ -59,6 +60,7 @@ __all__ = [
     "rebind_bundle_split_column",
     "run_stage1_fluctuated_raw_spectra",
     "run_stage1_nan_padding",
+    "run_stage1_raw_ingestion",
     "run_stage1_recipe_region_metadata",
     "run_stage1_spline_grid_interpolation",
     "run_stage2_pairing",
@@ -158,6 +160,31 @@ def run_stage1_fluctuated_raw_spectra(
         f"Synthesized raw 1D spectra with boundary_fluctuation_ev={fluct_ev:.2f} eV"
     )
     return fluctuated
+
+
+def run_stage1_raw_ingestion(
+    intensities: Sequence[np.ndarray],
+    energies: Sequence[np.ndarray],
+    df_meta: pd.DataFrame,
+    *,
+    subjects: Mapping[str, Any] | None = None,
+) -> RaggedSpectralData:
+    """Execute Stage 1 production raw ingestion into RaggedSpectralData."""
+    print("=== Stage 1: Raw Production Data Ingestion ===")
+    ingested = ingest_raw_ragged_spectra(
+        intensities, energies, df_meta, subjects=subjects
+    )
+    validate_stage_transition(
+        "stage_1_raw_ingestion", (), ingested.df_meta.columns
+    )
+    uniq_pts = sorted(int(v) for v in ingested.df_meta["n_points"].unique())
+    n_subjects = int(ingested.df_meta["subject"].nunique())
+    n_recipes = int(ingested.df_meta["recipe"].nunique())
+    print(
+        f"Ingested {len(ingested.df_meta)} raw regional scans "
+        f"(subjects={n_subjects}, recipes={n_recipes}, raw n_points={uniq_pts})"
+    )
+    return ingested
 
 
 def run_stage1_spline_grid_interpolation(

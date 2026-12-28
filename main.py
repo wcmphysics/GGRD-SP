@@ -104,6 +104,11 @@ def main() -> None:
             f"version={run_ctx.git_info['version_label']}, "
             f"output_dir={run_ctx.run_dir.as_posix()}"
         )
+        # To run on production raw data (tuples of 1D arrays + production df_meta),
+        # replace s1_plan and s1_fluctuated below with:
+        # s1_fluctuated = utility.run_stage1_raw_ingestion(
+        #     ary_intensity, ary_energy, df_meta, subjects=config["subjects"]
+        # )
         s1_plan = utility.run_stage1_recipe_region_metadata(
             config["data_generation"]
         )

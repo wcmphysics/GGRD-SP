@@ -160,8 +160,6 @@ def _compute_element_mappings(
         for meas_id, group in df_res.groupby("measurement_id")
     }
     elem_set: set[str] = set()
-    for elems in subj_elem_map.values():
-        elem_set.update(elems)
     for elems in meas_elements.values():
         elem_set.update(elems)
     unique_elements = sorted(elem_set)

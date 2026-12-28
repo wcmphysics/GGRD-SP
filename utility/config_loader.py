@@ -156,7 +156,6 @@ DECLARATIVE_GLOBAL_INJECTIONS: list[tuple[str, str, str]] = [
     ("dataset", "source_tool", "source_tool"),
     ("dataset", "target_tool", "target_tool"),
     ("dataset", "use_sliding_window", "use_sliding_window"),
-    ("dataset", "regions", "regions"),
     ("dataset", "unified_model", "unified_model"),
     ("prediction", "source_tool", "source_tool"),
     ("prediction", "target_tool", "target_tool"),
@@ -216,7 +215,7 @@ def _inject_model_and_training_settings(
     resolved: dict[str, Any],
     model_type: str,
     unified_model: bool,
-    regions: list[str],
+    explicit_regions: list[str] | None,
     use_energy_input_channels: bool = False,
 ) -> None:
     """Inject FiLM, Bayesian optimization, and training defaults."""
@@ -225,7 +224,8 @@ def _inject_model_and_training_settings(
     film = resolved.setdefault("film", {})
     if isinstance(film, dict):
         film["use_film"] = use_film
-        film.setdefault("num_regions", len(regions))
+        if explicit_regions is not None:
+            film.setdefault("num_regions", len(explicit_regions))
 
     resolved.setdefault("bayesian_opt", {})
     cost = resolved.get("cost", {})
@@ -441,7 +441,8 @@ def _inject_second_stage_settings(
     train_cfg = sec.setdefault("train_config", {})
     film_cfg = sec.setdefault("film", {})
     if isinstance(film_cfg, dict) and isinstance(train_cfg, dict):
-        film_cfg.setdefault("num_regions", len(context["regions"]))
+        if context.get("explicit_regions") is not None:
+            film_cfg.setdefault("num_regions", len(context["explicit_regions"]))
         use_film = bool(train_cfg.get("use_film", True))
         film_cfg["use_film"] = use_film
         sec["use_film"] = use_film
@@ -479,6 +480,9 @@ def _resolve_subjects_and_vocab(resolved: dict[str, Any]) -> None:
 
     if "subjects" in resolved and isinstance(resolved["subjects"], dict):
         subjects = load_subject_elements(resolved)
+        dg_subjects = _extract_data_gen_subject_elements(resolved)
+        if dg_subjects:
+            subjects = {**subjects, **dg_subjects}
     else:
         subjects = _extract_data_gen_subject_elements(resolved)
 
@@ -491,63 +495,25 @@ def _resolve_subjects_and_vocab(resolved: dict[str, Any]) -> None:
             )
 
 
-def _active_recipes_for_subject(
-    subj_recipes: dict[str, Any], subject: str
-) -> list[str]:
-    """Return recipe names with positive measurement counts for subject."""
-    filter_all = subject.lower() == "all"
-    names: list[str] = []
-    for subj_name, rcp_map in subj_recipes.items():
-        if not filter_all and str(subj_name) != subject:
-            continue
-        if not isinstance(rcp_map, dict):
-            continue
-        for rcp_name, tool_counts in rcp_map.items():
-            if isinstance(tool_counts, dict) and sum(tool_counts.values()) > 0:
-                names.append(str(rcp_name))
-    return names
-
-
-def _extract_active_recipe_regions(
-    data_gen: dict[str, Any], subject: str = "all"
-) -> list[str]:
-    """Collect ordered unique regions across active configured recipes."""
-    recipes = data_gen.get("recipes")
-    if not isinstance(recipes, dict):
-        return []
-
+def _inject_active_data_gen_subjects(resolved: dict[str, Any]) -> None:
+    """Populate data_generation.subjects from top-level subjects catalog."""
+    data_gen = resolved.get("data_generation")
+    top_subjects = resolved.get("subjects")
+    if not isinstance(data_gen, dict) or not isinstance(top_subjects, dict):
+        return
+    if isinstance(data_gen.get("subjects"), dict) and data_gen["subjects"]:
+        return
     subj_recipes = data_gen.get("subject_recipes")
-    active_recipe_names = (
-        _active_recipes_for_subject(subj_recipes, subject)
-        if isinstance(subj_recipes, dict)
-        else list(recipes.keys())
+    active_names = (
+        list(subj_recipes.keys())
+        if isinstance(subj_recipes, dict) and subj_recipes
+        else list(top_subjects.keys())
     )
-
-    ordered_regions: list[str] = []
-    seen: set[str] = set()
-    for rcp_name in active_recipe_names:
-        rcp_spec = recipes.get(rcp_name)
-        if isinstance(rcp_spec, dict):
-            for reg in rcp_spec:
-                if reg not in seen:
-                    seen.add(reg)
-                    ordered_regions.append(str(reg))
-    return ordered_regions
-
-
-def _resolve_subject_and_regions(
-    resolved: dict[str, Any], global_cfg: dict[str, Any]
-) -> tuple[str, list[str]]:
-    """Determine global subject filter and active regions for pipeline."""
-    data_gen = resolved.setdefault("data_generation", {})
-    subject = str(global_cfg.get("subject", "all"))
-    if isinstance(data_gen, dict):
-        regions = _extract_active_recipe_regions(data_gen, subject=subject)
-        if not regions:
-            regions = ["Al2p", "Ti2p", "O1s", "C1s", "Cl2p"]
-    else:
-        regions = ["Al2p", "Ti2p", "O1s", "C1s", "Cl2p"]
-    return subject, regions
+    data_gen["subjects"] = {
+        str(name): copy.deepcopy(top_subjects[name])
+        for name in active_names
+        if name in top_subjects
+    }
 
 
 def resolve_pipeline_config(
@@ -562,13 +528,20 @@ def resolve_pipeline_config(
     if not stage_configs_merged:
         backfill_stage_and_model_defaults(resolved, config_dir)
 
-    # Extract canonical global settings and active recipe regions.
+    # Extract canonical global settings and optional explicit dataset regions.
     global_defaults = GlobalConfig()
     raw_global = resolved.get("global")
     global_cfg = raw_global if isinstance(raw_global, dict) else {}
     source_tool = str(global_cfg.get("source_tool", global_defaults.source_tool))
     target_tool = str(global_cfg.get("target_tool", global_defaults.target_tool))
-    subject, regions = _resolve_subject_and_regions(resolved, global_cfg)
+    subject = str(global_cfg.get("subject", "all"))
+    raw_dataset = resolved.get("dataset")
+    explicit_regions = (
+        list(raw_dataset["regions"])
+        if isinstance(raw_dataset, dict)
+        and isinstance(raw_dataset.get("regions"), list)
+        else None
+    )
     model_type = str(
         global_cfg.get("model_type", global_defaults.model_type)
     ).lower()
@@ -583,7 +556,6 @@ def resolve_pipeline_config(
     )
 
     # Validate global, dataset, training, and regional capability overrides.
-    raw_dataset = resolved.get("dataset")
     raw_training = resolved.get("training")
     validate_effective_pipeline_capabilities(
         model_type,
@@ -607,13 +579,14 @@ def resolve_pipeline_config(
         "source_tool": source_tool,
         "target_tool": target_tool,
         "subject": subject,
-        "regions": regions,
+        "explicit_regions": explicit_regions,
         "model_type": model_type,
         "use_sliding_window": use_sliding_window,
         "unified_model": unified_model,
         "apply_denoise": apply_denoise,
         "example_region": example_region,
     }
+    _inject_active_data_gen_subjects(resolved)
     _inject_declarative_defaults(resolved, context)
     _inject_preprocessing_and_denoise_settings(
         resolved,
@@ -625,7 +598,7 @@ def resolve_pipeline_config(
         resolved,
         model_type,
         unified_model,
-        regions,
+        explicit_regions,
         use_energy_input_channels,
     )
     _inject_evaluation_settings(resolved, subject)
