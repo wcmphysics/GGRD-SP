@@ -301,6 +301,116 @@ class TestPreprocessing(unittest.TestCase):
             "WAFER42_P_K4J5_007",
         )
 
+    def test_preprocess_computes_die_peak_positions_and_absent_comp(
+        self,
+    ) -> None:
+        """Per-die peak positions follow region_index_mapping with 0.0 for missing."""
+        energy_grid = np.linspace(100.0, 110.0, self.n_points, dtype=np.float32)
+        ary_e = np.tile(energy_grid, (self.n_samples, 1))
+        centers = [102.5, 107.0, 104.2, 108.1]
+        ary_i = np.stack(
+            [
+                (
+                    10.0
+                    + 100.0 * np.exp(-0.5 * ((energy_grid - c) / 0.6) ** 2)
+                ).astype(np.float32)
+                for c in centers
+            ]
+        )
+        res = preprocess(SpectralDataBundle(ary_i, ary_e, self.df_meta))
+        df_out = res.bundle.df_meta
+        self.assertIn("die_peak_positions", df_out.columns)
+        self.assertNotIn("die_chemical_composition", df_out.columns)
+        self.assertEqual(
+            res.encoding_spec.region_index_mapping, {"Al2p": 0, "Ti2p": 1}
+        )
+
+        # M1 die 0 has both Al2p and Ti2p.
+        m1_vec = df_out.loc[0, "die_peak_positions"]
+        self.assertIsInstance(m1_vec, tuple)
+        self.assertEqual(m1_vec, df_out.loc[1, "die_peak_positions"])
+        self.assertAlmostEqual(m1_vec[0], 102.5, delta=0.1)
+        self.assertAlmostEqual(m1_vec[1], 107.0, delta=0.1)
+
+        # M2 die 1 has only Al2p (Ti2p slot stays 0.0); M3 die 1 has only Ti2p.
+        m2_vec = df_out.loc[2, "die_peak_positions"]
+        m3_vec = df_out.loc[3, "die_peak_positions"]
+        self.assertAlmostEqual(m2_vec[0], 104.2, delta=0.1)
+        self.assertEqual(m2_vec[1], 0.0)
+        self.assertEqual(m3_vec[0], 0.0)
+        self.assertAlmostEqual(m3_vec[1], 108.1, delta=0.1)
+
+    def test_stage5_captures_composition_before_regional_normalization(
+        self,
+    ) -> None:
+        """Stage 5a captures Shirley composition fractions before Stage 5b distorts them."""
+        from utility.stage_runners import run_stage5_preprocessing
+
+        df_quant = self.df_meta.copy()
+        df_quant["net_area"] = [100.0, 200.0, 50.0, 80.0]
+        df_quant["area"] = [80.0, 160.0, 40.0, 60.0]
+        df_quant["atomic_percentage"] = [30.0, 70.0, 100.0, 100.0]
+        bundle_q = SpectralDataBundle(
+            self.ary_intensity, self.ary_energy, df_quant
+        )
+        cfg = {
+            "normalization": {
+                "normalization_mode": "by_regional_max_intensity",
+                "eps": 1e-6,
+                "rsf_table": {"Al2p": 0.5, "Ti2p": 8.0},
+            },
+            "standardization": {"enabled": False, "eps": 1e-6},
+        }
+        s5 = run_stage5_preprocessing(bundle_q, cfg)
+        df_norm = s5.bundle_normalized.df_meta
+        self.assertIn("die_chemical_composition", df_norm.columns)
+        m1_comp = df_norm.loc[0, "die_chemical_composition"]
+        self.assertIsInstance(m1_comp, tuple)
+        self.assertAlmostEqual(m1_comp[0], 0.30, places=6)
+        self.assertAlmostEqual(m1_comp[1], 0.70, places=6)
+        # Ensure regional normalization did mutate active atomic_percentage,
+        # while die_chemical_composition retained the pre-normalization values.
+        self.assertNotAlmostEqual(
+            float(df_norm.loc[0, "atomic_percentage"]) / 100.0, 0.30, places=3
+        )
+        self.assertAlmostEqual(
+            df_norm.loc[2, "die_chemical_composition"][0], 1.0, places=6
+        )
+        self.assertEqual(df_norm.loc[2, "die_chemical_composition"][1], 0.0)
+
+    def test_preprocess_rejects_duplicate_die_region_and_bad_composition(
+        self,
+    ) -> None:
+        """Duplicate (measurement_id, die, region), NaN region, and bad AT% fail loudly."""
+        df_dup = self.df_meta.copy()
+        df_dup.loc[1, "region"] = "Al2p"
+        with self.assertRaisesRegex(ValueError, "Duplicate entry"):
+            preprocess(
+                SpectralDataBundle(
+                    self.ary_intensity, self.ary_energy, df_dup
+                )
+            )
+
+        df_nan_reg = self.df_meta.copy()
+        df_nan_reg.loc[0, "region"] = np.nan
+        with self.assertRaisesRegex(ValueError, "missing or unmapped"):
+            preprocess(
+                SpectralDataBundle(
+                    self.ary_intensity, self.ary_energy, df_nan_reg
+                )
+            )
+
+        for bad_pct in (-1.0, 105.0, float("nan")):
+            df_bad_pct = self.df_meta.copy()
+            df_bad_pct["atomic_percentage"] = [bad_pct, 50.0, 100.0, 100.0]
+            with self.subTest(bad_pct=bad_pct):
+                with self.assertRaisesRegex(ValueError, "atomic_percentage"):
+                    preprocess(
+                        SpectralDataBundle(
+                            self.ary_intensity, self.ary_energy, df_bad_pct
+                        )
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

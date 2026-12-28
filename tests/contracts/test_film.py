@@ -508,6 +508,205 @@ class TestFiLMModulation(unittest.TestCase):
         with self.assertRaises(ValueError):
             _parse_required_int_index(-float(2**53), "mask")
 
+    def test_peak_positions_and_composition_formats_and_packing(self) -> None:
+        """Verify peak positions and composition across list, DataFrame, and dicts."""
+        cfg = {
+            **self.base_cfg,
+            "encode_peak_positions": True,
+            "encode_chemical_composition": True,
+            "energy_scale_ev": 1000.0,
+        }
+        rows = [
+            {
+                **self.sample_meta[0],
+                "die_peak_positions": (99.3, 198.4, 397.2, 455.2),
+                "die_chemical_composition": (0.20, 0.05, 0.30, 0.45),
+            },
+            {
+                **self.sample_meta[1],
+                "die_peak_positions": (102.8, 199.0, 396.2, 458.5),
+                "die_chemical_composition": (0.15, 0.10, 0.25, 0.50),
+            },
+        ]
+        we = np.array([[452.0, 470.0], [97.0, 107.0]])
+        gen = FiLMGenerator(channels_list=[8], config=cfg)
+        # Base flags: 3 + 2*2 + 4 + 3 + 1 + 1 + 1 + 2 = 19, plus 2*4 = 27.
+        self.assertEqual(gen.in_dim, 27)
+        cond_list = gen.prepare_condition_tensor(rows, energy_bounds=we)
+        self.assertEqual(cond_list["die_peak_positions_scaled"].shape, (2, 4))
+        self.assertEqual(cond_list["die_chemical_composition"].shape, (2, 4))
+        self.assertAlmostEqual(
+            cond_list["die_peak_positions_scaled"][0, 3].item(), 0.4552, places=5
+        )
+        self.assertAlmostEqual(
+            cond_list["die_chemical_composition"][1, 3].item(), 0.50, places=5
+        )
+        self.assertEqual(gen.pack_condition(cond_list).shape, (2, 27))
+        gamma, beta = gen(cond_list)[0]
+        torch.testing.assert_close(gamma, torch.ones_like(gamma))
+        torch.testing.assert_close(beta, torch.zeros_like(beta))
+
+        # Verify DataFrame input parity.
+        cond_df = gen.prepare_condition_tensor(
+            pd.DataFrame(rows), energy_bounds=we
+        )
+        torch.testing.assert_close(
+            cond_df["die_peak_positions_scaled"],
+            cond_list["die_peak_positions_scaled"],
+        )
+        torch.testing.assert_close(
+            cond_df["die_chemical_composition"],
+            cond_list["die_chemical_composition"],
+        )
+
+        # Verify batched dict input for both N=2 and N=1.
+        batched_n2 = {
+            k: [r[k] for r in rows] for k in rows[0]
+        }
+        cond_b2 = gen.prepare_condition_tensor(batched_n2, energy_bounds=we)
+        torch.testing.assert_close(
+            cond_b2["die_peak_positions_scaled"],
+            cond_list["die_peak_positions_scaled"],
+        )
+        batched_n1 = {
+            k: [rows[0][k]] for k in rows[0]
+        }
+        cond_b1 = gen.prepare_condition_tensor(
+            batched_n1, energy_bounds=we[:1]
+        )
+        self.assertEqual(cond_b1["die_peak_positions_scaled"].shape, (1, 4))
+        self.assertEqual(cond_b1["die_chemical_composition"].shape, (1, 4))
+
+        # Verify unbatched single-sample dict and vector-only single-sample dict.
+        cond_single = gen.prepare_condition_tensor(rows[0], energy_bounds=we[:1])
+        self.assertEqual(cond_single["die_peak_positions_scaled"].shape, (1, 4))
+        self.assertEqual(cond_single["die_chemical_composition"].shape, (1, 4))
+
+        vec_only_cfg = {
+            **self.base_cfg,
+            "encode_die": False,
+            "encode_tool": False,
+            "encode_flux": False,
+            "encode_time": False,
+            "encode_energy": False,
+            "encode_region": False,
+            "encode_relative_intensity": False,
+            "encode_elements": False,
+            "encode_peak_positions": True,
+        }
+        vec_gen = FiLMGenerator(channels_list=[8], config=vec_only_cfg)
+        cond_vec = vec_gen.prepare_condition_tensor(
+            {"die_peak_positions": (99.3, 198.4, 397.2, 455.2)}
+        )
+        self.assertEqual(cond_vec["die_peak_positions_scaled"].shape, (1, 4))
+
+        # Verify 1D dtype=object ndarray of tuples (df[col].to_numpy()).
+        obj_arr = np.empty(2, dtype=object)
+        obj_arr[0] = (99.3, 198.4, 397.2, 455.2)
+        obj_arr[1] = (102.8, 199.0, 396.2, 458.5)
+        cond_obj = vec_gen.prepare_condition_tensor(
+            {"die_peak_positions": obj_arr}
+        )
+        self.assertEqual(cond_obj["die_peak_positions_scaled"].shape, (2, 4))
+
+        # Verify leading None in batched list is still treated as a batch of 2.
+        from models.film import _infer_metadata_batch_size
+
+        leading_none_meta = {
+            "die_peak_positions": [None, (99.3, 198.4, 397.2, 455.2)]
+        }
+        self.assertEqual(_infer_metadata_batch_size(leading_none_meta), 2)
+        with self.assertRaisesRegex(ValueError, "got None"):
+            vec_gen.prepare_condition_tensor(leading_none_meta)
+
+    def test_peak_positions_and_composition_validation_errors(self) -> None:
+        """Verify strict error handling for invalid FiLM vector configs/values."""
+        disabled_cfg = {
+            **self.base_cfg,
+            "encode_die": False,
+            "encode_tool": False,
+            "encode_flux": False,
+            "encode_time": False,
+            "encode_energy": False,
+            "encode_region": False,
+            "encode_relative_intensity": False,
+            "encode_elements": False,
+        }
+        peak_cfg = {**disabled_cfg, "encode_peak_positions": True}
+        comp_cfg = {**disabled_cfg, "encode_chemical_composition": True}
+
+        with self.assertRaises(KeyError):
+            FiLMGenerator(
+                [8],
+                config={k: v for k, v in peak_cfg.items() if k != "num_regions"},
+            )
+        with self.assertRaises(ValueError):
+            prepare_film_condition_tensor(
+                [{"die_peak_positions": (1.0, 2.0, 3.0, 4.0)}],
+                config={**peak_cfg, "energy_scale_ev": 0.0},
+            )
+        for bad_peaks in (
+            None,
+            455.2,
+            (99.3, 198.4),
+            (99.3, 198.4, float("nan"), 455.2),
+            (True, 198.4, 397.2, 455.2),
+            np.zeros((2, 4)),
+        ):
+            with self.subTest(bad_peaks=bad_peaks):
+                with self.assertRaises(ValueError):
+                    prepare_film_condition_tensor(
+                        [{"die_peak_positions": bad_peaks}], config=peak_cfg
+                    )
+
+        for bad_comp in (
+            None,
+            (0.2, 0.3),
+            (-0.01, 0.3, 0.3, 0.4),
+            (20.0, 30.0, 25.0, 25.0),
+            (0.2, float("inf"), 0.3, 0.5),
+            (False, 0.3, 0.3, 0.4),
+        ):
+            with self.subTest(bad_comp=bad_comp):
+                with self.assertRaises(ValueError):
+                    prepare_film_condition_tensor(
+                        [{"die_chemical_composition": bad_comp}],
+                        config=comp_cfg,
+                    )
+
+    def test_one_homo_models_guard_composition_but_allow_peak_positions(
+        self,
+    ) -> None:
+        """1-homo models reject chemical composition FiLM but allow peak positions."""
+        base_1homo = {
+            **self.base_cfg,
+            "encode_flux": False,
+            "encode_relative_intensity": False,
+            "use_film": True,
+            "use_batch_norm": False,
+            "dropout": 0.0,
+            "padding_mode": "reflect",
+            "kernel_size": 3,
+            "num_layers": 2,
+            "resnet_channel": 8,
+            "micro_refinement_type": "none",
+        }
+        for model_cls in (ResNet1Homo1D, Homo1D):
+            with self.subTest(model_cls=model_cls.__name__, mode="reject_comp"):
+                with self.assertRaisesRegex(
+                    ValueError, "encode_chemical_composition"
+                ):
+                    model_cls(
+                        24, {**base_1homo, "encode_chemical_composition": True}
+                    )
+            with self.subTest(model_cls=model_cls.__name__, mode="allow_peaks"):
+                model = model_cls(
+                    24, {**base_1homo, "encode_peak_positions": True}
+                )
+                assert model.film_gen is not None
+                self.assertTrue(model.film_gen.encode_peak_positions)
+                self.assertFalse(model.film_gen.encode_chemical_composition)
+
 
 if __name__ == "__main__":
     unittest.main()

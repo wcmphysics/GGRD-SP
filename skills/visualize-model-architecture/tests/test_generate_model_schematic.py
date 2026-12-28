@@ -86,6 +86,8 @@ class TestGenerateModelSchematic(unittest.TestCase):
         self.assertFalse(resnet_one_homo["train_config"]["use_batch_norm"])
         self.assertFalse(resnet_one_homo["film"]["encode_flux"])
         self.assertFalse(resnet_one_homo["film"]["encode_relative_intensity"])
+        self.assertFalse(resnet_one_homo["film"]["encode_chemical_composition"])
+        self.assertFalse(resnet_one_homo["film"]["encode_peak_positions"])
 
         unet_train_cfg = models["unet"]["defaults"]["train_config"]
         self.assertEqual(unet_train_cfg["depth"], 3)

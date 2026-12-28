@@ -67,10 +67,13 @@ def _make_three_material_bundles(
         ("PMG_E2", "test", 5.5, 480.0, 2),
     ]
     spec_idx = 0
+    subj_counts: dict[str, int] = {}
     for mat, split_2nd, thick, temp, n_sess in specs:
-        for s_i in range(n_sess):
-            meas_id = f"{mat}-TiN_RCP-M-K4-{s_i:03d}"
-            tgt_id = f"{mat}-TiN_RCP-M-J5-{s_i:03d}"
+        for _ in range(n_sess):
+            seq = subj_counts.get(mat, 0)
+            subj_counts[mat] = seq + 1
+            meas_id = f"{mat}-TiN_RCP-M-K4-{seq:03d}"
+            tgt_id = f"{mat}-TiN_RCP-M-J5-{seq:03d}"
             for reg in ("Ti2p", "N1s"):
                 base_peak = np.exp(
                     -0.5 * ((energy_grid - 457.0) / 1.5) ** 2

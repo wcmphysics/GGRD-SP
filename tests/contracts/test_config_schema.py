@@ -413,6 +413,52 @@ class TestConfigSchema(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside required window"):
             DataGenerationConfig.model_validate(bad_gen)
 
+    def test_film_peak_positions_and_composition_schema_rules(self) -> None:
+        """Verify defaults and 1-homo rules for peak positions and composition."""
+        from schemas.pipeline import PipelineConfig
+        from utility.config_io import load_layered_raw_config
+
+        film_def = FiLMConfig()
+        self.assertFalse(film_def.encode_peak_positions)
+        self.assertFalse(film_def.encode_chemical_composition)
+        sec_film = SecondStageConfig().film
+        self.assertFalse(sec_film.encode_peak_positions)
+        self.assertFalse(sec_film.encode_chemical_composition)
+
+        base_raw, _ = load_layered_raw_config("config/config.yaml")
+        base_1homo = {
+            **base_raw,
+            "global": {**base_raw["global"], "model_type": "1homo"},
+            "training": {
+                **base_raw["training"],
+                "train_config": {
+                    **base_raw["training"]["train_config"],
+                    "use_film": True,
+                    "use_batch_norm": False,
+                },
+            },
+            "film": {
+                **base_raw["film"],
+                "encode_flux": False,
+                "encode_relative_intensity": False,
+                "encode_peak_positions": True,
+                "encode_chemical_composition": False,
+            },
+        }
+        PipelineConfig.model_validate(base_1homo)
+
+        bad_1homo = {
+            **base_1homo,
+            "film": {
+                **base_1homo["film"],
+                "encode_chemical_composition": True,
+            },
+        }
+        with self.assertRaisesRegex(
+            ValidationError, "encode_chemical_composition"
+        ):
+            PipelineConfig.model_validate(bad_1homo)
+
 
 if __name__ == "__main__":
     unittest.main()
