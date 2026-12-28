@@ -208,6 +208,8 @@ class TestConfigSchema(unittest.TestCase):
         film_def = FiLMConfig()
         self.assertTrue(film_def.encode_die_position)
         self.assertEqual(film_def.die_position_scale_mm, 150.0)
+        self.assertEqual(film_def.die_z_offset_mm, 0.0)
+        self.assertEqual(film_def.die_z_scale_mm, 1.0)
         self.assertEqual(film_def.num_hidden_layers, 2)
         self.assertFalse(SecondStageConfig().film.encode_die_position)
 
@@ -219,6 +221,88 @@ class TestConfigSchema(unittest.TestCase):
             with self.subTest(die_position_scale_mm=bad_scale):
                 with self.assertRaises(ValidationError):
                     FiLMConfig.model_validate({"die_position_scale_mm": bad_scale})
+            with self.subTest(die_z_scale_mm=bad_scale):
+                with self.assertRaises(ValidationError):
+                    FiLMConfig.model_validate({"die_z_scale_mm": bad_scale})
+        for bad_offset in (True, float("nan"), float("inf"), "0"):
+            with self.subTest(die_z_offset_mm=bad_offset):
+                with self.assertRaises(ValidationError):
+                    FiLMConfig.model_validate({"die_z_offset_mm": bad_offset})
+
+    def test_unseen_region_prediction_behavior_schema_validation(self) -> None:
+        """Validate unseen_region_prediction_behavior across model layouts."""
+        from schemas.pipeline import PipelineConfig
+        from schemas.training import PredictionConfig
+        from utility.config_io import load_layered_raw_config
+
+        self.assertEqual(
+            PredictionConfig().unseen_region_prediction_behavior,
+            "use_source_for_prediction",
+        )
+        base_raw, _ = load_layered_raw_config("config/config.yaml")
+
+        # Reject just_predict on non-unified primary model.
+        bad_non_unified = {
+            **base_raw,
+            "global": {**base_raw["global"], "unified_model": False},
+            "prediction": {
+                **base_raw["prediction"],
+                "unseen_region_prediction_behavior": "just_predict",
+            },
+        }
+        with self.assertRaisesRegex(ValidationError, "requires unified_model=True"):
+            PipelineConfig.model_validate(bad_non_unified)
+
+        # Reject just_predict on fixed-length MLP without sliding window.
+        for model_name in ("mlp", "mlp_1homo"):
+            bad_mlp = {
+                **base_raw,
+                "global": {
+                    **base_raw["global"],
+                    "model_type": model_name,
+                    "unified_model": True,
+                    "use_sliding_window": False,
+                },
+                "prediction": {
+                    **base_raw["prediction"],
+                    "unseen_region_prediction_behavior": "just_predict",
+                },
+            }
+            with self.subTest(rejected_model=model_name):
+                with self.assertRaisesRegex(
+                    ValidationError, "sequence-length-sensitive"
+                ):
+                    PipelineConfig.model_validate(bad_mlp)
+
+        # Accept just_predict on length-agnostic models and SW MLP.
+        for model_name, use_sw in (
+            ("resnet", False),
+            ("1homo", False),
+            ("basis_mlp", False),
+            ("mlp", True),
+        ):
+            good = {
+                **base_raw,
+                "global": {
+                    **base_raw["global"],
+                    "model_type": model_name,
+                    "unified_model": True,
+                    "use_sliding_window": use_sw,
+                },
+                "training": {
+                    **base_raw["training"],
+                    "train_config": {
+                        **base_raw["training"]["train_config"],
+                        "use_batch_norm": False,
+                    },
+                },
+                "prediction": {
+                    **base_raw["prediction"],
+                    "unseen_region_prediction_behavior": "just_predict",
+                },
+            }
+            with self.subTest(accepted_model=model_name, use_sw=use_sw):
+                PipelineConfig.model_validate(good)
 
     def test_load_model_yaml_extends_and_errors(self) -> None:
         """load_model_yaml resolves extends and rejects missing/cyclic parents."""

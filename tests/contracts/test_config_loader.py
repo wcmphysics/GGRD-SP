@@ -258,6 +258,7 @@ class TestConfigLoader(unittest.TestCase):
         self.assertEqual(
             resolved["film"]["subject_elements"]["UNKNOWN_COHORT"], ["O", "Ti"]
         )
+        self.assertIsNone(resolved["dataset"].get("regions"))
 
 
 class TestConfigCliAndRunOutputs(unittest.TestCase):

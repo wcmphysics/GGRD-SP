@@ -12,10 +12,11 @@ from pydantic import BaseModel
 import models.factory as factory_mod
 import schemas.model_specs as model_specs
 from schemas.common import GlobalConfig, strip_required_recursive
-from schemas.data import SplittingConfig, SubjectGenerationSpec, ToolOffsetConfig
+from schemas.data import SplittingConfig, ToolOffsetConfig
 from schemas.model_specs import MODEL_CONFIG_MAP
 from schemas.pipeline import PipelineConfig
 from schemas.reporting import PlotTogglesConfig
+from schemas.subjects import SubjectInfoSpec
 from schemas.training import BayesianOptConfig
 from utility.config_io import DEFAULT_CONFIG_DIR, load_layered_raw_config, load_model_yaml
 from utility.config_loader import DEFAULT_EXPERIMENTS_DIR, load_config
@@ -134,9 +135,9 @@ class TestConfigSync(unittest.TestCase):
         _check_model_fields(PipelineConfig, raw_template, "", missing)
         for mat_name in ("PMG_QC", "PMG_E"):
             _check_model_fields(
-                SubjectGenerationSpec,
-                raw_template["data_generation"]["subjects"][mat_name],
-                f"data_generation.subjects.{mat_name}",
+                SubjectInfoSpec,
+                raw_template["subjects"][mat_name],
+                f"subjects.{mat_name}",
                 missing,
             )
         for tool_name in ("K4", "J5"):
@@ -202,6 +203,71 @@ class TestConfigSync(unittest.TestCase):
             errors.append(
                 "NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES mismatch between schemas and factory"
             )
+        self.assertEqual(errors, [], msg="\n".join(errors))
+
+    def test_subjects_catalog_estimated_atomic_percentage_sync(self) -> None:
+        """Verify config/subjects.yaml estimated_atomic_percentage matches noise-free Shirley."""
+        import re
+
+        import utility
+
+        subjects_cfg = yaml.safe_load(
+            (_REPO_ROOT / "config" / "subjects.yaml").read_text(encoding="utf-8")
+        )["subjects"]
+        dg_cfg = yaml.safe_load(
+            (_REPO_ROOT / "config" / "data_generation.yaml").read_text(
+                encoding="utf-8"
+            )
+        )["data_generation"]
+        quant_cfg = self.base_raw["quantification"]
+        rcp_map = {
+            "PMG_QC": "TiN_RCP",
+            "PMG_E": "TiN_RCP",
+            "PMG_E1": "TiN_RCP",
+            "PMG_E2": "TiN_RCP",
+            "NMG_QC": "NMG_RCP",
+            "NMG_E": "NMG_RCP",
+            "LAO_QC": "LAO_RCP",
+            "LAO_E": "LAO_RCP",
+            "ALO_QC": "ALO_RCP",
+            "ALO_E": "ALO_RCP",
+            "HFO_QC": "HFO_RCP",
+            "HFO_E": "HFO_RCP",
+        }
+        dg_run = {
+            **dg_cfg,
+            "subjects": subjects_cfg,
+            "subject_recipes": {
+                s: {r: {"K4": 1}} for s, r in rcp_map.items()
+            },
+            "seed": 42,
+            "noise_relative_std": 0.0,
+            "boundary_fluctuation_ev": 0.0,
+            "region_point_variation_ratio": 0.0,
+            "n_die": 1,
+        }
+        bundle = utility.generate_pseudo_measurements(dg_run)
+        bq = utility.populate_bundle_quantification_columns(
+            bundle, quant_cfg, tier="raw"
+        )
+        df = bq.df_meta[bq.df_meta["tool"] == "K4"]
+        errors: list[str] = []
+        for subj_name, spec in subjects_cfg.items():
+            validated = SubjectInfoSpec.model_validate(spec)
+            sub_df = df[df["subject"] == subj_name]
+            actual: dict[str, float] = {el: 0.0 for el in validated.elements}
+            for reg, val in (
+                sub_df.groupby("region")["atomic_percentage_raw"].mean().items()
+            ):
+                match = re.match(r"^([A-Z][a-z]?)", str(reg))
+                elem = match.group(1) if match else str(reg)
+                actual[elem] += float(val)
+            for elem, expected_pct in validated.estimated_atomic_percentage.items():
+                if abs(actual[elem] - expected_pct) > 0.5:
+                    errors.append(
+                        f"{subj_name}.{elem}: catalog={expected_pct:.2f}, "
+                        f"computed={actual[elem]:.2f}"
+                    )
         self.assertEqual(errors, [], msg="\n".join(errors))
 
 

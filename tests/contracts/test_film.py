@@ -254,21 +254,23 @@ class TestFiLMModulation(unittest.TestCase):
             "encode_elements": False,
         }
         records = [
-            {"die_x": 75.0, "die_y": -150.0},
-            {"die_x": -30.0, "die_y": 0.0},
+            {"die_x": 75.0, "die_y": -150.0, "die_z": 0.5},
+            {"die_x": -30.0, "die_y": 0.0, "die_z": -1.25},
         ]
-        # Default scale = 150.0 mm
+        # Default scales: xy=150.0 mm, z_offset=0.0 mm, z_scale=1.0 mm
         cond_list = prepare_film_condition_tensor(records, config=pos_cfg)
-        self.assertEqual(cond_list["die_position_scaled"].shape, (2, 2))
+        self.assertEqual(cond_list["die_position_scaled"].shape, (2, 3))
         torch.testing.assert_close(
             cond_list["die_position_scaled"],
-            torch.tensor([[0.5, -1.0], [-0.2, 0.0]], dtype=torch.float32),
+            torch.tensor(
+                [[0.5, -1.0, 0.5], [-0.2, 0.0, -1.25]], dtype=torch.float32
+            ),
         )
         # Single-sample dict, DataFrame, and batched dict (list & ndarray)
         cond_single = prepare_film_condition_tensor(records[0], config=pos_cfg)
         torch.testing.assert_close(
             cond_single["die_position_scaled"],
-            torch.tensor([[0.5, -1.0]], dtype=torch.float32),
+            torch.tensor([[0.5, -1.0, 0.5]], dtype=torch.float32),
         )
         cond_df = prepare_film_condition_tensor(
             pd.DataFrame(records), config=pos_cfg
@@ -279,6 +281,7 @@ class TestFiLMModulation(unittest.TestCase):
         batch_dict = {
             "die_x": np.array([75.0, -30.0]),
             "die_y": [-150.0, 0.0],
+            "die_z": [2.0, -2.0],
         }
         cond_batch = prepare_film_condition_tensor(
             batch_dict,
@@ -286,14 +289,24 @@ class TestFiLMModulation(unittest.TestCase):
                 **pos_cfg,
                 "num_samples": 2,
                 "die_position_scale_mm": 100.0,
+                "die_z_offset_mm": 1.0,
+                "die_z_scale_mm": 2.0,
             },
         )
         torch.testing.assert_close(
             cond_batch["die_position_scaled"],
-            torch.tensor([[0.75, -1.5], [-0.3, 0.0]], dtype=torch.float32),
+            torch.tensor(
+                [[0.75, -1.5, 0.5], [-0.3, 0.0, -1.5]], dtype=torch.float32
+            ),
         )
         fg_pos = FiLMGenerator(
-            [8], config={**pos_cfg, "die_position_scale_mm": 100.0}
+            [8],
+            config={
+                **pos_cfg,
+                "die_position_scale_mm": 100.0,
+                "die_z_offset_mm": 1.0,
+                "die_z_scale_mm": 2.0,
+            },
         )
         cond_fg_batch = fg_pos.prepare_condition_tensor(batch_dict)
         torch.testing.assert_close(
@@ -305,7 +318,7 @@ class TestFiLMModulation(unittest.TestCase):
         """Verify die position dimension accounting, skipping, and errors."""
         both_cfg = {**self.base_cfg, "encode_die_position": True}
         fg_both = FiLMGenerator([8], config=both_cfg)
-        self.assertEqual(fg_both.in_dim, 21)
+        self.assertEqual(fg_both.in_dim, 22)
         self.assertTrue(fg_both.get_condition_config()["encode_die_position"])
 
         only_pos_cfg = {
@@ -321,7 +334,7 @@ class TestFiLMModulation(unittest.TestCase):
             "encode_elements": False,
         }
         fg_pos = FiLMGenerator([8], config=only_pos_cfg)
-        self.assertEqual(fg_pos.in_dim, 2)
+        self.assertEqual(fg_pos.in_dim, 3)
         with self.assertRaisesRegex(KeyError, "die_position_scaled"):
             fg_pos({})
 
@@ -338,9 +351,11 @@ class TestFiLMModulation(unittest.TestCase):
         bad_pos_cases: tuple[list[dict[str, Any]], ...] = (
             [{}],
             [{"die_x": 10.0}],
-            [{"die_x": None, "die_y": 10.0}],
-            [{"die_x": float("nan"), "die_y": 10.0}],
-            [{"die_x": 10.0, "die_y": float("inf")}],
+            [{"die_x": 10.0, "die_y": 10.0}],
+            [{"die_x": None, "die_y": 10.0, "die_z": 0.0}],
+            [{"die_x": float("nan"), "die_y": 10.0, "die_z": 0.0}],
+            [{"die_x": 10.0, "die_y": float("inf"), "die_z": 0.0}],
+            [{"die_x": 10.0, "die_y": 10.0, "die_z": float("nan")}],
         )
         for bad_pos_meta in bad_pos_cases:
             with self.subTest(bad_meta=bad_pos_meta):
@@ -349,8 +364,9 @@ class TestFiLMModulation(unittest.TestCase):
 
         # Mismatched batch lengths must raise instead of truncating silently
         for bad_batch in (
-            {"die_x": [75.0, -30.0], "die_y": [-150.0, 0.0, 99.0]},
-            {"die_x": [75.0, -30.0], "die_y": [-150.0]},
+            {"die_x": [75.0, -30.0], "die_y": [-150.0, 0.0, 99.0], "die_z": [0.0, 0.0]},
+            {"die_x": [75.0, -30.0], "die_y": [-150.0], "die_z": [0.0, 0.0]},
+            {"die_x": [75.0, -30.0], "die_y": [-150.0, 0.0], "die_z": [0.0]},
         ):
             with self.subTest(bad_batch=bad_batch):
                 with self.assertRaisesRegex(ValueError, "does not match"):
@@ -359,8 +375,8 @@ class TestFiLMModulation(unittest.TestCase):
                         config={**only_pos_cfg, "num_samples": 2},
                     )
 
-        # Invalid scale values
-        valid_meta = [{"die_x": 10.0, "die_y": 20.0}]
+        # Invalid scale and offset values
+        valid_meta = [{"die_x": 10.0, "die_y": 20.0, "die_z": 0.5}]
         for bad_scale in (0.0, -10.0, float("nan"), float("inf"), True, "150"):
             with self.subTest(bad_scale=bad_scale):
                 with self.assertRaises(ValueError):
@@ -371,12 +387,24 @@ class TestFiLMModulation(unittest.TestCase):
                             "die_position_scale_mm": bad_scale,
                         },
                     )
+                with self.assertRaises(ValueError):
+                    prepare_film_condition_tensor(
+                        valid_meta,
+                        config={**only_pos_cfg, "die_z_scale_mm": bad_scale},
+                    )
+        for bad_offset in (float("nan"), float("inf"), True, "0"):
+            with self.subTest(bad_offset=bad_offset):
+                with self.assertRaises(ValueError):
+                    prepare_film_condition_tensor(
+                        valid_meta,
+                        config={**only_pos_cfg, "die_z_offset_mm": bad_offset},
+                    )
 
     def test_num_hidden_layers_structure_identity_and_grads(self) -> None:
         """Verify configurable FiLM MLP depth, identity init, and gradients."""
         pos_meta = [
-            {**self.sample_meta[0], "die_x": 30.0, "die_y": -45.0},
-            {**self.sample_meta[1], "die_x": -60.0, "die_y": 90.0},
+            {**self.sample_meta[0], "die_x": 30.0, "die_y": -45.0, "die_z": 0.0},
+            {**self.sample_meta[1], "die_x": -60.0, "die_y": 90.0, "die_z": 0.2},
         ]
         we = np.array([[100.0, 106.0], [105.0, 111.0]])
         for n_layers in (1, 2, 3, 4):
@@ -393,7 +421,7 @@ class TestFiLMModulation(unittest.TestCase):
                 relu_layers = [m for m in fg.mlp if isinstance(m, nn.ReLU)]
                 self.assertEqual(len(linear_layers), n_layers)
                 self.assertEqual(len(relu_layers), n_layers)
-                self.assertEqual(linear_layers[0].in_features, 21)
+                self.assertEqual(linear_layers[0].in_features, 22)
                 for layer in linear_layers:
                     self.assertEqual(layer.out_features, 32)
 
@@ -425,8 +453,8 @@ class TestFiLMModulation(unittest.TestCase):
     def test_models_with_die_position_and_custom_depth(self) -> None:
         """Verify ResNet1D and 1-homogeneous models support new FiLM options."""
         pos_meta = [
-            {**self.sample_meta[0], "die_x": 45.0, "die_y": -30.0},
-            {**self.sample_meta[1], "die_x": -75.0, "die_y": 60.0},
+            {**self.sample_meta[0], "die_x": 45.0, "die_y": -30.0, "die_z": 0.1},
+            {**self.sample_meta[1], "die_x": -75.0, "die_y": 60.0, "die_z": -0.2},
         ]
         we = np.array([[100.0, 110.0], [120.0, 130.0]])
         x = torch.rand(2, 1, 24) + 0.1

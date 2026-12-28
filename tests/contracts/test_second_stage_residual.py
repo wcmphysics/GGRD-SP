@@ -412,6 +412,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         df_src = bundle_pred_1st.df_meta.copy()
         df_src["die_x"] = np.linspace(-75.0, 75.0, len(df_src))
         df_src["die_y"] = np.linspace(30.0, -30.0, len(df_src))
+        df_src["die_z"] = np.linspace(-1.0, 1.0, len(df_src))
 
         df_pred_meta = assemble_prediction_metadata(
             df_src,
@@ -423,8 +424,10 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         )
         self.assertIn("die_x", df_pred_meta.columns)
         self.assertIn("die_y", df_pred_meta.columns)
+        self.assertIn("die_z", df_pred_meta.columns)
         np.testing.assert_allclose(df_pred_meta["die_x"], df_src["die_x"])
         np.testing.assert_allclose(df_pred_meta["die_y"], df_src["die_y"])
+        np.testing.assert_allclose(df_pred_meta["die_z"], df_src["die_z"])
 
         bundle_pred_with_xy = SpectralDataBundle(
             bundle_pred_1st.ary_intensity, bundle_pred_1st.ary_energy, df_src
@@ -448,6 +451,8 @@ class TestSecondStageEndToEnd(unittest.TestCase):
                 **_base_film_cfg(
                     encode_die_position=True,
                     die_position_scale_mm=150.0,
+                    die_z_offset_mm=0.0,
+                    die_z_scale_mm=1.0,
                     num_hidden_layers=3,
                 ),
             },
@@ -459,7 +464,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
         res = train_second_stage_models(datasets, criterion, config=sec_cfg)
         self.assertEqual(res.models["all"].film_gen.num_hidden_layers, 3)
-        self.assertEqual(res.models["all"].film_gen.in_dim, 4)
+        self.assertEqual(res.models["all"].film_gen.in_dim, 5)
         bundle_pred_2nd, _ = predict_second_stage_spectra(
             res.models, bundle_pred_with_xy, config=sec_cfg["prediction"]
         )
@@ -583,12 +588,18 @@ class TestSecondStageEndToEnd(unittest.TestCase):
                 config={"train_config": {**base_train, "scheduler_type": "bad"}},
             )
 
-        with self.assertRaises(KeyError):
-            predict_second_stage_spectra(
+        with self.assertWarnsRegex(UserWarning, "no trained residual model"):
+            bundle_unseen, ary_res_unseen = predict_second_stage_spectra(
                 {"OtherRegion": res.models["all"]},
                 bundle_pred_1st,
                 config={"clamp_non_negative": True},
             )
+        np.testing.assert_allclose(
+            bundle_unseen.ary_intensity, bundle_pred_1st.ary_intensity
+        )
+        np.testing.assert_allclose(
+            ary_res_unseen[np.isfinite(ary_res_unseen)], 0.0
+        )
 
 
 if __name__ == "__main__":
