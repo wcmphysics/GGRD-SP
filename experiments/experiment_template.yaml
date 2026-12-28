@@ -573,6 +573,8 @@ film:
   encode_flux: false
   # Encode standardized measurement timestamp
   encode_time: true
+  # Encode elapsed hours since first measurement per (t7_code, tool)
+  encode_t7_elapsed_time: false
   # Encode regional binding-energy bounds [E_min, E_max]
   encode_energy: true
   # Encode orbital region indicator
@@ -601,6 +603,8 @@ film:
   temperature_offset_c: 400.0
   # Temperature scaling divisor (deg C) (> 0)
   temperature_scale_c: 1000.0
+  # Wafer elapsed-time scaling divisor (hours) (> 0)
+  t7_elapsed_time_scale_hours: 24.0
   # Binding energy scaling divisor (eV) (> 0)
   energy_scale_ev: 1000.0
   # Hidden width of the FiLM conditioning MLP (> 0)
@@ -995,6 +999,7 @@ second_stage:
     encode_tool: false
     encode_flux: false
     encode_time: false
+    encode_t7_elapsed_time: false
     encode_energy: false
     encode_region: false
     encode_relative_intensity: false
@@ -1009,6 +1014,7 @@ second_stage:
     thickness_scale_nm: 10.0
     temperature_offset_c: 400.0
     temperature_scale_c: 1000.0
+    t7_elapsed_time_scale_hours: 24.0
     energy_scale_ev: 1000.0
     hidden_dim: 16
     num_hidden_layers: 2

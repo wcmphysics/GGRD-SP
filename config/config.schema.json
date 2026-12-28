@@ -1841,6 +1841,11 @@
           "title": "Encode Time",
           "type": "boolean"
         },
+        "encode_t7_elapsed_time": {
+          "default": false,
+          "title": "Encode T7 Elapsed Time",
+          "type": "boolean"
+        },
         "encode_energy": {
           "default": true,
           "title": "Encode Energy",
@@ -1913,6 +1918,12 @@
           "default": 1000.0,
           "exclusiveMinimum": 0.0,
           "title": "Temperature Scale C",
+          "type": "number"
+        },
+        "t7_elapsed_time_scale_hours": {
+          "default": 24.0,
+          "exclusiveMinimum": 0.0,
+          "title": "T7 Elapsed Time Scale Hours",
           "type": "number"
         },
         "energy_scale_ev": {

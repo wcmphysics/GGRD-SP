@@ -45,6 +45,7 @@ class FiLMConfig(BaseModel):
     encode_tool: bool = True
     encode_flux: bool = True
     encode_time: bool = True
+    encode_t7_elapsed_time: bool = False
     encode_energy: bool = True
     encode_region: bool = True
     encode_relative_intensity: bool = True
@@ -59,6 +60,7 @@ class FiLMConfig(BaseModel):
     thickness_scale_nm: float = Field(10.0, gt=0.0)
     temperature_offset_c: float = 400.0
     temperature_scale_c: float = Field(1000.0, gt=0.0)
+    t7_elapsed_time_scale_hours: float = Field(24.0, gt=0.0)
     energy_scale_ev: float = Field(1000.0, gt=0.0)
     hidden_dim: int = Field(32, gt=0)
     num_hidden_layers: int = Field(2, ge=1)
@@ -76,7 +78,10 @@ class FiLMConfig(BaseModel):
         return val
 
     @field_validator(
-        "die_position_scale_mm", "die_z_scale_mm", mode="before"
+        "die_position_scale_mm",
+        "die_z_scale_mm",
+        "t7_elapsed_time_scale_hours",
+        mode="before",
     )
     @classmethod
     def validate_die_position_scales(cls, val: Any, info: Any) -> float:
@@ -686,6 +691,7 @@ def _default_second_stage_film() -> FiLMConfig:
         encode_tool=False,
         encode_flux=False,
         encode_time=False,
+        encode_t7_elapsed_time=False,
         encode_energy=False,
         encode_region=False,
         encode_relative_intensity=False,

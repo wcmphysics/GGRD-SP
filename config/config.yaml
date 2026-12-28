@@ -36,6 +36,7 @@ film:
   encode_peak_positions: false
   encode_region: true
   encode_relative_intensity: true
+  encode_t7_elapsed_time: false
   encode_temperature: false
   encode_thickness: false
   encode_time: true
@@ -44,6 +45,7 @@ film:
   hidden_dim: 32
   num_hidden_layers: 2
   relative_learning_rate: 0.1
+  t7_elapsed_time_scale_hours: 24.0
   temperature_offset_c: 400.0
   temperature_scale_c: 1000.0
   thickness_scale_nm: 10.0
@@ -136,6 +138,7 @@ second_stage:
     encode_peak_positions: false
     encode_region: false
     encode_relative_intensity: false
+    encode_t7_elapsed_time: false
     encode_temperature: true
     encode_thickness: true
     encode_time: false
@@ -144,6 +147,7 @@ second_stage:
     hidden_dim: 16
     num_hidden_layers: 2
     relative_learning_rate: 0.1
+    t7_elapsed_time_scale_hours: 24.0
     temperature_offset_c: 400.0
     temperature_scale_c: 1000.0
     thickness_scale_nm: 10.0

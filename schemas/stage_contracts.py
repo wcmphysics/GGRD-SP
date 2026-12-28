@@ -109,6 +109,7 @@ _STAGE_10_OPTIONAL_PRODUCES: frozenset[str] = frozenset(
         "total_flux_single_measurement",
         "total_flux_single_die_standardized",
         "time_standardized",
+        "t7_elapsed_hours",
     }
 )
 
@@ -287,7 +288,9 @@ STAGE_COLUMN_CONTRACTS: Mapping[str, StageColumnContract] = MappingProxyType(
                     "total_flux_single_die_standardized",
                 }
             ),
-            optional_produces=frozenset({"die_chemical_composition"}),
+            optional_produces=frozenset(
+                {"die_chemical_composition", "t7_elapsed_hours"}
+            ),
         ),
         "stage_5b_normalization": StageColumnContract(
             stage_id="stage_5b_normalization",
