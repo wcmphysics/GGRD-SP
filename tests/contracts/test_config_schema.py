@@ -72,25 +72,25 @@ class TestConfigSchema(unittest.TestCase):
 
         sc_mat = SplittingConfig.model_validate(
             {
-                "method": "material",
-                "material_splits": {
-                    "PMG": {"train": 0.7, "val": 0.3},
+                "method": "subject",
+                "subject_splits": {
+                    "PMG_QC": {"train": 0.7, "val": 0.3},
                     "PMG_E": {"test": 1.0},
                 },
             }
         )
-        assert sc_mat.material_splits is not None
-        self.assertAlmostEqual(sc_mat.material_splits["PMG"].train, 0.7)
-        self.assertAlmostEqual(sc_mat.material_splits["PMG_E"].test, 1.0)
+        assert sc_mat.subject_splits is not None
+        self.assertAlmostEqual(sc_mat.subject_splits["PMG_QC"].train, 0.7)
+        self.assertAlmostEqual(sc_mat.subject_splits["PMG_E"].test, 1.0)
         for bad_mat in (
-            {"method": "material"},
-            {"method": "material", "material_splits": {}},
-            {"method": "material", "material_splits": {"PMG": {"train": 0.5, "val": 0.2}, "PMG_E": {"test": 1.0}}},
-            {"method": "material", "material_splits": {"PMG": {"train": 0.7, "valid": 0.3}, "PMG_E": {"test": 1.0}}},
-            {"method": "material", "material_splits": {"  ": {"train": 1.0}, "PMG_E": {"test": 1.0}}},
-            {"method": "material", "material_splits": {"PMG": {"train": 1.0}, " PMG ": {"test": 1.0}}},
-            {"method": "material", "material_splits": {"PMG": {"val": 0.5, "test": 0.5}}},
-            {"method": "material", "material_splits": {"PMG": {"train": 1.0}}},
+            {"method": "subject"},
+            {"method": "subject", "subject_splits": {}},
+            {"method": "subject", "subject_splits": {"PMG_QC": {"train": 0.5, "val": 0.2}, "PMG_E": {"test": 1.0}}},
+            {"method": "subject", "subject_splits": {"PMG_QC": {"train": 0.7, "valid": 0.3}, "PMG_E": {"test": 1.0}}},
+            {"method": "subject", "subject_splits": {"  ": {"train": 1.0}, "PMG_E": {"test": 1.0}}},
+            {"method": "subject", "subject_splits": {"PMG_QC": {"train": 1.0}, " PMG_QC ": {"test": 1.0}}},
+            {"method": "subject", "subject_splits": {"PMG_QC": {"val": 0.5, "test": 0.5}}},
+            {"method": "subject", "subject_splits": {"PMG_QC": {"train": 1.0}}},
         ):
             with self.subTest(bad_mat=bad_mat):
                 with self.assertRaises(ValidationError):
@@ -99,9 +99,9 @@ class TestConfigSchema(unittest.TestCase):
         with self.assertRaises(ValidationError):
             DataGenerationConfig.model_validate(
                 {
-                    "materials": {"M": {"regions": ["Ti2p"]}},
+                    "subjects": {"M": {"regions": ["Ti2p"]}},
                     "recipes": {"R": {"Ti2p": [450.0, 470.0]}},
-                    "material_recipes": {"M": {"R": {"K4": True, "J5": 2.0}}},
+                    "subject_recipes": {"M": {"R": {"K4": True, "J5": 2.0}}},
                 }
             )
         with self.assertRaises(ValidationError):
@@ -303,7 +303,7 @@ class TestConfigSchema(unittest.TestCase):
 
         # Peak pushed past worst-case fluctuated boundary minus 0.5*FWHM fails fast.
         bad_gen: dict[str, Any] = {
-            "materials": {
+            "subjects": {
                 "TiN": {
                     "regions": ["O1s"],
                     "region_profiles": {
@@ -317,7 +317,7 @@ class TestConfigSchema(unittest.TestCase):
                 }
             },
             "recipes": {"RCP": {"O1s": [526.0, 536.0]}},
-            "material_recipes": {"TiN": {"RCP": {"K4": 1}}},
+            "subject_recipes": {"TiN": {"RCP": {"K4": 1}}},
             "boundary_fluctuation_ev": 1.0,
             "tool_offsets": {
                 "K4": {

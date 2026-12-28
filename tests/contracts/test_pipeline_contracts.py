@@ -42,30 +42,30 @@ def _make_fast_contract_config(
     cfg["data_generation"]["delta_e_ev"] = 0.50
     cfg["data_generation"]["n_die"] = 2
     keep_regions = ["Ti2p", "Cl2p"]
-    for mat_spec in cfg["data_generation"]["materials"].values():
+    for mat_spec in cfg["data_generation"]["subjects"].values():
         mat_spec["regions"] = list(keep_regions)
     cfg["data_generation"]["recipes"]["TiN_RCP"] = {
         reg: bounds
         for reg, bounds in cfg["data_generation"]["recipes"]["TiN_RCP"].items()
         if reg in keep_regions
     }
-    mat_recipes = cfg["data_generation"]["material_recipes"]
-    mat_recipes["PMG"]["TiN_RCP"] = {"K4": 2, "J5": 2}
+    mat_recipes = cfg["data_generation"]["subject_recipes"]
+    mat_recipes["PMG_QC"]["TiN_RCP"] = {"K4": 2, "J5": 2}
     if "PMG_E" in mat_recipes:
         mat_recipes["PMG_E"]["TiN_RCP"] = {"K4": 2, "J5": 2}
     else:
         mat_recipes["PMG_E1"]["TiN_RCP"] = {"K4": 2, "J5": 2}
         mat_recipes["PMG_E2"]["TiN_RCP"] = {"K4": 2, "J5": 2}
-    cfg["splitting"]["material_splits"]["PMG"] = {"train": 0.5, "val": 0.5, "test": 0.0}
+    cfg["splitting"]["subject_splits"]["PMG_QC"] = {"train": 0.5, "val": 0.5, "test": 0.0}
     cfg["noise_analysis"]["method"] = "savgol"
     cfg["gp_flux"]["kernel"]["die"]["num_dies"] = 2
     cfg["gp_flux"]["training"]["num_iterations"] = 2
     cfg["training"]["train_config"]["epochs"] = 1
     if second_stage_epochs is not None:
-        cfg["second_stage"]["splitting"]["material_splits"]["PMG_E1"] = {
+        cfg["second_stage"]["splitting"]["subject_splits"]["PMG_E1"] = {
             "train": 1.0, "val": 0.0, "test": 0.0
         }
-        cfg["second_stage"]["splitting"]["material_splits"]["PMG_E2"] = {
+        cfg["second_stage"]["splitting"]["subject_splits"]["PMG_E2"] = {
             "train": 0.0, "val": 0.5, "test": 0.5
         }
     return cfg

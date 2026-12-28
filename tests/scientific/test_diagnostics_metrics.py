@@ -79,8 +79,8 @@ class TestPeakEnergyEstimator(unittest.TestCase):
         spectra: list[np.ndarray] = []
         energies: list[np.ndarray] = []
         configs = [
-            ("PMG", "2026-01-01 00:00:00", 0, 0.35),
-            ("PMG", "2026-01-02 00:00:00", 1, -0.25),
+            ("PMG_QC", "2026-01-01 00:00:00", 0, 0.35),
+            ("PMG_QC", "2026-01-02 00:00:00", 1, -0.25),
             ("PMG_E1", "2026-01-03 00:00:00", 0, 0.50),
             ("PMG_E2", "2026-01-04 00:00:00", 2, -0.40),
         ]
@@ -100,7 +100,7 @@ class TestPeakEnergyEstimator(unittest.TestCase):
                         "target_spectrum_index": idx + 1,
                         "tool": "K4",
                         "target_tool": "J5",
-                        "material": code,
+                        "subject": code,
                         "region": region,
                         "time": ts,
                         "die": die,
@@ -112,7 +112,7 @@ class TestPeakEnergyEstimator(unittest.TestCase):
                         "target_spectrum_index": np.nan,
                         "tool": "J5",
                         "target_tool": np.nan,
-                        "material": code,
+                        "subject": code,
                         "region": region,
                         "time": ts,
                         "die": die,
@@ -127,15 +127,15 @@ class TestPeakEnergyEstimator(unittest.TestCase):
         )
         self.assertEqual(len(df_shifts), 8)
         self.assertEqual(
-            set(df_shifts["material"].unique()), {"PMG", "PMG_E1", "PMG_E2"}
+            set(df_shifts["subject"].unique()), {"PMG_QC", "PMG_E1", "PMG_E2"}
         )
         self.assertAlmostEqual(
-            float(df_shifts[df_shifts["material"] == "PMG_E1"]["delta_e"].mean()),
+            float(df_shifts[df_shifts["subject"] == "PMG_E1"]["delta_e"].mean()),
             0.50,
             delta=0.05,
         )
         self.assertAlmostEqual(
-            float(df_shifts[df_shifts["material"] == "PMG_E2"]["delta_e"].mean()),
+            float(df_shifts[df_shifts["subject"] == "PMG_E2"]["delta_e"].mean()),
             -0.40,
             delta=0.05,
         )
@@ -147,7 +147,7 @@ def _build_synthetic_paired_dataset(
     include_xy: bool = True,
     include_t7: bool = True,
 ) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
-    """Build compact paired ALO-like dataset with controllable C1s excursion."""
+    """Build compact paired ALO_QC-like dataset with controllable C1s excursion."""
     regions = [
         ("C1s", 281.0, 291.0, 285.0, 100.0),
         ("O1s", 526.0, 536.0, 531.0, 200.0),
@@ -167,7 +167,7 @@ def _build_synthetic_paired_dataset(
         tgt_time = src_time + pd.Timedelta(hours=dt_h)
         c1s_mult = 2.0 if (include_excursion and 7 <= sess <= 10) else (1.0 + 0.015 * (sess % 6))
         t7 = "T7_001" if sess < 9 else "T7_002"
-        mat = "ALO" if sess % 3 != 0 else "ALO_E"
+        mat = "ALO_QC" if sess % 3 != 0 else "ALO_E"
         for die in (0, 1):
             src_x = float(rng.uniform(-0.75, 0.75)) + die * 50.0
             src_y = float(rng.uniform(-0.75, 0.75)) + die * 50.0
@@ -188,7 +188,7 @@ def _build_synthetic_paired_dataset(
                     "target_spectrum_index": idx + 1,
                     "tool": "K4",
                     "target_tool": "J5",
-                    "material": mat,
+                    "subject": mat,
                     "measurement_id": f"{mat}-S-{sess:03d}",
                     "target_measurement_id": f"{mat}-T-{sess:03d}",
                     "region": reg,
@@ -202,7 +202,7 @@ def _build_synthetic_paired_dataset(
                     "target_spectrum_index": np.nan,
                     "tool": "J5",
                     "target_tool": np.nan,
-                    "material": mat,
+                    "subject": mat,
                     "measurement_id": f"{mat}-T-{sess:03d}",
                     "target_measurement_id": np.nan,
                     "region": reg,
@@ -397,8 +397,8 @@ class TestSpotOverlapMetrics(unittest.TestCase):
                 rows.append(
                     {
                         "spectrum_index": idx, "target_spectrum_index": idx + 1,
-                        "tool": "K4", "target_tool": "J5", "material": "ALO",
-                        "measurement_id": f"ALO-S-{sess:03d}", "target_measurement_id": f"ALO-T-{sess:03d}",
+                        "tool": "K4", "target_tool": "J5", "subject": "ALO_QC",
+                        "measurement_id": f"ALO_QC-S-{sess:03d}", "target_measurement_id": f"ALO_QC-T-{sess:03d}",
                         "t7_code": "T7_001", "region": reg, "time": src_time, "target_time": tgt_time,
                         "die": 0, "die_x": 0.0, "die_y": 0.0, "split": "train",
                     }
@@ -406,8 +406,8 @@ class TestSpotOverlapMetrics(unittest.TestCase):
                 rows.append(
                     {
                         "spectrum_index": idx + 1, "target_spectrum_index": np.nan,
-                        "tool": "J5", "target_tool": np.nan, "material": "ALO",
-                        "measurement_id": f"ALO-T-{sess:03d}", "target_measurement_id": np.nan,
+                        "tool": "J5", "target_tool": np.nan, "subject": "ALO_QC",
+                        "measurement_id": f"ALO_QC-T-{sess:03d}", "target_measurement_id": np.nan,
                         "t7_code": "T7_001", "region": reg, "time": tgt_time, "target_time": pd.NaT,
                         "die": 0, "die_x": dist, "die_y": 0.0, "split": "train",
                     }

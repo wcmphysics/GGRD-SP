@@ -28,7 +28,7 @@ from utility.pseudo_measurement import (
 
 def _single_material_cfg(
     *,
-    material: str = "TiAlC",
+    subject: str = "TiAlC",
     recipe: str = "RCP_NMG_A",
     active_regions: list[str] | None = None,
     recipe_regions: dict[str, tuple[float, float]] | None = None,
@@ -50,9 +50,9 @@ def _single_material_cfg(
     rcp_map = recipe_regions or {r: default_bounds[r] for r in regs}
     counts = tool_counts if tool_counts is not None else {"J4": 2, "J5": 2}
     cfg: dict[str, Any] = {
-        "materials": {material: {"regions": regs}},
+        "subjects": {subject: {"regions": regs}},
         "recipes": {recipe: rcp_map},
-        "material_recipes": {material: {recipe: counts}},
+        "subject_recipes": {subject: {recipe: counts}},
     }
     cfg.update(overrides)
     return cfg
@@ -70,7 +70,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
 
         expected_total = sum(
             sum(tool_counts.values()) * cfg["n_die"] * len(cfg["recipes"][rcp])
-            for rcp_map in cfg["material_recipes"].values()
+            for rcp_map in cfg["subject_recipes"].values()
             for rcp, tool_counts in rcp_map.items()
         )
         self.assertEqual(ary_intensity.shape, (expected_total, 32))
@@ -78,7 +78,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         self.assertEqual(len(meta_df), expected_total)
         self.assertTrue(np.all(ary_intensity >= 0.0))
         self.assertIn("recipe", meta_df.columns)
-        self.assertEqual(set(meta_df["material"].unique()), {"TiAlC", "TiN", "HfO2"})
+        self.assertEqual(set(meta_df["subject"].unique()), {"TiAlC", "TiN", "HfO2"})
 
         # Ascending energy grid must be identical within each (recipe, region)
         for (_recipe, _region), grp in meta_df.groupby(["recipe", "region"]):
@@ -91,7 +91,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
     def test_material_specific_peak_physics(self) -> None:
         """Verify TiAlC vs TiN vs HfO2 exhibit distinct chemical-state peaks."""
         cfg = {
-            "materials": {
+            "subjects": {
                 "TiAlC": {"regions": ["Ti2p", "C1s", "O1s"]},
                 "TiN": {"regions": ["Ti2p", "N1s", "C1s", "O1s"]},
                 "HfO2": {"regions": ["Hf4f", "O1s", "C1s"]},
@@ -108,7 +108,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
                     "C1s": (280.0, 292.0),
                 },
             },
-            "material_recipes": {
+            "subject_recipes": {
                 "TiAlC": {"RCP_TI": {"J4": 1}},
                 "TiN": {"RCP_TI": {"J4": 1}},
                 "HfO2": {"RCP_HF": {"J4": 1}},
@@ -124,12 +124,12 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
 
         # Ti2p: TiAlC has Ti-Al/Ti-C near 453.8-454.8 eV; TiN peaks at ~455.2 eV
         idx_tialc_ti = int(
-            meta[(meta["material"] == "TiAlC") & (meta["region"] == "Ti2p")][
+            meta[(meta["subject"] == "TiAlC") & (meta["region"] == "Ti2p")][
                 "spectrum_index"
             ].iloc[0]
         )
         idx_tin_ti = int(
-            meta[(meta["material"] == "TiN") & (meta["region"] == "Ti2p")][
+            meta[(meta["subject"] == "TiN") & (meta["region"] == "Ti2p")][
                 "spectrum_index"
             ].iloc[0]
         )
@@ -140,12 +140,12 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
 
         # C1s: TiAlC has Ti-C carbide peak near 281.8 eV; TiN and HfO2 do not
         idx_tialc_c = int(
-            meta[(meta["material"] == "TiAlC") & (meta["region"] == "C1s")][
+            meta[(meta["subject"] == "TiAlC") & (meta["region"] == "C1s")][
                 "spectrum_index"
             ].iloc[0]
         )
         idx_tin_c = int(
-            meta[(meta["material"] == "TiN") & (meta["region"] == "C1s")][
+            meta[(meta["subject"] == "TiN") & (meta["region"] == "C1s")][
                 "spectrum_index"
             ].iloc[0]
         )
@@ -158,7 +158,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
 
         # Hf4f: HfO2 has strong doublet peaks near 17.0 and 18.7 eV
         idx_hf = int(
-            meta[(meta["material"] == "HfO2") & (meta["region"] == "Hf4f")][
+            meta[(meta["subject"] == "HfO2") & (meta["region"] == "Hf4f")][
                 "spectrum_index"
             ].iloc[0]
         )
@@ -168,7 +168,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
     def test_absent_region_generates_scaled_background_noise(self) -> None:
         """Verify probing a region absent from a material produces flat continuum + noise."""
         cfg = _single_material_cfg(
-            material="HfO2",
+            subject="HfO2",
             recipe="RCP_HK_A",
             active_regions=["Hf4f", "O1s"],
             recipe_regions={
@@ -209,12 +209,12 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
     def test_recipe_energy_ranges_and_per_group_tool_counts(self) -> None:
         """Verify distinct recipe energy windows, asymmetric counts, and 5-part IDs."""
         cfg = {
-            "materials": {"TiAlC": {"regions": ["Ti2p", "O1s"]}},
+            "subjects": {"TiAlC": {"regions": ["Ti2p", "O1s"]}},
             "recipes": {
                 "RCP_NMG_A": {"Ti2p": (452.0, 470.0), "O1s": (526.0, 536.0)},
                 "RCP_NMG_B": {"Ti2p": (450.0, 466.0)},
             },
-            "material_recipes": {
+            "subject_recipes": {
                 "TiAlC": {
                     "RCP_NMG_A": {"J4": 3, "J5": 2},
                     "RCP_NMG_B": {"J4": 2, "J5": 0},
@@ -301,7 +301,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             shirley_background={"enabled": False},
             seed=42,
         )
-        cfg["materials"]["TiAlC"]["relative_strengths"] = strengths
+        cfg["subjects"]["TiAlC"]["relative_strengths"] = strengths
         ary_i, _, meta_df = generate_pseudo_measurements(cfg)
 
         die0 = meta_df[
@@ -351,7 +351,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         custom_cfg = copy.deepcopy(base)
         ti_profile = resolve_material_region_profile("TiAlC", "Ti2p")
         ti_profile["shirley_enabled"] = False
-        custom_cfg["materials"]["TiAlC"]["region_profiles"] = {"Ti2p": ti_profile}
+        custom_cfg["subjects"]["TiAlC"]["region_profiles"] = {"Ti2p": ti_profile}
         ary_ov, _, meta_ov = generate_pseudo_measurements(
             {**custom_cfg, "shirley_background": {"enabled": True, "step_ratio": 0.10}}
         )
@@ -400,12 +400,12 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             ("invalid intervals", _single_material_cfg(interval_hours_range=(24.0, 4.0))),
             ("non-positive t7", _single_material_cfg(measurements_per_t7_code=0)),
             ("non-positive bg strength", _single_material_cfg(background_relative_strength=0.0)),
-            ("hyphen in material", _single_material_cfg(material="Ti-AlC")),
-            ("hyphen in recipe", _single_material_cfg(recipe="RCP-NMG-A")),
+            ("hyphen in material", _single_material_cfg(subject="Ti-AlC")),
+            ("hyphen in recipe", _single_material_cfg(recipe="RCP-NMG_QC-A")),
             ("underscore in tool", _single_material_cfg(tool_counts={"J_4": 1})),
             ("negative shirley step", _single_material_cfg(shirley_background={"step_ratio": -0.1})),
             ("excessive shirley step", _single_material_cfg(shirley_background={"step_ratio": 1.5})),
-            ("unknown material region", _single_material_cfg(material="TiN", active_regions=["Al2p"])),
+            ("unknown subject region", _single_material_cfg(subject="TiN", active_regions=["Al2p"])),
             ("non-positive thickness", _single_material_cfg(wafer_properties={"thickness_range": (0.0, 3.0)})),
             ("inverted thickness", _single_material_cfg(wafer_properties={"thickness_range": (5.0, 2.0)})),
             ("inverted temperature", _single_material_cfg(wafer_properties={"temperature_range": (400.0, 300.0)})),
@@ -430,7 +430,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         np.testing.assert_allclose(meta_default["temperature"], 350.0)
 
         cfg = {
-            "materials": {
+            "subjects": {
                 "TiAlC": {"regions": ["Ti2p", "O1s"]},
                 "TiN": {
                     "regions": ["Ti2p", "O1s"],
@@ -441,7 +441,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
                 },
             },
             "recipes": {"RCP": {"Ti2p": (452.0, 470.0), "O1s": (526.0, 536.0)}},
-            "material_recipes": {
+            "subject_recipes": {
                 "TiAlC": {"RCP": {"J4": 3, "J5": 3}},
                 "TiN": {"RCP": {"J4": 4, "J5": 4}},
             },
@@ -455,12 +455,12 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         pd.testing.assert_frame_equal(meta1, meta2)
 
         # QC material (TiAlC) stays at defaults
-        qc_rows = meta1[meta1["material"] == "TiAlC"]
+        qc_rows = meta1[meta1["subject"] == "TiAlC"]
         np.testing.assert_allclose(qc_rows["thickness"], 3.0)
         np.testing.assert_allclose(qc_rows["temperature"], 350.0)
 
         # EXP material (TiN) varies across measurements, constant per die
-        exp_rows = meta1[meta1["material"] == "TiN"]
+        exp_rows = meta1[meta1["subject"] == "TiN"]
         self.assertTrue(((exp_rows["thickness"] >= 0.5) & (exp_rows["thickness"] <= 6.0)).all())
         self.assertTrue(((exp_rows["temperature"] >= 250.0) & (exp_rows["temperature"] <= 500.0)).all())
         self.assertGreater(exp_rows["thickness"].nunique(), 1)
@@ -496,7 +496,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
     def test_four_step_stage1_pipeline_fixed_delta_e_and_n_points(self) -> None:
         """Verify recipe-region point counts, per-row boundary jitter, spline, and NaN pad."""
         cfg: dict[str, Any] = {
-            "materials": {
+            "subjects": {
                 "TiAlC": {
                     "regions": ["Ti2p", "O1s", "C1s", "Si2p"],
                     "wafer_properties": {
@@ -514,7 +514,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
                     "Si2p": (97.0, 107.0),
                 },
             },
-            "material_recipes": {
+            "subject_recipes": {
                 "TiAlC": {"RCP_SHARED": {"J4": 3, "J5": 3}},
                 "TiN": {"RCP_SHARED": {"J4": 2, "J5": 2}},
             },
@@ -532,7 +532,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         self.assertIn("thickness", plan.df_meta.columns)
         self.assertIn("temperature", plan.df_meta.columns)
         self.assertGreater(
-            plan.df_meta[plan.df_meta["material"] == "TiAlC"]["thickness"].nunique(),
+            plan.df_meta[plan.df_meta["subject"] == "TiAlC"]["thickness"].nunique(),
             1,
         )
         raw_counts = dict(plan.recipe_region_n_points)
@@ -574,7 +574,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
 
         # Verify spline accuracy against exact analytic evaluation on common grid.
         ti_row = interp_de.df_meta[
-            (interp_de.df_meta["material"] == "TiN")
+            (interp_de.df_meta["subject"] == "TiN")
             & (interp_de.df_meta["tool"] == "J4")
             & (interp_de.df_meta["region"] == "Ti2p")
         ].iloc[0]
@@ -803,7 +803,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
     def test_cross_region_shift_and_static_tool_sampling_determinism(self) -> None:
         """Verify inter-tool shift grows with binding energy and is deterministic."""
         cfg: dict[str, Any] = {
-            "materials": {
+            "subjects": {
                 "TiAlC": {"regions": ["Al2p", "Cl2p", "Ti2p", "O1s"]},
             },
             "recipes": {
@@ -814,7 +814,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
                     "O1s": (526.0, 537.0),
                 },
             },
-            "material_recipes": {"TiAlC": {"RCP_WIDE": {"K4": 2, "J5": 2}}},
+            "subject_recipes": {"TiAlC": {"RCP_WIDE": {"K4": 2, "J5": 2}}},
             "tool_offsets": {
                 "K4": {
                     "shift_coefficient_ranges": [
@@ -884,7 +884,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         """Verify built-in profile peaks and Stage 1 contract validate strictly."""
         # No region_profiles override: built-in O1s peak must still fail containment.
         bad_builtin = _single_material_cfg(
-            material="TiN",
+            subject="TiN",
             active_regions=["O1s"],
             recipe_regions={"O1s": (526.0, 536.0)},
             tool_counts={"K4": 1},

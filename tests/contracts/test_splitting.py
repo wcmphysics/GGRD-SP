@@ -152,7 +152,7 @@ def _build_material_meta(material_counts: dict[str, int]) -> pd.DataFrame:
                         {
                             "spectrum_index": len(records),
                             "measurement_id": meas_src,
-                            "material": mat,
+                            "subject": mat,
                             "tool": "K1",
                             "die": die,
                             "region": reg,
@@ -164,7 +164,7 @@ def _build_material_meta(material_counts: dict[str, int]) -> pd.DataFrame:
                         {
                             "spectrum_index": len(records),
                             "measurement_id": meas_tgt,
-                            "material": mat,
+                            "subject": mat,
                             "tool": "K4",
                             "die": die,
                             "region": reg,
@@ -176,7 +176,7 @@ def _build_material_meta(material_counts: dict[str, int]) -> pd.DataFrame:
         {
             "spectrum_index": len(records),
             "measurement_id": "RUN_K1_UNPAIRED",
-            "material": next(iter(material_counts)),
+            "subject": next(iter(material_counts)),
             "tool": "K1",
             "die": 0,
             "region": "Hf4f",
@@ -188,18 +188,18 @@ def _build_material_meta(material_counts: dict[str, int]) -> pd.DataFrame:
 
 
 class TestMaterialSplitting(unittest.TestCase):
-    """Test suite for method='material' session splitting."""
+    """Test suite for method='subject' session splitting."""
 
     def test_pmg_train_val_and_pmg_e_test(self) -> None:
-        """Verify per-material ratios split PMG (train/val) and PMG_E (test)."""
-        df_meta = _build_material_meta({"PMG": 10, "PMG_E": 3})
+        """Verify per-material ratios split PMG_QC (train/val) and PMG_E (test)."""
+        df_meta = _build_material_meta({"PMG_QC": 10, "PMG_E": 3})
         cfg = {
-            "method": "material",
+            "method": "subject",
             "source_tool": "K1",
             "target_tool": "K4",
             "seed": 42,
-            "material_splits": {
-                "PMG": {"train": 0.7, "val": 0.3},
+            "subject_splits": {
+                "PMG_QC": {"train": 0.7, "val": 0.3},
                 "PMG_E": {"test": 1.0},
             },
         }
@@ -214,29 +214,29 @@ class TestMaterialSplitting(unittest.TestCase):
             (df_split["tool"] == "K1") & (df_split["target_measurement_id"].notna())
         ]
         self.assertEqual(
-            set(src_paired.loc[src_paired["split"] == "train", "material"]),
-            {"PMG"},
+            set(src_paired.loc[src_paired["split"] == "train", "subject"]),
+            {"PMG_QC"},
         )
         self.assertEqual(
-            set(src_paired.loc[src_paired["split"] == "val", "material"]),
-            {"PMG"},
+            set(src_paired.loc[src_paired["split"] == "val", "subject"]),
+            {"PMG_QC"},
         )
         self.assertEqual(
-            set(src_paired.loc[src_paired["split"] == "test", "material"]),
+            set(src_paired.loc[src_paired["split"] == "test", "subject"]),
             {"PMG_E"},
         )
 
         # Target sessions inherit source split; unpaired remains 'none'.
-        tgt_test = df_split[(df_split["tool"] == "K4") & (df_split["material"] == "PMG_E")]
+        tgt_test = df_split[(df_split["tool"] == "K4") & (df_split["subject"] == "PMG_E")]
         self.assertTrue((tgt_test["split"] == "test").all())
         unpaired = df_split[df_split["measurement_id"] == "RUN_K1_UNPAIRED"]
         self.assertTrue((unpaired["split"] == "none").all())
 
     def test_independent_multi_material_ratios_and_reproducibility(self) -> None:
         """Verify independent material ratios, ignored global ratios, and seed."""
-        df_meta = _build_material_meta({"PMG": 10, "TiN": 8, "PMG_E": 3})
+        df_meta = _build_material_meta({"PMG_QC": 10, "TiN": 8, "PMG_E": 3})
         cfg = {
-            "method": "material",
+            "method": "subject",
             "source_tool": "K1",
             "target_tool": "K4",
             # Global ratios should be ignored in material mode.
@@ -244,8 +244,8 @@ class TestMaterialSplitting(unittest.TestCase):
             "val_ratio": 0.1,
             "test_ratio": 0.8,
             "seed": 99,
-            "material_splits": {
-                "PMG": {"train": 0.8, "val": 0.2},
+            "subject_splits": {
+                "PMG_QC": {"train": 0.8, "val": 0.2},
                 "TiN": {"train": 0.5, "val": 0.25, "test": 0.25},
                 "PMG_E": {"test": 1.0},
             },
@@ -255,55 +255,55 @@ class TestMaterialSplitting(unittest.TestCase):
         self.assertEqual(splits_a, splits_b)
 
         src = df_a[(df_a["tool"] == "K1") & (df_a["target_measurement_id"].notna())]
-        pmg_counts = src[src["material"] == "PMG"].groupby("split")["measurement_id"].nunique()
+        pmg_counts = src[src["subject"] == "PMG_QC"].groupby("split")["measurement_id"].nunique()
         self.assertEqual(pmg_counts.to_dict(), {"train": 8, "val": 2})
 
-        tin_counts = src[src["material"] == "TiN"].groupby("split")["measurement_id"].nunique()
+        tin_counts = src[src["subject"] == "TiN"].groupby("split")["measurement_id"].nunique()
         self.assertEqual(tin_counts.to_dict(), {"train": 4, "val": 2, "test": 2})
 
         self.assertEqual(
-            set(src.loc[src["material"] == "PMG_E", "split"]), {"test"}
+            set(src.loc[src["subject"] == "PMG_E", "split"]), {"test"}
         )
 
     def test_material_error_cases(self) -> None:
         """Verify ValueError on missing column, bad values, or bad configs."""
-        df_meta = _build_material_meta({"PMG": 3, "PMG_E": 2})
+        df_meta = _build_material_meta({"PMG_QC": 3, "PMG_E": 2})
 
-        # Missing 'material' column in df_meta.
-        df_no_mat = df_meta.drop(columns=["material"])
-        with self.assertRaisesRegex(ValueError, "'material' column"):
+        # Missing 'subject' column in df_meta.
+        df_no_mat = df_meta.drop(columns=["subject"])
+        with self.assertRaisesRegex(ValueError, "'subject' column"):
             split_measurement_sessions(
                 df_no_mat,
                 {
-                    "method": "material",
+                    "method": "subject",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_splits": {"PMG": {"train": 1.0}, "PMG_E": {"test": 1.0}},
+                    "subject_splits": {"PMG_QC": {"train": 1.0}, "PMG_E": {"test": 1.0}},
                 },
             )
 
         # Unassigned material in paired data (PMG_E omitted).
-        with self.assertRaisesRegex(ValueError, "unassigned material name"):
+        with self.assertRaisesRegex(ValueError, "unassigned subject name"):
             split_measurement_sessions(
                 df_meta,
                 {
-                    "method": "material",
+                    "method": "subject",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_splits": {"PMG": {"train": 0.7, "val": 0.3}},
+                    "subject_splits": {"PMG_QC": {"train": 0.7, "val": 0.3}},
                 },
             )
 
         # Unknown material in config (TiN not present).
-        with self.assertRaisesRegex(ValueError, "unknown material name"):
+        with self.assertRaisesRegex(ValueError, "unknown subject name"):
             split_measurement_sessions(
                 df_meta,
                 {
-                    "method": "material",
+                    "method": "subject",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_splits": {
-                        "PMG": {"train": 1.0},
+                    "subject_splits": {
+                        "PMG_QC": {"train": 1.0},
                         "PMG_E": {"test": 1.0},
                         "TiN": {"test": 1.0},
                     },
@@ -312,29 +312,29 @@ class TestMaterialSplitting(unittest.TestCase):
 
         # Null material in a paired session.
         df_nan = df_meta.copy()
-        df_nan.loc[0, "material"] = None
-        with self.assertRaisesRegex(ValueError, "missing \\(NaN\\) material"):
+        df_nan.loc[0, "subject"] = None
+        with self.assertRaisesRegex(ValueError, "missing \\(NaN\\) subject"):
             split_measurement_sessions(
                 df_nan,
                 {
-                    "method": "material",
+                    "method": "subject",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_splits": {"PMG": {"train": 1.0}, "PMG_E": {"test": 1.0}},
+                    "subject_splits": {"PMG_QC": {"train": 1.0}, "PMG_E": {"test": 1.0}},
                 },
             )
 
         # Empty/whitespace-only material in a paired session.
         df_blank = df_meta.copy()
-        df_blank.loc[0, "material"] = "   "
-        with self.assertRaisesRegex(ValueError, "empty material value"):
+        df_blank.loc[0, "subject"] = "   "
+        with self.assertRaisesRegex(ValueError, "empty subject value"):
             split_measurement_sessions(
                 df_blank,
                 {
-                    "method": "material",
+                    "method": "subject",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_splits": {"PMG": {"train": 1.0}, "PMG_E": {"test": 1.0}},
+                    "subject_splits": {"PMG_QC": {"train": 1.0}, "PMG_E": {"test": 1.0}},
                 },
             )
 
@@ -342,29 +342,29 @@ class TestMaterialSplitting(unittest.TestCase):
         df_conflict = df_meta.copy()
         first_src = df_conflict.loc[0, "measurement_id"]
         first_rows = df_conflict.index[df_conflict["measurement_id"] == first_src]
-        df_conflict.loc[first_rows[1], "material"] = "TiN"
-        with self.assertRaisesRegex(ValueError, "multiple materials"):
+        df_conflict.loc[first_rows[1], "subject"] = "TiN"
+        with self.assertRaisesRegex(ValueError, "multiple subjects"):
             split_measurement_sessions(
                 df_conflict,
                 {
-                    "method": "material",
+                    "method": "subject",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_splits": {"PMG": {"train": 1.0}, "PMG_E": {"test": 1.0}},
+                    "subject_splits": {"PMG_QC": {"train": 1.0}, "PMG_E": {"test": 1.0}},
                 },
             )
 
         # Insufficient sessions for multi-split material.
-        df_small = _build_material_meta({"PMG": 1, "PMG_E": 2})
+        df_small = _build_material_meta({"PMG_QC": 1, "PMG_E": 2})
         with self.assertRaisesRegex(ValueError, "need >= 2"):
             split_measurement_sessions(
                 df_small,
                 {
-                    "method": "material",
+                    "method": "subject",
                     "source_tool": "K1",
                     "target_tool": "K4",
-                    "material_splits": {
-                        "PMG": {"train": 0.7, "val": 0.3},
+                    "subject_splits": {
+                        "PMG_QC": {"train": 0.7, "val": 0.3},
                         "PMG_E": {"test": 1.0},
                     },
                 },

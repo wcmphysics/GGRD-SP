@@ -32,8 +32,8 @@ def _make_fixed_de_mini_config(model_type: str, *, use_sw: bool) -> dict[str, An
     cfg["data_generation"]["seed"] = 17
     cfg["data_generation"]["delta_e_ev"] = 0.25
     cfg["data_generation"]["n_die"] = 2
-    cfg["data_generation"]["material_recipes"] = {
-        "PMG": {"TiN_RCP": {"K4": 4, "J5": 4}},
+    cfg["data_generation"]["subject_recipes"] = {
+        "PMG_QC": {"TiN_RCP": {"K4": 4, "J5": 4}},
         "PMG_E": {"TiN_RCP": {"K4": 2, "J5": 2}},
     }
     cfg["splitting"]["seed"] = 17

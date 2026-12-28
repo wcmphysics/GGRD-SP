@@ -43,7 +43,7 @@ def _build_minimal_overlap_bundle() -> SpectralDataBundle:
         src_time = base + pd.Timedelta(days=sess)
         tgt_time = src_time + pd.Timedelta(hours=3.0 if sess % 2 == 0 else -3.0)
         t7 = "T7_001" if sess < 2 else "T7_002"
-        mat = "ALO" if sess < 3 else "ALO_E"
+        mat = "ALO_QC" if sess < 3 else "ALO_E"
         dist = 0.1 + 0.15 * sess
         for reg, e_lo, e_hi, center, amp in regions:
             e_grid = np.linspace(e_lo, e_hi, 11)
@@ -58,7 +58,7 @@ def _build_minimal_overlap_bundle() -> SpectralDataBundle:
                     "target_spectrum_index": idx + 1,
                     "tool": "K4",
                     "target_tool": "J5",
-                    "material": mat,
+                    "subject": mat,
                     "measurement_id": f"{mat}-S-{sess:03d}",
                     "target_measurement_id": f"{mat}-T-{sess:03d}",
                     "t7_code": t7,
@@ -77,7 +77,7 @@ def _build_minimal_overlap_bundle() -> SpectralDataBundle:
                     "target_spectrum_index": np.nan,
                     "tool": "J5",
                     "target_tool": np.nan,
-                    "material": mat,
+                    "subject": mat,
                     "measurement_id": f"{mat}-T-{sess:03d}",
                     "target_measurement_id": np.nan,
                     "t7_code": t7,
@@ -146,7 +146,7 @@ def _build_minimal_shift_bundle() -> SpectralDataBundle:
     rows: list[dict[str, object]] = []
     idx = 0
     for code, ts, shift in (
-        ("PMG", "2026-01-01 00:00:00", 0.35),
+        ("PMG_QC", "2026-01-01 00:00:00", 0.35),
         ("PMG_E1", "2026-01-03 00:00:00", 0.50),
     ):
         for region, center in (("Ti2p", 458.0), ("O1s", 530.0)):
@@ -161,7 +161,7 @@ def _build_minimal_shift_bundle() -> SpectralDataBundle:
                     "target_spectrum_index": idx + 1,
                     "tool": "K4",
                     "target_tool": "J5",
-                    "material": code,
+                    "subject": code,
                     "region": region,
                     "time": ts,
                     "die": 0,
@@ -173,7 +173,7 @@ def _build_minimal_shift_bundle() -> SpectralDataBundle:
                     "target_spectrum_index": np.nan,
                     "tool": "J5",
                     "target_tool": np.nan,
-                    "material": code,
+                    "subject": code,
                     "region": region,
                     "time": ts,
                     "die": 0,

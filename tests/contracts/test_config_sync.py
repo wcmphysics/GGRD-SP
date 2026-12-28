@@ -12,7 +12,7 @@ from pydantic import BaseModel
 import models.factory as factory_mod
 import schemas.model_specs as model_specs
 from schemas.common import GlobalConfig, strip_required_recursive
-from schemas.data import MaterialGenerationSpec, SplittingConfig, ToolOffsetConfig
+from schemas.data import SplittingConfig, SubjectGenerationSpec, ToolOffsetConfig
 from schemas.model_specs import MODEL_CONFIG_MAP
 from schemas.pipeline import PipelineConfig
 from schemas.reporting import PlotTogglesConfig
@@ -132,11 +132,11 @@ class TestConfigSync(unittest.TestCase):
         PipelineConfig.model_validate(raw_template)
         missing: list[str] = []
         _check_model_fields(PipelineConfig, raw_template, "", missing)
-        for mat_name in ("PMG", "PMG_E"):
+        for mat_name in ("PMG_QC", "PMG_E"):
             _check_model_fields(
-                MaterialGenerationSpec,
-                raw_template["data_generation"]["materials"][mat_name],
-                f"data_generation.materials.{mat_name}",
+                SubjectGenerationSpec,
+                raw_template["data_generation"]["subjects"][mat_name],
+                f"data_generation.subjects.{mat_name}",
                 missing,
             )
         for tool_name in ("K4", "J5"):

@@ -95,9 +95,9 @@ class TestConfigLoader(unittest.TestCase):
                 "use_film": True, "unified_model": False, "example_region": "Ti2p",
             },
             "data_generation": {
-                "materials": {"TiAlC": {"regions": ["Ti2p", "O1s"]}},
+                "subjects": {"TiAlC": {"regions": ["Ti2p", "O1s"]}},
                 "recipes": {"RCP_A": {"Ti2p": [452.0, 470.0], "O1s": [526.0, 536.0]}},
-                "material_recipes": {"TiAlC": {"RCP_A": {"ToolA": 2, "ToolB": 2}}},
+                "subject_recipes": {"TiAlC": {"RCP_A": {"ToolA": 2, "ToolB": 2}}},
             },
             "dataset": {"source_tool": "CustomTool"},
             "bayesian_opt": {
@@ -123,7 +123,7 @@ class TestConfigLoader(unittest.TestCase):
     def test_quantification_settings_reach_metrics_report(self) -> None:
         """Forward nondefault quantification settings and preserve overrides."""
         raw = copy.deepcopy(self.base_raw)
-        raw["global"]["material"] = "PMG"
+        raw["global"]["subject"] = "PMG_QC"
         raw["quantification"].update({
             "default_endpoint_strategy": "direct",
             "default_endpoint_average_ev": 0.5,
@@ -144,11 +144,11 @@ class TestConfigLoader(unittest.TestCase):
         self.assertEqual(resolved["quantification"]["tol"], 0.02)
 
     def test_single_source_of_truth_propagation(self) -> None:
-        """Verify train_config.use_film, global.material, and cost.l2_weight."""
+        """Verify train_config.use_film, global.subject, and cost.l2_weight."""
         raw = copy.deepcopy(self.base_raw)
         raw["training"] = {"train_config": {"use_film": True}}
         raw["global"]["apply_denoise"] = True
-        raw["global"]["material"] = "PMG"
+        raw["global"]["subject"] = "PMG_QC"
         raw["cost"]["l2_weight"] = 5e-5
         resolved = resolve_pipeline_config(raw)
         self.assertTrue(resolved["film"]["use_film"])
@@ -156,9 +156,9 @@ class TestConfigLoader(unittest.TestCase):
         self.assertFalse(resolved["training"]["use_energy_input_channels"])
         self.assertFalse(resolved["training"]["train_config"]["use_energy_input_channels"])
         self.assertTrue(resolved["denoise"]["apply_denoise"])
-        self.assertEqual(resolved["denoise"]["material"], "PMG")
-        self.assertEqual(resolved["pairing"]["material"], "PMG")
-        self.assertEqual(resolved["quantification"]["material"], "PMG")
+        self.assertEqual(resolved["denoise"]["subject"], "PMG_QC")
+        self.assertEqual(resolved["pairing"]["subject"], "PMG_QC")
+        self.assertEqual(resolved["quantification"]["subject"], "PMG_QC")
         self.assertEqual(resolved["training"]["train_config"]["l2_weight"], 5e-5)
 
         raw["global"]["use_energy_input_channels"] = True
@@ -188,11 +188,11 @@ class TestConfigLoader(unittest.TestCase):
                 "training": {"train_config": {"kernel_size": 7, "unet_channel": 48}},
                 "denoise": {"method": "wavelet", "regions": ["Ti2p", "Al2p"]},
                 "gp_flux": {"kernel": {"composition": "product"}},
-                "data_generation": {"material_recipes": {"NMG": {"NMG_RCP": {"K4": 6, "J5": 6}}}},
-                "pairing": {"material_time_threshold_hours": {"NMG": 12.0}},
+                "data_generation": {"subject_recipes": {"NMG_QC": {"NMG_RCP": {"K4": 6, "J5": 6}}}},
+                "pairing": {"subject_time_threshold_hours": {"NMG_QC": 12.0}},
                 "splitting": {
-                    "method": "material",
-                    "material_splits": {"NMG": {"train": 0.5, "val": 0.2, "test": 0.3}},
+                    "method": "subject",
+                    "subject_splits": {"NMG_QC": {"train": 0.5, "val": 0.2, "test": 0.3}},
                 },
             }
             exp_path.write_text(yaml.safe_dump(overlay), encoding="utf-8")
@@ -237,6 +237,28 @@ class TestConfigLoader(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 load_config(tmp_path, validate=True)
 
+    def test_resolve_pipeline_config_fails_fast_on_unregistered_subject(self) -> None:
+        """Unregistered subject without explicit elements must raise KeyError."""
+        raw_cfg: dict[str, Any] = {
+            "global": {"source_tool": "K4", "target_tool": "J5"},
+            "data_generation": {
+                "subjects": {"UNKNOWN_COHORT": {"regions": ["Ti2p", "O1s"]}},
+                "recipes": {"RCP_A": {"Ti2p": [452.0, 470.0], "O1s": [526.0, 536.0]}},
+                "subject_recipes": {"UNKNOWN_COHORT": {"RCP_A": {"K4": 2, "J5": 2}}},
+            },
+        }
+        with self.assertRaises(KeyError):
+            resolve_pipeline_config(raw_cfg)
+
+        raw_cfg["data_generation"]["subjects"]["UNKNOWN_COHORT"]["elements"] = [
+            "Ti",
+            "O",
+        ]
+        resolved = resolve_pipeline_config(raw_cfg)
+        self.assertEqual(
+            resolved["film"]["subject_elements"]["UNKNOWN_COHORT"], ["O", "Ti"]
+        )
+
 
 class TestConfigCliAndRunOutputs(unittest.TestCase):
     """Verify callable config_cli helpers and timestamped run output utilities."""
@@ -249,11 +271,11 @@ class TestConfigCliAndRunOutputs(unittest.TestCase):
         self.assertEqual(exps, expected_exps)
 
         resolved = show_config("pmg", print_output=False)
-        self.assertEqual(resolved["splitting"]["material_splits"]["PMG"]["test"], 0.3)
+        self.assertEqual(resolved["splitting"]["subject_splits"]["PMG_QC"]["test"], 0.3)
 
         diffs_vs_base = diff_configs("nmg", print_output=False)
-        self.assertIn("splitting.material_splits.NMG.test", diffs_vs_base)
-        self.assertEqual(diffs_vs_base["splitting.material_splits.NMG.test"][0], 0.3)
+        self.assertIn("splitting.subject_splits.NMG_QC.test", diffs_vs_base)
+        self.assertEqual(diffs_vs_base["splitting.subject_splits.NMG_QC.test"][0], 0.3)
         self.assertEqual(diff_configs("base", "base", print_output=False), {})
 
         buf = io.StringIO()

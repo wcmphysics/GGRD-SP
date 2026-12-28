@@ -159,7 +159,7 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
     def setUpClass(cls) -> None:
         """Generate pseudo-measurement data for quantification tests."""
         config = {
-            "materials": {
+            "subjects": {
                 "TiAlC": {"regions": ["Al2p", "Ti2p", "O1s", "C1s", "Cl2p"]}
             },
             "recipes": {
@@ -171,7 +171,7 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
                     "Cl2p": (196.0, 206.0),
                 }
             },
-            "material_recipes": {"TiAlC": {"RCP_NMG_A": {"J4": 2, "J5": 2}}},
+            "subject_recipes": {"TiAlC": {"RCP_NMG_A": {"J4": 2, "J5": 2}}},
             "n_die": 3,
             "n_points": 60,
             "seed": 42,
@@ -330,7 +330,7 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
     def test_multi_material_recipe_quantification_skips_unprobed(self) -> None:
         """Verify quantification groups by (material, recipe) and skips unprobed regions."""
         cfg = {
-            "materials": {
+            "subjects": {
                 "TiAlC": {"regions": ["Al2p", "Ti2p", "O1s"]},
                 "HfO2": {"regions": ["Hf4f", "O1s"]},
             },
@@ -338,7 +338,7 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
                 "RCP_A": {"Al2p": (70.0, 78.0), "Ti2p": (452.0, 470.0), "O1s": (526.0, 536.0)},
                 "RCP_B": {"Hf4f": (13.0, 23.0), "O1s": (526.0, 536.0)},
             },
-            "material_recipes": {
+            "subject_recipes": {
                 "TiAlC": {"RCP_A": {"J4": 1}},
                 "HfO2": {"RCP_B": {"J4": 1}},
             },
@@ -350,8 +350,8 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
         df_die, _ = calculate_atomic_percentages(
             bundle, config={"rsf_table": _TEST_RSF_TABLE}
         )
-        tialc_row = df_die[df_die["material"] == "TiAlC"].iloc[0]
-        hfo2_row = df_die[df_die["material"] == "HfO2"].iloc[0]
+        tialc_row = df_die[df_die["subject"] == "TiAlC"].iloc[0]
+        hfo2_row = df_die[df_die["subject"] == "HfO2"].iloc[0]
         # Unprobed regions must be NaN, while probed regions sum to 100%
         self.assertTrue(pd.isna(tialc_row["Hf4f_atomic_percentage"]))
         self.assertTrue(pd.isna(hfo2_row["Al2p_atomic_percentage"]))
@@ -448,7 +448,7 @@ class TestPhase6QuantificationContract(unittest.TestCase):
 
         bundle = generate_pseudo_measurements(
             {
-                "materials": {"TiAlC": {"regions": ["Al2p", "Ti2p", "O1s"]}},
+                "subjects": {"TiAlC": {"regions": ["Al2p", "Ti2p", "O1s"]}},
                 "recipes": {
                     "RCP_A": {
                         "Al2p": (70.0, 78.0),
@@ -456,7 +456,7 @@ class TestPhase6QuantificationContract(unittest.TestCase):
                         "O1s": (526.0, 536.0),
                     }
                 },
-                "material_recipes": {"TiAlC": {"RCP_A": {"J4": 2, "J5": 2}}},
+                "subject_recipes": {"TiAlC": {"RCP_A": {"J4": 2, "J5": 2}}},
                 "n_die": 2,
                 "n_points": 40,
                 "seed": 11,
@@ -464,7 +464,7 @@ class TestPhase6QuantificationContract(unittest.TestCase):
         )
         paired = pair_source_target_spectra(
             bundle,
-            {"source_tool": "J4", "target_tool": "J5", "material": "all"},
+            {"source_tool": "J4", "target_tool": "J5", "subject": "all"},
         )
         split_res = split_measurement_sessions(
             paired,

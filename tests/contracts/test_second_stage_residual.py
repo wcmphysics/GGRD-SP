@@ -61,7 +61,7 @@ def _make_three_material_bundles(
     pred_1st_spectra: list[np.ndarray] = []
 
     specs = [
-        ("PMG", "none", 3.0, 350.0, 4),
+        ("PMG_QC", "none", 3.0, 350.0, 4),
         ("PMG_E1", "train", 2.0, 300.0, 4),
         ("PMG_E2", "val", 4.5, 450.0, 2),
         ("PMG_E2", "test", 5.5, 480.0, 2),
@@ -95,12 +95,12 @@ def _make_three_material_bundles(
                         "target_measurement_id": tgt_id,
                         "tool": "K4",
                         "target_tool": "J5",
-                        "material": mat,
+                        "subject": mat,
                         "region": reg,
                         "die": 0,
                         "spectrum_index": src_idx,
                         "target_spectrum_index": tgt_idx,
-                        "split": "train" if mat == "PMG" else "test",
+                        "split": "train" if mat == "PMG_QC" else "test",
                         "split_2nd_model": split_2nd,
                         "thickness": thick,
                         "temperature": temp,
@@ -112,12 +112,12 @@ def _make_three_material_bundles(
                         "target_measurement_id": None,
                         "tool": "J5",
                         "target_tool": None,
-                        "material": mat,
+                        "subject": mat,
                         "region": reg,
                         "die": 0,
                         "spectrum_index": tgt_idx,
                         "target_spectrum_index": np.nan,
-                        "split": "train" if mat == "PMG" else "test",
+                        "split": "train" if mat == "PMG_QC" else "test",
                         "split_2nd_model": split_2nd,
                         "thickness": thick,
                         "temperature": temp,
@@ -151,32 +151,32 @@ class TestSecondStageSplitting(unittest.TestCase):
         df_meta = pd.DataFrame(
             [
                 {
-                    "measurement_id": "PMG-R-M-K4-0",
-                    "target_measurement_id": "PMG-R-M-J5-0",
+                    "measurement_id": "PMG_QC-R-M-K4-0",
+                    "target_measurement_id": "PMG_QC-R-M-J5-0",
                     "tool": "K4",
                     "target_tool": "J5",
-                    "material": "PMG",
+                    "subject": "PMG_QC",
                 },
                 {
                     "measurement_id": "PMG_E1-R-M-K4-0",
                     "target_measurement_id": "PMG_E1-R-M-J5-0",
                     "tool": "K4",
                     "target_tool": "J5",
-                    "material": "PMG_E1",
+                    "subject": "PMG_E1",
                 },
                 {
                     "measurement_id": "PMG_E2-R-M-K4-0",
                     "target_measurement_id": "PMG_E2-R-M-J5-0",
                     "tool": "K4",
                     "target_tool": "J5",
-                    "material": "PMG_E2",
+                    "subject": "PMG_E2",
                 },
                 {
                     "measurement_id": "PMG_E2-R-M-K4-1",
                     "target_measurement_id": "PMG_E2-R-M-J5-1",
                     "tool": "K4",
                     "target_tool": "J5",
-                    "material": "PMG_E2",
+                    "subject": "PMG_E2",
                 },
             ]
         )
@@ -200,11 +200,11 @@ class TestSecondStageSplitting(unittest.TestCase):
         split_res = split_measurement_sessions(
             _wrap(df_meta),
             {
-                "method": "material",
+                "method": "subject",
                 "split_column": "split_2nd_model",
                 "allow_unassigned": True,
                 "seed": 42,
-                "material_splits": {
+                "subject_splits": {
                     "PMG_E1": {"train": 1.0},
                     "PMG_E2": {"val": 0.5, "test": 0.5},
                 },
@@ -213,11 +213,11 @@ class TestSecondStageSplitting(unittest.TestCase):
         df_out, splits = split_res.bundle.df_meta, split_res.session_splits
         self.assertIn("split_2nd_model", df_out.columns)
         self.assertEqual(
-            df_out.loc[df_out["material"] == "PMG", "split_2nd_model"].iloc[0],
+            df_out.loc[df_out["subject"] == "PMG_QC", "split_2nd_model"].iloc[0],
             "none",
         )
         self.assertEqual(
-            df_out.loc[df_out["material"] == "PMG_E1", "split_2nd_model"].iloc[0],
+            df_out.loc[df_out["subject"] == "PMG_E1", "split_2nd_model"].iloc[0],
             "train",
         )
         self.assertEqual(len(splits["val"]), 1)
@@ -227,11 +227,11 @@ class TestSecondStageSplitting(unittest.TestCase):
         df_meta = pd.DataFrame(
             [
                 {
-                    "measurement_id": "PMG-R-M-K4-0",
-                    "target_measurement_id": "PMG-R-M-J5-0",
+                    "measurement_id": "PMG_QC-R-M-K4-0",
+                    "target_measurement_id": "PMG_QC-R-M-J5-0",
                     "tool": "K4",
                     "target_tool": "J5",
-                    "material": "PMG",
+                    "subject": "PMG_QC",
                 }
             ]
         )
@@ -247,10 +247,10 @@ class TestSecondStageSplitting(unittest.TestCase):
             split_measurement_sessions(
                 bundle,
                 {
-                    "method": "material",
+                    "method": "subject",
                     "split_column": "split_2nd_model",
                     "allow_unassigned": True,
-                    "material_splits": {"UNKNOWN": {"train": 1.0, "test": 0.0}},
+                    "subject_splits": {"UNKNOWN": {"train": 1.0, "test": 0.0}},
                 },
             )
 

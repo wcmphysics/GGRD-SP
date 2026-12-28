@@ -33,11 +33,11 @@ class TestOrchestrationPipeline(unittest.TestCase):
     def setUpClass(cls) -> None:
         """Generate, normalize, pair, and split lightweight synthetic data."""
         pseudo_cfg = {
-            "materials": {"TiAlC": {"regions": ["Al2p", "Ti2p"]}},
+            "subjects": {"TiAlC": {"regions": ["Al2p", "Ti2p"]}},
             "recipes": {
                 "RCP_NMG_A": {"Al2p": (70.0, 78.0), "Ti2p": (452.0, 470.0)}
             },
-            "material_recipes": {"TiAlC": {"RCP_NMG_A": {"J4": 3, "H1": 3}}},
+            "subject_recipes": {"TiAlC": {"RCP_NMG_A": {"J4": 3, "H1": 3}}},
             "n_die": 2,
             "n_points": 24,
             "interval_hours_range": (1.0, 4.0),
@@ -54,7 +54,7 @@ class TestOrchestrationPipeline(unittest.TestCase):
                 "source_tool": "J4",
                 "target_tool": "H1",
                 "time_threshold_hours": 12.0,
-                "material": "all",
+                "subject": "all",
             },
         )
         norm_res = normalize_spectral_data(bundle)

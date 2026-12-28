@@ -68,8 +68,8 @@ def make_mini_experiment_config(
         "K4": {"shift_coefficient_ranges": [[1.1, 1.1]], "scale": 14000.0},
         "J5": {"shift_coefficient_ranges": [[0.2, 0.2]], "scale": 11000.0},
     }
-    mat_recipes = cfg["data_generation"]["material_recipes"]
-    mat_recipes["PMG"]["TiN_RCP"] = {"K4": 6, "J5": 6}
+    mat_recipes = cfg["data_generation"]["subject_recipes"]
+    mat_recipes["PMG_QC"]["TiN_RCP"] = {"K4": 6, "J5": 6}
     if "PMG_E" in mat_recipes:
         mat_recipes["PMG_E"]["TiN_RCP"] = {"K4": 4, "J5": 4}
     else:
@@ -318,14 +318,14 @@ class TestScientificFitness(unittest.TestCase):
                 norm_base.bundle.df_meta,
                 tool,
                 cfg["gp_flux"],
-                material="PMG",
+                subject="PMG_QC",
                 recipe="TiN_RCP",
             )
             ds_pert = models.build_gp_flux_dataset(
                 df_gp_pert,
                 tool,
                 cfg["gp_flux"],
-                material="PMG",
+                subject="PMG_QC",
                 recipe="TiN_RCP",
             )
             self.assertEqual(
@@ -477,8 +477,8 @@ class TestScientificFitness(unittest.TestCase):
         df_meta = pd.DataFrame(
             {
                 "spectrum_index": np.arange(n_rows),
-                "measurement_id": [f"PMG-TiN_RCP-M-K4-{i:05d}" for i in range(n_rows)],
-                "material": ["PMG"] * n_rows,
+                "measurement_id": [f"PMG_QC-TiN_RCP-M-K4-{i:05d}" for i in range(n_rows)],
+                "subject": ["PMG_QC"] * n_rows,
                 "tool": ["K4"] * n_rows,
                 "target_tool": ["J5"] * n_rows,
                 "die": [0, 1, 2, 0],

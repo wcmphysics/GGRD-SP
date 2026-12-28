@@ -50,7 +50,7 @@ class TestDatasetOrchestration(unittest.TestCase):
                     "split": split,
                     "total_flux_single_die_standardized": 0.0,
                     "time_standardized": 0.0,
-                    "material": "NMG",
+                    "subject": "NMG_QC",
                 }
             )
         for i in range(n_half, n_spectra):
@@ -68,7 +68,7 @@ class TestDatasetOrchestration(unittest.TestCase):
                     "split": split,
                     "total_flux_single_die_standardized": 0.0,
                     "time_standardized": 0.0,
-                    "material": "NMG",
+                    "subject": "NMG_QC",
                 }
             )
         self.df_meta = pd.DataFrame(records)

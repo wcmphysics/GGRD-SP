@@ -118,9 +118,9 @@ class TestGPFluxPipeline(unittest.TestCase):
     def setUpClass(cls) -> None:
         """Create deterministic multi-tool dataset and one shared GP fit."""
         gen_cfg = {
-            "materials": {"TiAlC": {"regions": ["Al2p", "Ti2p"]}},
+            "subjects": {"TiAlC": {"regions": ["Al2p", "Ti2p"]}},
             "recipes": {"RCP_NMG_A": {"Al2p": (70.0, 78.0), "Ti2p": (452.0, 470.0)}},
-            "material_recipes": {"TiAlC": {"RCP_NMG_A": {"J4": 4, "J5": 4}}},
+            "subject_recipes": {"TiAlC": {"RCP_NMG_A": {"J4": 4, "J5": 4}}},
             "n_die": 2,
             "n_points": 32,
             "measurements_per_t7_code": 2,
@@ -135,7 +135,7 @@ class TestGPFluxPipeline(unittest.TestCase):
         )
         bundle = pair_source_target_spectra(
             SpectralDataBundle(raw_bundle.ary_intensity, raw_bundle.ary_energy, meta),
-            {"source_tool": "J4", "target_tool": "J5", "time_threshold_hours": 12.0, "material": "all"},
+            {"source_tool": "J4", "target_tool": "J5", "time_threshold_hours": 12.0, "subject": "all"},
         )
         split_res = split_measurement_sessions(
             bundle,
@@ -181,7 +181,7 @@ class TestGPFluxPipeline(unittest.TestCase):
         self.assertIn(("J4", "TiAlC", "RCP_NMG_A"), gp_res.models)
         self.assertIn(("J5", "TiAlC", "RCP_NMG_A"), gp_res.models)
         expected_cols = [
-            "tool", "material", "recipe", "die",
+            "tool", "subject", "recipe", "die",
             "mae_train", "mape_train_percentage",
             "mae_val", "mape_val_percentage",
             "mae_test", "mape_test_percentage",
@@ -259,12 +259,12 @@ class TestGPFluxPipeline(unittest.TestCase):
     def test_multi_material_recipe_separate_gp_models(self) -> None:
         """Verify separate GP models are trained per (tool, material, recipe)."""
         gen_cfg = {
-            "materials": {"TiAlC": {"regions": ["Ti2p", "O1s"]}, "HfO2": {"regions": ["Hf4f", "O1s"]}},
+            "subjects": {"TiAlC": {"regions": ["Ti2p", "O1s"]}, "HfO2": {"regions": ["Hf4f", "O1s"]}},
             "recipes": {
                 "RCP_A": {"Ti2p": (452.0, 470.0), "O1s": (526.0, 536.0)},
                 "RCP_B": {"Hf4f": (13.0, 23.0), "O1s": (526.0, 536.0)},
             },
-            "material_recipes": {
+            "subject_recipes": {
                 "TiAlC": {"RCP_A": {"J4": 2, "J5": 2}},
                 "HfO2": {"RCP_B": {"J4": 2, "J5": 2}},
             },
@@ -279,7 +279,7 @@ class TestGPFluxPipeline(unittest.TestCase):
         )
         sb = pair_source_target_spectra(
             SpectralDataBundle(raw_bundle.ary_intensity, raw_bundle.ary_energy, meta),
-            {"source_tool": "J4", "target_tool": "J5", "material": "all"},
+            {"source_tool": "J4", "target_tool": "J5", "subject": "all"},
         )
         split_res = split_measurement_sessions(sb, {"source_tool": "J4", "target_tool": "J5", "seed": 7})
         gp_res = run_gp_flux_pipeline(
@@ -291,7 +291,7 @@ class TestGPFluxPipeline(unittest.TestCase):
         self.assertEqual(len(gp_res.models), 4)
         self.assertIn(("J4", "TiAlC", "RCP_A"), gp_res.models)
         self.assertIn(("J5", "HfO2", "RCP_B"), gp_res.models)
-        self.assertEqual(set(gp_res.df_metrics["material"].unique()), {"TiAlC", "HfO2"})
+        self.assertEqual(set(gp_res.df_metrics["subject"].unique()), {"TiAlC", "HfO2"})
 
     def test_convergence_early_stopping_and_thread_restore(self) -> None:
         """Verify GP early stopping, tol=0 override, and thread restore."""

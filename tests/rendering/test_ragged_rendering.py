@@ -35,7 +35,7 @@ class TestRaggedBundleRendering(unittest.TestCase):
             {
                 "source_tool": "K4",
                 "target_tool": "J5",
-                "material": "all",
+                "subject": "all",
                 "time_threshold_hours": 1000.0,
             },
         )
@@ -76,7 +76,7 @@ class TestRaggedBundleRendering(unittest.TestCase):
         """Verify plot_energy_shift_diagnostics returns 4 figures and saves BE plot."""
         df_shifts = pd.DataFrame(
             {
-                "material": ["PMG", "PMG", "PMG", "PMG_E", "PMG_E", "PMG_E"],
+                "subject": ["PMG_QC", "PMG_QC", "PMG_QC", "PMG_E", "PMG_E", "PMG_E"],
                 "region": ["Si2p", "Ti2p", "O1s", "Si2p", "Ti2p", "O1s"],
                 "time": pd.to_datetime(
                     [

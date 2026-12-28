@@ -38,7 +38,7 @@ def _make_fixed_de_config(delta_e_ev: float = 0.10) -> dict[str, Any]:
     cfg = get_default_measurement_config()
     cfg.update(
         {
-            "materials": {
+            "subjects": {
                 "TiN": {"regions": ["O1s", "C1s", "Ti2p"]},
                 "TiAlC": {
                     "regions": ["Si2p", "Al2p", "La3d"],
@@ -65,7 +65,7 @@ def _make_fixed_de_config(delta_e_ev: float = 0.10) -> dict[str, Any]:
                     "La3d": [830.0, 860.0],
                 },
             },
-            "material_recipes": {
+            "subject_recipes": {
                 "TiN": {"RCP_A": {"K4": 2, "J5": 2}},
                 "TiAlC": {"RCP_B": {"K4": 2, "J5": 2}},
             },
