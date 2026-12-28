@@ -31,6 +31,7 @@ EXTRA_PREDICTION_METRIC_COLS: tuple[str, ...] = (
     "total_flux_single_measurement",
     "total_flux_single_die_standardized",
     "time_standardized",
+    "t7_elapsed_hours",
 )
 
 

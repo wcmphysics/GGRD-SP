@@ -2,9 +2,10 @@
 
 Enables dynamic feature conditioning using metadata (scalar categorical
 indices and ``element_bitmask``, physically scaled die position, standardized
-time and source die flux, relative regional intensity, per-die major peak
-positions and chemical composition fractions, wafer properties, and energy
-bounds) with a configurable MLP depth and zero target leakage.
+time and source die flux, per-wafer ``t7_code`` elapsed time, relative regional
+intensity, per-die major peak positions and chemical composition fractions,
+wafer properties, and energy bounds) with a configurable MLP depth and zero
+target leakage.
 """
 
 from typing import Any
@@ -510,6 +511,95 @@ def _extract_regional_die_condition_tensors(
     return ret
 
 
+def _has_t7_code_key(meta: Any) -> bool:
+    """Return True if metadata container explicitly supplies 't7_code'."""
+    if isinstance(meta, dict):
+        return "t7_code" in meta
+    if isinstance(meta, list):
+        return any(isinstance(m, dict) and "t7_code" in m for m in meta)
+    return False
+
+
+def _validate_present_t7_codes(meta: Any, n: int) -> None:
+    """Reject missing, boolean, or blank t7_code entries when column exists."""
+    if not _has_t7_code_key(meta):
+        return
+    raw_codes = _extract_meta_column(meta, "t7_code", n)
+    if len(raw_codes) != n:
+        raise ValueError(
+            f"Metadata field 't7_code' length ({len(raw_codes)}) does not "
+            f"match expected batch size ({n})."
+        )
+    for idx, val in enumerate(raw_codes):
+        if _is_sequence_like(val):
+            raise ValueError(
+                "Metadata field 't7_code' must be a scalar string per sample, "
+                f"got sequence {val!r} at batch index {idx}."
+            )
+        raw_val = val.item() if hasattr(val, "item") else val
+        if isinstance(raw_val, (bool, np.bool_)):
+            raise ValueError(
+                f"Metadata field 't7_code' must be a non-empty string, got "
+                f"bool {raw_val!r} at batch index {idx}."
+            )
+        if raw_val is None or pd.isna(raw_val) or not str(raw_val).strip():
+            raise ValueError(
+                f"Metadata field 't7_code' is missing or blank at batch index "
+                f"{idx} (value={raw_val!r}); encode_t7_elapsed_time=True "
+                "requires a valid wafer t7_code for every sample."
+            )
+
+
+def _extract_t7_elapsed_time_tensor(
+    meta: Any,
+    n: int,
+    device: torch.device | None,
+    config: dict[str, Any],
+) -> dict[str, torch.Tensor]:
+    """Extract and scale elapsed hours from first wafer scan on same tool."""
+    if not bool(config.get("encode_t7_elapsed_time", False)):
+        return {}
+    scale_hours = _validate_positive_scale(
+        config.get("t7_elapsed_time_scale_hours", 24.0),
+        "t7_elapsed_time_scale_hours",
+    )
+    _validate_present_t7_codes(meta, n)
+    raw_vals = _extract_meta_column(meta, "t7_elapsed_hours", n)
+    if len(raw_vals) != n:
+        raise ValueError(
+            f"Metadata field 't7_elapsed_hours' length ({len(raw_vals)}) does "
+            f"not match expected batch size ({n})."
+        )
+    scaled_vals: list[float] = []
+    for idx, val in enumerate(raw_vals):
+        if _is_sequence_like(val):
+            raise ValueError(
+                "Metadata field 't7_elapsed_hours' must be a scalar float per "
+                f"sample, got sequence {val!r} at batch index {idx}."
+            )
+        raw_val = val.item() if hasattr(val, "item") else val
+        if isinstance(raw_val, bool):
+            raise ValueError(
+                "Metadata field 't7_elapsed_hours' must contain finite "
+                f"non-negative floats, got bool {raw_val!r} at index {idx}."
+            )
+        parsed = _parse_required_float(raw_val, "t7_elapsed_hours")
+        if parsed < 0.0:
+            raise ValueError(
+                "Metadata field 't7_elapsed_hours' must be >= 0.0, got "
+                f"{parsed!r} at batch index {idx}."
+            )
+        scaled_vals.append(parsed / scale_hours)
+    tensor = (
+        torch.tensor(scaled_vals, dtype=torch.float32, device=device).unsqueeze(
+            -1
+        )
+        if scaled_vals
+        else torch.zeros((0, 1), dtype=torch.float32, device=device)
+    )
+    return {"t7_elapsed_time_scaled": tensor}
+
+
 def _extract_energy_bounds_tensor(
     meta: Any,
     n: int,
@@ -550,7 +640,9 @@ def _has_matching_scalar_batch(d: dict[str, Any], n: int) -> bool:
         "target_tool_index",
         "region_index",
         "element_bitmask",
+        "t7_code",
         "time_standardized",
+        "t7_elapsed_hours",
         "total_flux_single_die_standardized",
         "relative_intensity_single_region",
         "die_x",
@@ -686,6 +778,7 @@ def prepare_film_condition_tensor(
     )
     die_pos_tensors = _extract_die_position_tensor(meta, n, dev, config)
     wafer_tensors = _extract_wafer_condition_tensors(meta, n, dev, config)
+    t7_time_tensors = _extract_t7_elapsed_time_tensor(meta, n, dev, config)
     regional_die_tensors = _extract_regional_die_condition_tensors(
         meta, n, dev, config
     )
@@ -715,6 +808,7 @@ def prepare_film_condition_tensor(
         **die_pos_tensors,
         **cont_tensors,
         **wafer_tensors,
+        **t7_time_tensors,
         **regional_die_tensors,
         **elem_energy_tensors,
     }
@@ -730,6 +824,7 @@ _FILM_DIMENSION_SPECS: tuple[tuple[str, bool, str | None, int], ...] = (
     ("encode_chemical_composition", False, "num_regions", 1),
     ("encode_flux", True, None, 1),
     ("encode_time", True, None, 1),
+    ("encode_t7_elapsed_time", False, None, 1),
     ("encode_relative_intensity", True, None, 1),
     ("encode_energy", True, None, 2),
     ("encode_thickness", False, None, 1),
@@ -879,6 +974,7 @@ class FiLMGenerator(nn.Module):
             (self.encode_chemical_composition, ("die_chemical_composition",)),
             (self.encode_flux, ("total_flux_single_die_standardized",)),
             (self.encode_time, ("time_standardized",)),
+            (self.encode_t7_elapsed_time, ("t7_elapsed_time_scaled",)),
             (self.encode_relative_intensity, ("relative_intensity_single_region",)),
             (self.encode_thickness, ("thickness_scaled",)),
             (self.encode_temperature, ("temperature_scaled",)),
@@ -952,6 +1048,7 @@ class FiLMGenerator(nn.Module):
             "encode_tool": self.encode_tool,
             "encode_flux": self.encode_flux,
             "encode_time": self.encode_time,
+            "encode_t7_elapsed_time": self.encode_t7_elapsed_time,
             "encode_region": self.encode_region,
             "encode_relative_intensity": self.encode_relative_intensity,
             "encode_elements": self.encode_elements,
