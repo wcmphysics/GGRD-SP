@@ -49,7 +49,7 @@ Measurements with $\lvert x - \text{median}(x) \rvert > 3.0 \cdot \sigma_{\text{
 
 ## 3. Primary Diagnostics & Interpretation
 
-Diagnostics separate materials and inspect every non-anchor region so pooling does not obscure material- or region-specific behavior.
+Diagnostics separate subjects and inspect every non-anchor region so pooling does not obscure subject- or region-specific behavior.
 
 | Diagnostic | What It Tests | Key Interpretations |
 |------------|---------------|---------------------|

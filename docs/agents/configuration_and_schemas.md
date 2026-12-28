@@ -7,7 +7,7 @@ Read this guide before adding, renaming, or removing configuration keys, modifyi
 
 ## Single Source of Truth (`global:`)
 These shared settings are defined once under `global:` in `config/config.yaml`, overridden per experiment in `experiments/<experiment>.yaml`, and distributed to stage sections via `resolve_pipeline_config`:
-- `material`, `model_type`, `use_sliding_window`, `apply_denoise`, `unified_model`
+- `subject`, `model_type`, `use_sliding_window`, `apply_denoise`, `unified_model`
 - `source_tool`, `target_tool`, `example_region`
 
 ## Schema Validation & Synchronization
