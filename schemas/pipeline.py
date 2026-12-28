@@ -13,11 +13,16 @@ from schemas.data import (
     PairingConfig,
     SplittingConfig,
     StandardizationConfig,
+    SubjectGenerationSpec,
+    _validate_configured_profile_peaks_in_windows,
+    _validate_identifier_token,
+    _validate_subject_recipe_schedule,
 )
 from schemas.denoise import DenoiseConfig, NoiseAnalysisConfig, NoisePlotConfig
 from schemas.gp_flux import GPFluxConfig
 from schemas.model_specs import (
     CNN_1HOMO_MODEL_TYPES,
+    FIXED_LENGTH_MODEL_TYPES,
     ONE_HOMO_MODEL_TYPES,
     any_region_flag_enabled,
     validate_effective_pipeline_capabilities,
@@ -27,6 +32,7 @@ from schemas.reporting import (
     QuantificationConfig,
     VisualizationConfig,
 )
+from schemas.subjects import SubjectInfoSpec
 from schemas.training import (
     BayesianOptConfig,
     CostConfig,
@@ -84,10 +90,49 @@ def _validate_one_homo_film(
         )
 
 
+def _validate_unseen_region_behavior(
+    model_type: str,
+    *,
+    effective_unified: bool,
+    effective_sw: bool,
+    prediction: PredictionConfig,
+    second_stage: SecondStageConfig,
+) -> None:
+    """Validate unseen_region_prediction_behavior against model layout."""
+    if prediction.unseen_region_prediction_behavior == "just_predict":
+        if not effective_unified:
+            raise ValueError(
+                "prediction.unseen_region_prediction_behavior='just_predict' "
+                "requires unified_model=True, got unified_model=False."
+            )
+        if model_type in FIXED_LENGTH_MODEL_TYPES and not effective_sw:
+            raise ValueError(
+                "prediction.unseen_region_prediction_behavior='just_predict' "
+                f"is incompatible with sequence-length-sensitive "
+                f"model_type={model_type!r} when use_sliding_window=False."
+            )
+    if (
+        second_stage.enabled
+        and second_stage.prediction.unseen_region_prediction_behavior
+        == "just_predict"
+    ):
+        sec_unified = (
+            second_stage.unified_model
+            if second_stage.unified_model is not None
+            else effective_unified
+        )
+        if not sec_unified:
+            raise ValueError(
+                "second_stage.prediction.unseen_region_prediction_behavior="
+                "'just_predict' requires second_stage.unified_model=True."
+            )
+
+
 class PipelineConfig(BaseModel):
     """Root configuration schema for the GGRD-SP spectral transfer pipeline."""
 
     global_: GlobalConfig = Field(default_factory=GlobalConfig, alias="global")
+    subjects: dict[str, SubjectInfoSpec] = Field(..., min_length=1)
     data_generation: DataGenerationConfig
     pairing: PairingConfig = Field(default_factory=PairingConfig)
     normalization: NormalizationConfig = Field(
@@ -142,6 +187,54 @@ class PipelineConfig(BaseModel):
             ),
             dataset_sec=dataset_sec,
             training_sec=training_sec,
+        )
+        effective_unified = (
+            self.dataset.unified_model
+            if self.dataset.unified_model is not None
+            else self.global_.unified_model
+        )
+        effective_sw = bool(
+            self.global_.use_sliding_window
+            or dataset_sec.get("use_sliding_window")
+            or any_region_flag_enabled(
+                self.dataset.region_configs, "use_sliding_window"
+            )
+            or any_region_flag_enabled(
+                self.training.region_configs, "use_sliding_window"
+            )
+        )
+        _validate_unseen_region_behavior(
+            model_type,
+            effective_unified=bool(effective_unified),
+            effective_sw=effective_sw,
+            prediction=self.prediction,
+            second_stage=self.second_stage,
+        )
+        for subj_name in self.subjects:
+            _validate_identifier_token(subj_name, "Subject")
+        active_gen_subjects: dict[str, SubjectGenerationSpec] = {}
+        for subj_name in self.data_generation.subject_recipes:
+            if subj_name not in self.subjects:
+                raise ValueError(
+                    f"data_generation.subject_recipes references unknown "
+                    f"subject '{subj_name}'. Defined subjects: "
+                    f"{sorted(self.subjects.keys())}."
+                )
+            info = self.subjects[subj_name]
+            active_gen_subjects[subj_name] = SubjectGenerationSpec(
+                regions=info.regions,
+                elements=info.elements,
+                relative_strengths=info.relative_strengths,
+                region_profiles=info.region_profiles,
+                wafer_properties=info.wafer_properties,
+            )
+        _validate_subject_recipe_schedule(
+            active_gen_subjects,
+            self.data_generation.recipes,
+            self.data_generation.subject_recipes,
+        )
+        _validate_configured_profile_peaks_in_windows(
+            self.data_generation, active_gen_subjects
         )
         if model_type in CNN_1HOMO_MODEL_TYPES:
             _validate_cnn_1homo_batch_norm(model_type, self.training)

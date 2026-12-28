@@ -71,6 +71,7 @@ _STAGE_10_REQUIRED_PRODUCES: frozenset[str] = frozenset(
         "source_spectrum_index",
         "split",
         "is_predicted",
+        "prediction_mode",
         "intensity_standardization_rms",
         "net_area",
         "area",
@@ -91,6 +92,7 @@ _STAGE_10_OPTIONAL_PRODUCES: frozenset[str] = frozenset(
         "element_bitmask",
         "die_x",
         "die_y",
+        "die_z",
         "thickness",
         "temperature",
         "split_2nd_model",
@@ -108,7 +110,7 @@ _STAGE_10_OPTIONAL_PRODUCES: frozenset[str] = frozenset(
     }
 )
 
-_STAGE_1_GENERATION_COLS: frozenset[str] = frozenset(
+_STAGE_1_CORE_RAW_COLS: frozenset[str] = frozenset(
     {
         "spectrum_index",
         "subject",
@@ -120,10 +122,16 @@ _STAGE_1_GENERATION_COLS: frozenset[str] = frozenset(
         "die",
         "die_x",
         "die_y",
+        "die_z",
         "region",
         "n_points",
         "thickness",
         "temperature",
+    }
+)
+
+_STAGE_1_SYNTHETIC_EXTRA_COLS: frozenset[str] = frozenset(
+    {
         "relative_strength",
         "scale_tool",
         "scale_time",
@@ -137,22 +145,29 @@ STAGE_COLUMN_CONTRACTS: Mapping[str, StageColumnContract] = MappingProxyType(
         "stage_1_generation": StageColumnContract(
             stage_id="stage_1_generation",
             requires=frozenset(),
-            produces=_STAGE_1_GENERATION_COLS,
+            produces=_STAGE_1_CORE_RAW_COLS,
+            optional_produces=_STAGE_1_SYNTHETIC_EXTRA_COLS,
+        ),
+        "stage_1_raw_ingestion": StageColumnContract(
+            stage_id="stage_1_raw_ingestion",
+            requires=frozenset(),
+            produces=_STAGE_1_CORE_RAW_COLS,
+            optional_produces=_STAGE_1_SYNTHETIC_EXTRA_COLS,
         ),
         "stage_1_fluctuated_spectra": StageColumnContract(
             stage_id="stage_1_fluctuated_spectra",
-            requires=_STAGE_1_GENERATION_COLS,
+            requires=_STAGE_1_CORE_RAW_COLS,
             produces=frozenset(),
         ),
         "stage_1_spline_interpolation": StageColumnContract(
             stage_id="stage_1_spline_interpolation",
-            requires=_STAGE_1_GENERATION_COLS,
+            requires=_STAGE_1_CORE_RAW_COLS,
             produces=frozenset(),
             updates=frozenset({"n_points"}),
         ),
         "stage_1_nan_padding": StageColumnContract(
             stage_id="stage_1_nan_padding",
-            requires=_STAGE_1_GENERATION_COLS,
+            requires=_STAGE_1_CORE_RAW_COLS,
             produces=frozenset(),
         ),
         "stage_2_pairing": StageColumnContract(

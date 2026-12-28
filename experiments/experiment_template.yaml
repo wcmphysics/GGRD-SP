@@ -32,118 +32,133 @@ global:
   output_directory: "output"
 
 # ==============================================================================
+# Unified Subject Info Catalog (shared by production data and pseudo-data)
+# ==============================================================================
+subjects:
+  PMG_QC:
+    # Human-readable stack and process description
+    description: "ALD TiN on SiO2 (QC fixed recipe; Cl impurity from TiCl4 precursor)"
+    # Chemical element symbols present in this subject
+    elements: ["Ti", "N", "O", "Cl", "Si"]
+    # Nominal atomic percentages from noise-free synthetic quantification
+    estimated_atomic_percentage: {Ti: 21.63, N: 30.31, O: 23.41, Cl: 3.06, Si: 21.59}
+    # Ordered core-level regions measured on PMG_QC (QC recipe)
+    regions: ["Ti2p", "N1s", "O1s", "Cl2p", "Si2p"]
+    # Relative signal intensity scaling per region
+    relative_strengths:
+      Ti2p: 8.5
+      N1s: 6.5
+      O1s: 5.5
+      Cl2p: 0.8
+      Si2p: 2.0
+    # Optional per-subject wafer property range override (min <= max)
+    wafer_properties:
+      # Film thickness range in nm (must satisfy 0 < min <= max)
+      thickness_range: [3.0, 3.0]
+      # Deposition temperature range in deg C (finite min <= max)
+      temperature_range: [350.0, 350.0]
+      # Die Z stage offset range in mm (finite min <= max)
+      die_z_range: [0.0, 0.0]
+    # Pseudo-Voigt peak models and baseline per region
+    region_profiles:
+      Ti2p:
+        baseline: 24.0
+        # Optional per-region Shirley generation override (bool)
+        shirley_enabled: true
+        # Optional per-region Shirley step ratio override in [0.0, 1.0]
+        shirley_step_ratio: 0.10
+        peaks:
+          - {center: 455.2, amplitude: 260.0, fwhm: 1.2, eta: 0.35}
+          - {center: 461.1, amplitude: 130.0, fwhm: 1.7, eta: 0.35}
+          - {center: 456.9, amplitude: 110.0, fwhm: 1.5, eta: 0.4}
+          - {center: 462.6, amplitude: 55.0, fwhm: 1.9, eta: 0.4}
+          - {center: 458.5, amplitude: 95.0, fwhm: 1.4, eta: 0.35}
+          - {center: 464.2, amplitude: 47.5, fwhm: 2.0, eta: 0.35}
+      N1s:
+        baseline: 18.0
+        peaks:
+          - {center: 396.2, amplitude: 75.0, fwhm: 1.2, eta: 0.3}
+          - {center: 397.2, amplitude: 240.0, fwhm: 1.1, eta: 0.3}
+          - {center: 399.5, amplitude: 35.0, fwhm: 1.5, eta: 0.3}
+      O1s:
+        baseline: 20.0
+        peaks:
+          - {center: 530.1, amplitude: 175.0, fwhm: 1.3, eta: 0.3}
+          - {center: 531.4, amplitude: 95.0, fwhm: 1.5, eta: 0.3}
+          - {center: 532.6, amplitude: 70.0, fwhm: 1.6, eta: 0.3}
+      Cl2p:
+        baseline: 12.0
+        peaks:
+          - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+          - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+      Si2p:
+        baseline: 14.0
+        peaks:
+          - {center: 99.3, amplitude: 100.0, fwhm: 0.9, eta: 0.25}
+          - {center: 99.9, amplitude: 50.0, fwhm: 0.9, eta: 0.25}
+          - {center: 102.8, amplitude: 50.0, fwhm: 1.5, eta: 0.3}
+  PMG_E:
+    # Human-readable stack and process description
+    description: "ALD TiN on SiO2 (EXP varied thickness/temperature & surface oxidation; Cl impurity from TiCl4 precursor)"
+    # Chemical element symbols present in this subject
+    elements: ["Ti", "N", "O", "Cl", "Si"]
+    # Nominal atomic percentages from noise-free synthetic quantification
+    estimated_atomic_percentage: {Ti: 21.39, N: 21.99, O: 33.42, Cl: 2.14, Si: 21.06}
+    # Ordered core-level regions measured on PMG_E (EXP shifted composition)
+    regions: ["Ti2p", "N1s", "O1s", "Cl2p", "Si2p"]
+    # Relative signal intensity scaling per region
+    relative_strengths:
+      Ti2p: 8.5
+      N1s: 5.5
+      O1s: 11.2
+      Cl2p: 0.8
+      Si2p: 2.0
+    # EXP wafer process variation overrides (thickness nm, temperature C, die_z mm)
+    wafer_properties:
+      thickness_range: [0.5, 6.0]
+      temperature_range: [250.0, 500.0]
+      die_z_range: [0.0, 0.0]
+    # Pseudo-Voigt peak models and baseline per region
+    region_profiles:
+      Ti2p:
+        baseline: 24.0
+        peaks:
+          - {center: 455.2, amplitude: 190.0, fwhm: 1.2, eta: 0.35}
+          - {center: 461.1, amplitude: 95.0, fwhm: 1.7, eta: 0.35}
+          - {center: 456.9, amplitude: 140.0, fwhm: 1.5, eta: 0.4}
+          - {center: 462.6, amplitude: 70.0, fwhm: 1.9, eta: 0.4}
+          - {center: 458.5, amplitude: 165.0, fwhm: 1.4, eta: 0.35}
+          - {center: 464.2, amplitude: 82.5, fwhm: 2.0, eta: 0.35}
+      N1s:
+        baseline: 18.0
+        peaks:
+          - {center: 396.2, amplitude: 110.0, fwhm: 1.2, eta: 0.3}
+          - {center: 397.2, amplitude: 180.0, fwhm: 1.1, eta: 0.3}
+          - {center: 399.5, amplitude: 50.0, fwhm: 1.5, eta: 0.3}
+      O1s:
+        baseline: 20.0
+        peaks:
+          - {center: 530.1, amplitude: 240.0, fwhm: 1.3, eta: 0.3}
+          - {center: 531.4, amplitude: 130.0, fwhm: 1.5, eta: 0.3}
+          - {center: 532.6, amplitude: 85.0, fwhm: 1.6, eta: 0.3}
+      Cl2p:
+        baseline: 12.0
+        peaks:
+          - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+          - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+      Si2p:
+        baseline: 14.0
+        peaks:
+          - {center: 99.3, amplitude: 90.0, fwhm: 0.9, eta: 0.25}
+          - {center: 99.9, amplitude: 45.0, fwhm: 0.9, eta: 0.25}
+          - {center: 102.8, amplitude: 125.0, fwhm: 1.5, eta: 0.3}
+
+# ==============================================================================
 # Stage 1: Synthetic data generation (PMG_QC and PMG_E)
 # ==============================================================================
 data_generation:
-  # Per-subject orbital regions, relative strengths, peaks, and wafer ranges
-  subjects:
-    PMG_QC:
-      # Ordered core-level regions measured on PMG_QC (QC recipe)
-      regions: ["Ti2p", "N1s", "O1s", "Cl2p", "Si2p"]
-      # Optional explicit element symbols overriding SUBJECT_COMPOSITIONS
-      elements: null
-      # Relative signal intensity scaling per region
-      relative_strengths:
-        Ti2p: 8.5
-        N1s: 6.5
-        O1s: 5.5
-        Cl2p: 0.8
-        Si2p: 2.0
-      # Optional per-subject wafer property range override (min <= max)
-      wafer_properties:
-        # Film thickness range in nm (must satisfy 0 < min <= max)
-        thickness_range: [3.0, 3.0]
-        # Deposition temperature range in deg C (finite min <= max)
-        temperature_range: [350.0, 350.0]
-      # Pseudo-Voigt peak models and baseline per region
-      region_profiles:
-        Ti2p:
-          baseline: 24.0
-          # Optional per-region Shirley generation override (bool)
-          shirley_enabled: true
-          # Optional per-region Shirley step ratio override in [0.0, 1.0]
-          shirley_step_ratio: 0.10
-          peaks:
-            - {center: 455.2, amplitude: 260.0, fwhm: 1.2, eta: 0.35}
-            - {center: 461.1, amplitude: 130.0, fwhm: 1.7, eta: 0.35}
-            - {center: 456.9, amplitude: 110.0, fwhm: 1.5, eta: 0.4}
-            - {center: 462.6, amplitude: 55.0, fwhm: 1.9, eta: 0.4}
-            - {center: 458.5, amplitude: 95.0, fwhm: 1.4, eta: 0.35}
-            - {center: 464.2, amplitude: 47.5, fwhm: 2.0, eta: 0.35}
-        N1s:
-          baseline: 18.0
-          peaks:
-            - {center: 396.2, amplitude: 75.0, fwhm: 1.2, eta: 0.3}
-            - {center: 397.2, amplitude: 240.0, fwhm: 1.1, eta: 0.3}
-            - {center: 399.5, amplitude: 35.0, fwhm: 1.5, eta: 0.3}
-        O1s:
-          baseline: 20.0
-          peaks:
-            - {center: 530.1, amplitude: 175.0, fwhm: 1.3, eta: 0.3}
-            - {center: 531.4, amplitude: 95.0, fwhm: 1.5, eta: 0.3}
-            - {center: 532.6, amplitude: 70.0, fwhm: 1.6, eta: 0.3}
-        Cl2p:
-          baseline: 12.0
-          peaks:
-            - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
-            - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
-        Si2p:
-          baseline: 14.0
-          peaks:
-            - {center: 99.3, amplitude: 100.0, fwhm: 0.9, eta: 0.25}
-            - {center: 99.9, amplitude: 50.0, fwhm: 0.9, eta: 0.25}
-            - {center: 102.8, amplitude: 50.0, fwhm: 1.5, eta: 0.3}
-    PMG_E:
-      # Ordered core-level regions measured on PMG_E (EXP shifted composition)
-      regions: ["Ti2p", "N1s", "O1s", "Cl2p", "Si2p"]
-      # Optional explicit element symbols overriding SUBJECT_COMPOSITIONS
-      elements: null
-      # Relative signal intensity scaling per region
-      relative_strengths:
-        Ti2p: 8.5
-        N1s: 5.5
-        O1s: 7.0
-        Cl2p: 0.8
-        Si2p: 2.0
-      # EXP wafer process variation overrides (thickness nm, temperature C)
-      wafer_properties:
-        thickness_range: [0.5, 6.0]
-        temperature_range: [250.0, 500.0]
-      # Pseudo-Voigt peak models and baseline per region
-      region_profiles:
-        Ti2p:
-          baseline: 24.0
-          peaks:
-            - {center: 455.2, amplitude: 190.0, fwhm: 1.2, eta: 0.35}
-            - {center: 461.1, amplitude: 95.0, fwhm: 1.7, eta: 0.35}
-            - {center: 456.9, amplitude: 140.0, fwhm: 1.5, eta: 0.4}
-            - {center: 462.6, amplitude: 70.0, fwhm: 1.9, eta: 0.4}
-            - {center: 458.5, amplitude: 165.0, fwhm: 1.4, eta: 0.35}
-            - {center: 464.2, amplitude: 82.5, fwhm: 2.0, eta: 0.35}
-        N1s:
-          baseline: 18.0
-          peaks:
-            - {center: 396.2, amplitude: 110.0, fwhm: 1.2, eta: 0.3}
-            - {center: 397.2, amplitude: 180.0, fwhm: 1.1, eta: 0.3}
-            - {center: 399.5, amplitude: 50.0, fwhm: 1.5, eta: 0.3}
-        O1s:
-          baseline: 20.0
-          peaks:
-            - {center: 530.1, amplitude: 240.0, fwhm: 1.3, eta: 0.3}
-            - {center: 531.4, amplitude: 130.0, fwhm: 1.5, eta: 0.3}
-            - {center: 532.6, amplitude: 85.0, fwhm: 1.6, eta: 0.3}
-        Cl2p:
-          baseline: 12.0
-          peaks:
-            - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
-            - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
-        Si2p:
-          baseline: 14.0
-          peaks:
-            - {center: 99.3, amplitude: 90.0, fwhm: 0.9, eta: 0.25}
-            - {center: 99.9, amplitude: 45.0, fwhm: 0.9, eta: 0.25}
-            - {center: 102.8, amplitude: 75.0, fwhm: 1.5, eta: 0.3}
   # Recipe definitions mapping each region to [e_min, e_max] in eV
+  # (or {bounds: [e_min, e_max], n_points: <int>} for explicit raw grid count)
   recipes:
     TiN_RCP:
       Ti2p: [452.0, 470.0]
@@ -210,6 +225,8 @@ data_generation:
     thickness_range: [3.0, 3.0]
     # Default deposition temperature range [min, max] in deg C
     temperature_range: [350.0, 350.0]
+    # Default die Z stage height range [min, max] in mm
+    die_z_range: [0.0, 0.0]
 
 # ==============================================================================
 # Stage 2: Source-to-target temporal pairing
@@ -568,8 +585,12 @@ film:
   encode_thickness: false
   # Encode deposition temperature metadata (deg C)
   encode_temperature: false
-  # Wafer radius divisor (mm) for die coordinate scaling (> 0)
+  # Wafer radius divisor (mm) for die (x, y) coordinate scaling (> 0)
   die_position_scale_mm: 150.0
+  # Die Z centering offset (mm)
+  die_z_offset_mm: 0.0
+  # Die Z scaling divisor (mm) (> 0)
+  die_z_scale_mm: 1.0
   # Thickness scaling divisor (nm) (> 0)
   thickness_scale_nm: 10.0
   # Temperature centering offset (deg C)
@@ -875,6 +896,8 @@ training:
 prediction:
   # Clamp predicted intensities to be >= 0.0
   clamp_non_negative: true
+  # Unseen region fallback: "use_source_for_prediction", "use_target_for_prediction", or "just_predict"
+  unseen_region_prediction_behavior: "use_source_for_prediction"
   # Patch overlap blending weights: "uniform" or "hann" (null inherits train_config)
   window_weight_mode: null
   # True-context halo padding (null inherits train_config)
@@ -975,6 +998,8 @@ second_stage:
     encode_thickness: true
     encode_temperature: true
     die_position_scale_mm: 150.0
+    die_z_offset_mm: 0.0
+    die_z_scale_mm: 1.0
     thickness_scale_nm: 10.0
     temperature_offset_c: 400.0
     temperature_scale_c: 1000.0
@@ -993,6 +1018,7 @@ second_stage:
   # Inference settings for Stage 11
   prediction:
     clamp_non_negative: true
+    unseen_region_prediction_behavior: "use_source_for_prediction"
     window_weight_mode: null
     use_sliding_window_context_halo: null
   # Evaluation report configuration for Stage 11

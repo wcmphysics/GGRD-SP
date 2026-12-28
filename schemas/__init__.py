@@ -16,6 +16,7 @@ from schemas.stage_contracts import (
 from schemas.subjects import (
     SUBJECT_COMPOSITIONS,
     SubjectComposition,
+    SubjectInfoSpec,
     build_subject_elements_map,
     get_subject_composition,
     get_subject_elements,
@@ -28,6 +29,7 @@ __all__ = [
     "SUBJECT_COMPOSITIONS",
     "StageColumnContract",
     "SubjectComposition",
+    "SubjectInfoSpec",
     "build_subject_elements_map",
     "freeze_config",
     "get_subject_composition",

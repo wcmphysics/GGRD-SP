@@ -52,6 +52,8 @@ class FiLMConfig(BaseModel):
     encode_thickness: bool = False
     encode_temperature: bool = False
     die_position_scale_mm: float = Field(150.0, gt=0.0)
+    die_z_offset_mm: float = 0.0
+    die_z_scale_mm: float = Field(1.0, gt=0.0)
     thickness_scale_nm: float = Field(10.0, gt=0.0)
     temperature_offset_c: float = 400.0
     temperature_scale_c: float = Field(1000.0, gt=0.0)
@@ -71,22 +73,39 @@ class FiLMConfig(BaseModel):
             )
         return val
 
-    @field_validator("die_position_scale_mm", mode="before")
+    @field_validator(
+        "die_position_scale_mm", "die_z_scale_mm", mode="before"
+    )
     @classmethod
-    def validate_die_position_scale_mm(cls, val: Any) -> float:
+    def validate_die_position_scales(cls, val: Any, info: Any) -> float:
         """Reject booleans, non-numeric, and non-finite wafer scale values."""
         if isinstance(val, bool) or not isinstance(val, (int, float)):
             raise ValueError(
-                "film.die_position_scale_mm must be a finite float > 0, "
+                f"film.{info.field_name} must be a finite float > 0, "
                 f"got {val!r}."
             )
         scale = float(val)
         if not math.isfinite(scale):
             raise ValueError(
-                "film.die_position_scale_mm must be a finite float > 0, "
+                f"film.{info.field_name} must be a finite float > 0, "
                 f"got {val!r}."
             )
         return scale
+
+    @field_validator("die_z_offset_mm", mode="before")
+    @classmethod
+    def validate_die_z_offset_mm(cls, val: Any) -> float:
+        """Reject booleans, non-numeric, and non-finite die_z offset values."""
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            raise ValueError(
+                f"film.die_z_offset_mm must be a finite float, got {val!r}."
+            )
+        offset = float(val)
+        if not math.isfinite(offset):
+            raise ValueError(
+                f"film.die_z_offset_mm must be a finite float, got {val!r}."
+            )
+        return offset
 
 
 def _ensure_non_empty_unique(name: str, values: Any) -> list[Any]:
@@ -598,10 +617,20 @@ class TrainingSectionConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+UnseenRegionPredictionBehavior = Literal[
+    "use_source_for_prediction",
+    "use_target_for_prediction",
+    "just_predict",
+]
+
+
 class PredictionConfig(BaseModel):
     """Post-training spectral inference configuration."""
 
     clamp_non_negative: bool = True
+    unseen_region_prediction_behavior: UnseenRegionPredictionBehavior = (
+        "use_source_for_prediction"
+    )
     window_weight_mode: Literal["uniform", "hann"] | None = None
     use_sliding_window_context_halo: bool | None = None
     model_config = ConfigDict(extra="allow")

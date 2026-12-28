@@ -1,7 +1,120 @@
-"""Immutable subject chemical-element compositions and registry for GGRD-SP."""
+"""Immutable subject info catalog, chemical compositions, and registry."""
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any, Self
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from schemas.data import (
+    WaferPropertiesOverrideConfig,
+    _validate_region_profile_shirley,
+)
+
+
+def _validate_clean_elements(elements: list[str], context: str) -> list[str]:
+    """Validate non-empty list of unique non-empty element symbols."""
+    if not elements:
+        raise ValueError(
+            f"{context} must specify a non-empty list of element symbols."
+        )
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for elem in elements:
+        if not isinstance(elem, str) or not elem.strip():
+            raise ValueError(
+                f"{context} contains invalid element symbol {elem!r}; "
+                "expected non-empty strings."
+            )
+        cleaned = elem.strip()
+        if cleaned not in seen:
+            seen.add(cleaned)
+            deduped.append(cleaned)
+    return deduped
+
+
+def _validate_estimated_atomic_percentage(
+    pct_map: dict[str, float], elements: list[str]
+) -> dict[str, float]:
+    """Validate keys match elements, finite [0, 100], summing to 100 +/- 0.5."""
+    elem_set = set(elements)
+    pct_keys = set(pct_map.keys())
+    if pct_keys != elem_set:
+        raise ValueError(
+            "estimated_atomic_percentage keys must match elements exactly: "
+            f"missing={sorted(elem_set - pct_keys)}, "
+            f"extra={sorted(pct_keys - elem_set)}."
+        )
+    validated: dict[str, float] = {}
+    for elem, raw_val in pct_map.items():
+        if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
+            raise ValueError(
+                f"estimated_atomic_percentage[{elem!r}] must be a finite "
+                f"number in [0.0, 100.0], got {raw_val!r}."
+            )
+        val = float(raw_val)
+        if not math.isfinite(val) or not (0.0 <= val <= 100.0):
+            raise ValueError(
+                f"estimated_atomic_percentage[{elem!r}] must lie in "
+                f"[0.0, 100.0], got {val!r}."
+            )
+        validated[elem] = val
+    total = sum(validated.values())
+    if abs(total - 100.0) > 0.5:
+        raise ValueError(
+            f"estimated_atomic_percentage values must sum to 100.0 +/- 0.5, "
+            f"got {total:.4f} ({validated})."
+        )
+    return validated
+
+
+class SubjectInfoSpec(BaseModel):
+    """Unified subject metadata and optional pseudo-data synthesis profile."""
+
+    description: str = Field(..., min_length=1)
+    elements: list[str] = Field(..., min_length=1)
+    estimated_atomic_percentage: dict[str, float] = Field(..., min_length=1)
+    regions: list[str] = Field(default_factory=list)
+    relative_strengths: dict[str, float] = Field(default_factory=dict)
+    region_profiles: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    wafer_properties: WaferPropertiesOverrideConfig | None = None
+    model_config = ConfigDict(extra="allow")
+
+    @field_validator("description")
+    @classmethod
+    def validate_description(cls, val: str) -> str:
+        """Require a non-empty stripped description string."""
+        cleaned = val.strip()
+        if not cleaned:
+            raise ValueError(
+                "Subject 'description' must be a non-empty string."
+            )
+        return cleaned
+
+    @field_validator("elements")
+    @classmethod
+    def validate_elements(cls, val: list[str]) -> list[str]:
+        """Validate non-empty unique element symbol strings."""
+        return _validate_clean_elements(val, "Subject 'elements'")
+
+    @field_validator("region_profiles")
+    @classmethod
+    def validate_region_profiles_shirley(
+        cls, val: dict[str, dict[str, Any]]
+    ) -> dict[str, dict[str, Any]]:
+        """Validate optional Shirley overrides inside region profiles."""
+        for reg_name, profile in val.items():
+            _validate_region_profile_shirley(reg_name, profile)
+        return val
+
+    @model_validator(mode="after")
+    def validate_atomic_percentage_consistency(self) -> Self:
+        """Ensure estimated_atomic_percentage matches elements and sums to ~100."""
+        self.estimated_atomic_percentage = _validate_estimated_atomic_percentage(
+            self.estimated_atomic_percentage, self.elements
+        )
+        return self
 
 
 @dataclass(frozen=True)
@@ -10,6 +123,7 @@ class SubjectComposition:
 
     subject: str
     elements: tuple[str, ...]
+    description: str = ""
 
     def __post_init__(self) -> None:
         """Validate subject identifier and deduplicate non-empty elements."""
@@ -28,18 +142,9 @@ class SubjectComposition:
                 f"Subject '{cleaned_subject}' must specify a non-empty tuple of "
                 f"element symbols, got {self.elements!r}."
             )
-        deduped: list[str] = []
-        seen: set[str] = set()
-        for elem in self.elements:
-            if not isinstance(elem, str) or not elem.strip():
-                raise ValueError(
-                    f"Subject '{cleaned_subject}' contains invalid element symbol "
-                    f"{elem!r}; expected non-empty strings."
-                )
-            cleaned_elem = elem.strip()
-            if cleaned_elem not in seen:
-                seen.add(cleaned_elem)
-                deduped.append(cleaned_elem)
+        deduped = _validate_clean_elements(
+            list(self.elements), f"Subject '{cleaned_subject}'"
+        )
         object.__setattr__(self, "subject", cleaned_subject)
         object.__setattr__(self, "elements", tuple(deduped))
 
@@ -51,23 +156,87 @@ _ALO_ELEMENTS: tuple[str, ...] = ("Al", "O", "C", "Cl", "Hf", "Si")
 _HFO_ELEMENTS: tuple[str, ...] = ("Hf", "O", "Si", "C", "Cl", "N")
 
 SUBJECT_COMPOSITIONS: dict[str, SubjectComposition] = {
-    "PMG_QC": SubjectComposition("PMG_QC", _PMG_ELEMENTS),
-    "PMG_E": SubjectComposition("PMG_E", _PMG_ELEMENTS),
-    "PMG_E1": SubjectComposition("PMG_E1", _PMG_ELEMENTS),
-    "PMG_E2": SubjectComposition("PMG_E2", _PMG_ELEMENTS),
-    "NMG_QC": SubjectComposition("NMG_QC", _NMG_ELEMENTS),
-    "NMG_E": SubjectComposition("NMG_E", _NMG_ELEMENTS),
-    "LAO_QC": SubjectComposition("LAO_QC", _LAO_ELEMENTS),
-    "LAO_E": SubjectComposition("LAO_E", _LAO_ELEMENTS),
-    "ALO_QC": SubjectComposition("ALO_QC", _ALO_ELEMENTS),
-    "ALO_E": SubjectComposition("ALO_E", _ALO_ELEMENTS),
-    "HFO_QC": SubjectComposition("HFO_QC", _HFO_ELEMENTS),
-    "HFO_E": SubjectComposition("HFO_E", _HFO_ELEMENTS),
+    "PMG_QC": SubjectComposition(
+        "PMG_QC",
+        _PMG_ELEMENTS,
+        "ALD TiN on SiO2 (QC fixed recipe; Cl impurity from TiCl4 precursor)",
+    ),
+    "PMG_E": SubjectComposition(
+        "PMG_E",
+        _PMG_ELEMENTS,
+        "ALD TiN on SiO2 (EXP varied thickness/temperature & surface oxidation; Cl impurity from TiCl4 precursor)",
+    ),
+    "PMG_E1": SubjectComposition(
+        "PMG_E1",
+        _PMG_ELEMENTS,
+        "ALD TiN on SiO2 (EXP thin/low-temperature regime; Cl impurity from TiCl4 precursor)",
+    ),
+    "PMG_E2": SubjectComposition(
+        "PMG_E2",
+        _PMG_ELEMENTS,
+        "ALD TiN on SiO2 (EXP thick/high-temperature regime; Cl impurity from TiCl4 precursor)",
+    ),
+    "NMG_QC": SubjectComposition(
+        "NMG_QC",
+        _NMG_ELEMENTS,
+        "ALD TiAlC metal gate on SiO2 (QC fixed recipe; Cl precursor impurity)",
+    ),
+    "NMG_E": SubjectComposition(
+        "NMG_E",
+        _NMG_ELEMENTS,
+        "ALD TiAlC metal gate on SiO2 (EXP Al-enriched varied thickness/temperature; Cl precursor impurity)",
+    ),
+    "LAO_QC": SubjectComposition(
+        "LAO_QC",
+        _LAO_ELEMENTS,
+        "La2O3 cap on HfO2/SiON/Si stack (QC fixed recipe; adventitious C)",
+    ),
+    "LAO_E": SubjectComposition(
+        "LAO_E",
+        _LAO_ELEMENTS,
+        "La2O3 cap on HfO2/SiON/Si stack (EXP La-rich varied thickness/temperature)",
+    ),
+    "ALO_QC": SubjectComposition(
+        "ALO_QC",
+        _ALO_ELEMENTS,
+        "ALD Al2O3 on HfO2/SiO2/Si stack (QC fixed recipe; Cl precursor impurity)",
+    ),
+    "ALO_E": SubjectComposition(
+        "ALO_E",
+        _ALO_ELEMENTS,
+        "ALD Al2O3 on HfO2/SiO2/Si stack (EXP thick Al2O3 varied thickness/temperature; Cl impurity)",
+    ),
+    "HFO_QC": SubjectComposition(
+        "HFO_QC",
+        _HFO_ELEMENTS,
+        "ALD HfO2 on SiON/Si stack (QC fixed recipe; Cl impurity from HfCl4 precursor)",
+    ),
+    "HFO_E": SubjectComposition(
+        "HFO_E",
+        _HFO_ELEMENTS,
+        "ALD HfO2 on SiON/Si stack (EXP thick HfO2 varied thickness/temperature; Cl impurity)",
+    ),
     # Built-in thin-film physics profiles also used as synthetic test subjects.
-    "TiAlC": SubjectComposition("TiAlC", ("Al", "Ti", "C", "O", "Si", "Cl")),
-    "TiN": SubjectComposition("TiN", ("Ti", "N", "O", "C", "Si", "Cl")),
-    "HfO2": SubjectComposition("HfO2", ("Hf", "O", "Si", "C", "Cl")),
-    "HfO2_E": SubjectComposition("HfO2_E", ("Hf", "O", "Si", "C", "Cl")),
+    "TiAlC": SubjectComposition(
+        "TiAlC",
+        ("Al", "Ti", "C", "O", "Si", "Cl"),
+        "Built-in TiAlC thin-film profile on SiO2/Si",
+    ),
+    "TiN": SubjectComposition(
+        "TiN",
+        ("Ti", "N", "O", "C", "Si", "Cl"),
+        "Built-in TiN thin-film profile on SiO2/Si",
+    ),
+    "HfO2": SubjectComposition(
+        "HfO2",
+        ("Hf", "O", "Si", "C", "Cl"),
+        "Built-in HfO2 thin-film profile on SiO2/Si",
+    ),
+    "HfO2_E": SubjectComposition(
+        "HfO2_E",
+        ("Hf", "O", "Si", "C", "Cl"),
+        "Built-in HfO2 EXP thin-film profile on SiO2/Si",
+    ),
 }
 
 

@@ -1034,14 +1034,6 @@
       "additionalProperties": true,
       "description": "Synthetic multi-subject and recipe-driven generation parameters.",
       "properties": {
-        "subjects": {
-          "additionalProperties": {
-            "$ref": "#/$defs/SubjectGenerationSpec"
-          },
-          "minProperties": 1,
-          "title": "Subjects",
-          "type": "object"
-        },
         "recipes": {
           "additionalProperties": {
             "additionalProperties": {
@@ -1064,6 +1056,9 @@
                     "type": "number"
                   },
                   "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/RecipeRegionSpec"
                 }
               ]
             },
@@ -1854,6 +1849,17 @@
           "default": 150.0,
           "exclusiveMinimum": 0.0,
           "title": "Die Position Scale Mm",
+          "type": "number"
+        },
+        "die_z_offset_mm": {
+          "default": 0.0,
+          "title": "Die Z Offset Mm",
+          "type": "number"
+        },
+        "die_z_scale_mm": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Die Z Scale Mm",
           "type": "number"
         },
         "thickness_scale_nm": {
@@ -2855,6 +2861,16 @@
           "title": "Clamp Non Negative",
           "type": "boolean"
         },
+        "unseen_region_prediction_behavior": {
+          "default": "use_source_for_prediction",
+          "enum": [
+            "use_source_for_prediction",
+            "use_target_for_prediction",
+            "just_predict"
+          ],
+          "title": "Unseen Region Prediction Behavior",
+          "type": "string"
+        },
         "window_weight_mode": {
           "anyOf": [
             {
@@ -2973,6 +2989,51 @@
         }
       },
       "title": "QuantificationConfig",
+      "type": "object"
+    },
+    "RecipeRegionSpec": {
+      "additionalProperties": false,
+      "description": "Binding-energy window bounds and optional raw point count per recipe.",
+      "properties": {
+        "bounds": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Bounds"
+        },
+        "n_points": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "N Points"
+        }
+      },
+      "title": "RecipeRegionSpec",
       "type": "object"
     },
     "SecondStageConfig": {
@@ -3285,32 +3346,37 @@
       "title": "StandardizationConfig",
       "type": "object"
     },
-    "SubjectGenerationSpec": {
+    "SubjectInfoSpec": {
       "additionalProperties": true,
-      "description": "Active spectral regions and optional physics/element overrides for a subject.",
+      "description": "Unified subject metadata and optional pseudo-data synthesis profile.",
       "properties": {
-        "regions": {
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "elements": {
           "items": {
             "type": "string"
           },
           "minItems": 1,
-          "title": "Regions",
+          "title": "Elements",
           "type": "array"
         },
-        "elements": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Elements"
+        "estimated_atomic_percentage": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "minProperties": 1,
+          "title": "Estimated Atomic Percentage",
+          "type": "object"
+        },
+        "regions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Regions",
+          "type": "array"
         },
         "relative_strengths": {
           "additionalProperties": {
@@ -3339,7 +3405,7 @@
           "default": null
         }
       },
-      "title": "SubjectGenerationSpec",
+      "title": "SubjectInfoSpec",
       "type": "object"
     },
     "SubjectSplitRatios": {
@@ -3884,7 +3950,7 @@
     },
     "WaferPropertiesConfig": {
       "additionalProperties": true,
-      "description": "Wafer-level thickness (nm) and deposition temperature (C) ranges.",
+      "description": "Wafer-level thickness (nm), temperature (C), and die_z (mm) ranges.",
       "properties": {
         "thickness_range": {
           "anyOf": [
@@ -3941,6 +4007,34 @@
             350.0
           ],
           "title": "Temperature Range"
+        },
+        "die_z_range": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            }
+          ],
+          "default": [
+            0.0,
+            0.0
+          ],
+          "title": "Die Z Range"
         }
       },
       "title": "WaferPropertiesConfig",
@@ -4005,6 +4099,34 @@
           ],
           "default": null,
           "title": "Temperature Range"
+        },
+        "die_z_range": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Die Z Range"
         }
       },
       "title": "WaferPropertiesOverrideConfig",
@@ -4016,6 +4138,14 @@
   "properties": {
     "global": {
       "$ref": "#/$defs/GlobalConfig"
+    },
+    "subjects": {
+      "additionalProperties": {
+        "$ref": "#/$defs/SubjectInfoSpec"
+      },
+      "minProperties": 1,
+      "title": "Subjects",
+      "type": "object"
     },
     "data_generation": {
       "$ref": "#/$defs/DataGenerationConfig"

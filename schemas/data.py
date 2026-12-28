@@ -320,23 +320,25 @@ def _reject_bool_wafer_bounds(val: Any) -> Any:
 
 
 class WaferPropertiesConfig(BaseModel):
-    """Wafer-level thickness (nm) and deposition temperature (C) ranges."""
+    """Wafer-level thickness (nm), temperature (C), and die_z (mm) ranges."""
 
     thickness_range: tuple[float, float] | list[float] = (3.0, 3.0)
     temperature_range: tuple[float, float] | list[float] = (350.0, 350.0)
+    die_z_range: tuple[float, float] | list[float] = (0.0, 0.0)
     model_config = ConfigDict(extra="allow")
 
     reject_bool_bounds = field_validator(
-        "thickness_range", "temperature_range", mode="before"
+        "thickness_range", "temperature_range", "die_z_range", mode="before"
     )(_reject_bool_wafer_bounds)
 
     @model_validator(mode="after")
     def validate_ranges(self) -> Self:
-        """Validate thickness_range > 0 and temperature_range min <= max."""
+        """Validate thickness_range > 0, temperature_range, and die_z_range."""
         _validate_wafer_range(
             self.thickness_range, "thickness_range", strictly_positive=True
         )
         _validate_wafer_range(self.temperature_range, "temperature_range")
+        _validate_wafer_range(self.die_z_range, "die_z_range")
         return self
 
 
@@ -345,10 +347,11 @@ class WaferPropertiesOverrideConfig(BaseModel):
 
     thickness_range: tuple[float, float] | list[float] | None = None
     temperature_range: tuple[float, float] | list[float] | None = None
+    die_z_range: tuple[float, float] | list[float] | None = None
     model_config = ConfigDict(extra="allow")
 
     reject_bool_bounds = field_validator(
-        "thickness_range", "temperature_range", mode="before"
+        "thickness_range", "temperature_range", "die_z_range", mode="before"
     )(_reject_bool_wafer_bounds)
 
     @model_validator(mode="after")
@@ -360,6 +363,8 @@ class WaferPropertiesOverrideConfig(BaseModel):
             )
         if self.temperature_range is not None:
             _validate_wafer_range(self.temperature_range, "temperature_range")
+        if self.die_z_range is not None:
+            _validate_wafer_range(self.die_z_range, "die_z_range")
         return self
 
 
@@ -450,22 +455,93 @@ def _validate_identifier_token(
         )
 
 
+class RecipeRegionSpec(BaseModel):
+    """Binding-energy window bounds and optional raw point count per recipe."""
+
+    bounds: tuple[float, float] | list[float]
+    n_points: int | None = Field(None, gt=1)
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("n_points", mode="before")
+    @classmethod
+    def validate_strict_n_points(cls, val: Any, info: Any) -> Any:
+        """Reject booleans and non-integers when n_points is explicitly set."""
+        if val is None:
+            return None
+        return _reject_bool_int(val, info)
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> Self:
+        """Validate bounds has 2 finite elements with e_min < e_max."""
+        if len(self.bounds) != 2:
+            raise ValueError(
+                f"Recipe region 'bounds' must have 2 values [e_min, e_max], "
+                f"got {self.bounds!r}."
+            )
+        e_min, e_max = float(self.bounds[0]), float(self.bounds[1])
+        if (
+            not (math.isfinite(e_min) and math.isfinite(e_max))
+            or e_min >= e_max
+        ):
+            raise ValueError(
+                f"Recipe region 'bounds' must satisfy finite e_min < e_max, "
+                f"got ({e_min}, {e_max})."
+            )
+        return self
+
+
+RecipeRegionEntry = tuple[float, float] | list[float] | RecipeRegionSpec
+
+
+def extract_recipe_region_bounds_and_points(
+    spec: Any,
+) -> tuple[tuple[float, float], int | None]:
+    """Return ((e_min, e_max), optional_raw_n_points) from a recipe region entry."""
+    if isinstance(spec, RecipeRegionSpec):
+        return (float(spec.bounds[0]), float(spec.bounds[1])), spec.n_points
+    if isinstance(spec, dict):
+        if "bounds" not in spec:
+            raise ValueError(
+                f"Recipe region mapping must define 'bounds', got {spec!r}."
+            )
+        bounds = spec["bounds"]
+        if not isinstance(bounds, (list, tuple)) or len(bounds) != 2:
+            raise ValueError(
+                f"Recipe region 'bounds' must have 2 values [e_min, e_max], "
+                f"got {bounds!r}."
+            )
+        n_pts_raw = spec.get("n_points")
+        if n_pts_raw is not None and (
+            isinstance(n_pts_raw, bool) or not isinstance(n_pts_raw, int)
+        ):
+            raise ValueError(
+                f"Recipe region 'n_points' must be an integer > 1, "
+                f"got {n_pts_raw!r}."
+            )
+        return (
+            (float(bounds[0]), float(bounds[1])),
+            int(n_pts_raw) if n_pts_raw is not None else None,
+        )
+    if isinstance(spec, (list, tuple)) and len(spec) == 2:
+        return (float(spec[0]), float(spec[1])), None
+    raise ValueError(
+        f"Recipe region spec must be [e_min, e_max] or "
+        f"{{bounds: [e_min, e_max], n_points: int}}, got {spec!r}."
+    )
+
+
 def _validate_recipe_bounds(
-    recipes: dict[str, dict[str, tuple[float, float] | list[float]]]
+    recipes: dict[str, dict[str, RecipeRegionEntry]]
 ) -> None:
-    """Validate recipe names, region lists, and [e_min, e_max] bounds."""
+    """Validate recipe names, region lists, [e_min, e_max] bounds, and counts."""
     for recipe_name, region_map in recipes.items():
         _validate_identifier_token(recipe_name, "Recipe")
         if not region_map:
             raise ValueError(
                 f"Recipe '{recipe_name}' must probe at least one spectral region."
             )
-        for region_name, bounds in region_map.items():
-            if len(bounds) != 2:
-                raise ValueError(
-                    f"Recipe '{recipe_name}' region '{region_name}' energy range "
-                    f"must have 2 values [e_min, e_max], got {bounds!r}."
-                )
+        for region_name, entry in region_map.items():
+            bounds, raw_n_pts = extract_recipe_region_bounds_and_points(entry)
             e_min, e_max = float(bounds[0]), float(bounds[1])
             if (
                 not (math.isfinite(e_min) and math.isfinite(e_max))
@@ -474,6 +550,11 @@ def _validate_recipe_bounds(
                 raise ValueError(
                     f"Recipe '{recipe_name}' region '{region_name}' energy range "
                     f"must satisfy finite e_min < e_max, got ({e_min}, {e_max})."
+                )
+            if raw_n_pts is not None and raw_n_pts <= 1:
+                raise ValueError(
+                    f"Recipe '{recipe_name}' region '{region_name}' n_points "
+                    f"must be > 1, got {raw_n_pts!r}."
                 )
 
 
@@ -500,7 +581,7 @@ def _validate_tool_counts(
 
 def _validate_subject_recipe_schedule(
     subjects: dict[str, SubjectGenerationSpec],
-    recipes: dict[str, dict[str, tuple[float, float] | list[float]]],
+    recipes: dict[str, dict[str, RecipeRegionEntry]],
     subject_recipes: dict[str, dict[str, dict[str, int]]],
 ) -> None:
     """Validate subject -> recipe -> {tool: count} schedule and tools."""
@@ -511,6 +592,34 @@ def _validate_subject_recipe_schedule(
                 f"subject_recipes references unknown subject '{subj_name}'. "
                 f"Defined subjects: {sorted(subjects.keys())}."
             )
+        if not recipe_map:
+            raise ValueError(
+                f"subject_recipes['{subj_name}'] must assign at least one recipe."
+            )
+        for recipe_name, tool_counts in recipe_map.items():
+            if recipe_name not in recipes:
+                raise ValueError(
+                    f"subject_recipes['{subj_name}'] references unknown recipe "
+                    f"'{recipe_name}'. Defined recipes: {sorted(recipes.keys())}."
+                )
+            total_measurements += _validate_tool_counts(
+                subj_name, recipe_name, tool_counts
+            )
+    if total_measurements <= 0:
+        raise ValueError(
+            "subject_recipes must specify at least one (subject, recipe, tool) "
+            "group with measurement count > 0."
+        )
+
+
+def _validate_schedule_without_subjects(
+    recipes: dict[str, dict[str, RecipeRegionEntry]],
+    subject_recipes: dict[str, dict[str, dict[str, int]]],
+) -> None:
+    """Validate recipe references, tool counts, and tokens without subjects."""
+    total_measurements = 0
+    for subj_name, recipe_map in subject_recipes.items():
+        _validate_identifier_token(subj_name, "Subject")
         if not recipe_map:
             raise ValueError(
                 f"subject_recipes['{subj_name}'] must assign at least one recipe."
@@ -548,7 +657,7 @@ def _validate_interval_hours_range(
 
 
 def _validate_boundary_fluctuation_and_delta_e(
-    recipes: dict[str, dict[str, tuple[float, float] | list[float]]],
+    recipes: dict[str, dict[str, RecipeRegionEntry]],
     boundary_fluctuation_ev: float,
     delta_e_ev: float | None,
     n_points: int,
@@ -557,7 +666,8 @@ def _validate_boundary_fluctuation_and_delta_e(
     half_fluct = 0.5 * float(boundary_fluctuation_ev)
     step = float(delta_e_ev) if delta_e_ev is not None else None
     for recipe_name, region_map in recipes.items():
-        for region_name, bounds in region_map.items():
+        for region_name, entry in region_map.items():
+            bounds, _ = extract_recipe_region_bounds_and_points(entry)
             e_min, e_max = float(bounds[0]), float(bounds[1])
             span = e_max - e_min
             e_start_worst = e_min + half_fluct
@@ -588,10 +698,11 @@ def _validate_boundary_fluctuation_and_delta_e(
 
 def _validate_configured_profile_peaks_in_windows(
     cfg: "DataGenerationConfig",
+    subjects: dict[str, SubjectGenerationSpec],
 ) -> None:
     """Validate peaks in explicitly configured region_profiles against windows."""
     for subj_name, recipe_map in cfg.subject_recipes.items():
-        subj_spec = cfg.subjects[subj_name]
+        subj_spec = subjects[subj_name]
         if not subj_spec.region_profiles:
             continue
         active_subj_regions = set(subj_spec.regions)
@@ -632,12 +743,15 @@ def _validate_subject_recipe_profiles_for_tools(
             peaks = profile.get("peaks") if isinstance(profile, dict) else None
             if not isinstance(peaks, list) or not peaks:
                 continue
+            bounds, _ = extract_recipe_region_bounds_and_points(
+                rcp_regions[region_name]
+            )
             validate_peak_window_containment(
                 subject_name=subj_name,
                 recipe_name=recipe_name,
                 tool_name=tool_name,
                 region_name=region_name,
-                region_bounds=rcp_regions[region_name],
+                region_bounds=bounds,
                 boundary_fluctuation_ev=cfg.boundary_fluctuation_ev,
                 shift_coefficient_ranges=ranges,
                 peaks=peaks,
@@ -647,8 +761,7 @@ def _validate_subject_recipe_profiles_for_tools(
 class DataGenerationConfig(BaseModel):
     """Synthetic multi-subject and recipe-driven generation parameters."""
 
-    subjects: dict[str, SubjectGenerationSpec] = Field(..., min_length=1)
-    recipes: dict[str, dict[str, tuple[float, float] | list[float]]] = Field(
+    recipes: dict[str, dict[str, RecipeRegionEntry]] = Field(
         ..., min_length=1
     )
     subject_recipes: dict[str, dict[str, dict[str, int]]] = Field(
@@ -721,11 +834,29 @@ class DataGenerationConfig(BaseModel):
                         )
         return val
 
+    def _validate_extra_subjects(self) -> dict[str, SubjectGenerationSpec] | None:
+        """Validate standalone inline 'subjects' mapping when supplied."""
+        extra = self.model_extra or {}
+        if "subjects" not in extra or extra["subjects"] is None:
+            return None
+        raw_subjects = extra["subjects"]
+        if not isinstance(raw_subjects, dict) or not raw_subjects:
+            raise ValueError(
+                "data_generation.subjects must be a non-empty dict when provided."
+            )
+        parsed: dict[str, SubjectGenerationSpec] = {}
+        for subj_name, spec in raw_subjects.items():
+            _validate_identifier_token(str(subj_name), "Subject")
+            parsed[str(subj_name)] = (
+                spec
+                if isinstance(spec, SubjectGenerationSpec)
+                else SubjectGenerationSpec.model_validate(spec)
+            )
+        return parsed
+
     @model_validator(mode="after")
     def validate_generation_structure(self) -> Self:
         """Validate identifiers, bounds, intervals, and schedule."""
-        for subj_name in self.subjects:
-            _validate_identifier_token(subj_name, "Subject")
         for tool_name in self.tool_offsets:
             _validate_identifier_token(tool_name, "Tool", forbid_underscore=True)
         _validate_recipe_bounds(self.recipes)
@@ -736,31 +867,28 @@ class DataGenerationConfig(BaseModel):
                 f"got n_points={self.n_points} with "
                 f"region_point_variation_ratio={self.region_point_variation_ratio}."
             )
-        _validate_subject_recipe_schedule(
-            self.subjects, self.recipes, self.subject_recipes
-        )
+        inline_subjects = self._validate_extra_subjects()
+        if inline_subjects is not None:
+            _validate_subject_recipe_schedule(
+                inline_subjects, self.recipes, self.subject_recipes
+            )
+        else:
+            _validate_schedule_without_subjects(
+                self.recipes, self.subject_recipes
+            )
         _validate_boundary_fluctuation_and_delta_e(
             self.recipes,
             self.boundary_fluctuation_ev,
             self.delta_e_ev,
             self.n_points,
         )
-        min_recipe_energy = min(
-            (
-                float(bounds[0])
-                for region_map in self.recipes.values()
-                for bounds in region_map.values()
-            ),
-            default=0.0,
-        )
-        max_recipe_energy = max(
-            (
-                float(bounds[1])
-                for region_map in self.recipes.values()
-                for bounds in region_map.values()
-            ),
-            default=1500.0,
-        )
+        all_bounds = [
+            extract_recipe_region_bounds_and_points(entry)[0]
+            for region_map in self.recipes.values()
+            for entry in region_map.values()
+        ]
+        min_recipe_energy = min((b[0] for b in all_bounds), default=0.0)
+        max_recipe_energy = max((b[1] for b in all_bounds), default=1500.0)
         for tool_name, tool_cfg in self.tool_offsets.items():
             _validate_calibration_monotonicity(
                 tool_cfg.shift_coefficient_ranges,
@@ -768,7 +896,10 @@ class DataGenerationConfig(BaseModel):
                 max_energy_ev=max(1500.0, max_recipe_energy + 100.0),
                 tool_name=tool_name,
             )
-        _validate_configured_profile_peaks_in_windows(self)
+        if inline_subjects is not None:
+            _validate_configured_profile_peaks_in_windows(
+                self, inline_subjects
+            )
         return self
 
 

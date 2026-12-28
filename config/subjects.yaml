@@ -1,0 +1,546 @@
+# Unified subject info catalog (shared by production data and pseudo-data generation)
+subjects:
+  PMG_QC:
+    description: ALD TiN on SiO2 (QC fixed recipe; Cl impurity from TiCl4 precursor)
+    elements: [Ti, N, O, Cl, Si]
+    estimated_atomic_percentage: {Ti: 21.63, N: 30.31, O: 23.41, Cl: 3.06, Si: 21.59}
+    regions: [Ti2p, N1s, O1s, Cl2p, Si2p]
+    wafer_properties:
+      thickness_range: [3.0, 3.0]
+      temperature_range: [350.0, 350.0]
+      die_z_range: [0.0, 0.0]
+    relative_strengths: {Ti2p: 8.5, N1s: 6.5, O1s: 5.5, Cl2p: 0.8, Si2p: 2.0}
+    region_profiles:
+      Ti2p:
+        baseline: 24.0
+        peaks:
+        - {center: 455.2, amplitude: 260.0, fwhm: 1.2, eta: 0.35}
+        - {center: 461.1, amplitude: 130.0, fwhm: 1.7, eta: 0.35}
+        - {center: 456.9, amplitude: 110.0, fwhm: 1.5, eta: 0.4}
+        - {center: 462.6, amplitude: 55.0, fwhm: 1.9, eta: 0.4}
+        - {center: 458.5, amplitude: 95.0, fwhm: 1.4, eta: 0.35}
+        - {center: 464.2, amplitude: 47.5, fwhm: 2.0, eta: 0.35}
+      N1s:
+        baseline: 18.0
+        peaks:
+        - {center: 396.2, amplitude: 75.0, fwhm: 1.2, eta: 0.3}
+        - {center: 397.2, amplitude: 240.0, fwhm: 1.1, eta: 0.3}
+        - {center: 399.5, amplitude: 35.0, fwhm: 1.5, eta: 0.3}
+      O1s:
+        baseline: 20.0
+        peaks:
+        - {center: 530.1, amplitude: 175.0, fwhm: 1.3, eta: 0.3}
+        - {center: 531.4, amplitude: 95.0, fwhm: 1.5, eta: 0.3}
+        - {center: 532.6, amplitude: 70.0, fwhm: 1.6, eta: 0.3}
+      Cl2p:
+        baseline: 12.0
+        peaks:
+        - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+        - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+      Si2p:
+        baseline: 14.0
+        peaks:
+        - {center: 99.3, amplitude: 100.0, fwhm: 0.9, eta: 0.25}
+        - {center: 99.9, amplitude: 50.0, fwhm: 0.9, eta: 0.25}
+        - {center: 102.8, amplitude: 50.0, fwhm: 1.5, eta: 0.3}
+  PMG_E:
+    description: ALD TiN on SiO2 (EXP varied thickness/temperature & surface oxidation; Cl impurity from TiCl4 precursor)
+    elements: [Ti, N, O, Cl, Si]
+    estimated_atomic_percentage: {Ti: 21.39, N: 21.99, O: 33.42, Cl: 2.14, Si: 21.06}
+    regions: [Ti2p, N1s, O1s, Cl2p, Si2p]
+    wafer_properties:
+      thickness_range: [0.5, 6.0]
+      temperature_range: [250.0, 500.0]
+      die_z_range: [0.0, 0.0]
+    relative_strengths: {Ti2p: 8.5, N1s: 5.5, O1s: 11.2, Cl2p: 0.8, Si2p: 2.0}
+    region_profiles:
+      Ti2p:
+        baseline: 24.0
+        peaks:
+        - {center: 455.2, amplitude: 190.0, fwhm: 1.2, eta: 0.35}
+        - {center: 461.1, amplitude: 95.0, fwhm: 1.7, eta: 0.35}
+        - {center: 456.9, amplitude: 140.0, fwhm: 1.5, eta: 0.4}
+        - {center: 462.6, amplitude: 70.0, fwhm: 1.9, eta: 0.4}
+        - {center: 458.5, amplitude: 165.0, fwhm: 1.4, eta: 0.35}
+        - {center: 464.2, amplitude: 82.5, fwhm: 2.0, eta: 0.35}
+      N1s:
+        baseline: 18.0
+        peaks:
+        - {center: 396.2, amplitude: 110.0, fwhm: 1.2, eta: 0.3}
+        - {center: 397.2, amplitude: 180.0, fwhm: 1.1, eta: 0.3}
+        - {center: 399.5, amplitude: 50.0, fwhm: 1.5, eta: 0.3}
+      O1s:
+        baseline: 20.0
+        peaks:
+        - {center: 530.1, amplitude: 240.0, fwhm: 1.3, eta: 0.3}
+        - {center: 531.4, amplitude: 130.0, fwhm: 1.5, eta: 0.3}
+        - {center: 532.6, amplitude: 85.0, fwhm: 1.6, eta: 0.3}
+      Cl2p:
+        baseline: 12.0
+        peaks:
+        - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+        - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+      Si2p:
+        baseline: 14.0
+        peaks:
+        - {center: 99.3, amplitude: 90.0, fwhm: 0.9, eta: 0.25}
+        - {center: 99.9, amplitude: 45.0, fwhm: 0.9, eta: 0.25}
+        - {center: 102.8, amplitude: 125.0, fwhm: 1.5, eta: 0.3}
+  PMG_E1:
+    description: ALD TiN on SiO2 (EXP thin/low-temperature regime; Cl impurity from TiCl4 precursor)
+    elements: [Ti, N, O, Cl, Si]
+    estimated_atomic_percentage: {Ti: 24.74, N: 25.86, O: 25.18, Cl: 2.59, Si: 21.63}
+    regions: [Ti2p, N1s, O1s, Cl2p, Si2p]
+    wafer_properties:
+      thickness_range: [0.5, 3.0]
+      temperature_range: [250.0, 380.0]
+      die_z_range: [0.0, 0.0]
+    relative_strengths: {Ti2p: 8.5, N1s: 5.5, O1s: 7.0, Cl2p: 0.8, Si2p: 2.0}
+    region_profiles:
+      Ti2p:
+        baseline: 24.0
+        peaks:
+        - {center: 455.2, amplitude: 195.0, fwhm: 1.2, eta: 0.35}
+        - {center: 461.1, amplitude: 97.5, fwhm: 1.7, eta: 0.35}
+        - {center: 456.9, amplitude: 135.0, fwhm: 1.5, eta: 0.4}
+        - {center: 462.6, amplitude: 67.5, fwhm: 1.9, eta: 0.4}
+        - {center: 458.5, amplitude: 155.0, fwhm: 1.4, eta: 0.35}
+        - {center: 464.2, amplitude: 77.5, fwhm: 2.0, eta: 0.35}
+      N1s:
+        baseline: 18.0
+        peaks:
+        - {center: 396.2, amplitude: 105.0, fwhm: 1.2, eta: 0.3}
+        - {center: 397.2, amplitude: 185.0, fwhm: 1.1, eta: 0.3}
+        - {center: 399.5, amplitude: 48.0, fwhm: 1.5, eta: 0.3}
+      O1s:
+        baseline: 20.0
+        peaks:
+        - {center: 530.1, amplitude: 230.0, fwhm: 1.3, eta: 0.3}
+        - {center: 531.4, amplitude: 125.0, fwhm: 1.5, eta: 0.3}
+        - {center: 532.6, amplitude: 82.0, fwhm: 1.6, eta: 0.3}
+      Cl2p:
+        baseline: 12.0
+        peaks:
+        - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+        - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+      Si2p:
+        baseline: 14.0
+        peaks:
+        - {center: 99.3, amplitude: 92.0, fwhm: 0.9, eta: 0.25}
+        - {center: 99.9, amplitude: 46.0, fwhm: 0.9, eta: 0.25}
+        - {center: 102.8, amplitude: 72.0, fwhm: 1.5, eta: 0.3}
+  PMG_E2:
+    description: ALD TiN on SiO2 (EXP thick/high-temperature regime; Cl impurity from TiCl4 precursor)
+    elements: [Ti, N, O, Cl, Si]
+    estimated_atomic_percentage: {Ti: 25.7, N: 25.97, O: 24.08, Cl: 2.47, Si: 21.78}
+    regions: [Ti2p, N1s, O1s, Cl2p, Si2p]
+    wafer_properties:
+      thickness_range: [3.5, 6.0]
+      temperature_range: [400.0, 500.0]
+      die_z_range: [0.0, 0.0]
+    relative_strengths: {Ti2p: 8.5, N1s: 5.5, O1s: 7.0, Cl2p: 0.8, Si2p: 2.0}
+    region_profiles:
+      Ti2p:
+        baseline: 24.0
+        peaks:
+        - {center: 455.2, amplitude: 185.0, fwhm: 1.2, eta: 0.35}
+        - {center: 461.1, amplitude: 92.5, fwhm: 1.7, eta: 0.35}
+        - {center: 456.9, amplitude: 145.0, fwhm: 1.5, eta: 0.4}
+        - {center: 462.6, amplitude: 72.5, fwhm: 1.9, eta: 0.4}
+        - {center: 458.5, amplitude: 175.0, fwhm: 1.4, eta: 0.35}
+        - {center: 464.2, amplitude: 87.5, fwhm: 2.0, eta: 0.35}
+      N1s:
+        baseline: 18.0
+        peaks:
+        - {center: 396.2, amplitude: 115.0, fwhm: 1.2, eta: 0.3}
+        - {center: 397.2, amplitude: 175.0, fwhm: 1.1, eta: 0.3}
+        - {center: 399.5, amplitude: 52.0, fwhm: 1.5, eta: 0.3}
+      O1s:
+        baseline: 20.0
+        peaks:
+        - {center: 530.1, amplitude: 250.0, fwhm: 1.3, eta: 0.3}
+        - {center: 531.4, amplitude: 135.0, fwhm: 1.5, eta: 0.3}
+        - {center: 532.6, amplitude: 88.0, fwhm: 1.6, eta: 0.3}
+      Cl2p:
+        baseline: 12.0
+        peaks:
+        - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+        - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+      Si2p:
+        baseline: 14.0
+        peaks:
+        - {center: 99.3, amplitude: 88.0, fwhm: 0.9, eta: 0.25}
+        - {center: 99.9, amplitude: 44.0, fwhm: 0.9, eta: 0.25}
+        - {center: 102.8, amplitude: 78.0, fwhm: 1.5, eta: 0.3}
+  NMG_QC:
+    description: ALD TiAlC metal gate on SiO2 (QC fixed recipe; Cl precursor impurity)
+    elements: [Ti, Al, C, O, Cl]
+    estimated_atomic_percentage: {Ti: 13.03, Al: 31.39, C: 41.1, O: 12.58, Cl: 1.9}
+    regions: [Ti2p, Al2p, C1s, O1s, Cl2p]
+    wafer_properties:
+      thickness_range: [3.0, 3.0]
+      temperature_range: [350.0, 350.0]
+      die_z_range: [0.0, 0.0]
+    relative_strengths: {Ti2p: 8.5, Al2p: 3.0, C1s: 5.5, O1s: 4.5, Cl2p: 0.8}
+    region_profiles:
+      Ti2p:
+        baseline: 24.0
+        peaks:
+        - {center: 454.9, amplitude: 250.0, fwhm: 1.2, eta: 0.35}
+        - {center: 460.8, amplitude: 125.0, fwhm: 1.7, eta: 0.35}
+        - {center: 456.6, amplitude: 100.0, fwhm: 1.5, eta: 0.4}
+        - {center: 462.3, amplitude: 50.0, fwhm: 1.9, eta: 0.4}
+        - {center: 458.5, amplitude: 85.0, fwhm: 1.4, eta: 0.35}
+        - {center: 464.2, amplitude: 42.5, fwhm: 2.0, eta: 0.35}
+      Al2p:
+        baseline: 14.0
+        peaks:
+        - {center: 72.6, amplitude: 110.0, fwhm: 1.0, eta: 0.3}
+        - {center: 74.6, amplitude: 65.0, fwhm: 1.4, eta: 0.35}
+      C1s:
+        baseline: 18.0
+        peaks:
+        - {center: 281.8, amplitude: 190.0, fwhm: 1.1, eta: 0.3}
+        - {center: 284.8, amplitude: 130.0, fwhm: 1.3, eta: 0.3}
+        - {center: 286.5, amplitude: 45.0, fwhm: 1.5, eta: 0.3}
+      O1s:
+        baseline: 20.0
+        peaks:
+        - {center: 530.1, amplitude: 150.0, fwhm: 1.3, eta: 0.3}
+        - {center: 531.6, amplitude: 95.0, fwhm: 1.5, eta: 0.3}
+        - {center: 532.6, amplitude: 60.0, fwhm: 1.6, eta: 0.3}
+      Cl2p:
+        baseline: 12.0
+        peaks:
+        - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+        - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+  NMG_E:
+    description: ALD TiAlC metal gate on SiO2 (EXP Al-enriched varied thickness/temperature; Cl precursor impurity)
+    elements: [Ti, Al, C, O, Cl]
+    estimated_atomic_percentage: {Ti: 8.77, Al: 49.68, C: 28.79, O: 11.44, Cl: 1.32}
+    regions: [Ti2p, Al2p, C1s, O1s, Cl2p]
+    wafer_properties:
+      thickness_range: [0.5, 6.0]
+      temperature_range: [250.0, 500.0]
+      die_z_range: [0.0, 0.0]
+    relative_strengths: {Ti2p: 7.0, Al2p: 6.5, C1s: 5.0, O1s: 5.5, Cl2p: 0.8}
+    region_profiles:
+      Ti2p:
+        baseline: 24.0
+        peaks:
+        - {center: 454.9, amplitude: 200.0, fwhm: 1.2, eta: 0.35}
+        - {center: 460.8, amplitude: 100.0, fwhm: 1.7, eta: 0.35}
+        - {center: 456.6, amplitude: 115.0, fwhm: 1.5, eta: 0.4}
+        - {center: 462.3, amplitude: 57.5, fwhm: 1.9, eta: 0.4}
+        - {center: 458.5, amplitude: 105.0, fwhm: 1.4, eta: 0.35}
+        - {center: 464.2, amplitude: 52.5, fwhm: 2.0, eta: 0.35}
+      Al2p:
+        baseline: 14.0
+        peaks:
+        - {center: 72.6, amplitude: 230.0, fwhm: 1.0, eta: 0.3}
+        - {center: 74.6, amplitude: 135.0, fwhm: 1.4, eta: 0.35}
+      C1s:
+        baseline: 18.0
+        peaks:
+        - {center: 281.8, amplitude: 160.0, fwhm: 1.1, eta: 0.3}
+        - {center: 284.8, amplitude: 135.0, fwhm: 1.3, eta: 0.3}
+        - {center: 286.5, amplitude: 50.0, fwhm: 1.5, eta: 0.3}
+      O1s:
+        baseline: 20.0
+        peaks:
+        - {center: 530.1, amplitude: 175.0, fwhm: 1.3, eta: 0.3}
+        - {center: 531.6, amplitude: 130.0, fwhm: 1.5, eta: 0.3}
+        - {center: 532.6, amplitude: 75.0, fwhm: 1.6, eta: 0.3}
+      Cl2p:
+        baseline: 12.0
+        peaks:
+        - {center: 198.4, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+        - {center: 200.0, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+  LAO_QC:
+    description: La2O3 cap on HfO2/SiON/Si stack (QC fixed recipe; adventitious C)
+    elements: [La, O, C, Hf, Si, N]
+    estimated_atomic_percentage: {La: 1.7, O: 18.32, C: 20.79, Hf: 10.09, Si: 45.9, N: 3.2}
+    regions: [La3d, O1s, C1s, Hf4f, Si2p, Si2s, N1s]
+    wafer_properties:
+      thickness_range: [3.0, 3.0]
+      temperature_range: [350.0, 350.0]
+      die_z_range: [0.0, 0.0]
+    relative_strengths: {La3d: 9.0, O1s: 8.5, C1s: 3.5, Hf4f: 4.5, Si2p: 3.0, Si2s: 2.2, N1s: 1.2}
+    region_profiles:
+      La3d:
+        baseline: 24.0
+        peaks:
+        - {center: 834.5, amplitude: 240.0, fwhm: 1.8, eta: 0.35}
+        - {center: 838.5, amplitude: 175.0, fwhm: 2.2, eta: 0.4}
+        - {center: 851.3, amplitude: 160.0, fwhm: 1.9, eta: 0.35}
+        - {center: 855.3, amplitude: 115.0, fwhm: 2.3, eta: 0.4}
+      O1s:
+        baseline: 20.0
+        peaks:
+        - {center: 529.5, amplitude: 220.0, fwhm: 1.3, eta: 0.3}
+        - {center: 531.6, amplitude: 120.0, fwhm: 1.5, eta: 0.3}
+        - {center: 532.8, amplitude: 60.0, fwhm: 1.6, eta: 0.3}
+      C1s:
+        baseline: 16.0
+        peaks:
+        - {center: 284.8, amplitude: 170.0, fwhm: 1.4, eta: 0.3}
+        - {center: 286.5, amplitude: 45.0, fwhm: 1.5, eta: 0.3}
+        - {center: 289.5, amplitude: 65.0, fwhm: 1.5, eta: 0.3}
+      Hf4f:
+        baseline: 18.0
+        peaks:
+        - {center: 17.0, amplitude: 160.0, fwhm: 1.1, eta: 0.3}
+        - {center: 18.7, amplitude: 120.0, fwhm: 1.1, eta: 0.3}
+        - {center: 17.8, amplitude: 48.0, fwhm: 1.3, eta: 0.3}
+        - {center: 19.5, amplitude: 36.0, fwhm: 1.3, eta: 0.3}
+      Si2p:
+        baseline: 15.0
+        peaks:
+        - {center: 99.3, amplitude: 110.0, fwhm: 0.9, eta: 0.25}
+        - {center: 99.9, amplitude: 55.0, fwhm: 0.9, eta: 0.25}
+        - {center: 102.0, amplitude: 140.0, fwhm: 1.5, eta: 0.35}
+        - {center: 105.0, amplitude: 95.0, fwhm: 1.6, eta: 0.35}
+      Si2s:
+        baseline: 14.0
+        peaks:
+        - {center: 150.5, amplitude: 95.0, fwhm: 1.3, eta: 0.3}
+        - {center: 154.0, amplitude: 45.0, fwhm: 1.6, eta: 0.3}
+      N1s:
+        baseline: 14.0
+        peaks:
+        - {center: 397.4, amplitude: 65.0, fwhm: 1.3, eta: 0.3}
+        - {center: 399.6, amplitude: 35.0, fwhm: 1.5, eta: 0.3}
+  LAO_E:
+    description: La2O3 cap on HfO2/SiON/Si stack (EXP La-rich varied thickness/temperature)
+    elements: [La, O, C, Hf, Si, N]
+    estimated_atomic_percentage: {La: 2.16, O: 18.74, C: 20.19, Hf: 9.48, Si: 46.43, N: 3.0}
+    regions: [La3d, O1s, C1s, Hf4f, Si2p, Si2s, N1s]
+    wafer_properties:
+      thickness_range: [0.5, 6.0]
+      temperature_range: [250.0, 500.0]
+      die_z_range: [0.0, 0.0]
+    relative_strengths: {La3d: 12.0, O1s: 10.0, C1s: 3.5, Hf4f: 4.5, Si2p: 3.5, Si2s: 2.2, N1s: 1.2}
+    region_profiles:
+      La3d:
+        baseline: 24.0
+        peaks:
+        - {center: 834.5, amplitude: 320.0, fwhm: 1.8, eta: 0.35}
+        - {center: 838.5, amplitude: 230.0, fwhm: 2.2, eta: 0.4}
+        - {center: 851.3, amplitude: 215.0, fwhm: 1.9, eta: 0.35}
+        - {center: 855.3, amplitude: 155.0, fwhm: 2.3, eta: 0.4}
+      O1s:
+        baseline: 20.0
+        peaks:
+        - {center: 529.5, amplitude: 290.0, fwhm: 1.3, eta: 0.3}
+        - {center: 531.6, amplitude: 125.0, fwhm: 1.5, eta: 0.3}
+        - {center: 532.8, amplitude: 65.0, fwhm: 1.6, eta: 0.3}
+      C1s:
+        baseline: 16.0
+        peaks:
+        - {center: 284.8, amplitude: 170.0, fwhm: 1.4, eta: 0.3}
+        - {center: 286.5, amplitude: 45.0, fwhm: 1.5, eta: 0.3}
+        - {center: 289.5, amplitude: 75.0, fwhm: 1.5, eta: 0.3}
+      Hf4f:
+        baseline: 18.0
+        peaks:
+        - {center: 17.0, amplitude: 155.0, fwhm: 1.1, eta: 0.3}
+        - {center: 18.7, amplitude: 116.0, fwhm: 1.1, eta: 0.3}
+        - {center: 17.8, amplitude: 48.0, fwhm: 1.3, eta: 0.3}
+        - {center: 19.5, amplitude: 36.0, fwhm: 1.3, eta: 0.3}
+      Si2p:
+        baseline: 15.0
+        peaks:
+        - {center: 99.3, amplitude: 105.0, fwhm: 0.9, eta: 0.25}
+        - {center: 99.9, amplitude: 52.5, fwhm: 0.9, eta: 0.25}
+        - {center: 102.0, amplitude: 190.0, fwhm: 1.5, eta: 0.35}
+        - {center: 105.0, amplitude: 130.0, fwhm: 1.6, eta: 0.35}
+      Si2s:
+        baseline: 14.0
+        peaks:
+        - {center: 150.5, amplitude: 90.0, fwhm: 1.3, eta: 0.3}
+        - {center: 154.0, amplitude: 45.0, fwhm: 1.6, eta: 0.3}
+      N1s:
+        baseline: 14.0
+        peaks:
+        - {center: 397.4, amplitude: 65.0, fwhm: 1.3, eta: 0.3}
+        - {center: 399.6, amplitude: 35.0, fwhm: 1.5, eta: 0.3}
+  ALO_QC:
+    description: ALD Al2O3 on HfO2/SiO2/Si stack (QC fixed recipe; Cl precursor impurity)
+    elements: [Al, O, C, Cl, Hf, Si]
+    estimated_atomic_percentage: {Al: 42.9, O: 15.66, C: 15.23, Cl: 1.67, Hf: 10.82, Si: 13.72}
+    regions: [Al2p, O1s, C1s, Cl2p, Hf4f, Si2p]
+    wafer_properties:
+      thickness_range: [3.0, 3.0]
+      temperature_range: [350.0, 350.0]
+      die_z_range: [0.0, 0.0]
+    relative_strengths: {Al2p: 5.5, O1s: 8.5, C1s: 3.5, Cl2p: 0.9, Hf4f: 5.0, Si2p: 2.5}
+    region_profiles:
+      Al2p:
+        baseline: 16.0
+        peaks:
+        - {center: 74.6, amplitude: 210.0, fwhm: 1.3, eta: 0.35}
+        - {center: 75.6, amplitude: 70.0, fwhm: 1.5, eta: 0.35}
+      O1s:
+        baseline: 20.0
+        peaks:
+        - {center: 530.2, amplitude: 110.0, fwhm: 1.3, eta: 0.3}
+        - {center: 531.3, amplitude: 230.0, fwhm: 1.4, eta: 0.3}
+        - {center: 532.6, amplitude: 65.0, fwhm: 1.6, eta: 0.3}
+      C1s:
+        baseline: 16.0
+        peaks:
+        - {center: 284.8, amplitude: 175.0, fwhm: 1.4, eta: 0.3}
+        - {center: 286.5, amplitude: 45.0, fwhm: 1.5, eta: 0.3}
+      Cl2p:
+        baseline: 12.0
+        peaks:
+        - {center: 198.6, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+        - {center: 200.2, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+      Hf4f:
+        baseline: 18.0
+        peaks:
+        - {center: 17.0, amplitude: 180.0, fwhm: 1.1, eta: 0.3}
+        - {center: 18.7, amplitude: 135.0, fwhm: 1.1, eta: 0.3}
+        - {center: 17.8, amplitude: 52.0, fwhm: 1.3, eta: 0.3}
+        - {center: 19.5, amplitude: 39.0, fwhm: 1.3, eta: 0.3}
+      Si2p:
+        baseline: 14.0
+        peaks:
+        - {center: 99.3, amplitude: 105.0, fwhm: 0.9, eta: 0.25}
+        - {center: 99.9, amplitude: 52.5, fwhm: 0.9, eta: 0.25}
+        - {center: 102.9, amplitude: 60.0, fwhm: 1.5, eta: 0.3}
+  ALO_E:
+    description: ALD Al2O3 on HfO2/SiO2/Si stack (EXP thick Al2O3 varied thickness/temperature; Cl impurity)
+    elements: [Al, O, C, Cl, Hf, Si]
+    estimated_atomic_percentage: {Al: 58.37, O: 15.2, C: 13.37, Cl: 1.46, Hf: 5.07, Si: 6.53}
+    regions: [Al2p, O1s, C1s, Cl2p, Hf4f, Si2p]
+    wafer_properties:
+      thickness_range: [0.5, 6.0]
+      temperature_range: [250.0, 500.0]
+      die_z_range: [0.0, 0.0]
+    relative_strengths: {Al2p: 8.5, O1s: 10.5, C1s: 3.5, Cl2p: 0.9, Hf4f: 2.8, Si2p: 1.4}
+    region_profiles:
+      Al2p:
+        baseline: 16.0
+        peaks:
+        - {center: 74.6, amplitude: 320.0, fwhm: 1.3, eta: 0.35}
+        - {center: 75.6, amplitude: 95.0, fwhm: 1.5, eta: 0.35}
+      O1s:
+        baseline: 20.0
+        peaks:
+        - {center: 530.2, amplitude: 75.0, fwhm: 1.3, eta: 0.3}
+        - {center: 531.3, amplitude: 310.0, fwhm: 1.4, eta: 0.3}
+        - {center: 532.6, amplitude: 70.0, fwhm: 1.6, eta: 0.3}
+      C1s:
+        baseline: 16.0
+        peaks:
+        - {center: 284.8, amplitude: 175.0, fwhm: 1.4, eta: 0.3}
+        - {center: 286.5, amplitude: 45.0, fwhm: 1.5, eta: 0.3}
+      Cl2p:
+        baseline: 12.0
+        peaks:
+        - {center: 198.6, amplitude: 55.0, fwhm: 1.3, eta: 0.3}
+        - {center: 200.2, amplitude: 27.5, fwhm: 1.3, eta: 0.3}
+      Hf4f:
+        baseline: 18.0
+        peaks:
+        - {center: 17.0, amplitude: 105.0, fwhm: 1.1, eta: 0.3}
+        - {center: 18.7, amplitude: 78.75, fwhm: 1.1, eta: 0.3}
+        - {center: 17.8, amplitude: 32.0, fwhm: 1.3, eta: 0.3}
+        - {center: 19.5, amplitude: 24.0, fwhm: 1.3, eta: 0.3}
+      Si2p:
+        baseline: 14.0
+        peaks:
+        - {center: 99.3, amplitude: 60.0, fwhm: 0.9, eta: 0.25}
+        - {center: 99.9, amplitude: 30.0, fwhm: 0.9, eta: 0.25}
+        - {center: 102.9, amplitude: 38.0, fwhm: 1.5, eta: 0.3}
+  HFO_QC:
+    description: ALD HfO2 on SiON/Si stack (QC fixed recipe; Cl impurity from HfCl4 precursor)
+    elements: [Hf, O, Si, C, Cl, N]
+    estimated_atomic_percentage: {Hf: 26.87, O: 24.38, Si: 23.36, C: 18.14, Cl: 2.03, N: 5.22}
+    regions: [Hf4f, O1s, Si2p, C1s, Cl2p, N1s]
+    wafer_properties:
+      thickness_range: [3.0, 3.0]
+      temperature_range: [350.0, 350.0]
+      die_z_range: [0.0, 0.0]
+    relative_strengths: {Hf4f: 9.0, O1s: 10.0, Si2p: 3.0, C1s: 3.0, Cl2p: 0.8, N1s: 1.5}
+    region_profiles:
+      Hf4f:
+        baseline: 22.0
+        peaks:
+        - {center: 17.0, amplitude: 260.0, fwhm: 1.1, eta: 0.3}
+        - {center: 18.7, amplitude: 195.0, fwhm: 1.1, eta: 0.3}
+        - {center: 17.8, amplitude: 64.0, fwhm: 1.3, eta: 0.3}
+        - {center: 19.5, amplitude: 48.0, fwhm: 1.3, eta: 0.3}
+      O1s:
+        baseline: 22.0
+        peaks:
+        - {center: 530.2, amplitude: 250.0, fwhm: 1.3, eta: 0.3}
+        - {center: 531.9, amplitude: 85.0, fwhm: 1.5, eta: 0.3}
+        - {center: 532.8, amplitude: 55.0, fwhm: 1.5, eta: 0.3}
+      Si2p:
+        baseline: 15.0
+        peaks:
+        - {center: 99.3, amplitude: 130.0, fwhm: 0.9, eta: 0.25}
+        - {center: 99.9, amplitude: 65.0, fwhm: 0.9, eta: 0.25}
+        - {center: 102.9, amplitude: 75.0, fwhm: 1.5, eta: 0.3}
+      C1s:
+        baseline: 16.0
+        peaks:
+        - {center: 284.8, amplitude: 180.0, fwhm: 1.4, eta: 0.3}
+        - {center: 286.5, amplitude: 45.0, fwhm: 1.5, eta: 0.3}
+      Cl2p:
+        baseline: 12.0
+        peaks:
+        - {center: 198.6, amplitude: 50.0, fwhm: 1.3, eta: 0.3}
+        - {center: 200.2, amplitude: 25.0, fwhm: 1.3, eta: 0.3}
+      N1s:
+        baseline: 14.0
+        peaks:
+        - {center: 397.2, amplitude: 75.0, fwhm: 1.2, eta: 0.3}
+        - {center: 399.5, amplitude: 40.0, fwhm: 1.5, eta: 0.3}
+  HFO_E:
+    description: ALD HfO2 on SiON/Si stack (EXP thick HfO2 varied thickness/temperature; Cl impurity)
+    elements: [Hf, O, Si, C, Cl, N]
+    estimated_atomic_percentage: {Hf: 35.38, O: 27.18, Si: 12.28, C: 17.97, Cl: 2.01, N: 5.18}
+    regions: [Hf4f, O1s, Si2p, C1s, Cl2p, N1s]
+    wafer_properties:
+      thickness_range: [0.5, 6.0]
+      temperature_range: [250.0, 500.0]
+      die_z_range: [0.0, 0.0]
+    relative_strengths: {Hf4f: 12.0, O1s: 12.0, Si2p: 1.6, C1s: 3.0, Cl2p: 0.8, N1s: 1.5}
+    region_profiles:
+      Hf4f:
+        baseline: 22.0
+        peaks:
+        - {center: 17.0, amplitude: 340.0, fwhm: 1.1, eta: 0.3}
+        - {center: 18.7, amplitude: 255.0, fwhm: 1.1, eta: 0.3}
+        - {center: 17.8, amplitude: 72.0, fwhm: 1.3, eta: 0.3}
+        - {center: 19.5, amplitude: 54.0, fwhm: 1.3, eta: 0.3}
+      O1s:
+        baseline: 22.0
+        peaks:
+        - {center: 530.2, amplitude: 320.0, fwhm: 1.3, eta: 0.3}
+        - {center: 531.9, amplitude: 80.0, fwhm: 1.5, eta: 0.3}
+        - {center: 532.8, amplitude: 60.0, fwhm: 1.5, eta: 0.3}
+      Si2p:
+        baseline: 15.0
+        peaks:
+        - {center: 99.3, amplitude: 75.0, fwhm: 0.9, eta: 0.25}
+        - {center: 99.9, amplitude: 37.5, fwhm: 0.9, eta: 0.25}
+        - {center: 102.9, amplitude: 50.0, fwhm: 1.5, eta: 0.3}
+      C1s:
+        baseline: 16.0
+        peaks:
+        - {center: 284.8, amplitude: 180.0, fwhm: 1.4, eta: 0.3}
+        - {center: 286.5, amplitude: 45.0, fwhm: 1.5, eta: 0.3}
+      Cl2p:
+        baseline: 12.0
+        peaks:
+        - {center: 198.6, amplitude: 50.0, fwhm: 1.3, eta: 0.3}
+        - {center: 200.2, amplitude: 25.0, fwhm: 1.3, eta: 0.3}
+      N1s:
+        baseline: 14.0
+        peaks:
+        - {center: 397.2, amplitude: 75.0, fwhm: 1.2, eta: 0.3}
+        - {center: 399.5, amplitude: 40.0, fwhm: 1.5, eta: 0.3}

@@ -25,6 +25,8 @@ dataset:
   window_size_ev: 6.0
 film:
   die_position_scale_mm: 150.0
+  die_z_offset_mm: 0.0
+  die_z_scale_mm: 1.0
   encode_die: true
   encode_die_position: true
   encode_elements: true
@@ -93,6 +95,7 @@ pairing:
   time_threshold_hours: 12.0
 prediction:
   clamp_non_negative: true
+  unseen_region_prediction_behavior: use_source_for_prediction
 quantification:
   default_endpoint_average_ev: 1.0
   default_endpoint_strategy: minima
@@ -120,6 +123,8 @@ second_stage:
   enabled: false
   film:
     die_position_scale_mm: 150.0
+    die_z_offset_mm: 0.0
+    die_z_scale_mm: 1.0
     encode_die: false
     encode_die_position: false
     encode_elements: false
@@ -148,6 +153,7 @@ second_stage:
     - test
   prediction:
     clamp_non_negative: true
+    unseen_region_prediction_behavior: use_source_for_prediction
   splitting:
     subject_splits: {}
     method: subject

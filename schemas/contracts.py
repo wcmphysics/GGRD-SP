@@ -241,6 +241,7 @@ class Stage1RecipeRegionMetadata:
             "recipe",
             "tool",
             "die",
+            "die_z",
             "region",
             "spectrum_index",
             "n_points",
@@ -479,6 +480,7 @@ class TrainingResult:
     bayesian_opt_results: dict[str, dict[str, Any]]
     unified: bool
     model_type: str
+    trained_regions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -488,6 +490,7 @@ class SecondStageResult:
     models: dict[str, Any]
     histories: dict[str, dict[str, list[float]]]
     best_val_losses: dict[str, float]
+    trained_regions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
