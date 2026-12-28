@@ -236,29 +236,52 @@ def _extract_continuous_condition_tensors(
     return ret
 
 
+def _validate_positive_scale(raw_scale: Any, key: str) -> float:
+    """Validate finite strictly positive float scale parameter."""
+    if isinstance(raw_scale, bool) or not isinstance(raw_scale, (int, float)):
+        raise ValueError(f"{key} must be finite and > 0, got {raw_scale!r}.")
+    scale = float(raw_scale)
+    if not np.isfinite(scale) or scale <= 0.0:
+        raise ValueError(f"{key} must be finite and > 0, got {scale}.")
+    return scale
+
+
+def _validate_finite_offset(raw_offset: Any, key: str) -> float:
+    """Validate finite float offset parameter."""
+    if isinstance(raw_offset, bool) or not isinstance(raw_offset, (int, float)):
+        raise ValueError(f"{key} must be finite, got {raw_offset!r}.")
+    offset = float(raw_offset)
+    if not np.isfinite(offset):
+        raise ValueError(f"{key} must be finite, got {offset}.")
+    return offset
+
+
 def _extract_die_position_tensor(
     meta: Any,
     n: int,
     device: torch.device | None,
     config: dict[str, Any],
 ) -> dict[str, torch.Tensor]:
-    """Extract and physically scale wafer die coordinates (die_x, die_y)."""
+    """Extract and physically scale 3D wafer die coordinates (x, y, z)."""
     if not bool(config.get("encode_die_position", False)):
         return {}
-    raw_scale = config.get("die_position_scale_mm", 150.0)
-    if isinstance(raw_scale, bool) or not isinstance(raw_scale, (int, float)):
-        raise ValueError(
-            "die_position_scale_mm must be finite and > 0, "
-            f"got {raw_scale!r}."
-        )
-    scale_mm = float(raw_scale)
-    if not np.isfinite(scale_mm) or scale_mm <= 0.0:
-        raise ValueError(
-            f"die_position_scale_mm must be finite and > 0, got {scale_mm}."
-        )
+    scale_mm = _validate_positive_scale(
+        config.get("die_position_scale_mm", 150.0), "die_position_scale_mm"
+    )
+    offset_z = _validate_finite_offset(
+        config.get("die_z_offset_mm", 0.0), "die_z_offset_mm"
+    )
+    scale_z = _validate_positive_scale(
+        config.get("die_z_scale_mm", 1.0), "die_z_scale_mm"
+    )
     x_vals = _extract_meta_column(meta, "die_x", n)
     y_vals = _extract_meta_column(meta, "die_y", n)
-    for field_name, vals in (("die_x", x_vals), ("die_y", y_vals)):
+    z_vals = _extract_meta_column(meta, "die_z", n)
+    for field_name, vals in (
+        ("die_x", x_vals),
+        ("die_y", y_vals),
+        ("die_z", z_vals),
+    ):
         if len(vals) != n:
             raise ValueError(
                 f"Metadata field '{field_name}' length ({len(vals)}) does not "
@@ -268,8 +291,9 @@ def _extract_die_position_tensor(
         [
             _parse_required_float(x, "die_x") / scale_mm,
             _parse_required_float(y, "die_y") / scale_mm,
+            (_parse_required_float(z, "die_z") - offset_z) / scale_z,
         ]
-        for x, y in zip(x_vals, y_vals, strict=True)
+        for x, y, z in zip(x_vals, y_vals, z_vals, strict=True)
     ]
     return {
         "die_position_scaled": torch.tensor(
@@ -367,6 +391,7 @@ def _has_matching_scalar_batch(d: dict[str, Any], n: int) -> bool:
         "relative_intensity_single_region",
         "die_x",
         "die_y",
+        "die_z",
         "thickness",
         "temperature",
     )
@@ -513,7 +538,7 @@ def prepare_film_condition_tensor(
 
 _FILM_DIMENSION_SPECS: tuple[tuple[str, bool, str | None, int], ...] = (
     ("encode_die", True, "num_dies", 1),
-    ("encode_die_position", False, None, 2),
+    ("encode_die_position", False, None, 3),
     ("encode_tool", True, "num_tools", 2),
     ("encode_region", True, "num_regions", 1),
     ("encode_elements", True, "num_elements", 1),

@@ -41,25 +41,41 @@ def _filter_paired_split_rows(
     return df
 
 
+def _find_multi_recipe_conflict_regions(df: pd.DataFrame) -> set[str]:
+    """Return regions measured under more than one recipe."""
+    if "recipe" not in df.columns or df["recipe"].dropna().nunique() <= 1:
+        return set()
+    return {
+        str(reg)
+        for reg, grp in df.groupby("region")
+        if grp["recipe"].dropna().nunique() > 1
+    }
+
+
 def _collect_paired_indices_by_region_split(
     df_meta: pd.DataFrame,
     die_filter: int | None,
     regions_filter: list[str] | None,
 ) -> tuple[list[str], dict[str, dict[str, list[tuple[int, int]]]]]:
-    """Collect (source_idx, target_idx) pairs grouped by region and split."""
+    """Collect (source_idx, target_idx) pairs grouped by (group, split)."""
     df = _filter_paired_split_rows(df_meta, die_filter)
+    conflict_regs = _find_multi_recipe_conflict_regions(df)
+    allowed = set(regions_filter) if regions_filter is not None else None
     grouped: dict[str, dict[str, list[tuple[int, int]]]] = {}
     for row in df.itertuples():
+        reg = str(row.region)
+        if allowed is not None and reg not in allowed:
+            continue
+        if reg in conflict_regs:
+            rcp_val = getattr(row, "recipe", None)
+            label = f"{rcp_val} | {reg}" if pd.notna(rcp_val) else reg
+        else:
+            label = reg
         pair = (int(row.spectrum_index), int(row.target_spectrum_index))
-        grouped.setdefault(str(row.region), {}).setdefault(
+        grouped.setdefault(label, {}).setdefault(
             str(row.split_norm), []
         ).append(pair)
-    regions = (
-        [r for r in regions_filter if r in grouped]
-        if regions_filter is not None
-        else sorted(grouped.keys())
-    )
-
+    regions = sorted(grouped.keys())
     if not regions:
         raise ValueError(
             "No paired train/val/test spectra matched the requested regions."

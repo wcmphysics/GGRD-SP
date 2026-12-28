@@ -790,18 +790,46 @@ def _resolve_active_regions(
     source_tool: Any,
     target_tool: Any,
 ) -> list[str]:
-    """Resolve non-empty region list from config or paired df_meta rows."""
-    regions = (
-        configured_regions
-        if configured_regions is not None
-        else sorted(df_meta[paired_mask]["region"].dropna().unique().tolist())
-    )
+    """Resolve non-empty region list preserving first-appearance order."""
+    if configured_regions is not None:
+        regions = list(configured_regions)
+    else:
+        raw_regs = df_meta.loc[paired_mask, "region"].dropna().tolist()
+        regions = list(dict.fromkeys(str(r) for r in raw_regs))
     if not regions:
         raise ValueError(
             f"No valid spectral regions found in df_meta for "
             f"{source_tool=}, {target_tool=}."
         )
     return regions
+
+
+def _filter_regions_with_train_rows(
+    df_paired: pd.DataFrame,
+    regions: list[str],
+    split_col: str = "split",
+) -> list[str]:
+    """Return regions having >= 1 row in train split (preserving order)."""
+    if split_col not in df_paired.columns or df_paired.empty:
+        return regions
+    train_regs = set(
+        df_paired.loc[df_paired[split_col] == "train", "region"]
+        .dropna()
+        .astype(str)
+        .unique()
+    )
+    if not train_regs:
+        return regions
+    kept = [r for r in regions if r in train_regs]
+    skipped = [r for r in regions if r not in train_regs]
+    if skipped:
+        warnings.warn(
+            f"Skipping unseen region(s) with 0 training pairs: {skipped}. "
+            "Prediction will apply prediction.unseen_region_prediction_behavior.",
+            UserWarning,
+            stacklevel=3,
+        )
+    return kept if kept else regions
 
 
 def _warn_unified_window_spans(
@@ -887,9 +915,11 @@ def create_regional_datasets(
 
     # Build train/val/test dataset bundles independently per region.
     base_mask = _build_paired_tool_mask(df_meta, source_tool, target_tool)
+    df_base = df_meta[base_mask]
+    train_regions = _filter_regions_with_train_rows(df_base, regions)
     regional_datasets: dict[str, DatasetBundle] = {}
-    for region in regions:
-        df_region = df_meta[base_mask & (df_meta["region"] == region)]
+    for region in train_regions:
+        df_region = df_base[df_base["region"] == region]
         if df_region.empty:
             continue
         reg_ov = _extract_region_override(region_configs, region)
@@ -931,7 +961,9 @@ def _create_unified_dataset_impl(
     region_index_mapping = cfg.get("region_index_mapping") or {
         r: i for i, r in enumerate(regions)
     }
-    df_paired = df_meta[paired_mask & df_meta["region"].isin(regions)].copy()
+    df_candidate = df_meta[paired_mask & df_meta["region"].isin(regions)].copy()
+    trained_regions = _filter_regions_with_train_rows(df_candidate, regions)
+    df_paired = df_candidate[df_candidate["region"].isin(trained_regions)].copy()
     mapped_idx = df_paired["region"].map(region_index_mapping)
     if "region_index" not in df_paired.columns:
         df_paired["region_index"] = mapped_idx
@@ -958,7 +990,7 @@ def _create_unified_dataset_impl(
         _warn_unified_window_spans(
             df_paired,
             ary_energy,
-            regions,
+            trained_regions,
             bundle.window_size_points,
             stacklevel=warn_stacklevel,
         )
@@ -970,7 +1002,7 @@ def _create_unified_dataset_impl(
         window_size_points=bundle.window_size_points,
         sliding_stride_points=bundle.sliding_stride_points,
         full_spectrum_length=bundle.full_spectrum_length,
-        regions=tuple(regions),
+        regions=tuple(trained_regions),
         region_index_mapping=dict(region_index_mapping),
         spectrum_lengths=bundle.spectrum_lengths,
     )
@@ -1202,8 +1234,17 @@ def build_pair_datasets_for_split_column(
     bundles: dict[str, DatasetBundle] = {}
     for key, df_group in groups:
         key_str = str(key)
+        df_train_grp = df_group[df_group[split_col] == "train"]
+        if not unified_model and df_train_grp.empty:
+            warnings.warn(
+                f"Skipping Stage 11 region {key_str!r} with 0 training pairs "
+                f"({split_col} == 'train').",
+                UserWarning,
+                stacklevel=2,
+            )
+            continue
         ds_train = _make_bundle_pair_dataset(
-            df_group[df_group[split_col] == "train"],
+            df_train_grp,
             bundle_x,
             bundle_y,
             target_lookup,
@@ -1213,14 +1254,24 @@ def build_pair_datasets_for_split_column(
                 f"Dataset group {key_str!r} has 0 training samples "
                 f"({split_col} == 'train')."
             )
+        regions = (
+            tuple(sorted(df_train_grp["region"].dropna().astype(str).unique()))
+            if "region" in df_train_grp.columns
+            else ()
+        )
+        df_eval_grp = (
+            df_group[df_group["region"].isin(regions)]
+            if unified_model and regions and "region" in df_group.columns
+            else df_group
+        )
         ds_val = _make_bundle_pair_dataset(
-            df_group[df_group[split_col] == "val"],
+            df_eval_grp[df_eval_grp[split_col] == "val"],
             bundle_x,
             bundle_y,
             target_lookup,
         )
         ds_test = _make_bundle_pair_dataset(
-            df_group[df_group[split_col] == "test"],
+            df_eval_grp[df_eval_grp[split_col] == "test"],
             bundle_x,
             bundle_y,
             target_lookup,
@@ -1229,11 +1280,6 @@ def build_pair_datasets_for_split_column(
             (ds_train, ds_val, ds_test), bundle_x.ary_intensity.shape[1]
         )
         seq_len = min(spectrum_lengths)
-        regions = (
-            tuple(sorted(df_group["region"].dropna().astype(str).unique()))
-            if "region" in df_group.columns
-            else ()
-        )
         bundles[key_str] = DatasetBundle(
             dataset_train=ds_train,
             dataset_val=ds_val,
@@ -1244,6 +1290,11 @@ def build_pair_datasets_for_split_column(
             full_spectrum_length=seq_len,
             regions=regions,
             spectrum_lengths=spectrum_lengths,
+        )
+    if not bundles:
+        raise ValueError(
+            f"No Stage 11 dataset group had >= 1 training sample "
+            f"({split_col} == 'train')."
         )
     return bundles
 

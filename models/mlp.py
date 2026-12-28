@@ -246,6 +246,7 @@ class ResidualMLP1D(BaseSpectralModel1D):
 
     supports_sliding_window: bool = True
     supports_energy_input_channels: bool = True
+    requires_fixed_input_length: bool = True
     _linear_bias: bool = True
     _film_scale_only: bool = False
     _is_1homo: bool = False

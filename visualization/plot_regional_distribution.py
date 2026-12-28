@@ -126,6 +126,35 @@ def _compute_regional_distribution_statistics(
     }
 
 
+def _resolve_dist_pred_style(pred_mode: str) -> tuple[str, str]:
+    """Return (color, title_tag) for a regional distribution prediction mode."""
+    if pred_mode == "use_source_for_prediction":
+        return "green", " [unseen: source]"
+    if pred_mode == "use_target_for_prediction":
+        return "green", " [unseen: target]"
+    if pred_mode == "just_predict":
+        return "blue", " [unseen: model]"
+    return "blue", ""
+
+
+def _resolve_group_pred_mode(
+    triplets: list[tuple[int, int, int]],
+    pred_modes_by_idx: dict[int, str],
+) -> str:
+    """Resolve dominant unseen fallback mode for a group of triplets."""
+    if not pred_modes_by_idx:
+        return "trained_model"
+    modes = [pred_modes_by_idx.get(p, "trained_model") for _, _, p in triplets]
+    for fallback in (
+        "use_source_for_prediction",
+        "use_target_for_prediction",
+        "just_predict",
+    ):
+        if fallback in modes:
+            return fallback
+    return "trained_model"
+
+
 def _render_regional_distribution_row(
     ax: plt.Axes,
     reg: str,
@@ -133,9 +162,11 @@ def _render_regional_distribution_row(
     die_filter: int | None,
     error_color: str,
     invert_x: bool,
+    pred_mode: str = "trained_model",
 ) -> None:
     """Render a single region's distribution curves and error profile."""
     energy_arr = stats["energy_arr"]
+    pred_color, mode_tag = _resolve_dist_pred_style(pred_mode)
 
     # Plot mean and uncertainty ribbons for source, target, and predicted.
     ax.plot(
@@ -171,16 +202,16 @@ def _render_regional_distribution_row(
     ax.plot(
         energy_arr,
         stats["pred_mean"],
-        color="blue",
-        ls="--",
+        color=pred_color,
+        ls=":",
         lw=1.8,
-        label="Predicted",
+        label=f"Predicted{mode_tag}",
     )
     ax.fill_between(
         energy_arr,
         stats["pred_low"],
         stats["pred_high"],
-        color="blue",
+        color=pred_color,
         alpha=0.15,
     )
 
@@ -213,7 +244,8 @@ def _render_regional_distribution_row(
     ax.tick_params(axis="both", labelsize=7.5)
     die_desc = f"Die {die_filter}" if die_filter is not None else "All Dies"
     ax.set_title(
-        f"Region: {reg} (N={stats['n_samples']}) | {die_desc}", fontsize=9
+        f"Region: {reg}{mode_tag} (N={stats['n_samples']}) | {die_desc}",
+        fontsize=9,
     )
 
 
@@ -223,6 +255,8 @@ def _finish_distribution_figure(
     split: str,
     error_color: str,
     cfg: dict[str, Any],
+    *,
+    has_unseen_fallback: bool = False,
 ) -> None:
     """Configure legend, supertitle, spacing, and save distribution figure."""
     legend_handles = [
@@ -236,7 +270,7 @@ def _finish_distribution_figure(
             [],
             [],
             color="blue",
-            ls="--",
+            ls=":",
             lw=1.8,
             label="Predicted (Mean ± 1σ)",
         ),
@@ -249,6 +283,17 @@ def _finish_distribution_figure(
             label="Abs Error (Mean ± 1σ)",
         ),
     ]
+    if has_unseen_fallback:
+        legend_handles.append(
+            plt.Line2D(
+                [],
+                [],
+                color="green",
+                ls=":",
+                lw=1.8,
+                label="Predicted — Unseen Fallback (Mean ± 1σ)",
+            )
+        )
 
     # Position supertitle and shared legend above subplot rows.
     fig_h = float(fig.get_size_inches()[1])
@@ -265,7 +310,7 @@ def _finish_distribution_figure(
         handles=legend_handles,
         loc="upper center",
         bbox_to_anchor=(0.5, 1.0 - (header_in - gap_in - legend_in) / fig_h),
-        ncol=4,
+        ncol=len(legend_handles),
         fontsize=7.5,
         frameon=True,
     )
@@ -415,18 +460,50 @@ def plot_regional_spectrum_distribution(
     )
 
     # Allocate row axes and render per-region distributions.
+    pred_modes_by_idx: dict[int, str] = (
+        {
+            int(idx): str(mode) if pd.notna(mode) else "trained_model"
+            for idx, mode in zip(
+                meta_pred["spectrum_index"],
+                meta_pred["prediction_mode"],
+                strict=True,
+            )
+        }
+        if "prediction_mode" in meta_pred.columns
+        else {}
+    )
     fig, axes_col, n_rows = _create_distribution_canvas(
         [lbl for lbl, _ in row_entries], cfg
     )
     err_col = str(cfg.get("error_color", "#EFC934"))
     inv_x = bool(cfg.get("invert_x", True))
+    has_unseen_fallback = False
     for row_idx, (row_lbl, triplets) in enumerate(row_entries):
+        row_mode = _resolve_group_pred_mode(triplets, pred_modes_by_idx)
+        if row_mode in (
+            "use_source_for_prediction",
+            "use_target_for_prediction",
+        ):
+            has_unseen_fallback = True
         stats = _compute_regional_distribution_statistics(
             triplets, ary_i_orig, ary_e_orig, ary_i_pred, region=row_lbl
         )
         _render_regional_distribution_row(
-            axes_col[row_idx], row_lbl, stats, die_filter, err_col, inv_x
+            axes_col[row_idx],
+            row_lbl,
+            stats,
+            die_filter,
+            err_col,
+            inv_x,
+            pred_mode=row_mode,
         )
 
-    _finish_distribution_figure(fig, n_rows, split, err_col, cfg)
+    _finish_distribution_figure(
+        fig,
+        n_rows,
+        split,
+        err_col,
+        cfg,
+        has_unseen_fallback=has_unseen_fallback,
+    )
     return fig, axes_col

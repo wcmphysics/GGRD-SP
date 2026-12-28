@@ -6,6 +6,7 @@ to predict the residual r = I_target - I_pred_1 using reconstructed-spectrum
 loss L(I_pred_1 + r_pred, I_target).
 """
 
+import warnings
 from collections.abc import Mapping
 from typing import Any
 
@@ -25,7 +26,11 @@ from models.epoch_runner import (
 from models.inference import predict_batched_full_spectrum
 from models.layers import BaseSpectralModel1D, resolve_model_device
 from models.resnet import ResNet1D
-from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
+from schemas.bundle import (
+    SpectralDataBundle,
+    _validate_strict_int_array,
+    resolve_row_valid_lengths,
+)
 from schemas.contracts import (
     DatasetBundle,
     DatasetEncodingSpec,
@@ -244,11 +249,179 @@ def train_second_stage_models(
         histories_map[key] = history
         best_losses[key] = best_loss
 
+    trained_regions: tuple[str, ...] = (
+        tuple(datasets["all"].regions)
+        if "all" in datasets
+        else tuple(models_map.keys())
+    )
     return SecondStageResult(
         models=models_map,
         histories=histories_map,
         best_val_losses=best_losses,
+        trained_regions=trained_regions,
     )
+
+
+def _apply_unseen_second_stage_region(
+    reg_key: str,
+    behavior: str,
+    df_group: pd.DataFrame,
+    row_indices: np.ndarray,
+    row_lengths: np.ndarray,
+    ary_pred_2nd: np.ndarray,
+    ary_residual: np.ndarray,
+    df_meta: pd.DataFrame,
+    bundle_target: SpectralDataBundle | None,
+) -> None:
+    """Handle an unseen region inside Stage 11 residual prediction."""
+    if behavior == "use_source_for_prediction":
+        warnings.warn(
+            f"Stage 11 region {reg_key!r} has no trained residual model; "
+            "retaining 1st-stage prediction with zero residual "
+            "(unseen_region_prediction_behavior='use_source_for_prediction').",
+            UserWarning,
+            stacklevel=3,
+        )
+        return
+    if behavior != "use_target_for_prediction":
+        raise ValueError(
+            f"Invalid unseen_region_prediction_behavior={behavior!r} in Stage 11."
+        )
+    warnings.warn(
+        f"Stage 11 region {reg_key!r} has no trained residual model; using "
+        "target spectrum (unseen_region_prediction_behavior="
+        "'use_target_for_prediction').",
+        UserWarning,
+        stacklevel=3,
+    )
+    if (
+        bundle_target is None
+        or "target_spectrum_index" not in df_group.columns
+        or df_group["target_spectrum_index"].isna().any()
+    ):
+        raise ValueError(
+            f"Stage 11 region {reg_key!r} uses 'use_target_for_prediction' "
+            "but target bundle or target_spectrum_index is missing."
+        )
+    tgt_idx = _validate_strict_int_array(
+        df_group["target_spectrum_index"], "target_spectrum_index"
+    )
+    n_tgt_rows, n_tgt_cols = bundle_target.ary_intensity.shape
+    if (tgt_idx < 0).any() or (tgt_idx >= n_tgt_rows).any():
+        raise ValueError(
+            f"Stage 11 region {reg_key!r} has out-of-bounds "
+            f"'target_spectrum_index' values outside [0, {n_tgt_rows})."
+        )
+    tgt_lengths = np.sum(
+        np.isfinite(bundle_target.ary_intensity[tgt_idx]), axis=1
+    ).astype(np.int64)
+    if not np.array_equal(row_lengths, tgt_lengths):
+        raise ValueError(
+            f"Stage 11 region {reg_key!r} uses 'use_target_for_prediction' "
+            "but target valid lengths do not match Stage 10 lengths."
+        )
+    for n_pts in np.unique(row_lengths):
+        n_pts_int = int(n_pts)
+        if n_pts_int > n_tgt_cols:
+            raise ValueError(
+                f"Stage 11 region {reg_key!r} length {n_pts_int} exceeds "
+                f"target array width {n_tgt_cols}."
+            )
+        pos = np.flatnonzero(row_lengths == n_pts_int)
+        sub_rows = row_indices[pos]
+        tgt_slice = bundle_target.ary_intensity[tgt_idx[pos], :n_pts_int].astype(
+            np.float32
+        )
+        ary_residual[sub_rows, :n_pts_int] = (
+            tgt_slice - ary_pred_2nd[sub_rows, :n_pts_int]
+        )
+        ary_pred_2nd[sub_rows, :n_pts_int] = tgt_slice
+    if "prediction_mode" in df_meta.columns:
+        df_meta.loc[df_group.index, "prediction_mode"] = (
+            "use_target_for_prediction"
+        )
+
+
+def _predict_second_stage_region_group(
+    model_obj: ResidualCorrectionWrapper,
+    df_group: pd.DataFrame,
+    row_indices: np.ndarray,
+    row_lengths: np.ndarray,
+    bundle_pred_1st: SpectralDataBundle,
+    ary_pred_2nd: np.ndarray,
+    ary_residual: np.ndarray,
+    cfg: dict[str, Any],
+    clamp_non_negative: bool,
+) -> None:
+    """Predict residuals and reconstruct Stage 11 spectra for one group."""
+    for n_pts in np.unique(row_lengths):
+        n_pts_int = int(n_pts)
+        pos = np.flatnonzero(row_lengths == n_pts_int)
+        sub_rows = row_indices[pos]
+        sub_df = df_group.iloc[pos]
+        r_np = predict_batched_full_spectrum(
+            model_obj,
+            bundle_pred_1st.ary_intensity[sub_rows, :n_pts_int],
+            bundle_pred_1st.ary_energy[sub_rows, :n_pts_int],
+            sub_df,
+            config=cfg,
+            residual_only=True,
+        ).astype(np.float32)
+        ary_residual[sub_rows, :n_pts_int] = r_np
+        updated = ary_pred_2nd[sub_rows, :n_pts_int] + r_np
+        if clamp_non_negative:
+            updated = np.clip(updated, 0.0, None)
+        ary_pred_2nd[sub_rows, :n_pts_int] = updated
+
+
+def _resolve_second_stage_unseen_config(
+    models_2nd: dict[str, ResidualCorrectionWrapper],
+    df_active: pd.DataFrame,
+    cfg: dict[str, Any],
+) -> tuple[str, bool, set[str]]:
+    """Validate Stage 11 unseen-region policy and resolve trained regions."""
+    behavior = str(
+        cfg.get(
+            "unseen_region_prediction_behavior", "use_source_for_prediction"
+        )
+    )
+    if behavior not in (
+        "use_source_for_prediction",
+        "use_target_for_prediction",
+        "just_predict",
+    ):
+        raise ValueError(
+            f"Invalid unseen_region_prediction_behavior={behavior!r} in Stage 11."
+        )
+    is_unified = "all" in models_2nd
+    if behavior == "just_predict":
+        if not is_unified:
+            raise ValueError(
+                "second_stage.prediction.unseen_region_prediction_behavior="
+                "'just_predict' requires unified Stage 11 model ('all'), got "
+                f"{sorted(models_2nd.keys())}."
+            )
+        unified_model = models_2nd["all"]
+        backbone = getattr(unified_model, "backbone", None)
+        if bool(
+            getattr(unified_model, "requires_fixed_input_length", False)
+        ) or bool(getattr(backbone, "requires_fixed_input_length", False)):
+            raise ValueError(
+                "second_stage.prediction.unseen_region_prediction_behavior="
+                "'just_predict' is incompatible with sequence-length-sensitive "
+                f"model {type(unified_model).__name__}."
+            )
+    raw_trained = cfg.get("trained_regions")
+    trained_regions: set[str] = (
+        {str(r) for r in raw_trained}
+        if raw_trained is not None
+        else (
+            set(df_active["region"].dropna().astype(str).unique())
+            if is_unified and "region" in df_active.columns
+            else set(models_2nd.keys())
+        )
+    )
+    return behavior, is_unified, trained_regions
 
 
 def predict_second_stage_spectra(
@@ -281,45 +454,72 @@ def predict_second_stage_spectra(
 
     active_mask = df_meta["split_2nd_model"].isin(["train", "val", "test"])
     df_active = df_meta[active_mask]
-    is_unified = "all" in models_2nd
-
-    # Predict residual per (group, n_points) and reconstruct I_pred_1 + r_pred.
-    groups = (
-        [("all", df_active)]
-        if is_unified
-        else sorted(df_active.groupby("region"), key=lambda item: str(item[0]))
+    behavior, is_unified, trained_regions = (
+        _resolve_second_stage_unseen_config(models_2nd, df_active, cfg)
     )
-    for key, df_group in groups:
+    bundle_target: SpectralDataBundle | None = cfg.get("bundle_target")
+
+    # Predict residual per (region, n_points) and handle unseen regions.
+    for key, df_group in sorted(
+        df_active.groupby("region"), key=lambda item: str(item[0])
+    ):
         key_str = str(key)
         if df_group.empty:
             continue
-        if key_str not in models_2nd:
-            raise KeyError(
-                f"Active Stage 11 group {key_str!r} is missing from models_2nd "
-                f"(available keys: {sorted(models_2nd.keys())})."
-            )
         row_indices = df_group["spectrum_index"].astype(int).to_numpy()
         row_lengths = resolve_row_valid_lengths(
             df_group, bundle_pred_1st.ary_intensity, row_indices
         )
-        for n_pts in np.unique(row_lengths):
-            n_pts_int = int(n_pts)
-            pos = np.flatnonzero(row_lengths == n_pts_int)
-            sub_rows = row_indices[pos]
-            sub_df = df_group.iloc[pos]
-            r_np = predict_batched_full_spectrum(
-                models_2nd[key_str],
-                bundle_pred_1st.ary_intensity[sub_rows, :n_pts_int],
-                bundle_pred_1st.ary_energy[sub_rows, :n_pts_int],
-                sub_df,
-                config=cfg,
-                residual_only=True,
-            ).astype(np.float32)
-            ary_residual[sub_rows, :n_pts_int] = r_np
-            updated = ary_pred_2nd[sub_rows, :n_pts_int] + r_np
-            if clamp_non_negative:
-                updated = np.clip(updated, 0.0, None)
-            ary_pred_2nd[sub_rows, :n_pts_int] = updated
+        is_seen = key_str in trained_regions and (
+            is_unified or key_str in models_2nd
+        )
+        if is_seen:
+            model_obj = models_2nd["all"] if is_unified else models_2nd[key_str]
+            _predict_second_stage_region_group(
+                model_obj,
+                df_group,
+                row_indices,
+                row_lengths,
+                bundle_pred_1st,
+                ary_pred_2nd,
+                ary_residual,
+                cfg,
+                clamp_non_negative,
+            )
+            if "prediction_mode" in df_meta.columns:
+                df_meta.loc[df_group.index, "prediction_mode"] = "trained_model"
+        elif behavior == "just_predict":
+            warnings.warn(
+                f"Stage 11 region {key_str!r} was unseen during training; "
+                "predicting residual with unified model.",
+                UserWarning,
+                stacklevel=3,
+            )
+            _predict_second_stage_region_group(
+                models_2nd["all"],
+                df_group,
+                row_indices,
+                row_lengths,
+                bundle_pred_1st,
+                ary_pred_2nd,
+                ary_residual,
+                cfg,
+                clamp_non_negative,
+            )
+            if "prediction_mode" in df_meta.columns:
+                df_meta.loc[df_group.index, "prediction_mode"] = "just_predict"
+        else:
+            _apply_unseen_second_stage_region(
+                key_str,
+                behavior,
+                df_group,
+                row_indices,
+                row_lengths,
+                ary_pred_2nd,
+                ary_residual,
+                df_meta,
+                bundle_target,
+            )
 
     bundle_pred_2nd = SpectralDataBundle(
         ary_pred_2nd,
@@ -445,10 +645,15 @@ def run_stage11_residual_correction(
         config=sec_cfg,
         encoding_spec=stage5.encoding_spec,
     )
+    pred_2nd_cfg = {
+        **sec_cfg["prediction"],
+        "trained_regions": results_2nd.trained_regions,
+        "bundle_target": stage5.bundle_normalized,
+    }
     bundle_pred_2nd, _ = predict_second_stage_spectra(
         results_2nd.models,
         stage10_pred,
-        config=sec_cfg["prediction"],
+        config=pred_2nd_cfg,
         encoding_spec=stage5.encoding_spec,
     )
     bundle_pred_2nd = populate_bundle_quantification_columns(

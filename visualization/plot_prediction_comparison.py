@@ -128,6 +128,20 @@ def _format_comparison_panel_text(
     return title, None if has_res else "Binding Energy (eV)"
 
 
+def _resolve_prediction_curve_style(
+    pred_mode: str, src_t: str, tgt_t: str
+) -> tuple[str, str, str]:
+    """Return (label, color, linestyle) for the predicted comparison curve."""
+    base_label = f"Transformed ({src_t}->{tgt_t})"
+    if pred_mode == "use_source_for_prediction":
+        return f"{base_label} [unseen: source]", "green", ":"
+    if pred_mode == "use_target_for_prediction":
+        return f"{base_label} [unseen: target]", "green", ":"
+    if pred_mode == "just_predict":
+        return f"{base_label} [unseen: model]", "blue", ":"
+    return base_label, "blue", ":"
+
+
 def _render_comparison_curves(
     ax: plt.Axes,
     reg: str,
@@ -138,6 +152,7 @@ def _render_comparison_curves(
     info: dict[str, Any],
     has_res: bool,
     conf: dict[str, Any],
+    pred_mode: str = "trained_model",
 ) -> None:
     """Plot source, target, and transformed spectral curves on the main axes."""
     i_s, i_t, i_p = triplet
@@ -153,15 +168,18 @@ def _render_comparison_curves(
     # Build spectral curves with distinct styles for source, target, and pred.
     src_label = f"Source Measured ({src_t})" if is_single else f"Source ({src_t})"
     tgt_label = f"True Target ({tgt_t})" if is_single else f"Target ({tgt_t})"
+    pred_label, pred_color, pred_ls = _resolve_prediction_curve_style(
+        pred_mode, src_t, tgt_t
+    )
     for e, i, lbl, color, ls, lw in (
         (ary_e_orig[i_s, :n_s], ary_i_orig[i_s, :n_s], src_label, "black", "-", 1.5),
         (ary_e_orig[i_t, :n_t], ary_i_orig[i_t, :n_t], tgt_label, "red", "-", 1.8),
         (
             ary_e_pred[i_p, :n_p],
             ary_i_pred[i_p, :n_p],
-            f"Transformed ({src_t}->{tgt_t})",
-            "blue",
-            ":",
+            pred_label,
+            pred_color,
+            pred_ls,
             2.0,
         ),
     ):
@@ -263,6 +281,7 @@ def _render_prediction_comparison_panel(
     info: dict[str, Any],
     ax_res: plt.Axes | None = None,
     cfg: dict[str, Any] | None = None,
+    pred_modes_by_idx: dict[int, str] | None = None,
 ) -> bool:
     """Render a single spectral region panel and optional residual."""
     is_single = bool(info.get("is_single", False))
@@ -274,13 +293,18 @@ def _render_prediction_comparison_panel(
         ax.set_visible(False)
         return False
 
-    i_s = triplets[0][0]
+    i_s, _, i_p = triplets[0]
     reg_src = orig_by_idx.get(i_s)
     src_t = str(getattr(reg_src, "tool", "Tool")) if reg_src else "Tool"
     tgt_t = (
         str(getattr(reg_src, "target_tool", "TargetTool"))
         if reg_src
         else "TargetTool"
+    )
+    pred_mode = (
+        pred_modes_by_idx.get(i_p, "trained_model")
+        if pred_modes_by_idx is not None
+        else "trained_model"
     )
     conf = cfg or {}
     has_res = is_single and ax_res is not None
@@ -294,6 +318,7 @@ def _render_prediction_comparison_panel(
         info,
         has_res,
         conf,
+        pred_mode=pred_mode,
     )
     if is_single and ax_res is not None:
         _render_comparison_residual(
@@ -364,6 +389,19 @@ def _render_all_comparison_panels(
     )
     ary_i_pred, ary_e_pred = data_pred.ary_intensity, data_pred.ary_energy
     orig_by_idx = {int(r.spectrum_index): r for r in meta_orig.itertuples()}
+    meta_pred = data_pred.df_meta
+    pred_modes_by_idx: dict[int, str] = (
+        {
+            int(idx): str(mode) if pd.notna(mode) else "trained_model"
+            for idx, mode in zip(
+                meta_pred["spectrum_index"],
+                meta_pred["prediction_mode"],
+                strict=True,
+            )
+        }
+        if "prediction_mode" in meta_pred.columns
+        else {}
+    )
     plotted = sum(
         1
         for idx, reg in enumerate(regions)
@@ -377,6 +415,7 @@ def _render_all_comparison_panels(
             info,
             ax_res,
             cfg,
+            pred_modes_by_idx=pred_modes_by_idx,
         )
     )
     if plotted == 0:

@@ -14,6 +14,7 @@ EXTRA_PREDICTION_METRIC_COLS: tuple[str, ...] = (
     "element_bitmask",
     "die_x",
     "die_y",
+    "die_z",
     "thickness",
     "temperature",
     "split_2nd_model",
@@ -71,6 +72,7 @@ def _build_predicted_meta_record(
     target_tool: str,
     n_points: int,
     session_splits: dict[str, Any] | None,
+    prediction_modes: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Assemble one standardized prediction metadata record."""
     raw_row_n = getattr(row, "n_points", None)
@@ -80,6 +82,12 @@ def _build_predicted_meta_record(
         else n_points
     )
     mid = str(row.measurement_id)
+    reg_val = getattr(row, "region", None)
+    pred_mode = (
+        prediction_modes.get(str(reg_val), "trained_model")
+        if prediction_modes is not None and reg_val is not None
+        else "trained_model"
+    )
     rec: dict[str, Any] = {
         "spectrum_index": idx,
         "subject": getattr(row, "subject", None),
@@ -89,7 +97,7 @@ def _build_predicted_meta_record(
             mid, source_tool, target_tool
         ),
         "die": getattr(row, "die", 0),
-        "region": getattr(row, "region", None),
+        "region": reg_val,
         "n_points": row_n_points,
         "time": getattr(row, "time", None),
         "source_tool": source_tool,
@@ -99,6 +107,7 @@ def _build_predicted_meta_record(
             mid, getattr(row, "split", None), session_splits
         ),
         "is_predicted": True,
+        "prediction_mode": pred_mode,
     }
 
     # Propagate optional target references and preprocessing metric columns.
@@ -124,9 +133,16 @@ def assemble_prediction_metadata(
     target_tool = str(cfg.get("target_tool", ""))
     n_points = int(cfg.get("n_points", 0))
     session_splits = cfg.get("session_splits")
+    prediction_modes = cfg.get("prediction_modes")
     records = [
         _build_predicted_meta_record(
-            idx, r, source_tool, target_tool, n_points, session_splits
+            idx,
+            r,
+            source_tool,
+            target_tool,
+            n_points,
+            session_splits,
+            prediction_modes=prediction_modes,
         )
         for idx, r in enumerate(source_df.itertuples())
     ]

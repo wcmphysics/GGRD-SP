@@ -519,6 +519,13 @@ def perform_model_training_and_bayesian_optimization(
             training_histories,
             bayesian_opt_results,
         )
+        trained_regions = (
+            tuple(target_datasets["all"].regions)
+            if "all" in target_datasets
+            else tuple(regional_datasets.keys())
+        )
+    else:
+        trained_regions = tuple(trained_models.keys())
 
     return TrainingResult(
         models=trained_models,
@@ -527,6 +534,7 @@ def perform_model_training_and_bayesian_optimization(
         bayesian_opt_results=bayesian_opt_results,
         unified=is_unified,
         model_type=default_model_type,
+        trained_regions=trained_regions,
     )
 
 
@@ -650,6 +658,7 @@ def run_stage10_prediction(
     pred_cfg = {
         **thaw_config_copy(prediction_config),
         "session_splits": split_primary.session_splits,
+        "trained_regions": training_result.trained_regions,
     }
     quant_cfg = thaw_config_copy(quantification_config)
     bundle_pred_std = predict_spectra(
