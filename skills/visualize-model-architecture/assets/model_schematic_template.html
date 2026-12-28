@@ -595,6 +595,8 @@
       ["encode_tool", "Tool"],
       ["encode_region", "Region"],
       ["encode_elements", "Elements"],
+      ["encode_peak_positions", "Peak Pos."],
+      ["encode_chemical_composition", "Chem. Comp."],
       ["encode_flux", "Flux"],
       ["encode_time", "Time"],
       ["encode_relative_intensity", "Rel. Int."],
@@ -704,8 +706,10 @@
         locks.use_batch_norm = "1-homogeneity (bias=False, no BN)";
         fc.encode_flux = false;
         fc.encode_relative_intensity = false;
+        fc.encode_chemical_composition = false;
         locks.encode_flux = "Breaks 1-homogeneity";
         locks.encode_relative_intensity = "Breaks 1-homogeneity";
+        locks.encode_chemical_composition = "Breaks 1-homogeneity";
         if (tc.activation !== "relu" && tc.activation !== "leaky_relu") {
           tc.activation = "relu";
         }
@@ -804,6 +808,8 @@
         ["encode_tool", "2×T"],
         ["encode_region", "R"],
         ["encode_elements", "E"],
+        ["encode_peak_positions", "R"],
+        ["encode_chemical_composition", "R"],
         ["encode_flux", "1"],
         ["encode_time", "1"],
         ["encode_relative_intensity", "1"],

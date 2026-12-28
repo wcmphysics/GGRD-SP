@@ -37,7 +37,11 @@ _SCHEMA_CLASS_MAP: tuple[tuple[str, str], ...] = (
     ("second_stage_train_config", "SecondStageTrainConfig"),
 )
 
-_ONE_HOMO_LOCKED_FILM_KEYS = ("encode_flux", "encode_relative_intensity")
+_ONE_HOMO_LOCKED_FILM_KEYS = (
+    "encode_flux",
+    "encode_relative_intensity",
+    "encode_chemical_composition",
+)
 
 
 @dataclass(frozen=True)

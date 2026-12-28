@@ -680,15 +680,19 @@ def _validate_homo_film_config(cfg: dict[str, Any]) -> None:
     """Reject stoichiometry-coupled FiLM features that break 1-homogeneity."""
     forbidden = [
         key
-        for key in ("encode_relative_intensity", "encode_flux")
+        for key in (
+            "encode_relative_intensity",
+            "encode_flux",
+            "encode_chemical_composition",
+        )
         if bool(cfg.get(key, False))
     ]
     if forbidden:
         raise ValueError(
             f"Homo1D ('1homo') forbids stoichiometry-coupled FiLM features "
             f"{forbidden} when use_film=True because they break 1-homogeneity "
-            "across composition shifts. Set encode_relative_intensity=False "
-            "and encode_flux=False."
+            "across composition shifts. Set encode_relative_intensity=False, "
+            "encode_flux=False, and encode_chemical_composition=False."
         )
 
 

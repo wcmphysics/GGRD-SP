@@ -6,8 +6,9 @@ positive 1-homogeneity ``f(c * x) == c * f(x)`` for all ``c > 0`` by:
 2. Strictly rejecting ``use_batch_norm=True``.
 3. Using multiplicative (scale-only) inter-layer FiLM (ignoring beta).
 4. Strictly rejecting ``use_energy_input_channels=True``.
-5. Strictly rejecting intensity-coupled FiLM encodings (``encode_flux`` and
-   ``encode_relative_intensity``) when ``use_film=True``.
+5. Strictly rejecting intensity-coupled FiLM encodings (``encode_flux``,
+   ``encode_relative_intensity``, and ``encode_chemical_composition``) when
+   ``use_film=True``.
 """
 
 from typing import Any
@@ -38,15 +39,19 @@ def _validate_cnn_1homo_config(
     if bool(cfg.get("use_film", False)):
         forbidden = [
             key
-            for key in ("encode_relative_intensity", "encode_flux")
+            for key in (
+                "encode_relative_intensity",
+                "encode_flux",
+                "encode_chemical_composition",
+            )
             if bool(cfg.get(key, False))
         ]
         if forbidden:
             raise ValueError(
                 f"{model_label} forbids intensity-coupled FiLM features "
                 f"{forbidden} when use_film=True because they break "
-                "1-homogeneity. Set encode_relative_intensity=False and "
-                "encode_flux=False."
+                "1-homogeneity. Set encode_relative_intensity=False, "
+                "encode_flux=False, and encode_chemical_composition=False."
             )
 
 

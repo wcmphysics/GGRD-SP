@@ -12,6 +12,8 @@ EXTRA_PREDICTION_METRIC_COLS: tuple[str, ...] = (
     "target_tool_index",
     "region_index",
     "element_bitmask",
+    "die_peak_positions",
+    "die_chemical_composition",
     "die_x",
     "die_y",
     "die_z",

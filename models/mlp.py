@@ -68,14 +68,19 @@ def _validate_mlp_1homo_config(cfg: dict[str, Any], model_label: str) -> None:
     if bool(cfg.get("use_film", False)):
         forbidden = [
             key
-            for key in ("encode_relative_intensity", "encode_flux")
+            for key in (
+                "encode_relative_intensity",
+                "encode_flux",
+                "encode_chemical_composition",
+            )
             if bool(cfg.get(key, False))
         ]
         if forbidden:
             raise ValueError(
                 f"{model_label} forbids intensity-coupled FiLM features "
                 f"{forbidden} when use_film=True because they break "
-                "1-homogeneity."
+                "1-homogeneity. Set encode_relative_intensity=False, "
+                "encode_flux=False, and encode_chemical_composition=False."
             )
 
 

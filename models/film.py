@@ -2,8 +2,9 @@
 
 Enables dynamic feature conditioning using metadata (scalar categorical
 indices and ``element_bitmask``, physically scaled die position, standardized
-time and source die flux, relative regional intensity, wafer properties, and
-energy bounds) with a configurable MLP depth and zero target leakage.
+time and source die flux, relative regional intensity, per-die major peak
+positions and chemical composition fractions, wafer properties, and energy
+bounds) with a configurable MLP depth and zero target leakage.
 """
 
 from typing import Any
@@ -36,14 +37,67 @@ def _parse_required_float(val: Any, field_name: str) -> float:
         ) from err
 
 
+_VECTOR_META_KEYS: tuple[str, ...] = (
+    "die_peak_positions",
+    "die_chemical_composition",
+    "energy_bounds",
+)
+
+
+def _is_sequence_like(val: Any) -> bool:
+    """Return True for non-string sequence, ndarray, or Tensor containers."""
+    return isinstance(
+        val, (list, tuple, np.ndarray, torch.Tensor)
+    ) and not isinstance(val, (str, bytes))
+
+
+def _is_nested_vector_seq(val: Any) -> bool:
+    """Return True if a 1D sequence/object-array holds row vector entries."""
+    return len(val) > 0 and any(_is_sequence_like(item) for item in val)
+
+
+def _is_batched_vector_entry(val: Any, expected_n: int | None = None) -> bool:
+    """Return True if val is a 2D array or nested sequence of row vectors."""
+    if isinstance(val, torch.Tensor):
+        return val.ndim >= 2 and (
+            expected_n is None or int(val.shape[0]) == expected_n
+        )
+    if isinstance(val, np.ndarray):
+        if val.ndim >= 2:
+            return expected_n is None or int(val.shape[0]) == expected_n
+        if val.ndim == 1 and val.dtype == object and _is_nested_vector_seq(val):
+            return expected_n is None or len(val) == expected_n
+        return False
+    if isinstance(val, (list, tuple)) and _is_nested_vector_seq(val):
+        return expected_n is None or len(val) == expected_n
+    return False
+
+
+def _is_unbatched_vector_entry(val: Any) -> bool:
+    """Return True if val is a 1D vector representing a single sample."""
+    if isinstance(val, torch.Tensor):
+        return val.ndim == 1
+    if isinstance(val, np.ndarray):
+        if val.ndim != 1:
+            return False
+        return val.dtype != object or not _is_nested_vector_seq(val)
+    if isinstance(val, (list, tuple)):
+        return not _is_nested_vector_seq(val)
+    return False
+
+
 def _extract_dict_column(meta: dict[str, Any], key: str, n: int) -> list[Any]:
     """Extract a length-n list for a metadata key stored in a dict."""
     val = meta.get(key)
-    is_seq = (
-        isinstance(val, (list, tuple, np.ndarray, torch.Tensor))
-        and not isinstance(val, (str, bytes))
-        and getattr(val, "ndim", 1) >= 1
-    )
+    if key in _VECTOR_META_KEYS:
+        if val is None:
+            return [None] * n
+        if _is_batched_vector_entry(val, expected_n=n):
+            return list(val)
+        if _is_unbatched_vector_entry(val) and n == 1:
+            return [val]
+        return list(val) if _is_batched_vector_entry(val) else [val] * n
+    is_seq = _is_sequence_like(val) and getattr(val, "ndim", 1) >= 1
     if val is not None and is_seq and len(val) == n:
         return list(val)
     if n == 1:
@@ -346,6 +400,116 @@ def _extract_wafer_condition_tensors(
     return ret
 
 
+def _parse_regional_vector_row(
+    raw_vec: Any,
+    field_name: str,
+    num_regions: int,
+) -> list[float]:
+    """Parse one per-die regional vector of length num_regions into floats."""
+    if raw_vec is None or not _is_sequence_like(raw_vec):
+        raise ValueError(
+            f"Metadata field '{field_name}' must be a 1D sequence of length "
+            f"{num_regions}, got {raw_vec!r}."
+        )
+    if isinstance(raw_vec, (np.ndarray, torch.Tensor)):
+        if raw_vec.ndim != 1:
+            raise ValueError(
+                f"Metadata field '{field_name}' row must be 1D with length "
+                f"{num_regions}, got shape {tuple(raw_vec.shape)}."
+            )
+        items = raw_vec.tolist()
+    else:
+        items = list(raw_vec)
+    if len(items) != num_regions:
+        raise ValueError(
+            f"Metadata field '{field_name}' length ({len(items)}) does not "
+            f"match num_regions ({num_regions})."
+        )
+    parsed: list[float] = []
+    for item in items:
+        raw_item = item.item() if hasattr(item, "item") else item
+        if isinstance(raw_item, bool):
+            raise ValueError(
+                f"Metadata field '{field_name}' must contain finite floats, "
+                f"got bool {raw_item!r}."
+            )
+        parsed.append(_parse_required_float(raw_item, field_name))
+    return parsed
+
+
+def _validate_composition_fraction_rows(rows: list[list[float]]) -> None:
+    """Validate chemical composition entries are normalized fractions in [0, 1]."""
+    for row_idx, row in enumerate(rows):
+        for col_idx, val in enumerate(row):
+            if val < 0.0 or val > 1.0 + 1e-5:
+                raise ValueError(
+                    "Metadata field 'die_chemical_composition' must contain "
+                    f"fractions in [0.0, 1.0], got {val!r} at "
+                    f"row={row_idx}, region_index={col_idx}."
+                )
+
+
+def _extract_regional_die_condition_tensors(
+    meta: Any,
+    n: int,
+    device: torch.device | None,
+    config: dict[str, Any],
+) -> dict[str, torch.Tensor]:
+    """Extract per-die regional peak positions and chemical composition."""
+    ret: dict[str, torch.Tensor] = {}
+    if bool(config.get("encode_peak_positions", False)):
+        num_regions = _require_num_classes(
+            config, "num_regions", "encode_peak_positions"
+        )
+        scale_ev = _validate_positive_scale(
+            config.get("energy_scale_ev", 1000.0), "energy_scale_ev"
+        )
+        raw_peaks = _extract_meta_column(meta, "die_peak_positions", n)
+        if len(raw_peaks) != n:
+            raise ValueError(
+                f"Metadata field 'die_peak_positions' length ({len(raw_peaks)}) "
+                f"does not match expected batch size ({n})."
+            )
+        rows = [
+            [
+                val / scale_ev
+                for val in _parse_regional_vector_row(
+                    raw_row, "die_peak_positions", num_regions
+                )
+            ]
+            for raw_row in raw_peaks
+        ]
+        ret["die_peak_positions_scaled"] = (
+            torch.tensor(rows, dtype=torch.float32, device=device)
+            if rows
+            else torch.zeros((0, num_regions), dtype=torch.float32, device=device)
+        )
+
+    if bool(config.get("encode_chemical_composition", False)):
+        num_regions = _require_num_classes(
+            config, "num_regions", "encode_chemical_composition"
+        )
+        raw_comp = _extract_meta_column(meta, "die_chemical_composition", n)
+        if len(raw_comp) != n:
+            raise ValueError(
+                "Metadata field 'die_chemical_composition' length "
+                f"({len(raw_comp)}) does not match expected batch size ({n})."
+            )
+        comp_rows = [
+            _parse_regional_vector_row(
+                raw_row, "die_chemical_composition", num_regions
+            )
+            for raw_row in raw_comp
+        ]
+        _validate_composition_fraction_rows(comp_rows)
+        ret["die_chemical_composition"] = (
+            torch.tensor(comp_rows, dtype=torch.float32, device=device)
+            if comp_rows
+            else torch.zeros((0, num_regions), dtype=torch.float32, device=device)
+        )
+    return ret
+
+
 def _extract_energy_bounds_tensor(
     meta: Any,
     n: int,
@@ -395,10 +559,14 @@ def _has_matching_scalar_batch(d: dict[str, Any], n: int) -> bool:
         "thickness",
         "temperature",
     )
-    return any(
+    has_scalar = any(
         isinstance(d.get(k), (list, tuple, np.ndarray, torch.Tensor))
         and len(d.get(k)) == n  # type: ignore[arg-type]
         for k in scalar_keys
+    )
+    return has_scalar or any(
+        _is_batched_vector_entry(d.get(k), expected_n=n)
+        for k in _VECTOR_META_KEYS
     )
 
 
@@ -426,7 +594,23 @@ def _is_single_sample_record(
         return not _is_multi_sample_batch(d, default_num_samples)
     if _has_matching_scalar_batch(d, 1):
         return False
-    return any(_is_single_value_entry(v) for v in d.values())
+    return any(
+        _is_single_value_entry(v)
+        or (k in _VECTOR_META_KEYS and _is_unbatched_vector_entry(v))
+        for k, v in d.items()
+    )
+
+
+def _extract_dict_seq_lengths(meta: dict[str, Any]) -> list[int]:
+    """Return batch lengths for batched scalar or vector entries in a dict."""
+    seq_lens: list[int] = []
+    for k, v in meta.items():
+        if k in _VECTOR_META_KEYS:
+            if _is_batched_vector_entry(v):
+                seq_lens.append(len(v))
+        elif _is_sequence_like(v) and getattr(v, "ndim", 1) >= 1:
+            seq_lens.append(len(v))
+    return seq_lens
 
 
 def _resolve_sample_count(
@@ -442,11 +626,7 @@ def _resolve_sample_count(
     if isinstance(meta, dict):
         if _is_single_sample_record(meta, default_num_samples):
             return [meta], 1
-        seq_lens = [
-            len(v)
-            for v in meta.values()
-            if isinstance(v, (list, tuple, np.ndarray, torch.Tensor))
-        ]
+        seq_lens = _extract_dict_seq_lengths(meta)
         return meta, (seq_lens[0] if seq_lens else default_num_samples)
     if isinstance(meta, list) and meta:
         return meta, len(meta)
@@ -506,6 +686,9 @@ def prepare_film_condition_tensor(
     )
     die_pos_tensors = _extract_die_position_tensor(meta, n, dev, config)
     wafer_tensors = _extract_wafer_condition_tensors(meta, n, dev, config)
+    regional_die_tensors = _extract_regional_die_condition_tensors(
+        meta, n, dev, config
+    )
 
     elem_energy_tensors: dict[str, torch.Tensor] = {}
     if bool(config["encode_elements"]):
@@ -532,6 +715,7 @@ def prepare_film_condition_tensor(
         **die_pos_tensors,
         **cont_tensors,
         **wafer_tensors,
+        **regional_die_tensors,
         **elem_energy_tensors,
     }
 
@@ -542,6 +726,8 @@ _FILM_DIMENSION_SPECS: tuple[tuple[str, bool, str | None, int], ...] = (
     ("encode_tool", True, "num_tools", 2),
     ("encode_region", True, "num_regions", 1),
     ("encode_elements", True, "num_elements", 1),
+    ("encode_peak_positions", False, "num_regions", 1),
+    ("encode_chemical_composition", False, "num_regions", 1),
     ("encode_flux", True, None, 1),
     ("encode_time", True, None, 1),
     ("encode_relative_intensity", True, None, 1),
@@ -566,8 +752,12 @@ def _compute_film_feature_dim(
     return width_factor
 
 
-def _is_batched_dict_value(metadata: dict[str, Any], val: Any) -> bool:
+def _is_batched_dict_value(
+    metadata: dict[str, Any], val: Any, key: str | None = None
+) -> bool:
     """Return True if a dict entry represents a multi-sample batch sequence."""
+    if key in _VECTOR_META_KEYS:
+        return _is_batched_vector_entry(val)
     if isinstance(val, (list, tuple)) and len(val) > 1:
         is_nested = isinstance(
             val[0], (list, tuple, np.ndarray, torch.Tensor)
@@ -587,8 +777,8 @@ def _infer_metadata_batch_size(metadata: Any) -> int:
     if isinstance(metadata, (list, tuple, pd.DataFrame)) and len(metadata) > 0:
         return len(metadata)
     if isinstance(metadata, dict):
-        for val in metadata.values():
-            if _is_batched_dict_value(metadata, val):
+        for key, val in metadata.items():
+            if _is_batched_dict_value(metadata, val, key=key):
                 return len(val)
     return 1
 
@@ -685,6 +875,8 @@ class FiLMGenerator(nn.Module):
             (self.encode_tool, ("source_tool_one_hot", "target_tool_one_hot")),
             (self.encode_region, ("region_one_hot",)),
             (self.encode_elements, ("element_multi_hot",)),
+            (self.encode_peak_positions, ("die_peak_positions_scaled",)),
+            (self.encode_chemical_composition, ("die_chemical_composition",)),
             (self.encode_flux, ("total_flux_single_die_standardized",)),
             (self.encode_time, ("time_standardized",)),
             (self.encode_relative_intensity, ("relative_intensity_single_region",)),
@@ -763,6 +955,8 @@ class FiLMGenerator(nn.Module):
             "encode_region": self.encode_region,
             "encode_relative_intensity": self.encode_relative_intensity,
             "encode_elements": self.encode_elements,
+            "encode_peak_positions": self.encode_peak_positions,
+            "encode_chemical_composition": self.encode_chemical_composition,
             "encode_energy": self.encode_energy,
             "encode_thickness": self.encode_thickness,
             "encode_temperature": self.encode_temperature,

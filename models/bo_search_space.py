@@ -240,10 +240,12 @@ def _check_1homo_constraints(
     if bool(trial_cfg.get("use_film", False)) and (
         bool(trial_cfg.get("encode_relative_intensity", False))
         or bool(trial_cfg.get("encode_flux", False))
+        or bool(trial_cfg.get("encode_chemical_composition", False))
     ):
         return (
             f"{model_type} with use_film=True forbids "
-            "encode_relative_intensity and encode_flux."
+            "encode_relative_intensity, encode_flux, and "
+            "encode_chemical_composition."
         )
     return None
 
