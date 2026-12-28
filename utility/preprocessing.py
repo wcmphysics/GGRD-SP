@@ -284,6 +284,99 @@ def _compute_element_mappings(
     return element_index_mapping, len(element_index_mapping)
 
 
+def _parse_t7_timestamps(time_series: pd.Series) -> pd.Series:
+    """Parse metadata timestamps to UTC Timestamps, handling mixed formats."""
+    try:
+        return pd.to_datetime(time_series, utc=True)
+    except (ValueError, TypeError):
+        return pd.to_datetime(
+            time_series, format="mixed", utc=True, errors="coerce"
+        )
+
+
+def _extract_clean_t7_tool_keys(
+    df_res: pd.DataFrame,
+) -> list[tuple[str, str] | None]:
+    """Build normalized (t7_code, tool) keys, keeping uncoded rows as None."""
+    clean_keys: list[tuple[str, str] | None] = []
+    for pos, (t7_val, tool_val) in enumerate(
+        zip(df_res["t7_code"].tolist(), df_res["tool"].tolist(), strict=True)
+    ):
+        if isinstance(t7_val, (bool, np.bool_)):
+            raise ValueError(
+                f"df_meta['t7_code'] must be a string identifier, got bool "
+                f"{t7_val!r} at row position {pos}."
+            )
+        if t7_val is None or pd.isna(t7_val) or not str(t7_val).strip():
+            clean_keys.append(None)
+            continue
+        if tool_val is None or pd.isna(tool_val) or not str(tool_val).strip():
+            raise ValueError(
+                f"df_meta['tool'] is missing or blank at row position {pos} "
+                f"for t7_code={t7_val!r}."
+            )
+        clean_keys.append((str(t7_val).strip(), str(tool_val).strip()))
+    return clean_keys
+
+
+def _elapsed_hours_from_first_scan(
+    clean_keys: list[tuple[str, str] | None],
+    valid_positions: list[int],
+    ts_list: list[pd.Timestamp],
+) -> dict[int, float]:
+    """Compute elapsed hours relative to min timestamp per (t7_code, tool)."""
+    first_time_by_key: dict[tuple[str, str], pd.Timestamp] = {}
+    for pos, ts in zip(valid_positions, ts_list, strict=True):
+        key = clean_keys[pos]
+        assert key is not None
+        prev = first_time_by_key.get(key)
+        if prev is None or ts < prev:
+            first_time_by_key[key] = ts
+    result: dict[int, float] = {}
+    for pos, ts in zip(valid_positions, ts_list, strict=True):
+        key = clean_keys[pos]
+        assert key is not None
+        result[pos] = float((ts - first_time_by_key[key]).total_seconds() / 3600.0)
+    return result
+
+
+def _compute_t7_elapsed_hours(df_res: pd.DataFrame) -> None:
+    """Compute elapsed hours from first measurement per (t7_code, tool)."""
+    if not {"t7_code", "time", "tool"}.issubset(df_res.columns):
+        return
+    if df_res.empty:
+        df_res["t7_elapsed_hours"] = pd.Series(
+            index=df_res.index, dtype=np.float64
+        )
+        return
+    clean_keys = _extract_clean_t7_tool_keys(df_res)
+    out = np.full(len(df_res), np.nan, dtype=np.float64)
+    valid_positions = [i for i, k in enumerate(clean_keys) if k is not None]
+    if not valid_positions:
+        df_res["t7_elapsed_hours"] = pd.Series(
+            out, index=df_res.index, dtype=np.float64
+        )
+        return
+
+    valid_times = _parse_t7_timestamps(df_res["time"].iloc[valid_positions])
+    if valid_times.isna().any():
+        bad_local = int(np.flatnonzero(valid_times.isna().to_numpy())[0])
+        bad_pos = valid_positions[bad_local]
+        raise ValueError(
+            f"df_meta['time'] is missing or unparseable at row position "
+            f"{bad_pos} (value={df_res['time'].iloc[bad_pos]!r})."
+        )
+
+    elapsed_map = _elapsed_hours_from_first_scan(
+        clean_keys, valid_positions, valid_times.tolist()
+    )
+    for pos, hours in elapsed_map.items():
+        out[pos] = hours
+    df_res["t7_elapsed_hours"] = pd.Series(
+        out, index=df_res.index, dtype=np.float64
+    )
+
+
 def _standardize_if_split_present(
     df_res: pd.DataFrame, cfg: dict[str, Any]
 ) -> pd.DataFrame:
@@ -350,6 +443,7 @@ def preprocess(
     element_index_mapping, num_elements = _compute_element_mappings(
         df_res, cfg
     )
+    _compute_t7_elapsed_hours(df_res)
 
     # Standardize continuous metadata features on train split when available.
     df_res = _standardize_if_split_present(df_res, cfg)
