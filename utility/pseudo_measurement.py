@@ -187,10 +187,10 @@ def get_default_measurement_config() -> dict[str, Any]:
     Returns
     -------
     dict[str, Any]
-        Configuration options bundling multi-material and recipe parameters.
+        Configuration options bundling multi-subject and recipe parameters.
     """
     return {
-        "materials": {
+        "subjects": {
             "TiAlC": {
                 "regions": ["Al2p", "Ti2p", "C1s", "O1s", "Si2p", "Cl2p"],
             },
@@ -234,7 +234,7 @@ def get_default_measurement_config() -> dict[str, Any]:
                 "Ti2p": (452.0, 470.0),
             },
         },
-        "material_recipes": {
+        "subject_recipes": {
             "TiAlC": {
                 "RCP_NMG_A": {"J4": 6, "J5": 8},
                 "RCP_NMG_B": {"J4": 5, "J5": 6},
@@ -597,7 +597,7 @@ def _validate_group_resolved_peaks(
         for reg_name in common_regions:
             peaks = mat_profiles[(mat_name, reg_name)].get("peaks", [])
             validate_peak_window_containment(
-                material_name=mat_name,
+                subject_name=mat_name,
                 recipe_name=rcp_name,
                 tool_name=tool_name,
                 region_name=reg_name,
@@ -615,7 +615,7 @@ def _validate_all_resolved_peaks_in_windows(
 ) -> None:
     """Validate all resolved (custom + built-in) peaks fit in recipe windows."""
     recipes = merged_config["recipes"]
-    for mat_name, rcp_map in merged_config["material_recipes"].items():
+    for mat_name, rcp_map in merged_config["subject_recipes"].items():
         mat_active = active_regions[mat_name]
         for rcp_name, tool_counts in rcp_map.items():
             common_regions = mat_active & set(recipes[rcp_name])
@@ -633,7 +633,7 @@ def _collect_calibration_tools(merged_config: Mapping[str, Any]) -> list[str]:
     """Collect active tools in schedule order plus any extra tool_offsets keys."""
     tools: list[str] = []
     seen: set[str] = set()
-    for rcp_map in merged_config["material_recipes"].values():
+    for rcp_map in merged_config["subject_recipes"].values():
         for tool_counts in rcp_map.values():
             for tool_name, count in tool_counts.items():
                 if count > 0 and tool_name not in seen:
@@ -755,8 +755,8 @@ def _synthesize_background_spectrum(
     return np.clip(intensity, 0.0, None)
 
 
-def _build_material_resources(
-    materials: dict[str, Any],
+def _build_subject_resources(
+    subjects: dict[str, Any],
 ) -> tuple[
     dict[str, set[str]],
     dict[tuple[str, str], dict[str, Any]],
@@ -769,31 +769,31 @@ def _build_material_resources(
     strengths: dict[tuple[str, str], float] = {}
     norm_factors: dict[tuple[str, str], float] = {}
 
-    for mat_name, raw_spec in materials.items():
+    for subj_name, raw_spec in subjects.items():
         spec = _as_dict(raw_spec)
         reg_list = [str(r) for r in spec["regions"]]
-        active_regions[mat_name] = set(reg_list)
+        active_regions[subj_name] = set(reg_list)
         custom_profiles = spec.get("region_profiles")
         custom_strengths = spec.get("relative_strengths")
         for reg_name in reg_list:
             profile = resolve_material_region_profile(
-                mat_name, reg_name, custom_profiles=custom_profiles
+                subj_name, reg_name, custom_profiles=custom_profiles
             )
             strength = resolve_material_region_strength(
-                mat_name, reg_name, custom_strengths=custom_strengths
+                subj_name, reg_name, custom_strengths=custom_strengths
             )
             base_max = compute_intrinsic_profile_max(profile)
-            profiles[(mat_name, reg_name)] = profile
-            strengths[(mat_name, reg_name)] = strength
-            norm_factors[(mat_name, reg_name)] = strength / base_max
+            profiles[(subj_name, reg_name)] = profile
+            strengths[(subj_name, reg_name)] = strength
+            norm_factors[(subj_name, reg_name)] = strength / base_max
 
     return active_regions, profiles, strengths, norm_factors
 
 
-def _resolve_material_wafer_ranges(
-    materials: dict[str, Any], default_wafer_cfg: Any
+def _resolve_subject_wafer_ranges(
+    subjects: dict[str, Any], default_wafer_cfg: Any
 ) -> dict[str, tuple[tuple[float, float], tuple[float, float]]]:
-    """Resolve (thickness_range, temperature_range) per material."""
+    """Resolve (thickness_range, temperature_range) per subject."""
     base_cfg = _as_dict(default_wafer_cfg)
     base_thick = tuple(
         float(v) for v in (base_cfg.get("thickness_range") or (3.0, 3.0))
@@ -802,10 +802,10 @@ def _resolve_material_wafer_ranges(
         float(v) for v in (base_cfg.get("temperature_range") or (350.0, 350.0))
     )
     resolved: dict[str, tuple[tuple[float, float], tuple[float, float]]] = {}
-    for mat_name, raw_spec in materials.items():
-        mat_wafer = _as_dict(_as_dict(raw_spec).get("wafer_properties"))
-        thick_raw = mat_wafer.get("thickness_range")
-        temp_raw = mat_wafer.get("temperature_range")
+    for subj_name, raw_spec in subjects.items():
+        subj_wafer = _as_dict(_as_dict(raw_spec).get("wafer_properties"))
+        thick_raw = subj_wafer.get("thickness_range")
+        temp_raw = subj_wafer.get("temperature_range")
         thick = (
             (float(thick_raw[0]), float(thick_raw[1]))
             if thick_raw is not None
@@ -816,7 +816,7 @@ def _resolve_material_wafer_ranges(
             if temp_raw is not None
             else (base_temp[0], base_temp[1])
         )
-        resolved[mat_name] = (thick, temp)
+        resolved[subj_name] = (thick, temp)
     return resolved
 
 
@@ -1039,7 +1039,7 @@ def _plan_tool_sessions(
                 plan_state["meta_records"].append(
                     {
                         "spectrum_index": spectrum_idx,
-                        "material": mat_name,
+                        "subject": mat_name,
                         "recipe": rcp_name,
                         "tool": tool,
                         "measurement_id": meas_id,
@@ -1068,9 +1068,9 @@ def build_pseudo_measurement_metadata(
 ) -> Stage1RecipeRegionMetadata:
     """Build Stage 1 session/wafer metadata and per-(recipe, region) point counts."""
     merged_config = _resolve_validated_generation_config(config)
-    materials = merged_config["materials"]
+    subjects = merged_config["subjects"]
     recipes = merged_config["recipes"]
-    material_recipes = merged_config["material_recipes"]
+    subject_recipes = merged_config["subject_recipes"]
     n_die = int(merged_config["n_die"])
     n_points = int(merged_config["n_points"])
     variation_ratio = float(merged_config["region_point_variation_ratio"])
@@ -1088,8 +1088,8 @@ def build_pseudo_measurement_metadata(
     die_base_factors, die_rep_std = _resolve_die_scales_config(
         merged_config, config
     )
-    active_regions, mat_profiles, mat_strengths, _ = _build_material_resources(
-        materials
+    active_regions, mat_profiles, mat_strengths, _ = _build_subject_resources(
+        subjects
     )
     _validate_all_resolved_peaks_in_windows(
         merged_config, active_regions, mat_profiles
@@ -1115,8 +1115,8 @@ def build_pseudo_measurement_metadata(
         "recipe_region_n_points": recipe_region_n_points,
         "active_regions": active_regions,
         "mat_strengths": mat_strengths,
-        "mat_wafer_ranges": _resolve_material_wafer_ranges(
-            materials, merged_config.get("wafer_properties")
+        "mat_wafer_ranges": _resolve_subject_wafer_ranges(
+            subjects, merged_config.get("wafer_properties")
         ),
         "meta_records": [],
         "unit_noise_draws": [],
@@ -1126,7 +1126,7 @@ def build_pseudo_measurement_metadata(
     # Build session timelines, wafer properties, and metadata per group.
     spectrum_idx = 0
     pair_idx = 0
-    for mat_name, rcp_map in material_recipes.items():
+    for mat_name, rcp_map in subject_recipes.items():
         for rcp_name, tool_counts in rcp_map.items():
             active_tools = [t for t, c in tool_counts.items() if c > 0]
             group_start = base_time + timedelta(minutes=15 * pair_idx)
@@ -1187,11 +1187,11 @@ def _resolve_row_nominal_bounds(
     rcp_name: str,
     reg_name: str,
 ) -> tuple[float, float] | list[float]:
-    """Validate material/recipe/region lookup in config and return bounds."""
+    """Validate subject/recipe/region lookup in config and return bounds."""
     if mat_name not in active_regions:
         raise ValueError(
-            f"plan.df_meta references unknown material {mat_name!r}; "
-            f"configured materials: {sorted(active_regions)}."
+            f"plan.df_meta references unknown subject {mat_name!r}; "
+            f"configured subjects: {sorted(active_regions)}."
         )
     if rcp_name not in recipes:
         raise ValueError(
@@ -1216,7 +1216,7 @@ def synthesize_fluctuated_raw_spectra(
     merged_config = _resolve_validated_generation_config(config)
     recipes = merged_config["recipes"]
     active_regions, mat_profiles, mat_strengths, mat_norm_factors = (
-        _build_material_resources(merged_config["materials"])
+        _build_subject_resources(merged_config["subjects"])
     )
     _validate_all_resolved_peaks_in_windows(
         merged_config, active_regions, mat_profiles
@@ -1243,7 +1243,7 @@ def synthesize_fluctuated_raw_spectra(
     df_ordered = plan.df_meta.sort_values("spectrum_index", kind="mergesort")
     for row in df_ordered.itertuples(index=False):
         idx = int(row.spectrum_index)
-        mat_name = str(row.material)
+        mat_name = str(row.subject)
         rcp_name = str(row.recipe)
         reg_name = str(row.region)
         tool = str(row.tool)
@@ -1440,7 +1440,7 @@ def pad_ragged_spectra_to_bundle(
 def generate_pseudo_measurements(
     config: Mapping[str, Any] | None = None,
 ) -> SpectralDataBundle:
-    """Generate multi-material, recipe-driven synthetic XPS spectra.
+    """Generate multi-subject, recipe-driven synthetic XPS spectra.
 
     Executes the 4-step Stage 1 pipeline:
     1. Build session/wafer metadata and per-(recipe, region) raw point counts.

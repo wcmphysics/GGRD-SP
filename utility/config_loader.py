@@ -1,6 +1,6 @@
 """Configuration loader module for GGRD-SP.
 
-Provides centralized YAML configuration loading, material element parsing,
+Provides centralized YAML configuration loading, subject element resolution,
 and dynamic element vocabulary extraction.
 """
 
@@ -14,45 +14,45 @@ from schemas.model_specs import (
     validate_effective_pipeline_capabilities,
 )
 from schemas.pipeline import PipelineConfig
+from schemas.subjects import get_subject_elements
 from utility.config_io import (
     DEFAULT_EXPERIMENTS_DIR,
     backfill_stage_and_model_defaults,
     load_layered_raw_config,
     load_yaml,
     merge_subdict_defaults,
-    parse_element_symbol,
 )
 
 
-def _validate_single_material_elements(
-    mat_name: Any, mat_info: Any
+def _validate_single_subject_elements(
+    subj_name: Any, subj_info: Any
 ) -> list[str]:
-    """Validate and normalize the element symbol list for one material."""
-    if not isinstance(mat_info, dict) or "elements" not in mat_info:
+    """Validate and normalize the element symbol list for one subject."""
+    if not isinstance(subj_info, dict) or "elements" not in subj_info:
         raise ValueError(
-            f"Material '{mat_name}' must be a dictionary with an 'elements' key."
+            f"Subject '{subj_name}' must be a dictionary with an 'elements' key."
         )
-    elements = mat_info["elements"]
+    elements = subj_info["elements"]
     if not isinstance(elements, (list, tuple)) or not elements:
         raise ValueError(
-            f"Material '{mat_name}' must have a non-empty list of elements, "
+            f"Subject '{subj_name}' must have a non-empty list of elements, "
             f"got {elements!r}."
         )
     cleaned: list[str] = []
     for elem in elements:
         if not isinstance(elem, str) or not elem.strip():
             raise ValueError(
-                f"Material '{mat_name}' contains invalid element {elem!r}; "
+                f"Subject '{subj_name}' contains invalid element {elem!r}; "
                 "all elements must be non-empty strings."
             )
         cleaned.append(str(elem).strip())
     return cleaned
 
 
-def load_material_elements(
+def load_subject_elements(
     config_or_path: dict[str, Any] | str | Path,
 ) -> dict[str, list[str]]:
-    """Extract and validate material element compositions."""
+    """Extract and validate subject element compositions."""
     raw_cfg = (
         load_yaml(config_or_path)
         if isinstance(config_or_path, (str, Path))
@@ -62,53 +62,58 @@ def load_material_elements(
         raise ValueError(
             f"Expected dictionary or path, got {type(raw_cfg).__name__}."
         )
-    if "materials" not in raw_cfg:
+    if "subjects" not in raw_cfg:
         raise KeyError(
-            "Configuration missing required 'materials' section. "
+            "Configuration missing required 'subjects' section. "
             f"Available top-level keys: {sorted(raw_cfg.keys())}."
         )
-    materials = raw_cfg["materials"]
-    if not isinstance(materials, dict) or not materials:
+    subjects = raw_cfg["subjects"]
+    if not isinstance(subjects, dict) or not subjects:
         raise ValueError(
-            "'materials' must be a non-empty dictionary mapping material names "
+            "'subjects' must be a non-empty dictionary mapping subject names "
             "to element lists."
         )
     return {
-        str(name): _validate_single_material_elements(name, info)
-        for name, info in materials.items()
+        str(name): _validate_single_subject_elements(name, info)
+        for name, info in subjects.items()
     }
 
 
-def _parse_material_element_list(mat_name: str, mat_val: Any) -> list[str]:
-    """Validate and extract stripped element symbols for one material."""
-    if isinstance(mat_val, dict) and "elements" in mat_val:
-        elems = mat_val["elements"]
-    elif isinstance(mat_val, (list, tuple, set)):
-        elems = mat_val
+def _parse_subject_element_list(subj_name: str, subj_val: Any) -> list[str]:
+    """Validate and extract stripped element symbols for one subject."""
+    if isinstance(subj_val, dict) and "elements" in subj_val:
+        elems = subj_val["elements"]
+    elif isinstance(subj_val, (list, tuple, set)):
+        elems = subj_val
     else:
         raise ValueError(
-            f"Material '{mat_name}' has invalid element specification: "
-            f"{mat_val!r}."
+            f"Subject '{subj_name}' has invalid element specification: "
+            f"{subj_val!r}."
+        )
+    if not isinstance(elems, (list, tuple, set)) or not elems:
+        raise ValueError(
+            f"Subject '{subj_name}' must specify a non-empty list of elements, "
+            f"got {elems!r}."
         )
     result: list[str] = []
     for elem in elems:
         if not isinstance(elem, str) or not elem.strip():
             raise ValueError(
-                f"Material '{mat_name}' contains invalid element {elem!r}."
+                f"Subject '{subj_name}' contains invalid element {elem!r}."
             )
         result.append(str(elem).strip())
     return result
 
 
 def extract_element_vocabulary(
-    material_elements: dict[str, Any],
+    subject_elements: dict[str, Any],
 ) -> list[str]:
-    """Dynamically extract the sorted unique element vocabulary from materials.
+    """Dynamically extract the sorted unique element vocabulary from subjects.
 
     Parameters
     ----------
-    material_elements : dict[str, Any]
-        Dictionary mapping material names to element lists or material
+    subject_elements : dict[str, Any]
+        Dictionary mapping subject names to element lists or subject
         definitions containing an 'elements' list.
 
     Returns
@@ -116,16 +121,16 @@ def extract_element_vocabulary(
     list[str]
         Alphabetically sorted list of all unique element symbols.
     """
-    if not material_elements:
-        raise ValueError("material_elements dictionary must not be empty.")
-    if "materials" in material_elements and isinstance(
-        material_elements["materials"], dict
+    if not subject_elements:
+        raise ValueError("subject_elements dictionary must not be empty.")
+    if "subjects" in subject_elements and isinstance(
+        subject_elements["subjects"], dict
     ):
-        material_elements = load_material_elements(material_elements)
+        subject_elements = load_subject_elements(subject_elements)
 
     vocab_set: set[str] = set()
-    for mat_name, mat_val in material_elements.items():
-        vocab_set.update(_parse_material_element_list(mat_name, mat_val))
+    for subj_name, subj_val in subject_elements.items():
+        vocab_set.update(_parse_subject_element_list(subj_name, subj_val))
     return sorted(vocab_set)
 
 
@@ -138,7 +143,7 @@ def _set_if_none(d: dict[str, Any], key: str, value: Any) -> None:
 DECLARATIVE_GLOBAL_INJECTIONS: list[tuple[str, str, str]] = [
     ("pairing", "source_tool", "source_tool"),
     ("pairing", "target_tool", "target_tool"),
-    ("pairing", "material", "material"),
+    ("pairing", "subject", "subject"),
     ("standardization", "source_tool", "source_tool"),
     ("splitting", "source_tool", "source_tool"),
     ("splitting", "target_tool", "target_tool"),
@@ -146,7 +151,7 @@ DECLARATIVE_GLOBAL_INJECTIONS: list[tuple[str, str, str]] = [
     ("gp_flux", "target_tool", "target_tool"),
     ("denoise", "source_tool", "source_tool"),
     ("denoise", "target_tool", "target_tool"),
-    ("denoise", "material", "material"),
+    ("denoise", "subject", "subject"),
     ("denoise", "apply_denoise", "apply_denoise"),
     ("dataset", "source_tool", "source_tool"),
     ("dataset", "target_tool", "target_tool"),
@@ -155,7 +160,7 @@ DECLARATIVE_GLOBAL_INJECTIONS: list[tuple[str, str, str]] = [
     ("dataset", "unified_model", "unified_model"),
     ("prediction", "source_tool", "source_tool"),
     ("prediction", "target_tool", "target_tool"),
-    ("quantification", "material", "material"),
+    ("quantification", "subject", "subject"),
     ("visualization", "source_tool", "source_tool"),
     ("visualization", "target_tool", "target_tool"),
     ("visualization", "example_region", "example_region"),
@@ -310,13 +315,13 @@ def _inject_quant_into_downstream_sections(
 
 
 def _inject_quantification_defaults(
-    resolved: dict[str, Any], material: str
+    resolved: dict[str, Any], subject: str
 ) -> None:
-    """Propagate material and RSF table into denoise and metrics_report."""
+    """Propagate subject and RSF table into denoise and metrics_report."""
     quant = resolved.setdefault("quantification", {})
     if not isinstance(quant, dict):
         return
-    _set_if_none(quant, "material", material)
+    _set_if_none(quant, "subject", subject)
     rsf_tbl = quant.get("rsf_table")
     denoise_cfg = resolved.get("denoise", {})
     if rsf_tbl and isinstance(denoise_cfg, dict):
@@ -354,7 +359,7 @@ def _inject_metrics_defaults(
 
 def _inject_evaluation_settings(
     resolved: dict[str, Any],
-    material: str,
+    subject: str,
 ) -> None:
     """Inject metrics, quantification, and visualization config defaults."""
     cost = resolved.get("cost", {})
@@ -384,25 +389,33 @@ def _inject_evaluation_settings(
     vis = resolved.setdefault("visualization", {})
     if isinstance(vis, dict) and vis.get("noise_plot_config") is None:
         vis["noise_plot_config"] = copy.deepcopy(noise_plot)
-    _inject_quantification_defaults(resolved, material)
+    _inject_quantification_defaults(resolved, subject)
 
 
-def _extract_data_gen_material_elements(
+def _extract_data_gen_subject_elements(
     resolved: dict[str, Any],
 ) -> dict[str, list[str]]:
-    """Derive material -> element lists from data_generation.materials."""
+    """Resolve subject -> element lists from explicit config or SUBJECT_COMPOSITIONS."""
     data_gen = resolved.get("data_generation")
     if not isinstance(data_gen, dict):
         return {}
-    raw_mats = data_gen.get("materials")
-    if not isinstance(raw_mats, dict):
+    raw_subjects = data_gen.get("subjects")
+    if not isinstance(raw_subjects, dict) or not raw_subjects:
         return {}
     parsed: dict[str, list[str]] = {}
-    for mat_name, mat_spec in raw_mats.items():
-        if isinstance(mat_spec, dict) and isinstance(mat_spec.get("regions"), list):
-            elems = sorted({parse_element_symbol(r) for r in mat_spec["regions"]})
-            if elems:
-                parsed[str(mat_name)] = elems
+    for subj_name, subj_spec in raw_subjects.items():
+        name = str(subj_name)
+        if not isinstance(subj_spec, dict):
+            raise ValueError(
+                f"data_generation.subjects['{name}'] must be a dict, "
+                f"got {type(subj_spec).__name__}: {subj_spec!r}."
+            )
+        if subj_spec.get("elements") is not None:
+            parsed[name] = sorted(
+                set(_parse_subject_element_list(name, subj_spec["elements"]))
+            )
+        else:
+            parsed[name] = sorted(get_subject_elements(name))
     return parsed
 
 
@@ -434,7 +447,7 @@ def _inject_second_stage_settings(
         sec["use_film"] = use_film
         main_film = resolved.get("film", {})
         if isinstance(main_film, dict):
-            for meta_key in ("material_elements", "element_vocab"):
+            for meta_key in ("subject_elements", "element_vocab"):
                 if meta_key in main_film:
                     film_cfg.setdefault(
                         meta_key, copy.deepcopy(main_film[meta_key])
@@ -444,30 +457,48 @@ def _inject_second_stage_settings(
             prediction.setdefault("film_config", copy.deepcopy(film_cfg))
 
 
-def _resolve_materials_and_vocab(resolved: dict[str, Any]) -> None:
-    """Populate material elements and vocabulary in film config if present."""
-    if "materials" in resolved and isinstance(resolved["materials"], dict):
-        materials = load_material_elements(resolved)
-    else:
-        materials = _extract_data_gen_material_elements(resolved)
+def _resolve_subjects_and_vocab(resolved: dict[str, Any]) -> None:
+    """Populate subject elements and vocabulary in film config strictly."""
+    film_sec = resolved.get("film")
+    if isinstance(film_sec, dict) and film_sec.get("subject_elements") is not None:
+        raw_subj_elems = film_sec["subject_elements"]
+        if not isinstance(raw_subj_elems, dict) or not raw_subj_elems:
+            raise ValueError(
+                "film.subject_elements must be a non-empty dict mapping "
+                f"subject names to element lists, got {raw_subj_elems!r}."
+            )
+        validated = {
+            str(s): sorted(set(_parse_subject_element_list(str(s), e)))
+            for s, e in raw_subj_elems.items()
+        }
+        film_sec["subject_elements"] = validated
+        film_sec.setdefault(
+            "element_vocab", extract_element_vocabulary(validated)
+        )
+        return
 
-    if materials:
-        film_sec = resolved.setdefault("film", {})
-        if isinstance(film_sec, dict):
-            film_sec.setdefault("material_elements", materials)
-            film_sec.setdefault(
-                "element_vocab", extract_element_vocabulary(materials)
+    if "subjects" in resolved and isinstance(resolved["subjects"], dict):
+        subjects = load_subject_elements(resolved)
+    else:
+        subjects = _extract_data_gen_subject_elements(resolved)
+
+    if subjects:
+        target_film = resolved.setdefault("film", {})
+        if isinstance(target_film, dict):
+            target_film.setdefault("subject_elements", subjects)
+            target_film.setdefault(
+                "element_vocab", extract_element_vocabulary(subjects)
             )
 
 
-def _active_recipes_for_material(
-    mat_recipes: dict[str, Any], material: str
+def _active_recipes_for_subject(
+    subj_recipes: dict[str, Any], subject: str
 ) -> list[str]:
-    """Return recipe names with positive measurement counts for material."""
-    filter_all = material.lower() == "all"
+    """Return recipe names with positive measurement counts for subject."""
+    filter_all = subject.lower() == "all"
     names: list[str] = []
-    for mat_name, rcp_map in mat_recipes.items():
-        if not filter_all and str(mat_name) != material:
+    for subj_name, rcp_map in subj_recipes.items():
+        if not filter_all and str(subj_name) != subject:
             continue
         if not isinstance(rcp_map, dict):
             continue
@@ -478,17 +509,17 @@ def _active_recipes_for_material(
 
 
 def _extract_active_recipe_regions(
-    data_gen: dict[str, Any], material: str = "all"
+    data_gen: dict[str, Any], subject: str = "all"
 ) -> list[str]:
     """Collect ordered unique regions across active configured recipes."""
     recipes = data_gen.get("recipes")
     if not isinstance(recipes, dict):
         return []
 
-    mat_recipes = data_gen.get("material_recipes")
+    subj_recipes = data_gen.get("subject_recipes")
     active_recipe_names = (
-        _active_recipes_for_material(mat_recipes, material)
-        if isinstance(mat_recipes, dict)
+        _active_recipes_for_subject(subj_recipes, subject)
+        if isinstance(subj_recipes, dict)
         else list(recipes.keys())
     )
 
@@ -504,19 +535,19 @@ def _extract_active_recipe_regions(
     return ordered_regions
 
 
-def _resolve_material_and_regions(
+def _resolve_subject_and_regions(
     resolved: dict[str, Any], global_cfg: dict[str, Any]
 ) -> tuple[str, list[str]]:
-    """Determine global material filter and active regions for pipeline."""
+    """Determine global subject filter and active regions for pipeline."""
     data_gen = resolved.setdefault("data_generation", {})
-    material = str(global_cfg.get("material", "all"))
+    subject = str(global_cfg.get("subject", "all"))
     if isinstance(data_gen, dict):
-        regions = _extract_active_recipe_regions(data_gen, material=material)
+        regions = _extract_active_recipe_regions(data_gen, subject=subject)
         if not regions:
             regions = ["Al2p", "Ti2p", "O1s", "C1s", "Cl2p"]
     else:
         regions = ["Al2p", "Ti2p", "O1s", "C1s", "Cl2p"]
-    return material, regions
+    return subject, regions
 
 
 def resolve_pipeline_config(
@@ -537,7 +568,7 @@ def resolve_pipeline_config(
     global_cfg = raw_global if isinstance(raw_global, dict) else {}
     source_tool = str(global_cfg.get("source_tool", global_defaults.source_tool))
     target_tool = str(global_cfg.get("target_tool", global_defaults.target_tool))
-    material, regions = _resolve_material_and_regions(resolved, global_cfg)
+    subject, regions = _resolve_subject_and_regions(resolved, global_cfg)
     model_type = str(
         global_cfg.get("model_type", global_defaults.model_type)
     ).lower()
@@ -575,7 +606,7 @@ def resolve_pipeline_config(
     context: dict[str, Any] = {
         "source_tool": source_tool,
         "target_tool": target_tool,
-        "material": material,
+        "subject": subject,
         "regions": regions,
         "model_type": model_type,
         "use_sliding_window": use_sliding_window,
@@ -588,8 +619,8 @@ def resolve_pipeline_config(
         resolved,
         example_region,
     )
-    # Populate material elements and vocabulary before deep-copying film config.
-    _resolve_materials_and_vocab(resolved)
+    # Populate subject elements and vocabulary before deep-copying film config.
+    _resolve_subjects_and_vocab(resolved)
     _inject_model_and_training_settings(
         resolved,
         model_type,
@@ -597,7 +628,7 @@ def resolve_pipeline_config(
         regions,
         use_energy_input_channels,
     )
-    _inject_evaluation_settings(resolved, material)
+    _inject_evaluation_settings(resolved, subject)
     _inject_second_stage_settings(resolved, context)
 
     return resolved

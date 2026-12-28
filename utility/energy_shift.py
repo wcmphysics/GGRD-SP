@@ -328,12 +328,12 @@ def compute_paired_energy_shifts(
         e_tgt_all.tolist(),
         strict=True,
     ):
-        mat_val = getattr(row, "material", None)
-        code = str(mat_val) if pd.notna(mat_val) and str(mat_val) else "Unknown"
+        subj_val = getattr(row, "subject", None)
+        code = str(subj_val) if pd.notna(subj_val) and str(subj_val) else "Unknown"
         rows.append(
             {
                 **_extract_optional_shift_metadata(row, cols),
-                "material": code,
+                "subject": code,
                 "region": str(row.region),
                 "time": pd.to_datetime(row.time),
                 "die": int(row.die),

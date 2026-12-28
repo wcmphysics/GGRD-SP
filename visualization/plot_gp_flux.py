@@ -33,10 +33,10 @@ def _matches_gp_filter(value: Any, filter_value: Any) -> bool:
 def _group_gp_result_keys(
     datasets: dict[Any, Any], cfg: dict[str, Any]
 ) -> dict[tuple[str | None, str | None], list[Any]]:
-    """Group GP result dataset keys by (material, recipe) applying filters."""
+    """Group GP result dataset keys by (subject, recipe) applying filters."""
     raw_plot = cfg.get("plot")
     plot_sec = raw_plot if isinstance(raw_plot, dict) else {}
-    mat_filter = plot_sec.get("material", cfg.get("material"))
+    mat_filter = plot_sec.get("subject", cfg.get("subject"))
     rcp_filter = plot_sec.get("recipe", cfg.get("recipe"))
 
     grouped: dict[tuple[str | None, str | None], list[Any]] = {}
@@ -250,7 +250,7 @@ def plot_gp_die_flux_timeline(
     gp_result: GPFluxResult,
     plot_config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, Any]:
-    """Plot GP die-flux prediction timeline panels per (material, recipe)."""
+    """Plot GP die-flux prediction timeline panels per (subject, recipe)."""
     gp_res = _validate_gp_result(gp_result, "plot_gp_die_flux_timeline")
     base_cfg = gp_res.config or {}
     cfg = {**base_cfg, **(plot_config or {})}

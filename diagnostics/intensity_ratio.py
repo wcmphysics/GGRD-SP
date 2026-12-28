@@ -241,7 +241,7 @@ def _extract_row_trace_metadata(
 ) -> dict[str, Any]:
     """Extract optional identifier and split metadata for one paired row."""
     return {
-        "material": _optional_str(row, "material", columns, default="Unknown"),
+        "subject": _optional_str(row, "subject", columns, default="Unknown"),
         "measurement_id": _optional_str(row, "measurement_id", columns),
         "target_measurement_id": _optional_str(
             row, "target_measurement_id", columns

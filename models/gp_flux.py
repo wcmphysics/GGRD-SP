@@ -27,20 +27,20 @@ def get_default_gp_flux_config() -> dict[str, Any]:
 def _filter_gp_tool_group(
     df_meta: pd.DataFrame,
     tool_name: str,
-    material: str | None,
+    subject: str | None,
     recipe: str | None,
     target_col: str,
 ) -> tuple[pd.DataFrame, str]:
-    """Filter df_meta for a (tool, material, recipe) group and validate."""
+    """Filter df_meta for a (tool, subject, recipe) group and validate."""
     mask = df_meta["tool"] == tool_name
-    if material is not None and "material" in df_meta.columns:
-        mask = mask & (df_meta["material"] == material)
+    if subject is not None and "subject" in df_meta.columns:
+        mask = mask & (df_meta["subject"] == subject)
     if recipe is not None and "recipe" in df_meta.columns:
         mask = mask & (df_meta["recipe"] == recipe)
 
     parts = [f"tool '{tool_name}'"]
-    if material is not None:
-        parts.append(f"material '{material}'")
+    if subject is not None:
+        parts.append(f"subject '{subject}'")
     if recipe is not None:
         parts.append(f"recipe '{recipe}'")
     group_desc = ", ".join(parts)
@@ -80,7 +80,7 @@ def build_gp_flux_dataset(
     tool_name: str,
     config: dict[str, Any] | None = None,
     *,
-    material: str | None = None,
+    subject: str | None = None,
     recipe: str | None = None,
 ) -> dict[str, Any]:
     """Extract and prepare train/val/test die-flux GP tensors for a group."""
@@ -89,7 +89,7 @@ def build_gp_flux_dataset(
     unpaired_split = str(cfg.get("unpaired_split", "train"))
     target_col = str(cfg.get("target_column", "total_flux_single_die"))
     df_tool, group_desc = _filter_gp_tool_group(
-        df_meta, tool_name, material, recipe, target_col
+        df_meta, tool_name, subject, recipe, target_col
     )
 
     # Deduplicate to die-level rows and normalize elapsed days.
@@ -123,7 +123,7 @@ def build_gp_flux_dataset(
 
     return {
         "tool": tool_name,
-        "material": material,
+        "subject": subject,
         "recipe": recipe,
         "die_df": die_df,
         "train_x": train_x,
@@ -249,23 +249,23 @@ def _format_gp_group_label(
     return f"{tool_name} | {'-'.join(parts)}" if parts else tool_name
 
 
-def _discover_material_recipe_groups(
+def _discover_subject_recipe_groups(
     df_meta: pd.DataFrame,
 ) -> list[tuple[str | None, str | None]]:
-    """Discover ordered (material, recipe) groups present in df_meta."""
+    """Discover ordered (subject, recipe) groups present in df_meta."""
     has_recipe = "recipe" in df_meta.columns and df_meta["recipe"].notna().any()
-    has_mat = (
-        "material" in df_meta.columns and df_meta["material"].notna().any()
+    has_subj = (
+        "subject" in df_meta.columns and df_meta["subject"].notna().any()
     )
     if has_recipe:
-        cols = ["material", "recipe"] if has_mat else ["recipe"]
+        cols = ["subject", "recipe"] if has_subj else ["recipe"]
         dedup = df_meta[cols].dropna().drop_duplicates()
         return [
-            (str(r.material) if has_mat else None, str(r.recipe))
+            (str(r.subject) if has_subj else None, str(r.recipe))
             for r in dedup.itertuples()
         ]
-    if has_mat and df_meta["material"].dropna().nunique() > 1:
-        return [(str(m), None) for m in df_meta["material"].dropna().unique()]
+    if has_subj and df_meta["subject"].dropna().nunique() > 1:
+        return [(str(s), None) for s in df_meta["subject"].dropna().unique()]
     return [(None, None)]
 
 
@@ -296,26 +296,26 @@ def run_gp_flux_pipeline(
     precompute_timeline: bool = True,
     precompute_kernel_contributions: bool = True,
 ) -> GPFluxResult:
-    """Train GP models per (tool, material, recipe) group and score metrics."""
+    """Train GP models per (tool, subject, recipe) group and score metrics."""
     cfg = resolve_subconfig(GPFluxConfig, config)
     tools_to_run = _resolve_gp_tools(df_meta, cfg)
-    groups = _discover_material_recipe_groups(df_meta)
+    groups = _discover_subject_recipe_groups(df_meta)
     use_tuple_keys = any(m is not None or r is not None for m, r in groups)
 
     models_dict: dict[Any, Any] = {}
     datasets_dict: dict[Any, dict[str, Any]] = {}
 
-    for mat_val, rcp_val in groups:
+    for subj_val, rcp_val in groups:
         for tool_name in tools_to_run:
             key: Any = (
-                (tool_name, mat_val, rcp_val) if use_tuple_keys else tool_name
+                (tool_name, subj_val, rcp_val) if use_tuple_keys else tool_name
             )
             try:
                 ds = build_gp_flux_dataset(
                     df_meta,
                     tool_name,
                     cfg,
-                    material=mat_val,
+                    subject=subj_val,
                     recipe=rcp_val,
                 )
             except ValueError as err:
@@ -328,7 +328,7 @@ def run_gp_flux_pipeline(
                     continue
                 raise
             datasets_dict[key] = ds
-            label = _format_gp_group_label(tool_name, mat_val, rcp_val)
+            label = _format_gp_group_label(tool_name, subj_val, rcp_val)
             print(
                 f"  [{label}] GP dataset sample counts: "
                 f"train={len(ds['train_x'])}, val={len(ds['val_x'])}, "
@@ -341,7 +341,7 @@ def run_gp_flux_pipeline(
     if not models_dict:
         raise ValueError(
             "No GP die-flux models could be trained for any "
-            "(tool, material, recipe) group."
+            "(tool, subject, recipe) group."
         )
 
     df_metrics = evaluate_gp_die_flux_models(models_dict, datasets_dict)

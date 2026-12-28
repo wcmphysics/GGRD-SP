@@ -139,16 +139,16 @@ def _filter_quantification_rows(
 
     filtered_df = df_meta.copy()
     target_meas: str | None = cfg.get("measurement_id")
-    material: str | None = cfg.get("material")
+    subject: str | None = cfg.get("subject")
     recipe_filter: str | None = cfg.get("recipe")
     if target_meas is not None:
         filtered_df = filtered_df[filtered_df["measurement_id"] == target_meas]
     if (
-        material is not None
-        and str(material).lower() != "all"
-        and "material" in filtered_df.columns
+        subject is not None
+        and str(subject).lower() != "all"
+        and "subject" in filtered_df.columns
     ):
-        filtered_df = filtered_df[filtered_df["material"] == material]
+        filtered_df = filtered_df[filtered_df["subject"] == subject]
     if (
         recipe_filter is not None
         and str(recipe_filter).lower() != "all"
@@ -158,7 +158,7 @@ def _filter_quantification_rows(
     if filtered_df.empty:
         raise ValueError(
             "No spectra found matching criteria: "
-            f"measurement_id={target_meas}, material={material}, "
+            f"measurement_id={target_meas}, subject={subject}, "
             f"recipe={recipe_filter}"
         )
     return filtered_df
@@ -409,9 +409,9 @@ def _compute_scaled_peak_areas(
         )
     rsf_vec = _lookup_rsf_vector(filtered_df, rsf_table)
     scaled_vec = np.maximum(0.0, areas) / rsf_vec
-    mats = (
-        filtered_df["material"].astype(str).to_numpy()
-        if "material" in filtered_df.columns
+    subjs = (
+        filtered_df["subject"].astype(str).to_numpy()
+        if "subject" in filtered_df.columns
         else np.full(len(filtered_df), "", dtype=object)
     )
     recipes = (
@@ -420,13 +420,13 @@ def _compute_scaled_peak_areas(
         else None
     )
     rows_data: list[dict[str, Any]] = []
-    for i, (m_id, die_raw, reg, sc_val, mat_val) in enumerate(
+    for i, (m_id, die_raw, reg, sc_val, subj_val) in enumerate(
         zip(
             filtered_df["measurement_id"].astype(str).tolist(),
             filtered_df["die"].tolist(),
             filtered_df["region"].astype(str).tolist(),
             scaled_vec.tolist(),
-            mats.tolist(),
+            subjs.tolist(),
             strict=True,
         )
     ):
@@ -436,7 +436,7 @@ def _compute_scaled_peak_areas(
             die_val = str(die_raw)
         rec: dict[str, Any] = {
             "measurement_id": m_id,
-            "material": "" if mat_val == "None" else mat_val,
+            "subject": "" if subj_val == "None" else subj_val,
             "die": die_val,
             "region": reg,
             "scaled_area": sc_val,
@@ -492,15 +492,15 @@ def _summarize_per_die_atomic_percentages(
     """Aggregate per-die atomic percentages into mean/std per measurement."""
     summary_records: list[dict[str, Any]] = []
     for meas_id, m_df in df_per_die.groupby("measurement_id", sort=False):
-        mat_val = m_df["material"].iloc[0]
+        subj_val = m_df["subject"].iloc[0]
         mean_row: dict[str, Any] = {
             "measurement_id": meas_id,
-            "material": mat_val,
+            "subject": subj_val,
             "metric": "mean",
         }
         std_row: dict[str, Any] = {
             "measurement_id": meas_id,
-            "material": mat_val,
+            "subject": subj_val,
             "metric": "std",
         }
         if has_recipe:
@@ -559,9 +559,9 @@ def calculate_atomic_percentages(
         use_precomputed_area=use_precomp,
     )
     id_cols = (
-        ["measurement_id", "material", "recipe", "die"]
+        ["measurement_id", "subject", "recipe", "die"]
         if has_recipe
-        else ["measurement_id", "material", "die"]
+        else ["measurement_id", "subject", "die"]
     )
     df_per_die, region_cols = _pivot_per_die_atomic_percentages(
         rows_data, filtered_df, id_cols
@@ -577,7 +577,7 @@ def _resolve_split_quantification_config(
     """Resolve active splits filter and quantification sub-config dict."""
     splits_filter = list(cfg.get("splits", ["train", "test"]))
     quant_cfg = dict(cfg.get("quantification_config", {}))
-    quant_cfg.setdefault("material", cfg.get("material", "all"))
+    quant_cfg.setdefault("subject", cfg.get("subject", "all"))
     if "rsf_table" in cfg:
         quant_cfg["rsf_table"] = cfg["rsf_table"]
     _require_non_empty_rsf_table(quant_cfg)
@@ -639,7 +639,7 @@ def _collect_die_atomic_records(
     suffix_len = len("_atomic_percentage")
     records: list[dict[str, Any]] = []
     for die in common_dies:
-        mat_val = str(sub_s.loc[die, "material"])
+        subj_val = str(sub_s.loc[die, "subject"])
         rcp_val = str(sub_s.loc[die, "recipe"]) if has_recipe else None
         for col in element_cols:
             if col not in sub_p.columns:
@@ -655,7 +655,7 @@ def _collect_die_atomic_records(
             diff_val = val_p - val_t
             rec: dict[str, Any] = {
                 "split": split_val,
-                "material": mat_val,
+                "subject": subj_val,
                 "element": col[:-suffix_len],
                 "source_measurement_id": s_id,
                 "target_measurement_id": t_id,
@@ -707,18 +707,18 @@ def _collect_split_atomic_samples(
     return pd.DataFrame(records)
 
 
-def _resolve_material_recipe_groups(
+def _resolve_subject_recipe_groups(
     df_samples: pd.DataFrame, has_recipe: bool
 ) -> list[tuple[str | None, str | None]]:
-    """Determine unique (material, recipe) grouping tuples for aggregation."""
+    """Determine unique (subject, recipe) grouping tuples for aggregation."""
     if has_recipe:
         return list(
-            df_samples[["material", "recipe"]]
+            df_samples[["subject", "recipe"]]
             .drop_duplicates()
             .itertuples(index=False, name=None)
         )
-    if df_samples["material"].nunique() > 1:
-        return [(m, None) for m in df_samples["material"].unique()]
+    if df_samples["subject"].nunique() > 1:
+        return [(s, None) for s in df_samples["subject"].unique()]
     return [(None, None)]
 
 
@@ -743,7 +743,7 @@ def _build_split_element_summary_row(
     # Package group keys and aggregated element metrics into output dict.
     s_rec: dict[str, Any] = {"split": split}
     if mat_val is not None:
-        s_rec["material"] = mat_val
+        s_rec["subject"] = mat_val
     if rcp_val is not None:
         s_rec["recipe"] = rcp_val
     s_rec.update(
@@ -766,13 +766,13 @@ def _build_split_element_summary_row(
     return s_rec
 
 
-def _filter_by_material_and_recipe(
-    sp_df: pd.DataFrame, mat_val: str | None, rcp_val: str | None
+def _filter_by_subject_and_recipe(
+    sp_df: pd.DataFrame, subj_val: str | None, rcp_val: str | None
 ) -> pd.DataFrame:
-    """Filter a split DataFrame by optional material and recipe labels."""
+    """Filter a split DataFrame by optional subject and recipe labels."""
     grp_df = sp_df
-    if mat_val is not None:
-        grp_df = grp_df[grp_df["material"] == mat_val]
+    if subj_val is not None:
+        grp_df = grp_df[grp_df["subject"] == subj_val]
     if rcp_val is not None:
         grp_df = grp_df[grp_df["recipe"] == rcp_val]
     return grp_df
@@ -792,19 +792,19 @@ def _summarize_split_atomic_samples(
     ordered_elements = [
         c[:-suffix_len] for c in element_cols if c[:-suffix_len] in present_elems
     ]
-    mr_pairs = _resolve_material_recipe_groups(df_samples, has_recipe)
+    sr_pairs = _resolve_subject_recipe_groups(df_samples, has_recipe)
 
     summary_records: list[dict[str, Any]] = []
     for split in ordered_splits:
         sp_df = df_samples[df_samples["split"] == split]
-        for mat_val, rcp_val in mr_pairs:
-            grp_df = _filter_by_material_and_recipe(sp_df, mat_val, rcp_val)
+        for subj_val, rcp_val in sr_pairs:
+            grp_df = _filter_by_subject_and_recipe(sp_df, subj_val, rcp_val)
             for elem in ordered_elements:
                 el_df = grp_df[grp_df["element"] == elem]
                 if not el_df.empty:
                     summary_records.append(
                         _build_split_element_summary_row(
-                            split, mat_val, rcp_val, elem, el_df
+                            split, subj_val, rcp_val, elem, el_df
                         )
                     )
     return pd.DataFrame(summary_records)
@@ -833,7 +833,7 @@ def calculate_atomic_percentage_split_statistics(
     config : dict[str, Any] | None, optional
         Configuration dictionary:
         - 'splits' (list[str]): Splits to evaluate (default ['train', 'test']).
-        - 'material' (str | None): Target material (default 'NMG').
+        - 'subject' (str | None): Target subject (default 'NMG_QC').
         - 'rsf_dict' (dict[str, float]): RSF mapping.
         - 'quantification_config' (dict | None): Extra quantification options.
 
@@ -979,20 +979,20 @@ def format_side_by_side_atomic_percentages(
 
     work_df = df_split_summary.copy()
     has_recipe = "recipe" in work_df.columns
-    has_multi_mat = (
-        "material" in work_df.columns and work_df["material"].nunique() > 1
+    has_multi_subj = (
+        "subject" in work_df.columns and work_df["subject"].nunique() > 1
     )
     if has_recipe:
         work_df["element"] = (
-            work_df["material"].astype(str)
+            work_df["subject"].astype(str)
             + "-"
             + work_df["recipe"].astype(str)
             + " | "
             + work_df["element"].astype(str)
         )
-    elif has_multi_mat:
+    elif has_multi_subj:
         work_df["element"] = (
-            work_df["material"].astype(str)
+            work_df["subject"].astype(str)
             + " | "
             + work_df["element"].astype(str)
         )
@@ -1050,7 +1050,7 @@ def _extract_row_denoise_records(
         diff_val = val_den - val_raw
         rec: dict[str, Any] = {
             "measurement_id": meas_id,
-            "material": str(row["material"]),
+            "subject": str(row["subject"]),
             "tool": tool_val,
             "split": split_val,
             "die": int(row["die"]),
@@ -1083,9 +1083,9 @@ def _collect_denoise_atomic_samples(
     )
     has_recipe = "recipe" in df_raw_die.columns
     merge_keys = (
-        ["measurement_id", "material", "recipe", "die"]
+        ["measurement_id", "subject", "recipe", "die"]
         if has_recipe
-        else ["measurement_id", "material", "die"]
+        else ["measurement_id", "subject", "die"]
     )
     element_cols = [
         col for col in df_raw_die.columns if col.endswith("_atomic_percentage")
@@ -1148,7 +1148,7 @@ def _collect_denoise_samples_from_columns(
     out = pd.DataFrame(
         {
             "measurement_id": df_filtered["measurement_id"].astype(str).to_numpy(),
-            "material": df_filtered["material"].astype(str).to_numpy(),
+            "subject": df_filtered["subject"].astype(str).to_numpy(),
             "tool": df_filtered["tool"].astype(str).to_numpy(),
             "split": (
                 df_filtered["split"].astype(str).to_numpy()
@@ -1212,7 +1212,7 @@ def compare_denoised_atomic_percentages(
 
     df_filtered = df_meta.loc[tool_mask].copy()
     quant_cfg: dict[str, Any] = {
-        "material": cfg.get("material", global_defaults.material),
+        "subject": cfg.get("subject", global_defaults.subject),
     }
     if isinstance(cfg.get("quantification"), dict):
         quant_cfg.update(cfg["quantification"])

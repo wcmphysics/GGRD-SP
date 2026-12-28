@@ -10,7 +10,7 @@ import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
 from schemas.contracts import DatasetEncodingSpec, PreprocessResult
-from utility.config_io import parse_element_symbol
+from schemas.subjects import get_subject_elements
 from utility.flux_and_intensity import (
     calculate_flux_and_intensity,
     standardize_metadata_features,
@@ -56,60 +56,113 @@ def _compute_region_mappings(
     return region_index_mapping, len(region_index_mapping), unique_regions
 
 
-def _extract_film_material_elements(cfg: dict[str, Any]) -> dict[str, set[str]]:
-    """Extract material -> element set from film.material_elements."""
+def _clean_element_set(subj_name: str, raw_elems: Any) -> set[str]:
+    """Validate and normalize a non-empty element symbol collection."""
+    if not isinstance(raw_elems, (list, tuple, set)) or not raw_elems:
+        raise ValueError(
+            f"Subject '{subj_name}' must specify a non-empty element list, "
+            f"got {raw_elems!r}."
+        )
+    cleaned: set[str] = set()
+    for elem in raw_elems:
+        if not isinstance(elem, str) or not elem.strip():
+            raise ValueError(
+                f"Subject '{subj_name}' contains invalid element symbol "
+                f"{elem!r}; expected non-empty strings."
+            )
+        cleaned.add(elem.strip())
+    return cleaned
+
+
+def _extract_film_subject_elements(cfg: dict[str, Any]) -> dict[str, set[str]]:
+    """Extract subject -> element set from film.subject_elements."""
     raw_film = cfg.get("film")
     film_cfg = raw_film if isinstance(raw_film, dict) else {}
-    raw_mat_elems = film_cfg.get("material_elements")
-    if not isinstance(raw_mat_elems, dict):
+    raw_subj_elems = film_cfg.get("subject_elements")
+    if raw_subj_elems is None:
         return {}
+    if not isinstance(raw_subj_elems, dict) or not raw_subj_elems:
+        raise ValueError(
+            "film.subject_elements must be a non-empty dict mapping "
+            f"subject names to element lists, got {raw_subj_elems!r}."
+        )
     return {
-        str(mat): {str(e).strip() for e in elems}
-        for mat, elems in raw_mat_elems.items()
-        if isinstance(elems, (list, tuple, set))
+        str(subj): _clean_element_set(str(subj), elems)
+        for subj, elems in raw_subj_elems.items()
     }
 
 
-def _extract_material_element_map(cfg: dict[str, Any]) -> dict[str, set[str]]:
-    """Extract material -> element mapping from pipeline configuration."""
-    from_film = _extract_film_material_elements(cfg)
+def _extract_subject_element_map(cfg: dict[str, Any]) -> dict[str, set[str]]:
+    """Extract subject -> element mapping from config or SUBJECT_COMPOSITIONS."""
+    from_film = _extract_film_subject_elements(cfg)
     if from_film:
         return from_film
     raw_dg = cfg.get("data_generation")
     data_gen = raw_dg if isinstance(raw_dg, dict) else {}
-    raw_mats = data_gen.get("materials")
-    if not isinstance(raw_mats, dict):
+    raw_subjs = data_gen.get("subjects")
+    if not isinstance(raw_subjs, dict) or not raw_subjs:
         return {}
-    return {
-        str(mat): {parse_element_symbol(r) for r in spec["regions"]}
-        for mat, spec in raw_mats.items()
-        if isinstance(spec, dict) and isinstance(spec.get("regions"), list)
-    }
+    result: dict[str, set[str]] = {}
+    for subj, spec in raw_subjs.items():
+        name = str(subj)
+        if not isinstance(spec, dict):
+            raise ValueError(
+                f"data_generation.subjects['{name}'] must be a dict, "
+                f"got {type(spec).__name__}: {spec!r}."
+            )
+        if spec.get("elements") is not None:
+            result[name] = _clean_element_set(name, spec["elements"])
+        else:
+            result[name] = set(get_subject_elements(name))
+    return result
 
 
 def _resolve_measurement_elements(
+    meas_id: Any,
     group: pd.DataFrame,
-    has_material: bool,
-    mat_elem_map: dict[str, set[str]],
+    subj_elem_map: dict[str, set[str]],
 ) -> set[str]:
-    """Determine element set for one measurement session."""
-    mat_val = str(group["material"].iloc[0]) if has_material else ""
-    if mat_val and mat_val in mat_elem_map:
-        return mat_elem_map[mat_val]
-    return {
-        parse_element_symbol(r) for r in group["region"].dropna().unique()
-    }
+    """Strictly resolve element set for one measurement session by subject."""
+    if "subject" not in group.columns:
+        raise ValueError(
+            "df_meta missing required 'subject' column for element mapping."
+        )
+    if group["subject"].isna().any():
+        raise ValueError(
+            f"Measurement '{meas_id}' contains missing (NaN) 'subject' values; "
+            "expected a single non-empty subject identifier."
+        )
+    unique_subjs = sorted({str(s).strip() for s in group["subject"].unique()})
+    if any(not s for s in unique_subjs):
+        raise ValueError(
+            f"Measurement '{meas_id}' contains an empty 'subject' value; "
+            "expected a single non-empty subject identifier."
+        )
+    if len(unique_subjs) != 1:
+        raise ValueError(
+            f"Measurement '{meas_id}' has multiple 'subject' values "
+            f"{unique_subjs}; expected exactly one subject per measurement."
+        )
+    subj_val = unique_subjs[0]
+    if subj_val in subj_elem_map:
+        return subj_elem_map[subj_val]
+    return set(get_subject_elements(subj_val))
 
 
 def _compute_element_mappings(
     df_res: pd.DataFrame,
-    unique_regions: list[str],
     cfg: dict[str, Any] | None = None,
 ) -> tuple[dict[str, int], int]:
     """Establish global element mapping and scalar measurement bitmask."""
-    mat_elem_map = _extract_material_element_map(cfg or {})
-    elem_set = {parse_element_symbol(r) for r in unique_regions}
-    for elems in mat_elem_map.values():
+    subj_elem_map = _extract_subject_element_map(cfg or {})
+    meas_elements: dict[Any, set[str]] = {
+        meas_id: _resolve_measurement_elements(meas_id, group, subj_elem_map)
+        for meas_id, group in df_res.groupby("measurement_id")
+    }
+    elem_set: set[str] = set()
+    for elems in subj_elem_map.values():
+        elem_set.update(elems)
+    for elems in meas_elements.values():
         elem_set.update(elems)
     unique_elements = sorted(elem_set)
     if len(unique_elements) > 53:
@@ -122,17 +175,10 @@ def _compute_element_mappings(
         elem_name: idx for idx, elem_name in enumerate(unique_elements)
     }
 
-    has_material = "material" in df_res.columns
-    meas_bitmasks: dict[Any, int] = {}
-    for meas_id, group in df_res.groupby("measurement_id"):
-        m_elems = _resolve_measurement_elements(
-            group, has_material, mat_elem_map
-        )
-        meas_bitmasks[meas_id] = sum(
-            1 << element_index_mapping[elem]
-            for elem in m_elems
-            if elem in element_index_mapping
-        )
+    meas_bitmasks = {
+        meas_id: sum(1 << element_index_mapping[elem] for elem in m_elems)
+        for meas_id, m_elems in meas_elements.items()
+    }
     df_res["element_bitmask"] = df_res["measurement_id"].map(meas_bitmasks)
     return element_index_mapping, len(element_index_mapping)
 
@@ -169,7 +215,14 @@ def preprocess(
     on the training split, and returns an immutable ``DatasetEncodingSpec``.
     """
     cfg = config or {}
-    required_cols = ["spectrum_index", "measurement_id", "die", "region", "tool"]
+    required_cols = [
+        "spectrum_index",
+        "measurement_id",
+        "subject",
+        "die",
+        "region",
+        "tool",
+    ]
     missing_cols = [c for c in required_cols if c not in data.df_meta.columns]
     if missing_cols:
         raise ValueError(
@@ -188,11 +241,9 @@ def preprocess(
     # Assign scalar categorical index mappings and element bitmask.
     die_index_mapping, num_dies = _compute_die_mappings(df_res)
     tool_index_mapping, num_tools = _compute_tool_mappings(df_res)
-    region_index_mapping, num_regions, unique_regions = (
-        _compute_region_mappings(df_res)
-    )
+    region_index_mapping, num_regions, _ = _compute_region_mappings(df_res)
     element_index_mapping, num_elements = _compute_element_mappings(
-        df_res, unique_regions, cfg
+        df_res, cfg
     )
 
     # Standardize continuous metadata features on train split when available.

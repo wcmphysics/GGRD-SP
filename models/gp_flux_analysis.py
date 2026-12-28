@@ -60,14 +60,14 @@ def _build_split_metrics_row(
     tool_label: str,
     die_label: str,
     *,
-    material: str | None = None,
+    subject: str | None = None,
     recipe: str | None = None,
     include_group_cols: bool = False,
 ) -> dict[str, Any]:
     """Compute MAE and MAPE metrics across train, val, and test splits."""
     row: dict[str, Any] = {"tool": tool_label}
     if include_group_cols:
-        row["material"] = material if material is not None else "-"
+        row["subject"] = subject if subject is not None else "-"
         row["recipe"] = recipe if recipe is not None else "-"
     row["die"] = die_label
     for split_name in ("train", "val", "test"):
@@ -84,7 +84,7 @@ def _build_split_metrics_row(
 
 
 def _unpack_gp_key(key: Any) -> tuple[str, str | None, str | None]:
-    """Unpack either a tool string key or a (tool, material, recipe) tuple."""
+    """Unpack either a tool string key or a (tool, subject, recipe) tuple."""
     if isinstance(key, tuple) and len(key) == 3:
         return str(key[0]), key[1], key[2]
     return str(key), None, None
@@ -125,7 +125,7 @@ def evaluate_gp_die_flux_models(
                     die_df[die_df["die_idx"] == die_id],
                     tool_name,
                     str(die_id),
-                    material=mat_val,
+                    subject=mat_val,
                     recipe=rcp_val,
                     include_group_cols=include_group_cols,
                 )
@@ -135,7 +135,7 @@ def evaluate_gp_die_flux_models(
                 die_df,
                 f"{tool_name} (Mean)",
                 "All",
-                material=mat_val,
+                subject=mat_val,
                 recipe=rcp_val,
                 include_group_cols=include_group_cols,
             )

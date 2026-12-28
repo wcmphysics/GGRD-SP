@@ -347,7 +347,7 @@ def build_second_stage_comparison_tables(
 
     atomic_group_cols = [
         c
-        for c in ("split", "material", "recipe", "element")
+        for c in ("split", "subject", "recipe", "element")
         if c in atomic_sum_1st.columns and c in atomic_sum_2nd.columns
     ]
     atomic_cols = [

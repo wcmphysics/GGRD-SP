@@ -19,7 +19,7 @@ def _partition_session_group(
     eligible_splits: list[str],
     ratio_map: dict[str, float],
     rng: np.random.Generator,
-    item_label: str = "material name",
+    item_label: str = "subject name",
 ) -> dict[str, set[str]]:
     """Partition sessions of one group across its eligible splits."""
     # Single-split groups receive 100% of their sessions directly.
@@ -72,90 +72,90 @@ def _filter_paired_source_rows(
     return df_meta[condition]
 
 
-def _group_sessions_by_material(
+def _group_sessions_by_subject(
     df_meta: pd.DataFrame,
     source_sessions: np.ndarray,
     cfg: dict[str, Any],
 ) -> dict[str, list[str]]:
-    """Group paired source measurement IDs by their df_meta 'material' value."""
-    # Verify the material column exists and isolate paired source rows.
-    if "material" not in df_meta.columns:
+    """Group paired source measurement IDs by their df_meta 'subject' value."""
+    # Verify the subject column exists and isolate paired source rows.
+    if "subject" not in df_meta.columns:
         raise ValueError(
-            "method='material' requires a 'material' column in df_meta, "
+            "method='subject' requires a 'subject' column in df_meta, "
             f"got columns {sorted(df_meta.columns.tolist())}."
         )
     paired_df = _filter_paired_source_rows(df_meta, cfg)
     session_set = {str(s) for s in source_sessions}
     src_mask = paired_df["measurement_id"].astype(str).isin(session_set)
-    src_df = paired_df.loc[src_mask, ["measurement_id", "material"]].copy()
+    src_df = paired_df.loc[src_mask, ["measurement_id", "subject"]].copy()
     src_df["measurement_id"] = src_df["measurement_id"].astype(str)
 
-    # Validate each paired session maps to exactly one non-empty material.
+    # Validate each paired session maps to exactly one non-empty subject.
     grouped: dict[str, list[str]] = {}
     for session_id, group_df in src_df.groupby("measurement_id", sort=True):
-        if group_df["material"].isna().any():
+        if group_df["subject"].isna().any():
             raise ValueError(
-                f"Paired session '{session_id}' contains missing (NaN) material "
-                "values in df_meta; expected a non-empty material string."
+                f"Paired session '{session_id}' contains missing (NaN) subject "
+                "values in df_meta; expected a non-empty subject string."
             )
-        cleaned = [str(m).strip() for m in group_df["material"].unique()]
-        if any(not m for m in cleaned):
+        cleaned = [str(s).strip() for s in group_df["subject"].unique()]
+        if any(not s for s in cleaned):
             raise ValueError(
-                f"Paired session '{session_id}' contains an empty material value "
-                "in df_meta; expected a non-empty material string."
+                f"Paired session '{session_id}' contains an empty subject value "
+                "in df_meta; expected a non-empty subject string."
             )
-        unique_mats = sorted(set(cleaned))
-        if len(unique_mats) != 1:
+        unique_subjs = sorted(set(cleaned))
+        if len(unique_subjs) != 1:
             raise ValueError(
-                f"Paired session '{session_id}' has multiple materials "
-                f"{unique_mats}; expected exactly one material per session."
+                f"Paired session '{session_id}' has multiple subjects "
+                f"{unique_subjs}; expected exactly one subject per session."
             )
-        grouped.setdefault(unique_mats[0], []).append(str(session_id))
+        grouped.setdefault(unique_subjs[0], []).append(str(session_id))
     return grouped
 
 
-def _execute_material_split(
+def _execute_subject_split(
     df_meta: pd.DataFrame,
     source_sessions: np.ndarray,
     cfg: dict[str, Any],
 ) -> tuple[set[str], set[str], set[str]]:
-    """Partition paired source sessions by df_meta 'material' column."""
-    grouped = _group_sessions_by_material(df_meta, source_sessions, cfg)
-    material_ratios: dict[str, dict[str, float]] = {
-        mat.strip(): ratios for mat, ratios in cfg["material_splits"].items()
+    """Partition paired source sessions by df_meta 'subject' column."""
+    grouped = _group_sessions_by_subject(df_meta, source_sessions, cfg)
+    subject_ratios: dict[str, dict[str, float]] = {
+        subj.strip(): ratios for subj, ratios in cfg["subject_splits"].items()
     }
 
     # Enforce strict bidirectional coverage between config and paired data.
-    configured_mats = set(material_ratios.keys())
-    data_mats = set(grouped.keys())
-    unknown_mats = sorted(configured_mats - data_mats)
-    if unknown_mats:
+    configured_subjs = set(subject_ratios.keys())
+    data_subjs = set(grouped.keys())
+    unknown_subjs = sorted(configured_subjs - data_subjs)
+    if unknown_subjs:
         raise ValueError(
-            f"material_splits references unknown material name(s) "
-            f"{unknown_mats} not found in paired measurements. "
-            f"Available: {sorted(data_mats)}."
+            f"subject_splits references unknown subject name(s) "
+            f"{unknown_subjs} not found in paired measurements. "
+            f"Available: {sorted(data_subjs)}."
         )
-    unassigned_mats = sorted(data_mats - configured_mats)
-    if unassigned_mats and not cfg.get("allow_unassigned", False):
+    unassigned_subjs = sorted(data_subjs - configured_subjs)
+    if unassigned_subjs and not cfg.get("allow_unassigned", False):
         raise ValueError(
-            f"Paired measurements contain unassigned material name(s): "
-            f"{unassigned_mats}. All paired material names must be "
-            f"configured in material_splits."
+            f"Paired measurements contain unassigned subject name(s): "
+            f"{unassigned_subjs}. All paired subject names must be "
+            f"configured in subject_splits."
         )
 
-    # Partition each material independently using its own explicit ratios.
+    # Partition each subject independently using its own explicit ratios.
     rng = np.random.default_rng(cfg.get("seed"))
     split_sets: dict[str, set[str]] = {"train": set(), "val": set(), "test": set()}
-    for mat in sorted(data_mats & configured_mats):
-        ratios = material_ratios[mat]
+    for subj in sorted(data_subjs & configured_subjs):
+        ratios = subject_ratios[subj]
         eligible = [s for s in _VALID_SPLIT_NAMES if ratios[s] > 0.0]
         partitioned = _partition_session_group(
-            mat,
-            grouped[mat],
+            subj,
+            grouped[subj],
             eligible,
             ratios,
             rng,
-            item_label="material name",
+            item_label="subject name",
         )
         for split_name, sess_set in partitioned.items():
             split_sets[split_name].update(sess_set)
@@ -307,12 +307,12 @@ def _resolve_session_split_sets(
             direct_cfg,
             allow_unassigned=bool(cfg.get("allow_unassigned", False)),
         )
-    elif method == "material":
+    elif method == "subject":
         if df_meta is None:
             raise ValueError(
-                "method='material' requires df_meta to read the 'material' column."
+                "method='subject' requires df_meta to read the 'subject' column."
             )
-        train_s, val_s, test_s = _execute_material_split(
+        train_s, val_s, test_s = _execute_subject_split(
             df_meta, source_sessions, cfg
         )
     elif method == "random":
@@ -327,7 +327,7 @@ def _resolve_session_split_sets(
     else:
         raise ValueError(
             f"Unknown splitting method '{method}'. Choose 'random', 'direct', "
-            "or 'material'."
+            "or 'subject'."
         )
     return {"train": train_s, "val": val_s, "test": test_s}
 

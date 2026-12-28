@@ -328,7 +328,7 @@ def resolve_material_region_profile(
             f"region='{region}'. Built-in regions for '{material}': "
             f"{supported_regions}; built-in materials: "
             f"{sorted(BUILTIN_MATERIAL_PROFILES.keys())}. Provide a custom "
-            "entry under materials.<material>.region_profiles.<region>."
+            "entry under data_generation.subjects.<subject>.region_profiles.<region>."
         )
 
     merged = copy.deepcopy(base_profile) if base_profile is not None else {}
@@ -378,7 +378,7 @@ def resolve_material_region_strength(
         raise ValueError(
             f"No relative strength defined for material='{material}', "
             f"region='{region}'. Specify it under "
-            f"materials.{material}.relative_strengths.{region}."
+            f"data_generation.subjects.{material}.relative_strengths.{region}."
         )
     if (
         isinstance(raw_val, bool)

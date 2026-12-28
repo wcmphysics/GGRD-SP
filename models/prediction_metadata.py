@@ -40,9 +40,9 @@ def format_predicted_measurement_id(
         seq = rest.removeprefix(f"{source_tool}-")
         return f"{prefix}-P-{source_tool}_{target_tool}-{seq}"
     pair_tag, src_prefix = f"{source_tool}{target_tool}", f"{source_tool}_"
-    mat, _, legacy_rest = source_measurement_id.rpartition("_M_")
-    if mat:
-        return f"{mat}_P_{pair_tag}_{legacy_rest.removeprefix(src_prefix)}"
+    subject, _, legacy_rest = source_measurement_id.rpartition("_M_")
+    if subject:
+        return f"{subject}_P_{pair_tag}_{legacy_rest.removeprefix(src_prefix)}"
     return (
         f"P_{pair_tag}_{legacy_rest.removeprefix('M_').removeprefix(src_prefix)}"
     )
@@ -82,7 +82,7 @@ def _build_predicted_meta_record(
     mid = str(row.measurement_id)
     rec: dict[str, Any] = {
         "spectrum_index": idx,
-        "material": getattr(row, "material", None),
+        "subject": getattr(row, "subject", None),
         "tool": target_tool,
         "target_tool": target_tool,
         "measurement_id": format_predicted_measurement_id(

@@ -78,13 +78,13 @@ def _build_pairing_events(
 
 def _render_pairing_panel(
     ax: plt.Axes,
-    material_name: str,
+    subject_name: str,
     src_df: pd.DataFrame,
     tgt_df: pd.DataFrame,
     tools: tuple[str, str],
     label_fontsize: int,
 ) -> None:
-    """Render one material's chronological dumbbell pairing panel."""
+    """Render one subject's chronological dumbbell pairing panel."""
     src_tool, tgt_tool = tools
     events, n_paired = _build_pairing_events(src_df, tgt_df)
     n_events = len(events)
@@ -163,19 +163,19 @@ def _render_pairing_panel(
     ax.grid(True, linestyle=":", alpha=0.5)
     ax.legend(loc="upper right", fontsize="x-small", framealpha=0.9)
     ax.set_title(
-        f"{material_name} | {src_tool} -> {tgt_tool} "
+        f"{subject_name} | {src_tool} -> {tgt_tool} "
         f"(Paired: {n_paired}/{len(src_df)} src, {n_paired}/{len(tgt_df)} tgt)",
         fontsize=10,
     )
 
 
-def _group_sessions_by_material(
+def _group_sessions_by_subject(
     df: pd.DataFrame,
     src_tool: str,
     tgt_tool: str,
 ) -> list[tuple[str, pd.DataFrame, pd.DataFrame]]:
-    """Group deduplicated source and target sessions by material."""
-    if "material" not in df.columns or df["material"].dropna().empty:
+    """Group deduplicated source and target sessions by subject."""
+    if "subject" not in df.columns or df["subject"].dropna().empty:
         src_df = (
             df[df["tool"] == src_tool]
             .drop_duplicates("measurement_id")
@@ -187,26 +187,26 @@ def _group_sessions_by_material(
             .sort_values("time")
         )
         return (
-            [("All Materials", src_df, tgt_df)]
+            [("All Subjects", src_df, tgt_df)]
             if not (src_df.empty and tgt_df.empty)
             else []
         )
 
     groups: list[tuple[str, pd.DataFrame, pd.DataFrame]] = []
-    for mat in sorted(df["material"].dropna().astype(str).unique()):
-        mat_df = df[df["material"].astype(str) == mat]
+    for subj in sorted(df["subject"].dropna().astype(str).unique()):
+        subj_df = df[df["subject"].astype(str) == subj]
         src_df = (
-            mat_df[mat_df["tool"] == src_tool]
+            subj_df[subj_df["tool"] == src_tool]
             .drop_duplicates("measurement_id")
             .sort_values("time")
         )
         tgt_df = (
-            mat_df[mat_df["tool"] == tgt_tool]
+            subj_df[subj_df["tool"] == tgt_tool]
             .drop_duplicates("measurement_id")
             .sort_values("time")
         )
         if not src_df.empty or not tgt_df.empty:
-            groups.append((mat, src_df, tgt_df))
+            groups.append((subj, src_df, tgt_df))
     return groups
 
 
@@ -234,7 +234,7 @@ def plot_pairing_timeline(
     df_meta: pd.DataFrame,
     plot_config: dict[str, Any] | None = None,
 ) -> tuple[plt.Figure, Any]:
-    """Plot per-material chronological dumbbell timeline of 1-to-1 pairings."""
+    """Plot per-subject chronological dumbbell timeline of 1-to-1 pairings."""
     check_meta(df_meta, {"tool", "measurement_id", "time"})
     global_defaults = GlobalConfig()
     cfg, df = plot_config or {}, df_meta.copy()
@@ -244,14 +244,14 @@ def plot_pairing_timeline(
         if col in df.columns:
             df[col] = pd.to_datetime(df[col])
 
-    # Group paired and unpaired measurement sessions per material.
-    groups = _group_sessions_by_material(df, src_tool, tgt_tool)
+    # Group paired and unpaired measurement sessions per subject.
+    groups = _group_sessions_by_subject(df, src_tool, tgt_tool)
     if not groups:
         raise ValueError(
             f"No measurements found for tools '{src_tool}' or '{tgt_tool}'."
         )
 
-    # Render one chronological dumbbell panel per material group.
+    # Render one chronological dumbbell panel per subject group.
     label_fontsize = int(cfg.get("label_fontsize", 8))
     event_counts = [
         max(len(_build_pairing_events(s, t)[0]), 1) for _, s, t in groups

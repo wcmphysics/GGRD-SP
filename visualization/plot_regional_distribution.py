@@ -312,19 +312,19 @@ def _create_distribution_canvas(
     return fig, axes[:, 0], n_rows
 
 
-def _has_multiple_material_recipe_groups(meta_orig: pd.DataFrame) -> bool:
-    """Return True when meta_orig contains multiple materials or recipes."""
-    for col in ("recipe", "material"):
+def _has_multiple_subject_recipe_groups(meta_orig: pd.DataFrame) -> bool:
+    """Return True when meta_orig contains multiple subjects or recipes."""
+    for col in ("recipe", "subject"):
         if col in meta_orig.columns and meta_orig[col].dropna().nunique() > 1:
             return True
     return False
 
 
 def _format_distribution_row_label(src_row: Any, reg: str) -> str:
-    """Format material-recipe prefix for a regional distribution row label."""
+    """Format subject-recipe prefix for a regional distribution row label."""
     if src_row is None:
         return reg
-    raw_m = getattr(src_row, "material", None)
+    raw_m = getattr(src_row, "subject", None)
     raw_r = getattr(src_row, "recipe", None)
     parts = [str(v) for v in (raw_m, raw_r) if pd.notna(v) and str(v)]
     return f"{'-'.join(parts)} | {reg}" if parts else reg
@@ -336,7 +336,7 @@ def _build_distribution_row_entries(
     matched_by_region: dict[str, list[tuple[int, int, int]]],
 ) -> list[tuple[str, list[tuple[int, int, int]]]]:
     """Build ordered (row_label, triplets) entries partitioned by group."""
-    if not _has_multiple_material_recipe_groups(meta_orig):
+    if not _has_multiple_subject_recipe_groups(meta_orig):
         return [(reg, matched_by_region[reg]) for reg in regions]
 
     orig_lookup = {int(r.spectrum_index): r for r in meta_orig.itertuples()}

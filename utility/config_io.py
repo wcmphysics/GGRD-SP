@@ -24,10 +24,10 @@ DEFAULT_EXPERIMENTS_DIR: Path = Path("experiments")
 REPLACE_DICT_PATHS: frozenset[tuple[str, ...]] = frozenset(
     {
         ("dataset", "region_configs"),
-        ("pairing", "material_time_threshold_hours"),
-        ("splitting", "material_splits"),
+        ("pairing", "subject_time_threshold_hours"),
+        ("splitting", "subject_splits"),
         ("splitting", "direct_assignment"),
-        ("data_generation", "material_recipes"),
+        ("data_generation", "subject_recipes"),
     }
 )
 
@@ -265,47 +265,47 @@ def _filter_catalog_section(
     missing = sorted(active_keys - set(catalog.keys()))
     if missing:
         raise ValueError(
-            f"Unknown {section_name}(s) in data_generation.material_recipes: "
+            f"Unknown {section_name}(s) in data_generation.subject_recipes: "
             f"{missing}. Available: {sorted(catalog.keys())}."
         )
     return {k: v for k, v in catalog.items() if k in active_keys}
 
 
 def _collect_active_catalog_keys(
-    mat_recipes: dict[str, Any], overlay_raw: dict[str, Any]
+    subj_recipes: dict[str, Any], overlay_raw: dict[str, Any]
 ) -> tuple[set[str], set[str]]:
-    """Collect active material and recipe names from schedule and overlay."""
-    active_mats = set(mat_recipes.keys())
+    """Collect active subject and recipe names from schedule and overlay."""
+    active_subjs = set(subj_recipes.keys())
     active_recipes: set[str] = set()
-    for rcp_map in mat_recipes.values():
+    for rcp_map in subj_recipes.values():
         if isinstance(rcp_map, dict):
             active_recipes.update(rcp_map.keys())
     overlay_dg = overlay_raw.get("data_generation")
     if isinstance(overlay_dg, dict):
-        active_mats.update((overlay_dg.get("materials") or {}).keys())
+        active_subjs.update((overlay_dg.get("subjects") or {}).keys())
         active_recipes.update((overlay_dg.get("recipes") or {}).keys())
-    return active_mats, active_recipes
+    return active_subjs, active_recipes
 
 
 def scope_active_data_generation_catalog(
     raw_config: dict[str, Any],
     overlay_raw: dict[str, Any],
 ) -> None:
-    """Filter data_generation materials and recipes to active selections."""
+    """Filter data_generation subjects and recipes to active selections."""
     data_gen = raw_config.get("data_generation")
     if not isinstance(data_gen, dict):
         return
-    mat_recipes = data_gen.get("material_recipes")
-    if not isinstance(mat_recipes, dict) or not mat_recipes:
+    subj_recipes = data_gen.get("subject_recipes")
+    if not isinstance(subj_recipes, dict) or not subj_recipes:
         return
-    active_mats, active_recipes = _collect_active_catalog_keys(
-        mat_recipes, overlay_raw
+    active_subjs, active_recipes = _collect_active_catalog_keys(
+        subj_recipes, overlay_raw
     )
-    filtered_mats = _filter_catalog_section(
-        data_gen.get("materials"), active_mats, "material"
+    filtered_subjs = _filter_catalog_section(
+        data_gen.get("subjects"), active_subjs, "subject"
     )
-    if filtered_mats is not None:
-        data_gen["materials"] = filtered_mats
+    if filtered_subjs is not None:
+        data_gen["subjects"] = filtered_subjs
     filtered_recipes = _filter_catalog_section(
         data_gen.get("recipes"), active_recipes, "recipe"
     )

@@ -49,7 +49,7 @@ def _safe_to_datetime(series: pd.Series) -> pd.Series:
 
 
 def _validate_runtime_pairing_config(config: dict[str, Any]) -> None:
-    """Validate runtime-required tool and material fields for pairing."""
+    """Validate runtime-required tool and subject fields for pairing."""
     source_tool = config.get("source_tool")
     target_tool = config.get("target_tool")
     if not source_tool or not target_tool:
@@ -60,11 +60,11 @@ def _validate_runtime_pairing_config(config: dict[str, Any]) -> None:
         raise ValueError(
             f"source_tool and target_tool cannot be identical ('{source_tool}')."
         )
-    material = config.get("material")
-    if not isinstance(material, str) or not material.strip():
+    subject = config.get("subject")
+    if not isinstance(subject, str) or not subject.strip():
         raise ValueError(
-            "'material' in pairing config must be a non-empty string or 'all', "
-            f"got {material!r}."
+            "'subject' in pairing config must be a non-empty string or 'all', "
+            f"got {subject!r}."
         )
 
 
@@ -183,14 +183,14 @@ def _split_by_column(
     return pools
 
 
-def _resolve_material_threshold(
-    material: str | None,
+def _resolve_subject_threshold(
+    subject: str | None,
     default_threshold: float,
-    material_thresholds: dict[str, float] | None,
+    subject_thresholds: dict[str, float] | None,
 ) -> float:
-    """Return per-material threshold if configured, else default threshold."""
-    if material is not None and material_thresholds and material in material_thresholds:
-        return float(material_thresholds[material])
+    """Return per-subject threshold if configured, else default threshold."""
+    if subject is not None and subject_thresholds and subject in subject_thresholds:
+        return float(subject_thresholds[subject])
     return default_threshold
 
 
@@ -200,24 +200,24 @@ def _find_all_session_pairs(
     target_tool: str,
     threshold_hours: float,
     matcher: Any,
-    materials: list[str | None],
+    subjects: list[str | None],
     has_t7: bool,
     has_recipe: bool = False,
-    material_thresholds: dict[str, float] | None = None,
+    subject_thresholds: dict[str, float] | None = None,
 ) -> dict[str, tuple[str, float]]:
-    """Find 1-to-1 pairs across material, recipe, and t7 partitions."""
+    """Find 1-to-1 pairs across subject, recipe, and t7 partitions."""
     all_session_pairs: dict[str, tuple[str, float]] = {}
 
-    for mat in materials:
-        mat_threshold = _resolve_material_threshold(
-            mat, threshold_hours, material_thresholds
+    for subj in subjects:
+        subj_threshold = _resolve_subject_threshold(
+            subj, threshold_hours, subject_thresholds
         )
-        df_mat = (
-            result_df[result_df["material"] == mat]
-            if mat is not None
+        df_subj = (
+            result_df[result_df["subject"] == subj]
+            if subj is not None
             else result_df
         )
-        for df_rcp in _split_by_column(df_mat, "recipe", has_recipe):
+        for df_rcp in _split_by_column(df_subj, "recipe", has_recipe):
             for df_pool in _split_by_column(df_rcp, "t7_code", has_t7):
                 src_sessions_df = _extract_tool_sessions(df_pool, source_tool)
                 tgt_sessions_df = _extract_tool_sessions(df_pool, target_tool)
@@ -228,7 +228,7 @@ def _find_all_session_pairs(
                     src_sessions_df, tgt_sessions_df
                 )
                 all_session_pairs.update(
-                    matcher(src_ids, tgt_ids, cost_matrix, mat_threshold)
+                    matcher(src_ids, tgt_ids, cost_matrix, subj_threshold)
                 )
 
     return all_session_pairs
@@ -266,15 +266,15 @@ def _warn_if_no_session_pairs(
     target_tool: str,
     all_session_pairs: dict[str, tuple[str, float]],
     threshold_hours: float,
-    material_thresholds: dict[str, float] | None,
+    subject_thresholds: dict[str, float] | None,
 ) -> None:
     """Warn if source sessions exist but no pairs formed within threshold."""
     src_mask = result_df["tool"] == source_tool
     if not src_mask.any() or all_session_pairs:
         return
     thresh_desc = f"{threshold_hours} hours"
-    if material_thresholds:
-        thresh_desc += f" (overrides: {material_thresholds})"
+    if subject_thresholds:
+        thresh_desc += f" (overrides: {subject_thresholds})"
     warnings.warn(
         f"No session pairs could be formed between source tool "
         f"'{source_tool}' and target tool '{target_tool}' within time "
@@ -330,7 +330,7 @@ def _assemble_paired_columns(
     source_tool: str,
     target_tool: str,
     threshold_hours: float,
-    material_thresholds: dict[str, float] | None = None,
+    subject_thresholds: dict[str, float] | None = None,
 ) -> pd.DataFrame:
     """Populate and append paired target columns to the result DataFrame."""
     tgt_lookup, tgt_t7_lookup, tgt_recipe_lookup = _build_target_lookups(
@@ -342,7 +342,7 @@ def _assemble_paired_columns(
         target_tool,
         all_session_pairs,
         threshold_hours,
-        material_thresholds,
+        subject_thresholds,
     )
     cols = _populate_paired_target_arrays(
         result_df,
@@ -384,17 +384,17 @@ def _prepare_pairing_setup(
     df_meta: pd.DataFrame,
     config: dict[str, Any] | None,
 ) -> tuple[pd.DataFrame, dict[str, Any], list[str | None], bool, Any]:
-    """Validate inputs, resolve config, and prepare materials list."""
-    # Validate required material configuration key and load defaults.
-    if config is None or "material" not in config:
+    """Validate inputs, resolve config, and prepare subjects list."""
+    # Validate required subject configuration key and load defaults.
+    if config is None or "subject" not in config:
         raise KeyError(
-            "Missing required configuration key 'material' in pairing config."
+            "Missing required configuration key 'subject' in pairing config."
         )
-    if config["material"] is None:
+    if config["subject"] is None:
         raise ValueError(
-            "'material' in pairing config cannot be None. "
-            "Set 'material': 'all' to pair within each material separately, "
-            "or specify a specific material string."
+            "'subject' in pairing config cannot be None. "
+            "Set 'subject': 'all' to pair within each subject separately, "
+            "or specify a specific subject string."
         )
 
     merged_config = resolve_subconfig(PairingConfig, config)
@@ -426,18 +426,18 @@ def _prepare_pairing_setup(
         else _match_sessions_greedy
     )
 
-    # Determine unique target materials for per-material pairing execution.
-    material_filter = str(merged_config["material"]).strip()
-    if material_filter.lower() == "all":
-        materials: list[str | None] = (
-            list(result_df["material"].dropna().unique())
-            if "material" in result_df.columns
+    # Determine unique target subjects for per-subject pairing execution.
+    subject_filter = str(merged_config["subject"]).strip()
+    if subject_filter.lower() == "all":
+        subjects: list[str | None] = (
+            list(result_df["subject"].dropna().unique())
+            if "subject" in result_df.columns
             else [None]
         )
     else:
-        materials = [material_filter]
+        subjects = [subject_filter]
 
-    return result_df, merged_config, materials, has_t7, matcher
+    return result_df, merged_config, subjects, has_t7, matcher
 
 
 def pair_source_target_spectra(
@@ -448,7 +448,7 @@ def pair_source_target_spectra(
 
     Fulfills Stage 2 of AGENTS.md:
     - Performs session-level 1-to-1 matching between source and target tools.
-    - Pairs within each specimen material separately.
+    - Pairs within each specimen subject separately.
     - If t7_code is present, enforces identical t7_code for paired sessions.
     - Adheres to a configurable time threshold (default 12 hours).
     - Appends target pairing information to the metadata DataFrame:
@@ -477,15 +477,15 @@ def pair_source_target_spectra(
     ValueError
         If configuration parameters are invalid.
     """
-    result_df, cfg, materials, has_t7, matcher = _prepare_pairing_setup(
+    result_df, cfg, subjects, has_t7, matcher = _prepare_pairing_setup(
         data.df_meta, config
     )
     source_tool = cfg["source_tool"]
     target_tool = cfg["target_tool"]
     threshold_hours = float(cfg["time_threshold_hours"])
-    material_thresholds = {
+    subject_thresholds = {
         str(k): float(v)
-        for k, v in (cfg.get("material_time_threshold_hours") or {}).items()
+        for k, v in (cfg.get("subject_time_threshold_hours") or {}).items()
     }
 
     has_recipe = "recipe" in result_df.columns and bool(
@@ -497,10 +497,10 @@ def pair_source_target_spectra(
         target_tool,
         threshold_hours,
         matcher,
-        materials,
+        subjects,
         has_t7,
         has_recipe=has_recipe,
-        material_thresholds=material_thresholds,
+        subject_thresholds=subject_thresholds,
     )
     df_paired = _assemble_paired_columns(
         result_df,
@@ -508,7 +508,7 @@ def pair_source_target_spectra(
         source_tool,
         target_tool,
         threshold_hours,
-        material_thresholds=material_thresholds,
+        subject_thresholds=subject_thresholds,
     )
     return SpectralDataBundle(
         data.ary_intensity, data.ary_energy, df_paired

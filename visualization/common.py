@@ -105,7 +105,7 @@ def resolve_gp_plot_die(
 
 
 def format_gp_group_label(key: Any) -> str:
-    """Format a tool string or (tool, material, recipe) key for display."""
+    """Format a tool string or (tool, subject, recipe) key for display."""
     if isinstance(key, tuple) and len(key) == 3:
         parts = [str(p) for p in (key[1], key[2]) if p is not None]
         return f"{key[0]} | {'-'.join(parts)}" if parts else str(key[0])

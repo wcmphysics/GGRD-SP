@@ -133,19 +133,19 @@ def _filter_atomic_df(
     return df
 
 
-def _add_material_recipe_element_labels(df: pd.DataFrame) -> pd.DataFrame:
-    """Prefix element labels with material/recipe when multiple groups exist."""
-    use_mr = (
+def _add_subject_recipe_element_labels(df: pd.DataFrame) -> pd.DataFrame:
+    """Prefix element labels with subject/recipe when multiple groups exist."""
+    use_sr = (
         ("recipe" in df.columns and df["recipe"].dropna().nunique() > 1)
-        or ("material" in df.columns and df["material"].dropna().nunique() > 1)
+        or ("subject" in df.columns and df["subject"].dropna().nunique() > 1)
     )
-    if not use_mr:
+    if not use_sr:
         return df
 
     def _fmt_elem(row: pd.Series) -> str:
         parts = [
             str(row[col])
-            for col in ("material", "recipe")
+            for col in ("subject", "recipe")
             if col in row.index and pd.notna(row[col]) and str(row[col])
         ]
         return f"{'-'.join(parts)}\n{row['element']}" if parts else str(row["element"])
@@ -257,7 +257,7 @@ def plot_atomic_percentage_distributions(
         "df_at_samples",
     )
     cfg = plot_config or {}
-    df = _add_material_recipe_element_labels(
+    df = _add_subject_recipe_element_labels(
         _filter_atomic_df(df_at_samples.copy(), cfg, "df_at_samples")
     )
     fig, (ax_abs, ax_diff) = prepare_canvas(

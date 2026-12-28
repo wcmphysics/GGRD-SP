@@ -49,18 +49,18 @@ __all__ = [
 ]
 
 
-def _material_color_map(materials: list[str]) -> dict[str, Any]:
-    """Assign distinct tab10/tab20 colors to sorted material names."""
+def _subject_color_map(subjects: list[str]) -> dict[str, Any]:
+    """Assign distinct tab10/tab20 colors to sorted subject names."""
     return build_category_color_map(
-        materials, cmap_name="tab10" if len(materials) <= 10 else "tab20"
+        subjects, cmap_name="tab10" if len(subjects) <= 10 else "tab20"
     )
 
 
-def _extract_material_series(df_sub: pd.DataFrame) -> pd.Series:
-    """Return non-null string material series, defaulting to 'Unknown'."""
-    if "material" not in df_sub.columns:
+def _extract_subject_series(df_sub: pd.DataFrame) -> pd.Series:
+    """Return non-null string subject series, defaulting to 'Unknown'."""
+    if "subject" not in df_sub.columns:
         return pd.Series("Unknown", index=df_sub.index, dtype="object")
-    return df_sub["material"].fillna("Unknown").astype(str)
+    return df_sub["subject"].fillna("Unknown").astype(str)
 
 
 def _draw_t7_swap_lines(ax: plt.Axes, df_sub: pd.DataFrame) -> None:
@@ -89,22 +89,22 @@ def _draw_t7_swap_lines(ax: plt.Axes, df_sub: pd.DataFrame) -> None:
         prev_t7 = cur_t7
 
 
-def _draw_material_timeline_column(
+def _draw_subject_timeline_column(
     col_axes: np.ndarray,
-    df_mat: pd.DataFrame,
-    mat_name: str,
+    df_subj: pd.DataFrame,
+    subj_name: str,
     target_reg: str,
     anchor_reg: str,
     cols: dict[str, str],
 ) -> None:
-    """Render 3 stacked timeline panels for a single material column."""
-    sub_tgt = df_mat[df_mat["region"] == target_reg].sort_values("time")
+    """Render 3 stacked timeline panels for a single subject column."""
+    sub_tgt = df_subj[df_subj["region"] == target_reg].sort_values("time")
     ratio_lbl = f"{target_reg} / {anchor_reg}" if anchor_reg else target_reg
 
     # Rows 0-1: Target and source tool anchor-normalized target_region ratios.
     panel_specs = (
-        (col_axes[0], cols["tgt_norm"], f"{mat_name} | Target: {ratio_lbl}", "#d62728"),
-        (col_axes[1], cols["src_norm"], f"{mat_name} | Source: {ratio_lbl}", "#1f77b4"),
+        (col_axes[0], cols["tgt_norm"], f"{subj_name} | Target: {ratio_lbl}", "#d62728"),
+        (col_axes[1], cols["src_norm"], f"{subj_name} | Source: {ratio_lbl}", "#1f77b4"),
     )
     for ax, col_key, title, color in panel_specs:
         ax.scatter(
@@ -120,13 +120,13 @@ def _draw_material_timeline_column(
         ax.set_ylabel(f"{cols['label']} Ratio")
         ax.grid(True, linestyle="--", alpha=0.4)
 
-    # Row 2: Double ratio R_r across all non-anchor regions of this material.
+    # Row 2: Double ratio R_r across all non-anchor regions of this subject.
     regions = sorted(
-        r for r in df_mat["region"].astype(str).unique() if r != anchor_reg
+        r for r in df_subj["region"].astype(str).unique() if r != anchor_reg
     )
     cmap = plt.get_cmap("tab10")
     for idx, reg in enumerate(regions):
-        r_sub = df_mat[df_mat["region"] == reg].sort_values("time")
+        r_sub = df_subj[df_subj["region"] == reg].sort_values("time")
         is_main = reg == target_reg
         col_axes[2].scatter(
             r_sub["time"],
@@ -140,7 +140,7 @@ def _draw_material_timeline_column(
     col_axes[2].axhline(1.0, color="black", linestyle="--", linewidth=1.0, alpha=0.7)
     _draw_t7_swap_lines(col_axes[2], sub_tgt)
     col_axes[2].set_title(
-        f"{mat_name} | Double Ratio R_r (anchor = {anchor_reg or 'none'})",
+        f"{subj_name} | Double Ratio R_r (anchor = {anchor_reg or 'none'})",
         fontsize=10,
         fontweight="bold",
     )
@@ -155,7 +155,7 @@ def plot_ratio_calendar_timeline(
     df_ratios: pd.DataFrame,
     plot_config: dict[str, Any] | None = None,
 ) -> plt.Figure:
-    """Plot 3xM tool-separated ratio timeline separated by material."""
+    """Plot 3xM tool-separated ratio timeline separated by subject."""
     cfg = plot_config or {}
     cols = resolve_metric_cols(str(cfg.get("metric", "peak")))
     check_meta(
@@ -164,18 +164,18 @@ def plot_ratio_calendar_timeline(
         name="df_ratios",
     )
     target_reg, anchor_reg = resolve_regions(df_ratios, cfg)
-    mat_series = _extract_material_series(df_ratios)
-    materials = sorted(mat_series.unique())
-    n_mats = len(materials)
+    subj_series = _extract_subject_series(df_ratios)
+    subjects = sorted(subj_series.unique())
+    n_subjs = len(subjects)
 
-    # Create 3 rows x M material columns (6 panels for 2 materials).
+    # Create 3 rows x M subject columns (6 panels for 2 subjects).
     fig, axes = plt.subplots(
-        3, n_mats, figsize=(8.2 * n_mats, 8.6), sharex="col", squeeze=False
+        3, n_subjs, figsize=(8.2 * n_subjs, 8.6), sharex="col", squeeze=False
     )
-    for col_idx, mat_name in enumerate(materials):
-        df_mat = df_ratios[mat_series == mat_name]
-        _draw_material_timeline_column(
-            axes[:, col_idx], df_mat, mat_name, target_reg, anchor_reg, cols
+    for col_idx, subj_name in enumerate(subjects):
+        df_subj = df_ratios[subj_series == subj_name]
+        _draw_subject_timeline_column(
+            axes[:, col_idx], df_subj, subj_name, target_reg, anchor_reg, cols
         )
 
     finish_fig(
@@ -768,22 +768,22 @@ def _draw_t7_reuse_panel(
     ax.grid(True, linestyle="--", alpha=0.4)
 
 
-def _draw_material_colored_residual_panel(
+def _draw_subject_colored_residual_panel(
     ax: plt.Axes,
     sub: pd.DataFrame,
     x_vals: np.ndarray,
     ratio_vals: np.ndarray,
-    mat_colors: dict[str, Any],
+    subj_colors: dict[str, Any],
     *,
     title: str,
     xlabel: str,
 ) -> None:
-    """Render residual scatter panel colored by material with exc markers."""
-    # Scatter normal circles and excursion triangles per material group.
+    """Render residual scatter panel colored by subject with exc markers."""
+    # Scatter normal circles and excursion triangles per subject group.
     exc_mask = resolve_excursion_mask(sub)
-    mat_series = _extract_material_series(sub).to_numpy()
-    for mat_name, color in mat_colors.items():
-        m_mask = mat_series == mat_name
+    subj_series = _extract_subject_series(sub).to_numpy()
+    for subj_name, color in subj_colors.items():
+        m_mask = subj_series == subj_name
         if not np.any(m_mask):
             continue
         norm_sel = m_mask & ~exc_mask
@@ -796,7 +796,7 @@ def _draw_material_colored_residual_panel(
                 marker="o",
                 s=26,
                 alpha=0.78,
-                label=mat_name,
+                label=subj_name,
             )
         if np.any(exc_sel):
             ax.scatter(
@@ -808,7 +808,7 @@ def _draw_material_colored_residual_panel(
                 linewidths=0.6,
                 s=36,
                 alpha=0.88,
-                label=f"{mat_name} (exc)" if not np.any(norm_sel) else None,
+                label=f"{subj_name} (exc)" if not np.any(norm_sel) else None,
             )
     ax.axhline(1.0, color="gray", linestyle="--", linewidth=0.9)
     ax.set_title(title, fontsize=10, fontweight="bold")
@@ -824,22 +824,22 @@ def _draw_t7_reuse_region_row(
     region: str,
     anchor_reg: str,
     cols: dict[str, str],
-    mat_colors: dict[str, Any],
+    subj_colors: dict[str, Any],
 ) -> None:
     """Render Panels A, B, C for one non-anchor region row."""
-    # Panel A: wafer reuse count; Panels B-C: material-colored residuals.
+    # Panel A: wafer reuse count; Panels B-C: subject-colored residuals.
     sub = df_ratios[df_ratios["region"] == region].sort_values("time").copy()
     ratio_vals = sub[cols["double_ratio"]].to_numpy(dtype=np.float64)
     _draw_t7_reuse_panel(row_axes[0], sub, cols["double_ratio"], ratio_vals)
     row_axes[0].set_title(
         f"{region} — A: Wafer Reuse (t7_code)", fontsize=10, fontweight="bold"
     )
-    _draw_material_colored_residual_panel(
+    _draw_subject_colored_residual_panel(
         row_axes[1],
         sub,
         sub[cols["src_norm"]].to_numpy(dtype=np.float64),
         ratio_vals,
-        mat_colors,
+        subj_colors,
         title=f"{region} — B: Linearity vs. Source Ratio",
         xlabel=f"Source {region} / {anchor_reg or 'anchor'}",
     )
@@ -847,12 +847,12 @@ def _draw_t7_reuse_region_row(
         df_ratios, sub, region, anchor_reg, cols["src_norm"]
     )
     if sec_vals.size > 0 and np.any(np.isfinite(sec_vals)):
-        _draw_material_colored_residual_panel(
+        _draw_subject_colored_residual_panel(
             row_axes[2],
             sub,
             sec_vals,
             ratio_vals,
-            mat_colors,
+            subj_colors,
             title=f"{region} — C: Bulk / Thickness Proxy",
             xlabel=sec_label,
         )
@@ -868,7 +868,7 @@ def plot_ratio_t7_reuse_and_residuals(
     df_ratios: pd.DataFrame,
     plot_config: dict[str, Any] | None = None,
 ) -> plt.Figure:
-    """Plot multi-region QC wafer reuse and material-colored residuals."""
+    """Plot multi-region QC wafer reuse and subject-colored residuals."""
     cfg = plot_config or {}
     cols = resolve_metric_cols(str(cfg.get("metric", "peak")))
     check_meta(
@@ -878,8 +878,8 @@ def plot_ratio_t7_reuse_and_residuals(
     )
     _, anchor_reg = resolve_regions(df_ratios, cfg)
     plot_regions = resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
-    materials = sorted(_extract_material_series(df_ratios).unique())
-    mat_colors = _material_color_map(materials)
+    subjects = sorted(_extract_subject_series(df_ratios).unique())
+    subj_colors = _subject_color_map(subjects)
     n_rows = len(plot_regions)
 
     fig, axes = plt.subplots(
@@ -887,7 +887,7 @@ def plot_ratio_t7_reuse_and_residuals(
     )
     for row_idx, region in enumerate(plot_regions):
         _draw_t7_reuse_region_row(
-            axes[row_idx], df_ratios, region, anchor_reg, cols, mat_colors
+            axes[row_idx], df_ratios, region, anchor_reg, cols, subj_colors
         )
 
     finish_fig(

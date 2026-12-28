@@ -328,7 +328,7 @@ def get_default_denoise_config() -> dict[str, Any]:
           default 'both').
         - 'source_tool': Source tool name (default 'K4').
         - 'target_tool': Target tool name (default 'J5').
-        - 'material': Material name for quantification (default 'all').
+        - 'subject': Subject name for quantification (default 'all').
         - 'rsf_table': Relative sensitivity factors dictionary.
         - 'snr_definition': 'range' or 'std' (default 'range').
         - 'confidence_z': Confidence band multiplier (default 1.96).
@@ -347,7 +347,7 @@ def get_default_denoise_config() -> dict[str, Any]:
         "apply_to": denoise_defaults.apply_to,
         "source_tool": global_defaults.source_tool,
         "target_tool": global_defaults.target_tool,
-        "material": global_defaults.material,
+        "subject": global_defaults.subject,
         "rsf_table": None,
         "snr_definition": denoise_defaults.savgol.snr_definition,
         "confidence_z": denoise_defaults.savgol.confidence_z,

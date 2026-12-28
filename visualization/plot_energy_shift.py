@@ -1,6 +1,6 @@
 """Diagnostic plots for cross-tool XPS binding-energy shifts.
 
-Provides four diagnostic figures grouped by measurement code (``material``):
+Provides four diagnostic figures grouped by measurement code (``subject``):
 1. ``delta_e`` vs. measurement ``time``
 2. ``delta_e`` vs. ``die``
 3. ``target_peak_energy`` vs. ``source_peak_energy``
@@ -86,18 +86,18 @@ def plot_energy_shift_vs_time(
 ) -> plt.Figure:
     """Plot peak energy shift (target - source) vs. time per region."""
     check_meta(
-        df_shifts, {"region", "time", "delta_e", "material"}, name="df_shifts"
+        df_shifts, {"region", "time", "delta_e", "subject"}, name="df_shifts"
     )
     cfg = plot_config or {}
     regions = sorted(df_shifts["region"].astype(str).unique())
-    codes = sorted(df_shifts["material"].astype(str).unique())
+    codes = sorted(df_shifts["subject"].astype(str).unique())
     colors = _code_color_map(codes)
 
     fig, _, flat_axes = setup_subplot_grid(len(regions), col_w=5.4, row_h=3.8)
     for ax, region in zip(flat_axes, regions, strict=False):
         sub = df_shifts[df_shifts["region"].astype(str) == region]
         for code in codes:
-            c_sub = sub[sub["material"].astype(str) == code].sort_values("time")
+            c_sub = sub[sub["subject"].astype(str) == code].sort_values("time")
             if c_sub.empty:
                 continue
             ax.scatter(
@@ -131,11 +131,11 @@ def plot_energy_shift_vs_die(
 ) -> plt.Figure:
     """Plot peak energy shift (target - source) vs. die index per region."""
     check_meta(
-        df_shifts, {"region", "die", "delta_e", "material"}, name="df_shifts"
+        df_shifts, {"region", "die", "delta_e", "subject"}, name="df_shifts"
     )
     cfg = plot_config or {}
     regions = sorted(df_shifts["region"].astype(str).unique())
-    codes = sorted(df_shifts["material"].astype(str).unique())
+    codes = sorted(df_shifts["subject"].astype(str).unique())
     colors = _code_color_map(codes)
 
     # Offset codes slightly on x-axis so overlapping dies remain legible.
@@ -146,7 +146,7 @@ def plot_energy_shift_vs_die(
     for ax, region in zip(flat_axes, regions, strict=False):
         sub = df_shifts[df_shifts["region"].astype(str) == region]
         for code, dx in zip(codes, offsets, strict=True):
-            c_sub = sub[sub["material"].astype(str) == code]
+            c_sub = sub[sub["subject"].astype(str) == code]
             if c_sub.empty:
                 continue
             ax.scatter(
@@ -191,19 +191,19 @@ def plot_target_vs_source_peak_energy(
     """Plot target peak energy vs. source peak energy per region."""
     check_meta(
         df_shifts,
-        {"region", "source_peak_energy", "target_peak_energy", "material"},
+        {"region", "source_peak_energy", "target_peak_energy", "subject"},
         name="df_shifts",
     )
     cfg = plot_config or {}
     regions = sorted(df_shifts["region"].astype(str).unique())
-    codes = sorted(df_shifts["material"].astype(str).unique())
+    codes = sorted(df_shifts["subject"].astype(str).unique())
     colors = _code_color_map(codes)
 
     fig, _, flat_axes = setup_subplot_grid(len(regions), col_w=5.0, row_h=4.0)
     for ax, region in zip(flat_axes, regions, strict=False):
         sub = df_shifts[df_shifts["region"].astype(str) == region]
         for code in codes:
-            c_sub = sub[sub["material"].astype(str) == code]
+            c_sub = sub[sub["subject"].astype(str) == code]
             if c_sub.empty:
                 continue
             ax.scatter(
@@ -275,16 +275,16 @@ def plot_energy_shift_vs_binding_energy(
     """Plot peak energy shift (target - source) vs. binding energy across regions."""
     check_meta(
         df_shifts,
-        {"region", "source_peak_energy", "delta_e", "material"},
+        {"region", "source_peak_energy", "delta_e", "subject"},
         name="df_shifts",
     )
     cfg = plot_config or {}
-    codes = sorted(df_shifts["material"].astype(str).unique())
+    codes = sorted(df_shifts["subject"].astype(str).unique())
     colors = _code_color_map(codes)
 
     fig, ax = plt.subplots(figsize=(8.2, 5.2))
     for code in codes:
-        c_sub = df_shifts[df_shifts["material"].astype(str) == code]
+        c_sub = df_shifts[df_shifts["subject"].astype(str) == code]
         if c_sub.empty:
             continue
         ax.scatter(

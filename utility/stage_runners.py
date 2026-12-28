@@ -471,7 +471,7 @@ def _quantify_second_stage_atomic(
     )
     group_cols = [
         c
-        for c in ("split", "material", "recipe", "element")
+        for c in ("split", "subject", "recipe", "element")
         if c in sum_1st.columns and c in df_sum_2nd.columns
     ]
     atomic_cols = [
