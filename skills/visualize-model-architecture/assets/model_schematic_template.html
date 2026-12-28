@@ -1,0 +1,4395 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GGRD-SP — Model Architecture Schematic</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f6f3;
+      --surface: #ffffff;
+      --surface-alt: #f0f0ec;
+      --border: #e2e2dc;
+      --border-strong: #c8c8c0;
+      --text: #18181b;
+      --text-muted: #5c5c66;
+      --text-subtle: #787882;
+      --accent: #18181b;
+      --accent-fg: #ffffff;
+      --teal: #0d9488;
+      --amber: #d97706;
+      --indigo: #4f46e5;
+      --sky: #0284c7;
+      --rose: #e11d48;
+      --lock-bg: #f2f2ee;
+      --lock-text: #6e6e78;
+      --shadow: 0 8px 28px rgba(0, 0, 0, 0.08);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Menlo, Consolas, monospace;
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0c0d10;
+      --surface: #14161b;
+      --surface-alt: #1c1f26;
+      --border: #262a34;
+      --border-strong: #3a4050;
+      --text: #eceef2;
+      --text-muted: #9aa0ad;
+      --text-subtle: #777e8c;
+      --accent: #eceef2;
+      --accent-fg: #0c0d10;
+      --teal: #2dd4bf;
+      --amber: #f59e0b;
+      --indigo: #818cf8;
+      --sky: #38bdf8;
+      --rose: #fb7185;
+      --lock-bg: #181b22;
+      --lock-text: #7c8496;
+      --shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.45 var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      display: grid;
+      grid-template-rows: 52px minmax(0, 1fr);
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      min-width: 0;
+      z-index: 20;
+    }
+    .topbar-left, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .brand {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      margin-right: 4px;
+    }
+    .sep {
+      width: 1px;
+      height: 20px;
+      background: var(--border);
+      flex-shrink: 0;
+    }
+    select, input[type="text"], input[type="number"], button {
+      font: 12px/1.2 var(--font-sans);
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      outline: none;
+      transition: border-color 0.12s ease;
+    }
+    select:hover, input:hover, button:hover { border-color: var(--border-strong); }
+    select:focus-visible, input:focus-visible, button:focus-visible { border-color: var(--text); }
+    button {
+      cursor: pointer;
+      white-space: nowrap;
+      font-weight: 500;
+    }
+    button.active {
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-color: var(--accent);
+    }
+    button.ghost { background: transparent; border-color: transparent; }
+    button.ghost:hover { background: var(--surface-alt); border-color: var(--border); }
+    button:disabled, select:disabled, input:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--surface-alt);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .badge.homo { color: var(--teal); border-color: color-mix(in srgb, var(--teal) 35%, transparent); }
+    .badge.lock {
+      background: var(--lock-bg);
+      color: var(--lock-text);
+      font-size: 12px;
+      padding: 1px 6px;
+    }
+
+    /* Main Workspace */
+    .workspace {
+      display: grid;
+      grid-template-columns: 328px minmax(0, 1fr);
+      position: relative;
+      min-height: 0;
+      min-width: 0;
+    }
+    .workspace.sidebar-collapsed { grid-template-columns: 0px minmax(0, 1fr); }
+
+    /* Left Controls Sidebar */
+    .sidebar {
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 12px 14px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+    .workspace.sidebar-collapsed .sidebar { padding: 0; border-right: 0; }
+    .model-summary {
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+      margin: 0;
+    }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .stat-box {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      min-width: 0;
+    }
+    .stat-label { font-size: 12px; color: var(--text-subtle); display: block; }
+    .stat-val {
+      font: 600 12px/1.3 var(--font-mono);
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: block;
+    }
+    .ctrl-section {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .ctrl-title {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      color: var(--text-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 0;
+    }
+    .ctrl-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ctrl-inline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .ctrl-label {
+      font-size: 12px;
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ctrl-label.muted { color: var(--text-muted); }
+    .toggle {
+      position: relative;
+      width: 32px;
+      height: 18px;
+      flex-shrink: 0;
+      appearance: none;
+      -webkit-appearance: none;
+      background: var(--border-strong);
+      border: none;
+      border-radius: 999px;
+      padding: 0;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .toggle::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--surface);
+      transition: transform 0.15s ease;
+    }
+    .toggle:checked { background: var(--accent); }
+    .toggle:checked::after { transform: translateX(14px); }
+    .toggle:disabled { opacity: 0.45; cursor: not-allowed; }
+    .toggle:checked:disabled::after { transform: translateX(14px); }
+    .stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .stepper button { padding: 3px 8px; min-width: 26px; }
+    .stepper input {
+      width: 62px;
+      text-align: center;
+      padding: 4px 6px;
+      font-family: var(--font-mono);
+    }
+    .film-flags {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px 8px;
+      padding: 8px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    .flag-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text);
+      min-width: 0;
+    }
+    .flag-item input { margin: 0; accent-color: var(--accent); }
+    .flag-item.locked { color: var(--lock-text); }
+    .inline-err { font-size: 12px; color: var(--rose); }
+    .mono-input { font-family: var(--font-mono); width: 100%; }
+
+    /* Viewport & Canvas */
+    .stage-wrap {
+      position: relative;
+      overflow: hidden;
+      background: var(--bg);
+      min-width: 0;
+      min-height: 0;
+    }
+    #scene {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+    #scene.dragging { cursor: grabbing; }
+    #scene.pointer { cursor: pointer; }
+
+    .stage-hint {
+      position: absolute;
+      left: 14px;
+      top: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+      max-width: calc(100% - 360px);
+    }
+    .hint-pill {
+      pointer-events: none;
+      background: color-mix(in srgb, var(--surface) 88%, transparent);
+      backdrop-filter: blur(6px);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .legend {
+      position: absolute;
+      left: 14px;
+      bottom: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      background: color-mix(in srgb, var(--surface) 90%, transparent);
+      backdrop-filter: blur(6px);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+    .swatch {
+      width: 14px;
+      height: 3px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+    .swatch.dashed {
+      background: none;
+      border-top: 2px dashed var(--amber);
+      height: 0;
+    }
+
+    .zoom-controls {
+      position: absolute;
+      right: 14px;
+      bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: color-mix(in srgb, var(--surface) 90%, transparent);
+      backdrop-filter: blur(6px);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 4px;
+    }
+    .zoom-controls button { border-color: transparent; background: transparent; padding: 5px 9px; }
+    .zoom-controls button:hover { background: var(--surface-alt); }
+
+    /* Inspector Card */
+    .inspector {
+      position: absolute;
+      top: 12px;
+      right: 14px;
+      width: 316px;
+      max-height: calc(100% - 70px);
+      overflow-y: auto;
+      background: color-mix(in srgb, var(--surface) 96%, transparent);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: var(--shadow);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 15;
+    }
+    .inspector.hidden { display: none; }
+    .insp-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .insp-crumb {
+      font-size: 12px;
+      color: var(--text-subtle);
+      margin-bottom: 2px;
+    }
+    .insp-title {
+      font-size: 14px;
+      font-weight: 600;
+      margin: 0;
+      line-height: 1.3;
+    }
+    .insp-role {
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+      margin: 0;
+    }
+    .op-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .op-item {
+      font: 12px/1.35 var(--font-mono);
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 4px 8px;
+      overflow-wrap: anywhere;
+    }
+    .kv-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .kv-table td {
+      padding: 4px 0;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    .kv-table tr:last-child td { border-bottom: 0; }
+    .kv-table td:first-child { color: var(--text-subtle); padding-right: 10px; white-space: nowrap; }
+    .kv-table td:last-child {
+      font-family: var(--font-mono);
+      color: var(--text);
+      text-align: right;
+      overflow-wrap: anywhere;
+    }
+
+    /* YAML Modal Fallback */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+      padding: 16px;
+    }
+    .modal-backdrop.hidden { display: none; }
+    .modal-card {
+      width: min(560px, 100%);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: var(--shadow);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .modal-card textarea {
+      width: 100%;
+      height: 300px;
+      resize: vertical;
+      font: 12px/1.45 var(--font-mono);
+      color: var(--text);
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+    }
+
+    @media (max-width: 820px) {
+      .workspace { grid-template-columns: 0px minmax(0, 1fr); }
+      .workspace.mobile-open .sidebar {
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: min(310px, 88vw);
+        z-index: 30;
+        box-shadow: var(--shadow);
+        padding: 12px 14px 28px;
+        border-right: 1px solid var(--border);
+      }
+      .topbar-right .hide-sm { display: none; }
+      .inspector { width: min(300px, calc(100% - 28px)); }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="btn-sidebar" class="ghost" title="Toggle controls drawer">☰ Controls</button>
+        <span class="brand">GGRD-SP Schematic</span>
+        <span class="sep"></span>
+        <select id="model-select" aria-label="Select model architecture"></select>
+        <select id="preset-select" aria-label="Select configuration preset" class="hide-sm">
+          <option value="defaults">Config Defaults</option>
+        </select>
+        <span id="homo-badge" class="badge homo" style="display:none;">1-Homo</span>
+      </div>
+      <div class="topbar-right">
+        <button id="btn-camera" class="active" title="Toggle 3D Isometric / 2D Flat view">3D</button>
+        <button id="btn-expand-all" class="hide-sm" title="Expand all macro blocks">Expand All</button>
+        <button id="btn-collapse-all" class="hide-sm" title="Collapse all macro blocks">Collapse All</button>
+        <button id="btn-fit" title="Fit diagram to viewport">Fit</button>
+        <button id="btn-copy-yaml" title="Copy active configuration as YAML">Copy YAML</button>
+        <button id="btn-theme" title="Switch Light / Dark theme">Dark</button>
+      </div>
+    </header>
+
+    <div id="workspace" class="workspace">
+      <aside id="sidebar" class="sidebar" aria-label="Model configuration controls"></aside>
+      <div class="stage-wrap">
+        <canvas id="scene" aria-label="Interactive 3D model architecture diagram"></canvas>
+        <div class="stage-hint">
+          <span id="stage-hint-text" class="hint-pill">Drag to orbit · Scroll to zoom · Click block to expand / inspect</span>
+        </div>
+        <div class="legend" aria-hidden="true">
+          <span class="legend-item"><span class="swatch" style="background:var(--text-muted)"></span>Data Flow</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--teal)"></span>Shortcut</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--indigo)"></span>Multi-Scale Skip</span>
+          <span class="legend-item"><span class="swatch dashed"></span>FiLM</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--sky)"></span>Wrapper</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--rose)"></span>Stage 11 Residual</span>
+        </div>
+        <div class="zoom-controls">
+          <button id="btn-zoom-out" aria-label="Zoom out">−</button>
+          <button id="btn-zoom-in" aria-label="Zoom in">+</button>
+        </div>
+        <aside id="inspector" class="inspector hidden" aria-live="polite"></aside>
+      </div>
+    </div>
+  </div>
+
+  <div id="yaml-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Exported YAML">
+    <div class="modal-card">
+      <div class="ctrl-inline">
+        <strong>Active Experiment YAML</strong>
+        <button id="btn-close-modal" class="ghost">Close</button>
+      </div>
+      <textarea id="yaml-textarea" readonly></textarea>
+      <div class="ctrl-inline" style="justify-content:flex-end;">
+        <button id="btn-select-yaml">Select All</button>
+      </div>
+    </div>
+  </div>
+
+  <script id="model-schematic-data" type="application/json">__MODEL_SCHEMATIC_JSON__</script>
+  <script>
+    "use strict";
+
+    // =========================================================================
+    // 1. Payload Loading & Global State
+    // =========================================================================
+    const DATA = JSON.parse(document.getElementById("model-schematic-data").textContent);
+
+    const FILM_FLAG_LABELS = [
+      ["encode_die", "Die ID"],
+      ["encode_die_position", "Die (x, y)"],
+      ["encode_tool", "Tool"],
+      ["encode_region", "Region"],
+      ["encode_elements", "Elements"],
+      ["encode_flux", "Flux"],
+      ["encode_time", "Time"],
+      ["encode_relative_intensity", "Rel. Int."],
+      ["encode_energy", "Energy"],
+      ["encode_thickness", "Thickness"],
+      ["encode_temperature", "Temp."],
+    ];
+
+    const appState = {
+      modelId: DATA.initial_model,
+      preset: DATA.initial_preset || "defaults",
+      cfg: null,
+      expanded: new Set(),
+      selectedId: null,
+      hoveredId: null,
+      hoveredCollapseId: null,
+      cameraMode: "3d",
+      theme: "light",
+      filmFlagsOpen: false,
+      listErrors: {},
+      scene: { nodes: [], containers: [], edges: [], bounds: null },
+      camera: {
+        yaw: -0.48,
+        pitch: 0.54,
+        targetYaw: -0.48,
+        targetPitch: 0.54,
+        zoom: 1.0,
+        targetZoom: 1.0,
+        panX: 0,
+        panY: 0,
+        targetPanX: 0,
+        targetPanY: 0,
+      },
+      savedFilmShortcut: null,
+      fontSans: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, Helvetica, Arial, sans-serif',
+      hitBoxes: [],
+      collapsePills: [],
+    };
+
+    function deepClone(obj) {
+      return JSON.parse(JSON.stringify(obj));
+    }
+
+    function getModelMeta(modelId) {
+      return DATA.models[modelId || appState.modelId];
+    }
+
+    function loadModelState(modelId, presetMode) {
+      const meta = getModelMeta(modelId);
+      appState.modelId = meta.id;
+      appState.preset = presetMode || "defaults";
+      if (
+        appState.preset === "experiment" &&
+        DATA.experiment_preset &&
+        DATA.experiment_preset.model_type === meta.id
+      ) {
+        appState.cfg = deepClone(DATA.experiment_preset.state);
+      } else {
+        appState.preset = "defaults";
+        appState.cfg = deepClone(meta.defaults);
+      }
+      appState.expanded.clear();
+      appState.selectedId = null;
+      appState.listErrors = {};
+      enforceConstraints();
+      rebuildSceneAndUI(true);
+    }
+
+    // =========================================================================
+    // 2. Constraint Solver & Exact Receptive-Field / Halo Calculations
+    // =========================================================================
+    function validTransformerHeads(asppCh, posMode) {
+      const valid = [];
+      for (let h = 1; h <= asppCh; h += 1) {
+        if (asppCh % h !== 0) continue;
+        if (posMode === "rope_and_macro" && (asppCh / h) % 2 !== 0) continue;
+        valid.push(h);
+      }
+      return valid;
+    }
+
+    function enforceConstraints() {
+      const meta = getModelMeta();
+      const spec = meta.spec;
+      const g = appState.cfg.global;
+      const ds = appState.cfg.dataset;
+      const tc = appState.cfg.train_config;
+      const fc = appState.cfg.film;
+      const ss = appState.cfg.second_stage;
+      const locks = {};
+      const warnings = [];
+
+      if (!spec.supports_sliding_window) {
+        g.use_sliding_window = false;
+        locks.use_sliding_window = "Full-spectrum multi-FOV";
+      }
+      if (!spec.supports_energy_input_channels) {
+        g.use_energy_input_channels = false;
+        tc.use_energy_input_channels = false;
+        locks.use_energy_input_channels =
+          meta.id === "1homo" ? "Energy consumed natively" : "Unsupported by model";
+      } else {
+        tc.use_energy_input_channels = Boolean(g.use_energy_input_channels);
+      }
+      if (spec.is_1homo) {
+        tc.use_batch_norm = false;
+        locks.use_batch_norm = "1-homogeneity (bias=False, no BN)";
+        fc.encode_flux = false;
+        fc.encode_relative_intensity = false;
+        locks.encode_flux = "Breaks 1-homogeneity";
+        locks.encode_relative_intensity = "Breaks 1-homogeneity";
+        if (tc.activation !== "relu" && tc.activation !== "leaky_relu") {
+          tc.activation = "relu";
+        }
+      }
+      if (meta.id === "1homo") {
+        tc.shortcut = true;
+        tc.film_shortcut = false;
+        locks.shortcut = "Implicit physical identity";
+        locks.film_shortcut = "Not used by Homo1D";
+      }
+      if (!tc.use_film || !tc.shortcut) {
+        if (meta.id !== "1homo") {
+          if (tc.film_shortcut) appState.savedFilmShortcut = true;
+          tc.film_shortcut = false;
+          locks.film_shortcut = !tc.use_film ? "Requires use_film" : "Requires shortcut";
+        }
+      } else if (appState.savedFilmShortcut === true) {
+        tc.film_shortcut = true;
+        appState.savedFilmShortcut = null;
+      }
+      if (meta.id === "resnet" || meta.id === "resnet_1homo") {
+        if (tc.num_layers < 2 && tc.use_film) {
+          tc.num_layers = 2;
+        }
+      }
+      if (meta.id === "aspp_with_transformer") {
+        const heads = validTransformerHeads(tc.aspp_channel, tc.energy_pos_encoding_mode);
+        if (!heads.length) {
+          warnings.push(
+            `aspp_channel=${tc.aspp_channel} has no valid transformer_heads for rope_and_macro (head_dim must be even).`
+          );
+        } else if (!heads.includes(tc.transformer_heads)) {
+          tc.transformer_heads = heads.includes(4) ? 4 : heads[0];
+        }
+      }
+      if (ss.enabled && ss.train_config.use_film && ss.train_config.num_layers < 2) {
+        ss.train_config.num_layers = 2;
+      }
+      if (ds.stride > ds.window_size) {
+        ds.stride = ds.window_size;
+      }
+      if (g.use_sliding_window) {
+        if (["resnet", "resnet_1homo", "unet", "unet_1homo", "aspp", "aspp_1homo"].includes(meta.id)) {
+          if (tc.kernel_size > ds.window_size) {
+            warnings.push(`kernel_size (${tc.kernel_size}) exceeds window_size (${ds.window_size}).`);
+          }
+        }
+        if ((meta.id === "unet" || meta.id === "unet_1homo") && ds.window_size < Math.pow(2, tc.depth)) {
+          warnings.push(`window_size (${ds.window_size}) < 2**depth (${Math.pow(2, tc.depth)}).`);
+        }
+      }
+      appState.locks = locks;
+      appState.warnings = warnings;
+    }
+
+    function computeContextHaloRadius() {
+      const id = appState.modelId;
+      const g = appState.cfg.global;
+      const tc = appState.cfg.train_config;
+      if (!g.use_sliding_window || !tc.use_sliding_window_context_halo) return 0;
+      if (id === "resnet" || id === "resnet_1homo") {
+        return tc.num_layers * Math.floor((tc.kernel_size - 1) / 2);
+      }
+      if (id === "unet" || id === "unet_1homo") {
+        const r0 = Math.floor((tc.kernel_size - 1) / 2);
+        if (r0 === 0) return 0;
+        const stepMax = Math.pow(2, tc.depth);
+        let sumLevels = 0;
+        for (let i = 0; i < tc.depth; i += 1) {
+          sumLevels += (4 * r0 + 1) * Math.pow(2, i);
+        }
+        const rawRf = 2 * r0 * stepMax + sumLevels;
+        return Math.ceil(rawRf / stepMax) * stepMax;
+      }
+      if (id === "aspp" || id === "aspp_1homo") {
+        const r0 = Math.floor((tc.kernel_size - 1) / 2);
+        const hBack = r0 + tc.multi_grid.reduce((acc, d) => acc + 2 * d * r0, 0);
+        const maxRate = tc.aspp_rates.length ? Math.max(...tc.aspp_rates) : 0;
+        return hBack + maxRate * r0;
+      }
+      return 0;
+    }
+
+    function isInternalFilmActive() {
+      const tc = appState.cfg.train_config;
+      if (!tc.use_film) return false;
+      if (tc.film_shortcut && !tc.film_internal_layers) return false;
+      return true;
+    }
+
+    function countActiveFilmInputDim() {
+      const fc = appState.cfg.film;
+      const specs = [
+        ["encode_die", "N (dies)"],
+        ["encode_die_position", "2"],
+        ["encode_tool", "2×T"],
+        ["encode_region", "R"],
+        ["encode_elements", "E"],
+        ["encode_flux", "1"],
+        ["encode_time", "1"],
+        ["encode_relative_intensity", "1"],
+        ["encode_energy", "2"],
+        ["encode_thickness", "1"],
+        ["encode_temperature", "1"],
+      ];
+      return specs.filter(([k]) => Boolean(fc[k])).map(([, label]) => label);
+    }
+
+    // =========================================================================
+    // 3. Parametric Hierarchical 3D Graph Builder (All 15 Models + Wrappers)
+    // =========================================================================
+    function chHeight(ch, minH = 44, maxH = 104) {
+      const val = Math.max(1, Number(ch) || 1);
+      return Math.round(minH + Math.min(1, Math.log2(val) / 8) * (maxH - minH));
+    }
+
+    function seqDepth(ratio, base = 58) {
+      return Math.max(26, Math.round(base * Math.pow(Math.max(0.125, ratio), 0.35)));
+    }
+
+    function createGraphBuilder() {
+      const nodes = [];
+      const containers = [];
+      const edges = [];
+      let cursorX = 0;
+
+      function addNode(spec) {
+        const node = {
+          id: spec.id,
+          parentId: spec.parentId || null,
+          title: spec.title,
+          subtitle: spec.subtitle || "",
+          role: spec.role || "",
+          tone: spec.tone || "neutral",
+          kind: spec.kind || "block",
+          x: spec.x,
+          y: spec.y ?? 0,
+          z: spec.z ?? 0,
+          dx: spec.dx ?? 96,
+          dy: spec.dy ?? 56,
+          dz: spec.dz ?? 54,
+          expandable: Boolean(spec.expandable),
+          expanded: appState.expanded.has(spec.id),
+          childCount: spec.childCount ?? 0,
+          ops: spec.ops || [],
+          params: spec.params || {},
+        };
+        nodes.push(node);
+        return node;
+      }
+
+      function addEdge(from, to, type = "data", label = "", extra = {}) {
+        edges.push({ from, to, type, label, ...extra });
+      }
+
+      function placeSequential(spec, gap = 36) {
+        const dx = spec.dx ?? 98;
+        const x = cursorX + dx / 2;
+        const n = addNode({ ...spec, x, dx });
+        cursorX += dx + gap;
+        return n;
+      }
+
+      function placeContainer(id, title, subtitle, meta, childBuilder, gap = 52) {
+        const isOpen = appState.expanded.has(id);
+        if (!isOpen) {
+          const macro = placeSequential(
+            {
+              id,
+              title,
+              subtitle,
+              expandable: true,
+              childCount: meta.childCount || 0,
+              role: meta.role,
+              tone: meta.tone || "neutral",
+              dx: meta.macroDx || 124,
+              dy: meta.macroDy || 66,
+              dz: meta.macroDz || 62,
+              ops: meta.ops || [],
+              params: meta.params || {},
+            },
+            gap
+          );
+          return {
+            entryId: id,
+            exitId: id,
+            expanded: false,
+            filmAnchors: meta.filmAnchors ? meta.filmAnchors(false, []) : [id],
+            container: null,
+            node: macro,
+          };
+        }
+
+        const startX = cursorX;
+        const padX = 28;
+        cursorX += padX;
+        const childRes = childBuilder({
+          parentId: id,
+          addNode,
+          addEdge,
+          getCursorX: () => cursorX,
+          setCursorX: (v) => {
+            cursorX = v;
+          },
+        });
+        const innerNodes = nodes.filter((n) => n.parentId === id);
+        let minX = startX;
+        let maxX = cursorX;
+        let minY = -36;
+        let maxY = 36;
+        let minZ = -40;
+        let maxZ = 40;
+        if (innerNodes.length > 0) {
+          minX = Math.min(...innerNodes.map((n) => n.x - n.dx / 2)) - 26;
+          maxX = Math.max(...innerNodes.map((n) => n.x + n.dx / 2)) + 26;
+          minY = Math.min(...innerNodes.map((n) => n.y - n.dy / 2)) - 20;
+          maxY = Math.max(...innerNodes.map((n) => n.y + n.dy / 2)) + 26;
+          minZ = Math.min(...innerNodes.map((n) => n.z - n.dz / 2)) - 26;
+          maxZ = Math.max(...innerNodes.map((n) => n.z + n.dz / 2)) + 26;
+        }
+        const container = {
+          id,
+          title,
+          subtitle,
+          tone: meta.tone || "neutral",
+          x: (minX + maxX) / 2,
+          y: (minY + maxY) / 2,
+          z: (minZ + maxZ) / 2,
+          dx: maxX - minX,
+          dy: maxY - minY,
+          dz: maxZ - minZ,
+          role: meta.role,
+          ops: meta.ops || [],
+          params: meta.params || {},
+        };
+        containers.push(container);
+        cursorX = maxX + gap;
+        return {
+          entryId: childRes.entryId,
+          exitId: childRes.exitId,
+          expanded: true,
+          filmAnchors: meta.filmAnchors
+            ? meta.filmAnchors(true, childRes)
+            : childRes.filmAnchors || [childRes.entryId],
+          container,
+          extra: childRes,
+        };
+      }
+
+      return {
+        nodes,
+        containers,
+        edges,
+        addNode,
+        addEdge,
+        placeSequential,
+        placeContainer,
+        getCursorX: () => cursorX,
+        setCursorX: (v) => {
+          cursorX = v;
+        },
+      };
+    }
+
+    function convLayerOps(inCh, outCh, k, d, padMode, bias, bn, act, dropout, hasFilm, scaleOnly, leakySlope = 0.1) {
+      const ops = [];
+      const pad = Math.floor(((k - 1) * d) / 2);
+      if (pad > 0 && padMode === "reflect") {
+        ops.push(`SafeReflectionPad1d(pad=${pad})`);
+      }
+      ops.push(
+        `Conv1d(${inCh} → ${outCh}, k=${k}, dilation=${d}${pad > 0 && padMode !== "reflect" ? `, pad=${pad}` : ""}, bias=${bias})`
+      );
+      if (bn) ops.push(`SafeBatchNorm1d(${outCh})`);
+      if (hasFilm) ops.push(scaleOnly ? "FiLM: γ · h (scale-only)" : "FiLM: γ · h + β");
+      if (act) ops.push(`${act === "leaky_relu" ? `LeakyReLU(${leakySlope})` : "ReLU"}(inplace=True)`);
+      if (dropout > 0) ops.push(`Dropout(p=${dropout})`);
+      return ops;
+    }
+
+    function buildCoreModel(gb, ctx) {
+      const id = appState.modelId;
+      if (id === "resnet" || id === "resnet_1homo") return buildResNet(gb, ctx);
+      if (id === "unet" || id === "unet_1homo") return buildUNet(gb, ctx);
+      if (id === "aspp" || id === "aspp_1homo") return buildASPP(gb, ctx);
+      if (id === "aspp_with_transformer") return buildASPPTransformer(gb, ctx);
+      if (id === "fpn") return buildFPN(gb, ctx);
+      if (id === "inception_time") return buildInception(gb, ctx);
+      if (id === "tcn") return buildTCN(gb, ctx);
+      if (id === "1homo") return buildHomo1D(gb, ctx);
+      if (id === "mlp" || id === "mlp_1homo") return buildMLP(gb, ctx, false);
+      return buildMLP(gb, ctx, true);
+    }
+
+    function buildResNet(gb, ctx) {
+      const { tc, is1Homo, stemCh, effLen, filmActive } = ctx;
+      const ch = tc.resnet_channel;
+      const k = tc.kernel_size;
+      const nLayers = tc.num_layers;
+      const bias = !is1Homo;
+      const bn = !is1Homo && tc.use_batch_norm;
+
+      const block = gb.placeContainer(
+        "resnet_stack",
+        "Residual Conv Stack",
+        `${nLayers} CNN layers · ${ch}ch`,
+        {
+          childCount: nLayers,
+          macroDx: 132,
+          macroDy: chHeight(ch),
+          macroDz: seqDepth(1.0),
+          role: "Length-preserving 1D convolutional stack predicting the tool-to-tool delta spectrum Δ(x).",
+          ops: [
+            `${nLayers - 1} × Hidden Conv1d(${ch}ch, k=${k})`,
+            `Output Conv1d(${ch} → 1, k=${k})`,
+          ],
+          params: {
+            num_layers: nLayers,
+            resnet_channel: ch,
+            kernel_size: k,
+            padding_mode: tc.padding_mode,
+            bias,
+            use_batch_norm: bn,
+            dropout: tc.dropout,
+            film_mode: filmActive ? (is1Homo ? "scale-only γ" : "affine γ·h+β") : "off",
+            shape: `(B, ${stemCh}, ${effLen}${ctx.halo > 0 ? `+${2 * ctx.halo}` : ""}) → (B, 1, ${effLen})`,
+          },
+          filmAnchors: (open, c) => (open ? c.filmAnchors : ["resnet_stack"]),
+        },
+        (c) => {
+          let prev = null;
+          const filmTargets = [];
+          for (let i = 0; i < nLayers; i += 1) {
+            const isOut = i === nLayers - 1;
+            const inC = i === 0 ? stemCh : ch;
+            const outC = isOut ? 1 : ch;
+            const nodeId = isOut ? "resnet_out" : `resnet_h_${i}`;
+            const n = gb.placeSequential(
+              {
+                id: nodeId,
+                parentId: c.parentId,
+                title: isOut ? "Output Conv" : `CNN Block ${i + 1}`,
+                subtitle: `${inC}→${outC}ch · k=${k}`,
+                dx: 108,
+                dy: chHeight(isOut ? 12 : ch, 40, 88),
+                dz: 50,
+                role: isOut
+                  ? "Projects hidden feature maps back to a single residual intensity channel."
+                  : `Hidden conv layer ${i + 1} extracting local spectral shifts and broadening.`,
+                ops: convLayerOps(
+                  inC, outC, k, 1, tc.padding_mode, bias,
+                  isOut ? false : bn,
+                  isOut ? null : "relu",
+                  isOut ? 0 : tc.dropout,
+                  !isOut && filmActive,
+                  is1Homo
+                ),
+                params: {
+                  in_channels: inC,
+                  out_channels: outC,
+                  kernel_size: k,
+                  dilation: 1,
+                  padding_mode: tc.padding_mode,
+                  bias,
+                  batch_norm: isOut ? false : bn,
+                  dropout: isOut ? 0 : tc.dropout,
+                  shape: `(B, ${outC}, ${effLen}${ctx.halo > 0 ? " (halo cropped at out)" : ""})`,
+                },
+              },
+              38
+            );
+            if (prev) gb.addEdge(prev, nodeId, "data");
+            prev = nodeId;
+            if (!isOut && filmActive) filmTargets.push(nodeId);
+          }
+          return {
+            entryId: nLayers > 1 ? "resnet_h_0" : "resnet_out",
+            exitId: "resnet_out",
+            filmAnchors: filmTargets,
+          };
+        }
+      );
+
+      gb.addEdge(ctx.prevId, block.entryId, "data");
+      return { exitId: block.exitId, filmTargets: filmActive ? block.filmAnchors : [] };
+    }
+
+    function buildUNet(gb, ctx) {
+      const { tc, is1Homo, stemCh, effLen, filmActive } = ctx;
+      const base = tc.unet_channel;
+      const depth = tc.depth;
+      const k = tc.kernel_size;
+      const bias = !is1Homo;
+      const bn = !is1Homo && tc.use_batch_norm;
+      const botCh = base * Math.pow(2, depth);
+      const botLen = Math.max(1, Math.floor(effLen / Math.pow(2, depth)));
+
+      const enc = gb.placeContainer(
+        "unet_enc",
+        "Encoder Path",
+        `${depth} levels · ${base}→${base * Math.pow(2, depth - 1)}ch`,
+        {
+          childCount: depth,
+          macroDx: 118,
+          macroDy: chHeight(base * Math.pow(2, Math.max(0, depth - 1))),
+          macroDz: seqDepth(1.0),
+          role: "Contracting pathway capturing multi-scale peak and background features via MaxPool1d(2).",
+          ops: [`${depth} × [UNetConvBlock1D (2×Conv) + MaxPool1d(2)]`],
+          params: {
+            depth,
+            base_channels: base,
+            kernel_size: k,
+            padding_mode: tc.padding_mode,
+            bias,
+            use_batch_norm: bn,
+            activation: tc.activation,
+          },
+        },
+        (c) => {
+          let prev = null;
+          const levelIds = [];
+          for (let i = 0; i < depth; i += 1) {
+            const inC = i === 0 ? stemCh : base * Math.pow(2, i - 1);
+            const outC = base * Math.pow(2, i);
+            const ratio = 1 / Math.pow(2, i);
+            const lvlLen = Math.max(1, Math.floor(effLen * ratio));
+            const lid = `unet_enc_${i}`;
+            gb.placeSequential(
+              {
+                id: lid,
+                parentId: c.parentId,
+                title: `Enc Level ${i}`,
+                subtitle: `${outC}ch · L=${lvlLen}`,
+                dx: 84,
+                dy: chHeight(outC, 38, 92),
+                dz: seqDepth(ratio, 56),
+                role: `Contracting stage ${i}: double 1D conv followed by MaxPool1d(stride=2).`,
+                ops: [
+                  ...convLayerOps(inC, outC, k, 1, tc.padding_mode, bias, bn, tc.activation, tc.dropout, false, is1Homo),
+                  ...convLayerOps(outC, outC, k, 1, tc.padding_mode, bias, bn, tc.activation, 0, false, is1Homo),
+                  "MaxPool1d(kernel_size=2, stride=2)",
+                ],
+                params: {
+                  in_channels: inC,
+                  out_channels: outC,
+                  kernel_size: k,
+                  pool: "MaxPool1d(2, 2)",
+                  shape: `(B, ${outC}, ${lvlLen})`,
+                },
+              },
+              22
+            );
+            if (prev) gb.addEdge(prev, lid, "data");
+            prev = lid;
+            levelIds.push(lid);
+          }
+          return { entryId: levelIds[0], exitId: levelIds[levelIds.length - 1], levelIds };
+        },
+        32
+      );
+
+      gb.addEdge(ctx.prevId, enc.entryId, "data");
+
+      const bot = gb.placeSequential(
+        {
+          id: "unet_bottleneck",
+          title: "Bottleneck",
+          subtitle: `${botCh}ch · L=${botLen}`,
+          dx: 96,
+          dy: chHeight(botCh, 56, 108),
+          dz: seqDepth(1 / Math.pow(2, depth), 56),
+          role: "Deepest coarse-scale context block; target site for optional FiLM modulation.",
+          ops: [
+            ...convLayerOps(base * Math.pow(2, depth - 1), botCh, k, 1, tc.padding_mode, bias, bn, tc.activation, tc.dropout, false, is1Homo),
+            ...convLayerOps(botCh, botCh, k, 1, tc.padding_mode, bias, bn, tc.activation, 0, false, is1Homo),
+            ...(filmActive ? [is1Homo ? "FiLM (post-block): γ · h" : "FiLM (post-block): γ · h + β"] : []),
+          ],
+          params: {
+            channels: botCh,
+            kernel_size: k,
+            bias,
+            use_batch_norm: bn,
+            film: filmActive ? (is1Homo ? "scale-only γ" : "affine γ·h+β") : "off",
+            shape: `(B, ${botCh}, ${botLen})`,
+          },
+        },
+        32
+      );
+      gb.addEdge(enc.exitId, bot.id, "data");
+
+      const dec = gb.placeContainer(
+        "unet_dec",
+        "Decoder Path",
+        `${depth} levels · upsample + skip`,
+        {
+          childCount: depth,
+          macroDx: 118,
+          macroDy: chHeight(base * Math.pow(2, Math.max(0, depth - 1))),
+          macroDz: seqDepth(1.0),
+          role: "Expanding pathway restoring full spectral resolution by concatenating encoder skips.",
+          ops: [`${depth} × [Linear Upsample + 1×1 UpConv + Concat + UNetConvBlock1D]`],
+          params: {
+            depth,
+            kernel_size: k,
+            upsample: "linear (align_corners=False)",
+            bias,
+            use_batch_norm: bn,
+          },
+        },
+        (c) => {
+          let prev = null;
+          const levelIds = [];
+          for (let i = depth - 1; i >= 0; i -= 1) {
+            const skipCh = base * Math.pow(2, i);
+            const ratio = 1 / Math.pow(2, i);
+            const lvlLen = Math.max(1, Math.floor(effLen * ratio));
+            const lid = `unet_dec_${i}`;
+            gb.placeSequential(
+              {
+                id: lid,
+                parentId: c.parentId,
+                title: `Dec Level ${i}`,
+                subtitle: `${skipCh}ch · L=${lvlLen}`,
+                dx: 84,
+                dy: chHeight(skipCh, 38, 92),
+                dz: seqDepth(ratio, 56),
+                role: `Upsamples coarse features, fuses skip from Enc Level ${i}, then runs double conv.`,
+                ops: [
+                  `F.interpolate(size=${lvlLen}, mode='linear')`,
+                  `Conv1d(${skipCh * 2} → ${skipCh}, k=1, bias=${bias})`,
+                  `Concat([up, skip_${i}]) → ${skipCh * 2}ch`,
+                  ...convLayerOps(skipCh * 2, skipCh, k, 1, tc.padding_mode, bias, bn, tc.activation, tc.dropout, false, is1Homo),
+                  ...convLayerOps(skipCh, skipCh, k, 1, tc.padding_mode, bias, bn, tc.activation, 0, false, is1Homo),
+                ],
+                params: {
+                  in_channels: skipCh * 2,
+                  out_channels: skipCh,
+                  kernel_size: k,
+                  shape: `(B, ${skipCh}, ${lvlLen})`,
+                },
+              },
+              22
+            );
+            if (prev) gb.addEdge(prev, lid, "data");
+            prev = lid;
+            levelIds.push({ i, id: lid });
+          }
+          return { entryId: levelIds[0].id, exitId: levelIds[levelIds.length - 1].id, levelIds };
+        },
+        30
+      );
+
+      gb.addEdge(bot.id, dec.entryId, "data");
+      if (enc.expanded && dec.expanded) {
+        for (const item of dec.extra.levelIds) {
+          gb.addEdge(`unet_enc_${item.i}`, item.id, "skip", `skip ${item.i}`, { archY: 28 + item.i * 16 });
+        }
+      } else if (enc.expanded && !dec.expanded) {
+        gb.addEdge("unet_enc", "unet_dec", "skip", `${depth} skips`, { archY: 54 });
+      } else if (!enc.expanded && dec.expanded) {
+        gb.addEdge("unet_enc", "unet_dec", "skip", `${depth} skips`, { archY: 54 });
+      } else {
+        gb.addEdge("unet_enc", "unet_dec", "skip", `${depth} skips`, { archY: 54 });
+      }
+
+      const head = gb.placeSequential(
+        {
+          id: "unet_head",
+          title: "1×1 Head",
+          subtitle: `${base}→1ch`,
+          dx: 76,
+          dy: 40,
+          dz: 46,
+          role: "Pointwise 1×1 convolution producing the residual spectrum Δ(x).",
+          ops: [`Conv1d(${base} → 1, k=1, bias=${bias})`],
+          params: { in_channels: base, out_channels: 1, kernel_size: 1, bias, shape: `(B, 1, ${effLen})` },
+        },
+        34
+      );
+      gb.addEdge(dec.exitId, head.id, "data");
+      return { exitId: head.id, filmTargets: filmActive ? [bot.id] : [] };
+    }
+
+    function buildResNetBackbone(gb, id, parentId, inCh, outCh, multiGrid, k, tc, bias, bn) {
+      return gb.placeContainer(
+        id,
+        "Multi-Grid Backbone",
+        `${outCh}ch · grid [${multiGrid.join(",")}]`,
+        {
+          childCount: 1 + multiGrid.length,
+          macroDx: 122,
+          macroDy: chHeight(outCh),
+          macroDz: seqDepth(1.0),
+          role: "ResNet 1D stem followed by dilated residual blocks matching multi_grid rates.",
+          ops: [
+            `Stem Conv1d(${inCh} → ${outCh}, k=${k})`,
+            ...multiGrid.map((r) => `ResidualBlock1D(${outCh}ch, k=${k}, dilation=${r})`),
+          ],
+          params: {
+            in_channels: inCh,
+            out_channels: outCh,
+            multi_grid: `[${multiGrid.join(", ")}]`,
+            kernel_size: k,
+            padding_mode: tc.padding_mode,
+            bias,
+            use_batch_norm: bn,
+          },
+          filmAnchors: (open, c) => (open ? [c.exitId] : [id]),
+        },
+        (c) => {
+          const stemId = `${id}_stem`;
+          gb.placeSequential(
+            {
+              id: stemId,
+              parentId: c.parentId,
+              title: "Stem Conv",
+              subtitle: `${inCh}→${outCh}ch · k=${k}`,
+              dx: 98,
+              dy: chHeight(outCh, 42, 82),
+              dz: 48,
+              role: "Initial 1D convolution lifting raw input into backbone channel space.",
+              ops: convLayerOps(inCh, outCh, k, 1, tc.padding_mode, bias, bn, "relu", 0, false, !bias),
+              params: { in_channels: inCh, out_channels: outCh, kernel_size: k, dilation: 1, bias },
+            },
+            34
+          );
+          let prev = stemId;
+          multiGrid.forEach((rate, idx) => {
+            const bid = `${id}_rb_${idx}`;
+            gb.placeSequential(
+              {
+                id: bid,
+                parentId: c.parentId,
+                title: `ResBlock d=${rate}`,
+                subtitle: `${outCh}ch · k=${k}`,
+                dx: 102,
+                dy: chHeight(outCh, 42, 82),
+                dz: 48,
+                role: `Dilated residual block (dilation=${rate}) with two conv layers and identity skip.`,
+                ops: [
+                  ...convLayerOps(outCh, outCh, k, rate, tc.padding_mode, bias, bn, "relu", tc.dropout, false, !bias),
+                  ...convLayerOps(outCh, outCh, k, rate, tc.padding_mode, bias, bn, null, 0, false, !bias),
+                  "Add(x) → ReLU",
+                ],
+                params: { channels: outCh, kernel_size: k, dilation: rate, bias, batch_norm: bn },
+              },
+              34
+            );
+            gb.addEdge(prev, bid, "data");
+            gb.addEdge(bid, bid, "local_skip", "skip");
+            prev = bid;
+          });
+          return { entryId: stemId, exitId: prev };
+        },
+        32
+      );
+    }
+
+    function buildASPPBranchesExpanded(gb, c, prefix, inCh, outCh, rates, k, tc, bias, bn, includeProject, projectFilm) {
+      const branchDefs = [
+        { id: `${prefix}_1x1`, title: "1×1 Conv", sub: `${outCh}ch`, bias: false, ops: convLayerOps(inCh, outCh, 1, 1, tc.padding_mode, false, bn, "relu", 0, false, !bias), role: "Pointwise local feature projection." },
+        ...rates.map((r, i) => ({
+          id: `${prefix}_r${i}`,
+          title: `Atrous r=${r}`,
+          sub: `${outCh}ch · k=${k}`,
+          bias,
+          ops: convLayerOps(inCh, outCh, k, r, tc.padding_mode, bias, bn, "relu", 0, false, !bias),
+          role: `Dilated convolution branch with dilation rate ${r}.`,
+        })),
+        {
+          id: `${prefix}_gap`,
+          title: "Global AvgPool",
+          sub: `${outCh}ch`,
+          bias: false,
+          ops: [
+            "AdaptiveAvgPool1d(1)",
+            `Conv1d(${inCh} → ${outCh}, k=1, bias=False)`,
+            ...(bn ? [`SafeBatchNorm1d(${outCh})`] : []),
+            "ReLU(inplace=True)",
+            "Expand to L",
+          ],
+          role: "Global context branch preventing degenerate edge filters.",
+        },
+      ];
+
+      const colX = c.getCursorX() + 56;
+      const spreadZ = 92;
+      const startZ = -((branchDefs.length - 1) * spreadZ) / 2;
+      const branchIds = [];
+      branchDefs.forEach((b, idx) => {
+        gb.addNode({
+          id: b.id,
+          parentId: c.parentId,
+          title: b.title,
+          subtitle: b.sub,
+          role: b.role,
+          x: colX,
+          y: 0,
+          z: startZ + idx * spreadZ,
+          dx: 102,
+          dy: 38,
+          dz: 42,
+          ops: b.ops,
+          params: {
+            in_channels: inCh,
+            out_channels: outCh,
+            kernel_size: b.title.includes("Atrous") ? k : 1,
+            bias: b.bias,
+          },
+        });
+        branchIds.push(b.id);
+      });
+      c.setCursorX(colX + 51 + 40);
+
+      if (!includeProject) {
+        return { entryId: branchIds, exitId: branchIds, branchIds };
+      }
+
+      const projId = `${prefix}_project`;
+      gb.placeSequential(
+        {
+          id: projId,
+          parentId: c.parentId,
+          title: "Concat + 1×1",
+          subtitle: `${outCh * branchDefs.length}→${outCh}ch`,
+          dx: 90,
+          dy: chHeight(outCh, 48, 88),
+          dz: 52,
+          role: "Concatenates all 5 FOV branches and projects back to aspp_channel.",
+          ops: [
+            `Concat(5 branches) → ${outCh * branchDefs.length}ch`,
+            `Conv1d(${outCh * branchDefs.length} → ${outCh}, k=1, bias=False)`,
+            ...(bn ? [`SafeBatchNorm1d(${outCh})`] : []),
+            ...(projectFilm ? [!bias ? "FiLM: γ · h (scale-only)" : "FiLM: γ · h + β"] : []),
+            "ReLU(inplace=True)",
+            ...(tc.dropout > 0 ? [`Dropout(p=${tc.dropout})`] : []),
+          ],
+          params: {
+            in_channels: outCh * branchDefs.length,
+            out_channels: outCh,
+            kernel_size: 1,
+            film: projectFilm ? (!bias ? "scale-only γ" : "affine γ·h+β") : "off",
+          },
+        },
+        14
+      );
+      branchIds.forEach((bid) => gb.addEdge(bid, projId, "data"));
+      return { entryId: branchIds, exitId: projId, branchIds, projId };
+    }
+
+    function connectFromTo(gb, from, to, type = "data") {
+      const froms = Array.isArray(from) ? from : [from];
+      const tos = Array.isArray(to) ? to : [to];
+      froms.forEach((f) => tos.forEach((t) => gb.addEdge(f, t, type)));
+    }
+
+    function buildASPP(gb, ctx) {
+      const { tc, is1Homo, stemCh, effLen, filmActive } = ctx;
+      const bCh = tc.aspp_backbone_channel;
+      const aCh = tc.aspp_channel;
+      const k = tc.kernel_size;
+      const bias = !is1Homo;
+      const bn = !is1Homo && tc.use_batch_norm;
+
+      const back = buildResNetBackbone(gb, "aspp_backbone", null, stemCh, bCh, tc.multi_grid, k, tc, bias, bn);
+      connectFromTo(gb, ctx.prevId, back.entryId, "data");
+
+      const aspp = gb.placeContainer(
+        "aspp_module",
+        "ASPP Pyramid",
+        `5 branches · r=[${tc.aspp_rates.join(",")}]`,
+        {
+          childCount: 6,
+          macroDx: 120,
+          macroDy: chHeight(aCh),
+          macroDz: 84,
+          role: "Captures pointwise, 3 atrous multi-scale, and global context in parallel before 1×1 fusion.",
+          ops: [
+            `1×1 + Atrous [${tc.aspp_rates.join(", ")}] + GlobalAvgPool`,
+            `Concat(${5 * aCh}) → Conv1d(${aCh}, k=1)`,
+          ],
+          params: {
+            in_channels: bCh,
+            out_channels: aCh,
+            aspp_rates: `[${tc.aspp_rates.join(", ")}]`,
+            kernel_size: k,
+            bias,
+            use_batch_norm: bn,
+          },
+          filmAnchors: (open, c) => (open ? [c.projId] : ["aspp_module"]),
+        },
+        (c) => buildASPPBranchesExpanded(gb, c, "aspp", bCh, aCh, tc.aspp_rates, k, tc, bias, bn, true, filmActive),
+        34
+      );
+      connectFromTo(gb, back.exitId, aspp.entryId, "data");
+
+      const head = gb.placeSequential(
+        {
+          id: "aspp_head",
+          title: "1×1 Head",
+          subtitle: `${aCh}→1ch`,
+          dx: 76,
+          dy: 40,
+          dz: 46,
+          role: "Final 1×1 projection yielding residual delta spectrum Δ(x).",
+          ops: [`Conv1d(${aCh} → 1, k=1, bias=${bias})`],
+          params: { in_channels: aCh, out_channels: 1, kernel_size: 1, bias, shape: `(B, 1, ${effLen})` },
+        },
+        34
+      );
+      connectFromTo(gb, aspp.exitId, head.id, "data");
+      const filmTargets = filmActive ? [...back.filmAnchors, ...aspp.filmAnchors] : [];
+      return { exitId: head.id, filmTargets };
+    }
+
+    function buildASPPTransformer(gb, ctx) {
+      const { tc, stemCh, effLen, filmActive } = ctx;
+      const bCh = tc.aspp_backbone_channel;
+      const aCh = tc.aspp_channel;
+      const k = tc.kernel_size;
+      const bn = tc.use_batch_norm;
+      const heads = tc.transformer_heads;
+      const ffnDim = aCh * tc.transformer_feedforward_multiplier;
+      const useRope = tc.energy_pos_encoding_mode === "rope_and_macro";
+
+      const back = buildResNetBackbone(gb, "at_backbone", null, stemCh, bCh, tc.multi_grid, k, tc, true, bn);
+      connectFromTo(gb, ctx.prevId, back.entryId, "data");
+
+      const aspp = gb.placeContainer(
+        "at_aspp",
+        "Uncollapsed ASPP",
+        `5 stacked FOV · (B,5,${aCh},L)`,
+        {
+          childCount: 5,
+          macroDx: 118,
+          macroDy: chHeight(aCh),
+          macroDz: 84,
+          role: "Parallel 5-branch ASPP extractor preserving each FOV as a separate token for attention.",
+          ops: [`Stack([1×1, Atrous ${tc.aspp_rates.join("/")}, GAP]) → (B, 5, ${aCh}, L)`],
+          params: { in_channels: bCh, out_channels: aCh, aspp_rates: `[${tc.aspp_rates.join(", ")}]`, kernel_size: k },
+        },
+        (c) => buildASPPBranchesExpanded(gb, c, "at_br", bCh, aCh, tc.aspp_rates, k, tc, true, bn, false, false),
+        30
+      );
+      connectFromTo(gb, back.exitId, aspp.entryId, "data");
+
+      const fov = gb.placeContainer(
+        "at_fov",
+        "Cross-FOV Transformer",
+        `${tc.fov_transformer_layers}L · ${heads}H`,
+        {
+          childCount: tc.fov_transformer_layers + 2,
+          macroDx: 122,
+          macroDy: chHeight(aCh),
+          macroDz: 60,
+          role: "Attends across the 5 FOV tokens at every energy point, then pools via softmax gate.",
+          ops: [
+            `Add FOV Scale Embedding (1, 5, ${aCh})`,
+            `${tc.fov_transformer_layers} × PreNormTransformerBlock(${aCh}, ${heads}H, FFN=${ffnDim})`,
+            "Softmax FOV Attention Pool → (B, C, L)",
+          ],
+          params: {
+            layers: tc.fov_transformer_layers,
+            heads,
+            d_model: aCh,
+            dim_feedforward: ffnDim,
+            dropout: tc.transformer_dropout,
+          },
+        },
+        (c) => {
+          const embId = "at_fov_emb";
+          gb.placeSequential(
+            {
+              id: embId,
+              parentId: c.parentId,
+              title: "FOV Embed",
+              subtitle: `(1, 5, ${aCh})`,
+              dx: 78,
+              dy: 46,
+              dz: 48,
+              role: "Learnable scale embedding distinguishing each of the 5 ASPP branches.",
+              ops: [`Parameter(1, 5, ${aCh})`],
+              params: { shape: `(B·L, 5, ${aCh})` },
+            },
+            20
+          );
+          let prev = embId;
+          for (let i = 0; i < tc.fov_transformer_layers; i += 1) {
+            const lid = `at_fov_l${i}`;
+            gb.placeSequential(
+              {
+                id: lid,
+                parentId: c.parentId,
+                title: `FOV Attn ${i + 1}`,
+                subtitle: `${heads}H · FFN ${ffnDim}`,
+                dx: 84,
+                dy: chHeight(aCh, 44, 78),
+                dz: 48,
+                role: "Pre-LayerNorm multi-head self-attention across FOV scales + GELU FFN.",
+                ops: ["LayerNorm → MHA", "Residual Add", `LayerNorm → Linear(${aCh}→${ffnDim}→${aCh}) GELU`],
+                params: { heads, d_model: aCh, dim_feedforward: ffnDim, dropout: tc.transformer_dropout },
+              },
+              20
+            );
+            gb.addEdge(prev, lid, "data");
+            prev = lid;
+          }
+          const poolId = "at_fov_pool";
+          gb.placeSequential(
+            {
+              id: poolId,
+              parentId: c.parentId,
+              title: "FOV Pool",
+              subtitle: "softmax gate",
+              dx: 78,
+              dy: 46,
+              dz: 48,
+              role: "Zero-initialized softmax attention pooling collapsing 5 FOV tokens into 1 vector per point.",
+              ops: ["LayerNorm", `Linear(${aCh} → 1) → Softmax`, "Weighted Sum → (B, C, L)"],
+              params: { output_shape: `(B, ${aCh}, ${effLen})` },
+            },
+            16
+          );
+          gb.addEdge(prev, poolId, "data");
+          return { entryId: embId, exitId: poolId };
+        },
+        30
+      );
+      connectFromTo(gb, aspp.exitId, fov.entryId, "data");
+
+      let prevId = fov.exitId;
+      let filmTarget = null;
+      if (tc.use_channel_attention) {
+        const hid = Math.max(1, Math.floor(aCh / tc.channel_attention_reduction));
+        const se = gb.placeContainer(
+          "at_se",
+          "Channel Attention",
+          `SE ÷${tc.channel_attention_reduction}`,
+          {
+            childCount: 2,
+            macroDx: 108,
+            macroDy: chHeight(aCh, 46, 74),
+            macroDz: 54,
+            role: "Dual-pool (mean + max) Squeeze-and-Excitation gate recalibrating fused FOV channels.",
+            ops: ["AvgPool + MaxPool → 2C", `MLP(${2 * aCh} → ${hid} → ${aCh})`, "x · 2·sigmoid(g)"],
+            params: { channels: aCh, reduction: tc.channel_attention_reduction, hidden: hid },
+          },
+          (c) => {
+            gb.placeSequential(
+              {
+                id: "at_se_pool",
+                parentId: c.parentId,
+                title: "Avg+Max Pool",
+                subtitle: `2×${aCh}`,
+                dx: 76,
+                dy: 44,
+                dz: 44,
+                role: "Global mean and peak pooling along binding energy.",
+                ops: ["Concat(mean(-1), amax(-1))"],
+                params: { output_dim: 2 * aCh },
+              },
+              20
+            );
+            gb.placeSequential(
+              {
+                id: "at_se_gate",
+                parentId: c.parentId,
+                title: "SE Gate",
+                subtitle: `${hid}→${aCh}`,
+                dx: 76,
+                dy: 44,
+                dz: 44,
+                role: "Identity-centered 2·sigmoid gate initialized at 1.0.",
+                ops: [`Linear(${2 * aCh}→${hid}) → GELU`, `Linear(${hid}→${aCh}) → 2·σ`, "x · gate"],
+                params: { reduction: tc.channel_attention_reduction },
+              },
+              14
+            );
+            gb.addEdge("at_se_pool", "at_se_gate", "data");
+            return { entryId: "at_se_pool", exitId: "at_se_gate" };
+          },
+          28
+        );
+        gb.addEdge(prevId, se.entryId, "data");
+        prevId = se.exitId;
+      }
+
+      if (filmActive) {
+        const fm = gb.placeSequential(
+          {
+            id: "at_film_inject",
+            title: "FiLM Modulate",
+            subtitle: `γ·h + β (${aCh}ch)`,
+            tone: "film",
+            dx: 92,
+            dy: 48,
+            dz: 48,
+            role: "Applies metadata conditioning before Energy-Axis self-attention.",
+            ops: ["fused = γ(cond) · fused + β(cond)"],
+            params: { channels: aCh, shape: `(B, ${aCh}, ${effLen})` },
+          },
+          28
+        );
+        gb.addEdge(prevId, fm.id, "data");
+        prevId = fm.id;
+        filmTarget = fm.id;
+      }
+
+      const en = gb.placeContainer(
+        "at_energy",
+        "Energy Transformer",
+        `${tc.energy_transformer_layers}L · ${useRope ? "RoPE+Macro" : "Grid PE"}`,
+        {
+          childCount: tc.energy_transformer_layers + 2,
+          macroDx: 128,
+          macroDy: chHeight(aCh),
+          macroDz: 60,
+          role: "Models long-range spectral correlations along binding energy with physical-eV positional awareness.",
+          ops: [
+            useRope
+              ? `MacroEnergyPE [${tc.macro_wavelength_bounds_ev.join("–")} eV]`
+              : "Sinusoidal Grid PE [0–100]",
+            `${tc.energy_transformer_layers} × PreNormTransformerBlock(${useRope ? "RoPE" : "MHA"}, ${heads}H)`,
+            `Final LayerNorm(${aCh})`,
+          ],
+          params: {
+            layers: tc.energy_transformer_layers,
+            heads,
+            head_dim: Math.floor(aCh / heads),
+            pos_encoding_mode: tc.energy_pos_encoding_mode,
+            rope_bounds_ev: useRope ? `[${tc.rope_wavelength_bounds_ev.join(", ")}]` : "disabled",
+            macro_bounds_ev: useRope ? `[${tc.macro_wavelength_bounds_ev.join(", ")}]` : "disabled",
+            dropout: tc.transformer_dropout,
+          },
+        },
+        (c) => {
+          const peId = "at_en_pe";
+          gb.placeSequential(
+            {
+              id: peId,
+              parentId: c.parentId,
+              title: useRope ? "Macro PE" : "Grid PE",
+              subtitle: useRope ? `${tc.macro_wavelength_bounds_ev[0]}–${tc.macro_wavelength_bounds_ev[1]}eV` : "[0, 100]",
+              dx: 80,
+              dy: 46,
+              dz: 46,
+              role: useRope
+                ? "Coarse sinusoidal absolute binding-energy encoding."
+                : "Normalized index sinusoidal encoding.",
+              ops: [useRope ? "MacroEnergyPositionalEncoding1D" : "SinusoidalPositionalEncoding1D"],
+              params: { mode: tc.energy_pos_encoding_mode },
+            },
+            20
+          );
+          let p = peId;
+          for (let i = 0; i < tc.energy_transformer_layers; i += 1) {
+            const lid = `at_en_l${i}`;
+            gb.placeSequential(
+              {
+                id: lid,
+                parentId: c.parentId,
+                title: `Energy Attn ${i + 1}`,
+                subtitle: useRope ? `RoPE ${heads}H` : `MHA ${heads}H`,
+                dx: 86,
+                dy: chHeight(aCh, 44, 78),
+                dz: 48,
+                role: useRope
+                  ? "Pre-LN attention rotating Q/K by physical ΔE wavelengths."
+                  : "Pre-LN multi-head self-attention along sequence axis.",
+                ops: [
+                  useRope ? `LayerNorm → RotarySelfAttention1D(head_dim=${Math.floor(aCh / heads)})` : "LayerNorm → MultiheadAttention",
+                  "Residual Add",
+                  `LayerNorm → GELU FFN(${aCh}→${ffnDim}→${aCh})`,
+                  "Residual Add",
+                ],
+                params: { heads, head_dim: Math.floor(aCh / heads), d_model: aCh, dim_feedforward: ffnDim },
+              },
+              20
+            );
+            gb.addEdge(p, lid, "data");
+            p = lid;
+          }
+          const normId = "at_en_norm";
+          gb.placeSequential(
+            {
+              id: normId,
+              parentId: c.parentId,
+              title: "Energy Norm",
+              subtitle: `LN(${aCh})`,
+              dx: 84,
+              dy: 42,
+              dz: 46,
+              role: "Final LayerNorm applied after all Energy-Axis Transformer blocks.",
+              ops: [`LayerNorm(${aCh})`],
+              params: { normalized_shape: aCh },
+            },
+            18
+          );
+          gb.addEdge(p, normId, "data");
+          return { entryId: peId, exitId: normId };
+        },
+        30
+      );
+      gb.addEdge(prevId, en.entryId, "data");
+
+      const head = gb.placeSequential(
+        {
+          id: "at_head",
+          title: "1×1 Head",
+          subtitle: `${aCh}→1ch`,
+          dx: 76,
+          dy: 40,
+          dz: 46,
+          role: "Projects Energy Transformer tokens back to 1-channel residual Δ(x).",
+          ops: [`Conv1d(${aCh} → 1, k=1)`],
+          params: { in_channels: aCh, out_channels: 1, kernel_size: 1, shape: `(B, 1, ${effLen})` },
+        },
+        34
+      );
+      gb.addEdge(en.exitId, head.id, "data");
+      return { exitId: head.id, filmTargets: filmTarget ? [filmTarget] : [] };
+    }
+
+    function buildFPN(gb, ctx) {
+      const { tc, effLen, filmActive } = ctx;
+      const base = tc.fpn_base_channel;
+      const pyr = tc.fpn_pyramid_channel;
+      const depth = tc.depth;
+      const k = tc.kernel_size;
+      const bn = tc.use_batch_norm;
+
+      const bu = gb.placeContainer(
+        "fpn_bu",
+        "Bottom-Up Encoder",
+        `${depth} scales · base ${base}ch`,
+        {
+          childCount: depth,
+          macroDx: 118,
+          macroDy: chHeight(base * Math.pow(2, depth - 1)),
+          macroDz: seqDepth(1.0),
+          role: "Multi-scale feature extractor building bottom-up pyramid levels.",
+          ops: [`${depth} × FPNConvBlock1D (double Conv, MaxPool between levels)`],
+          params: { depth, fpn_base_channel: base, kernel_size: k, use_batch_norm: bn },
+        },
+        (c) => {
+          let prev = null;
+          const ids = [];
+          for (let i = 0; i < depth; i += 1) {
+            const inC = i === 0 ? 1 : base * Math.pow(2, i - 1);
+            const outC = base * Math.pow(2, i);
+            const ratio = 1 / Math.pow(2, i);
+            const lid = `fpn_bu_${i}`;
+            gb.placeSequential(
+              {
+                id: lid,
+                parentId: c.parentId,
+                title: `Stage C${i}`,
+                subtitle: `${outC}ch · L/${Math.pow(2, i)}`,
+                dx: 82,
+                dy: chHeight(outC, 38, 86),
+                dz: seqDepth(ratio, 54),
+                role: `Bottom-up pyramid level ${i}${i > 0 ? " after MaxPool1d(2)" : ""}.`,
+                ops: [
+                  ...(i > 0 ? ["MaxPool1d(2, 2)"] : []),
+                  ...convLayerOps(inC, outC, k, 1, "reflect", true, bn, tc.activation, tc.dropout, false, false, 0.2),
+                  ...convLayerOps(outC, outC, k, 1, "reflect", true, bn, tc.activation, tc.dropout, false, false, 0.2),
+                ],
+                params: { in_channels: inC, out_channels: outC, kernel_size: k, shape: `(B, ${outC}, ${Math.max(1, Math.floor(effLen * ratio))})` },
+              },
+              22
+            );
+            if (prev) gb.addEdge(prev, lid, "data");
+            prev = lid;
+            ids.push(lid);
+          }
+          return { entryId: ids[0], exitId: ids[ids.length - 1], ids };
+        },
+        32
+      );
+      gb.addEdge(ctx.prevId, bu.entryId, "data");
+
+      const td = gb.placeContainer(
+        "fpn_td",
+        "Top-Down Pyramid",
+        `${depth} lateral · ${pyr}ch`,
+        {
+          childCount: depth,
+          macroDx: 118,
+          macroDy: chHeight(pyr),
+          macroDz: seqDepth(1.0),
+          role: "Lateral 1×1 projections combined top-down via linear upsampling and smooth convolutions.",
+          ops: [`${depth} × Lateral 1×1(→${pyr}ch)`, `${depth - 1} × Smooth Conv1d(k=${k})`],
+          params: { depth, fpn_pyramid_channel: pyr, kernel_size: k },
+        },
+        (c) => {
+          let prev = null;
+          const ids = [];
+          for (let i = depth - 1; i >= 0; i -= 1) {
+            const lid = `fpn_p_${i}`;
+            const ratio = 1 / Math.pow(2, i);
+            gb.placeSequential(
+              {
+                id: lid,
+                parentId: c.parentId,
+                title: `Pyramid P${i}`,
+                subtitle: `${pyr}ch · L/${Math.pow(2, i)}`,
+                dx: 82,
+                dy: chHeight(pyr, 42, 72),
+                dz: seqDepth(ratio, 54),
+                role: i === depth - 1 ? "Topmost lateral 1×1 projection." : "Lateral 1×1 + upsampled coarser level + smooth conv.",
+                ops: [
+                  `Lateral Conv1d(${base * Math.pow(2, i)} → ${pyr}, k=1)`,
+                  ...(i < depth - 1 ? ["Add(F.interpolate(P_next))", `Smooth Conv1d(${pyr} → ${pyr}, k=${k})`] : []),
+                ],
+                params: { channels: pyr, kernel_size: i < depth - 1 ? k : 1 },
+              },
+              22
+            );
+            if (prev) gb.addEdge(prev, lid, "data");
+            prev = lid;
+            ids.push({ i, id: lid });
+          }
+          return { entryId: ids[0].id, exitId: ids[ids.length - 1].id, ids };
+        },
+        32
+      );
+      gb.addEdge(bu.exitId, td.entryId, "data");
+      if (bu.expanded && td.expanded) {
+        td.extra.ids.forEach((item) => gb.addEdge(`fpn_bu_${item.i}`, item.id, "skip", `lat ${item.i}`, { archY: 28 + item.i * 14 }));
+      } else {
+        gb.addEdge("fpn_bu", "fpn_td", "skip", `${depth} laterals`, { archY: 50 });
+      }
+
+      const fuse = gb.placeSequential(
+        {
+          id: "fpn_fuse",
+          title: "Scale Fusion",
+          subtitle: `${depth * pyr}→${pyr}ch`,
+          dx: 106,
+          dy: chHeight(pyr, 48, 86),
+          dz: 58,
+          role: "Upsamples every pyramid level P_i to full length L, concatenates, and fuses (FiLM applied post-activation).",
+          ops: [
+            `Upsample P0..P${depth - 1} to L & Concat (${depth * pyr}ch)`,
+            ...convLayerOps(depth * pyr, pyr, k, 1, "reflect", true, bn, tc.activation, tc.dropout, false, false, 0.2),
+            ...(filmActive ? ["FiLM (post-block): γ · h + β"] : []),
+          ],
+          params: { in_channels: depth * pyr, out_channels: pyr, kernel_size: k, film: filmActive ? "affine γ·h+β" : "off" },
+        },
+        34
+      );
+      gb.addEdge(td.exitId, fuse.id, "data");
+
+      const head = gb.placeSequential(
+        {
+          id: "fpn_head",
+          title: "1×1 Head",
+          subtitle: `${pyr}→1ch`,
+          dx: 74,
+          dy: 40,
+          dz: 46,
+          role: "Projects fused pyramid representation to residual delta Δ(x).",
+          ops: [`Conv1d(${pyr} → 1, k=1)`],
+          params: { in_channels: pyr, out_channels: 1, kernel_size: 1 },
+        },
+        34
+      );
+      gb.addEdge(fuse.id, head.id, "data");
+      return { exitId: head.id, filmTargets: filmActive ? [fuse.id] : [] };
+    }
+
+    function buildInception(gb, ctx) {
+      const { tc, effLen, filmActive } = ctx;
+      const numBlocks = tc.num_blocks;
+      const modPerBlock = tc.modules_per_block;
+      const iCh = tc.inception_channel;
+      const bCh = tc.bottleneck_channels;
+      const ks = tc.kernel_sizes;
+      const outPerMod = iCh * (ks.length + 1);
+      const bn = tc.use_batch_norm;
+
+      let prev = ctx.prevId;
+      let curIn = 1;
+      for (let b = 0; b < numBlocks; b += 1) {
+        const blockIn = curIn;
+        const blockId = `inc_b_${b}`;
+        const blk = gb.placeContainer(
+          blockId,
+          `Inception Block ${b + 1}`,
+          `${modPerBlock} mod · ${outPerMod}ch`,
+          {
+            childCount: (ks.length + 2) * modPerBlock,
+            macroDx: 126,
+            macroDy: chHeight(outPerMod),
+            macroDz: 76,
+            role: `Residual block stacking ${modPerBlock} parallel multi-kernel Inception modules.`,
+            ops: [
+              `${modPerBlock} × InceptionModule1D(k=[${ks.join(",")}], pool=3)`,
+              blockIn !== outPerMod
+                ? `Shortcut: Conv1d(${blockIn}→${outPerMod}, k=1, bias=False)${bn ? " + SafeBatchNorm1d" : ""}`
+                : "Shortcut: Identity",
+            ],
+            params: {
+              block: b + 1,
+              modules_per_block: modPerBlock,
+              kernel_sizes: `[${ks.join(", ")}]`,
+              inception_channel: iCh,
+              use_bottleneck: tc.use_bottleneck,
+              bottleneck_channels: bCh,
+              out_channels: outPerMod,
+            },
+          },
+          (c) => {
+            let innerPrev = null;
+            let mIn = blockIn;
+            let firstId = null;
+            for (let m = 0; m < modPerBlock; m += 1) {
+              const mid = `${blockId}_m${m}`;
+              const useBn = tc.use_bottleneck && mIn > 1;
+              const startX = c.getCursorX() + 48;
+              const spreadZ = 72;
+              const branches = [...ks.map((kv) => `k=${kv}`), "MaxPool(3)"];
+              const z0 = -((branches.length - 1) * spreadZ) / 2;
+              const bIds = [];
+              branches.forEach((lbl, bi) => {
+                const bid = `${mid}_br_${bi}`;
+                gb.addNode({
+                  id: bid,
+                  parentId: c.parentId,
+                  title: lbl,
+                  subtitle: `${iCh}ch`,
+                  x: startX,
+                  y: 0,
+                  z: z0 + bi * spreadZ,
+                  dx: 84,
+                  dy: 32,
+                  dz: 34,
+                  role: lbl.startsWith("Max")
+                    ? "Parallel MaxPool1d(3, stride=1) + 1×1 conv branch."
+                    : `Parallel ${lbl} conv branch${useBn ? ` after ${bCh}ch bottleneck` : ""}.`,
+                  ops: lbl.startsWith("Max")
+                    ? ["Pad(1) → MaxPool1d(3, s=1)", `Conv1d(${mIn}→${iCh}, k=1)`]
+                    : [
+                        ...(useBn ? [`Bottleneck Conv1d(${mIn}→${bCh}, k=1)`] : []),
+                        `Conv1d(${useBn ? bCh : mIn}→${iCh}, ${lbl}, pad=${tc.padding_mode})`,
+                      ],
+                  params: { branch: lbl, out_channels: iCh, bottleneck: useBn ? bCh : "none" },
+                });
+                bIds.push(bid);
+              });
+              c.setCursorX(startX + 42 + 28);
+              const catId = `${mid}_cat`;
+              const incAct = tc.activation === "leaky_relu" ? "LeakyReLU(0.2)" : "ReLU";
+              gb.placeSequential(
+                {
+                  id: catId,
+                  parentId: c.parentId,
+                  title: `Concat M${m + 1}`,
+                  subtitle: `${outPerMod}ch`,
+                  dx: 88,
+                  dy: chHeight(outPerMod, 42, 78),
+                  dz: 46,
+                  role: `Concatenates ${branches.length} parallel branches in module ${m + 1}.`,
+                  ops: [`Concat → ${outPerMod}ch`, ...(bn ? [`SafeBatchNorm1d(${outPerMod})`] : []), incAct, ...(tc.dropout > 0 ? [`Dropout(${tc.dropout})`] : [])],
+                  params: { out_channels: outPerMod },
+                },
+                32
+              );
+              bIds.forEach((bid) => gb.addEdge(bid, catId, "data"));
+              if (innerPrev) bIds.forEach((bid) => gb.addEdge(innerPrev, bid, "data"));
+              if (!firstId) firstId = bIds;
+              innerPrev = catId;
+              mIn = outPerMod;
+            }
+            return { entryId: firstId, exitId: innerPrev };
+          },
+          30
+        );
+        connectFromTo(gb, prev, blk.entryId, "data");
+        gb.addEdge(blockId, blockId, "local_skip", "res", { archY: blk.expanded ? 28 : 16 });
+        prev = blk.exitId;
+        curIn = outPerMod;
+      }
+
+      let filmTarget = null;
+      if (filmActive) {
+        const fm = gb.placeSequential(
+          {
+            id: "inc_film",
+            title: "FiLM Modulate",
+            subtitle: `${curIn}ch`,
+            tone: "film",
+            dx: 88,
+            dy: 46,
+            dz: 46,
+            role: "Applies metadata conditioning before the 1×1 projection head.",
+            ops: ["h = γ(cond) · h + β(cond)"],
+            params: { channels: curIn },
+          },
+          26
+        );
+        gb.addEdge(prev, fm.id, "data");
+        prev = fm.id;
+        filmTarget = fm.id;
+      }
+
+      const head = gb.placeSequential(
+        {
+          id: "inc_head",
+          title: "1×1 Head",
+          subtitle: `${curIn}→1ch`,
+          dx: 74,
+          dy: 40,
+          dz: 46,
+          role: "Final 1×1 projection yielding Δ(x).",
+          ops: [`Conv1d(${curIn} → 1, k=1)`],
+          params: { in_channels: curIn, out_channels: 1, shape: `(B, 1, ${effLen})` },
+        },
+        34
+      );
+      gb.addEdge(prev, head.id, "data");
+      return { exitId: head.id, filmTargets: filmTarget ? [filmTarget] : [] };
+    }
+
+    function buildTCN(gb, ctx) {
+      const { tc, effLen, filmActive } = ctx;
+      const ch = tc.tcn_channel;
+      const k = tc.kernel_size;
+      const dils = tc.dilations;
+      const bn = tc.use_batch_norm;
+
+      const stack = gb.placeContainer(
+        "tcn_stack",
+        "Non-Causal TCN Stack",
+        `${dils.length} blocks · d=[${dils.join(",")}]`,
+        {
+          childCount: dils.length,
+          macroDx: 130,
+          macroDy: chHeight(ch),
+          macroDz: seqDepth(1.0),
+          role: "Exponentially dilated residual conv blocks with symmetric reflection padding.",
+          ops: dils.map((d) => `TCNResidualBlock1D(${ch}ch, k=${k}, dilation=${d})`),
+          params: {
+            tcn_channel: ch,
+            kernel_size: k,
+            dilations: `[${dils.join(", ")}]`,
+            padding: "symmetric reflect (non-causal)",
+            use_batch_norm: bn,
+          },
+        },
+        (c) => {
+          let prev = null;
+          let inC = 1;
+          let firstId = null;
+          dils.forEach((d, idx) => {
+            const bid = `tcn_b_${idx}`;
+            gb.placeSequential(
+              {
+                id: bid,
+                parentId: c.parentId,
+                title: `TCN d=${d}`,
+                subtitle: `${inC}→${ch}ch`,
+                dx: 84,
+                dy: chHeight(ch, 42, 82),
+                dz: 48,
+                role: `Non-causal dilated residual block (dilation=${d}, pad=${Math.floor(((k - 1) * d) / 2)}).`,
+                ops: [
+                  ...convLayerOps(inC, ch, k, d, "reflect", true, bn, tc.activation, tc.dropout, false, false, 0.2),
+                  ...convLayerOps(ch, ch, k, d, "reflect", true, bn, tc.activation, tc.dropout, false, false, 0.2),
+                  inC !== ch
+                    ? `Skip: Conv1d(${inC}→${ch}, k=1, bias=False)${bn ? " + SafeBatchNorm1d" : ""}`
+                    : "Skip: Identity",
+                  `Add(h, skip) → ${tc.activation === "leaky_relu" ? "LeakyReLU(0.2)" : "ReLU"}`,
+                ],
+                params: { in_channels: inC, out_channels: ch, kernel_size: k, dilation: d },
+              },
+              22
+            );
+            if (prev) gb.addEdge(prev, bid, "data");
+            gb.addEdge(bid, bid, "local_skip", "skip");
+            if (!firstId) firstId = bid;
+            prev = bid;
+            inC = ch;
+          });
+          return { entryId: firstId, exitId: prev };
+        },
+        30
+      );
+      gb.addEdge(ctx.prevId, stack.entryId, "data");
+
+      let prev = stack.exitId;
+      let filmTarget = null;
+      if (filmActive) {
+        const fm = gb.placeSequential(
+          {
+            id: "tcn_film",
+            title: "FiLM Modulate",
+            subtitle: `${ch}ch`,
+            tone: "film",
+            dx: 88,
+            dy: 46,
+            dz: 46,
+            role: "Applies metadata conditioning before the 1×1 output head.",
+            ops: ["h = γ(cond) · h + β(cond)"],
+            params: { channels: ch },
+          },
+          26
+        );
+        gb.addEdge(prev, fm.id, "data");
+        prev = fm.id;
+        filmTarget = fm.id;
+      }
+
+      const head = gb.placeSequential(
+        {
+          id: "tcn_head",
+          title: "1×1 Head",
+          subtitle: `${ch}→1ch`,
+          dx: 74,
+          dy: 40,
+          dz: 46,
+          role: "Pointwise 1×1 convolution yielding Δ(x).",
+          ops: [`Conv1d(${ch} → 1, k=1)`],
+          params: { in_channels: ch, out_channels: 1, shape: `(B, 1, ${effLen})` },
+        },
+        34
+      );
+      gb.addEdge(prev, head.id, "data");
+      return { exitId: head.id, filmTargets: filmTarget ? [filmTarget] : [] };
+    }
+
+    function buildHomo1D(gb, ctx) {
+      const { tc, effLen, filmActive } = ctx;
+      const mode = tc.energy_curve_mode;
+      const b1 = gb.placeContainer(
+        "h1_warp",
+        "1. Energy Warp",
+        `ΔE(E) · ${mode} · ±${tc.max_shift_ev}eV`,
+        {
+          childCount: 3,
+          macroDx: 122,
+          macroDy: 56,
+          macroDz: 56,
+          tone: "homo",
+          role: "Strictly linear-in-intensity binding-energy calibration warp: I₁(E) = Interp(I, E + ΔE).",
+          ops: [
+            mode === "chebyshev"
+              ? `Chebyshev Basis (deg ${tc.shift_polynomial_degree})`
+              : `Coord MLP (hidden ${tc.energy_mlp_hidden_dim})`,
+            `max_shift_ev=${tc.max_shift_ev} · tanh()`,
+            `1D Monotonic Interp (pad=${tc.padding_mode})`,
+          ],
+          params: {
+            energy_curve_mode: mode,
+            shift_polynomial_degree: mode === "chebyshev" ? tc.shift_polynomial_degree : "n/a",
+            energy_mlp_hidden_dim: mode === "mlp" ? tc.energy_mlp_hidden_dim : "n/a",
+            max_shift_ev: tc.max_shift_ev,
+            padding_mode: tc.padding_mode,
+          },
+          filmAnchors: (open, c) => (open ? [c.shiftId] : ["h1_warp"]),
+        },
+        (c) => {
+          gb.placeSequential(
+            {
+              id: "h1_warp_curve",
+              parentId: c.parentId,
+              title: mode === "chebyshev" ? `Cheb deg ${tc.shift_polynomial_degree}` : `Shift MLP`,
+              subtitle: "ΔE(E) curve",
+              dx: 84,
+              dy: 46,
+              dz: 46,
+              role: "Zero-initialized smooth curve over physical binding energy.",
+              ops: [mode === "chebyshev" ? `Linear(${tc.shift_polynomial_degree + 1}→1, bias=False)` : `1→${tc.energy_mlp_hidden_dim}→${tc.energy_mlp_hidden_dim}→1 (SiLU)`],
+              params: { mode },
+            },
+            20
+          );
+          gb.placeSequential(
+            {
+              id: "h1_warp_clamp",
+              parentId: c.parentId,
+              title: "tanh Clamp",
+              subtitle: `±${tc.max_shift_ev} eV`,
+              dx: 78,
+              dy: 42,
+              dz: 42,
+              role: "Bounds calibration shift strictly within ±max_shift_ev.",
+              ops: [`${tc.max_shift_ev} · tanh((ΔE + cond_shift) / ${tc.max_shift_ev})`],
+              params: { max_shift_ev: tc.max_shift_ev, film: filmActive ? "cond_shift" : "off" },
+            },
+            20
+          );
+          gb.placeSequential(
+            {
+              id: "h1_warp_interp",
+              parentId: c.parentId,
+              title: "1D Interp",
+              subtitle: tc.padding_mode,
+              dx: 78,
+              dy: 46,
+              dz: 46,
+              role: "Differentiable linear interpolation strictly 1-homogeneous in intensity.",
+              ops: [`_interpolate_1d_on_energy(mode=${tc.padding_mode})`],
+              params: { shape: `(B, 1, ${effLen})` },
+            },
+            14
+          );
+          gb.addEdge("h1_warp_curve", "h1_warp_clamp", "data");
+          gb.addEdge("h1_warp_clamp", "h1_warp_interp", "data");
+          return { entryId: "h1_warp_curve", exitId: "h1_warp_interp", shiftId: "h1_warp_clamp" };
+        },
+        30
+      );
+      gb.addEdge(ctx.prevId, b1.entryId, "data");
+
+      const b2 = gb.placeContainer(
+        "h1_res",
+        "2. Resolution Stencil",
+        `${tc.resolution_kernel_points} pts · ${tc.resolution_span_ev}eV`,
+        {
+          childCount: 2,
+          macroDx: 122,
+          macroDy: 56,
+          macroDz: 56,
+          tone: "homo",
+          role: "Unit-sum physical-eV stencil convolution modeling differential FWHM broadening.",
+          ops: [
+            `Offsets: linspace(±${(tc.resolution_span_ev / 2).toFixed(2)} eV, ${tc.resolution_kernel_points})`,
+            "w = δ_center + (raw - mean(raw))",
+          ],
+          params: {
+            resolution_kernel_points: tc.resolution_kernel_points,
+            resolution_span_ev: tc.resolution_span_ev,
+            padding_mode: tc.padding_mode,
+          },
+        },
+        (c) => {
+          gb.placeSequential(
+            {
+              id: "h1_res_grid",
+              parentId: c.parentId,
+              title: "eV Stencil",
+              subtitle: `${tc.resolution_kernel_points} offsets`,
+              dx: 82,
+              dy: 44,
+              dz: 46,
+              role: "Samples warped spectrum at symmetric physical eV offsets.",
+              ops: [`linspace(-${(tc.resolution_span_ev / 2).toFixed(2)}, +${(tc.resolution_span_ev / 2).toFixed(2)}, ${tc.resolution_kernel_points})`],
+              params: { points: tc.resolution_kernel_points, span_ev: tc.resolution_span_ev },
+            },
+            20
+          );
+          gb.placeSequential(
+            {
+              id: "h1_res_conv",
+              parentId: c.parentId,
+              title: "Unit-Sum Mix",
+              subtitle: "Σw = 1",
+              dx: 82,
+              dy: 44,
+              dz: 46,
+              role: "Linear combination preserving total spectral area & identity init.",
+              ops: ["einsum('k,bkl->bl', w, sampled)"],
+              params: { identity_init: true },
+            },
+            14
+          );
+          gb.addEdge("h1_res_grid", "h1_res_conv", "data");
+          return { entryId: "h1_res_grid", exitId: "h1_res_conv" };
+        },
+        30
+      );
+      gb.addEdge(b1.exitId, b2.entryId, "data");
+
+      const b3 = gb.placeContainer(
+        "h1_trans",
+        "3. Gain & Tail",
+        tc.use_inelastic_tail ? "Inelastic Tail + G(E)" : "Smooth Gain G(E)",
+        {
+          childCount: tc.use_inelastic_tail ? 3 : 2,
+          macroDx: 124,
+          macroDy: 56,
+          macroDz: tc.use_inelastic_tail ? 72 : 52,
+          tone: "homo",
+          role: "Applies optional cumulative inelastic background tail and smooth multiplicative transmission gain.",
+          ops: [
+            ...(tc.use_inelastic_tail ? [`Signal + coef · TrapzTail / ${tc.inelastic_scale_ev}eV`] : []),
+            `Gain Curve: ${mode === "chebyshev" ? `Cheb deg ${tc.gain_polynomial_degree}` : `MLP(${tc.energy_mlp_hidden_dim})`}`,
+            "exp(2.5 · tanh(log_gain / 2.5)) · signal",
+          ],
+          params: {
+            energy_curve_mode: mode,
+            gain_polynomial_degree: mode === "chebyshev" ? tc.gain_polynomial_degree : "n/a",
+            use_inelastic_tail: tc.use_inelastic_tail,
+            inelastic_scale_ev: tc.inelastic_scale_ev,
+          },
+          filmAnchors: (open, c) => (open ? c.filmTargets : ["h1_trans"]),
+        },
+        (c) => {
+          const targets = [];
+          const colX = c.getCursorX() + 50;
+          const entryIds = [];
+          if (tc.use_inelastic_tail) {
+            gb.addNode({
+              id: "h1_tr_id",
+              parentId: c.parentId,
+              title: "Signal x",
+              subtitle: "pass-through",
+              x: colX,
+              y: 0,
+              z: -44,
+              dx: 92,
+              dy: 36,
+              dz: 38,
+              role: "Unmodified output from the physical resolution stencil.",
+              ops: ["x_res"],
+              params: { shape: `(B, ${effLen})` },
+            });
+            gb.addNode({
+              id: "h1_tr_tail",
+              parentId: c.parentId,
+              title: "Inelastic Tail",
+              subtitle: `÷${tc.inelastic_scale_ev}eV`,
+              x: colX,
+              y: 0,
+              z: 44,
+              dx: 96,
+              dy: 36,
+              dz: 38,
+              role: "Cumulative trapezoidal integral modeling secondary inelastic electrons.",
+              ops: ["cumsum(0.5*(x[i]+x[i+1])*dE)", `coef * tail / ${tc.inelastic_scale_ev}`],
+              params: { film: filmActive ? "cond_tail_scale (γ)" : "off" },
+            });
+            entryIds.push("h1_tr_id", "h1_tr_tail");
+            targets.push("h1_tr_tail");
+            c.setCursorX(colX + 48 + 34);
+          }
+          const gainId = "h1_tr_gain";
+          gb.placeSequential(
+            {
+              id: gainId,
+              parentId: c.parentId,
+              title: "Gain exp(G)",
+              subtitle: mode === "chebyshev" ? `deg ${tc.gain_polynomial_degree}` : `MLP`,
+              dx: 88,
+              dy: 48,
+              dz: 46,
+              role: "Multiplicative smooth transmission correction G(E) bounded by tanh.",
+              ops: ["exp(2.5 · tanh(log_gain / 2.5)) · signal"],
+              params: { film: filmActive ? "cond_gain_scale/shift" : "off" },
+            },
+            14
+          );
+          if (entryIds.length) {
+            entryIds.forEach((eid) => gb.addEdge(eid, gainId, "data"));
+          } else {
+            entryIds.push(gainId);
+          }
+          targets.push(gainId);
+          return { entryId: entryIds, exitId: gainId, filmTargets: targets };
+        },
+        32
+      );
+      connectFromTo(gb, b2.exitId, b3.entryId, "data");
+
+      let exitId = b3.exitId;
+      const filmTargets = filmActive ? [...b1.filmAnchors, ...b3.filmAnchors] : [];
+
+      if (tc.micro_refinement_type !== "none") {
+        const isCnn = tc.micro_refinement_type === "cnn";
+        const mCh = tc.micro_refinement_channels;
+        const mK = tc.micro_refinement_kernel_size;
+        const b4 = gb.placeContainer(
+          "h1_micro",
+          `4. Micro-${isCnn ? "CNN" : "UNet"}`,
+          `${mCh}ch · k=${mK} (bias=False)`,
+          {
+            childCount: isCnn ? tc.micro_refinement_layers : 3,
+            macroDx: 124,
+            macroDy: chHeight(mCh, 44, 78),
+            macroDz: 56,
+            role: "Optional strictly 1-homogeneous residual refinement head initialized to zero.",
+            ops: [
+              isCnn
+                ? `${tc.micro_refinement_layers} × bias-free Conv1d(${mCh}ch, k=${mK})`
+                : `Bias-free UNet(depth=${tc.micro_refinement_depth}, base=${mCh}ch)`,
+              "Zero-init output → y_phys + Δ_micro",
+            ],
+            params: {
+              type: tc.micro_refinement_type,
+              channels: mCh,
+              kernel_size: mK,
+              layers_or_depth: isCnn ? tc.micro_refinement_layers : tc.micro_refinement_depth,
+              bias: false,
+              use_batch_norm: false,
+            },
+            filmAnchors: (open, c) => (open ? c.filmAnchors : ["h1_micro"]),
+          },
+          (c) => {
+            if (isCnn) {
+              let p = null;
+              const fIds = [];
+              for (let i = 0; i < tc.micro_refinement_layers; i += 1) {
+                const isOut = i === tc.micro_refinement_layers - 1;
+                const mid = isOut ? "h1_mc_out" : `h1_mc_${i}`;
+                const inC = i === 0 ? 1 : mCh;
+                const outC = isOut ? 1 : mCh;
+                gb.placeSequential(
+                  {
+                    id: mid,
+                    parentId: c.parentId,
+                    title: isOut ? "Zero-Init Out" : `Micro Conv ${i + 1}`,
+                    subtitle: `${inC}→${outC}ch`,
+                    dx: 80,
+                    dy: 40,
+                    dz: 42,
+                    role: isOut ? "Zero-initialized output conv preserving physical init." : "Bias-free, BN-free micro conv layer.",
+                    ops: convLayerOps(inC, outC, mK, 1, tc.padding_mode, false, false, isOut ? null : tc.activation, 0, !isOut && filmActive, true),
+                    params: { in_channels: inC, out_channels: outC, kernel_size: mK, bias: false, activation: isOut ? "none" : tc.activation },
+                  },
+                  18
+                );
+                if (p) gb.addEdge(p, mid, "data");
+                if (!isOut && filmActive) fIds.push(mid);
+                p = mid;
+              }
+              return { entryId: tc.micro_refinement_layers > 1 ? "h1_mc_0" : "h1_mc_out", exitId: p, filmAnchors: fIds };
+            }
+            const botC = mCh * Math.pow(2, tc.micro_refinement_depth);
+            gb.placeSequential({ id: "h1_mu_enc", parentId: c.parentId, title: `Micro Enc`, subtitle: `${tc.micro_refinement_depth} levels`, dx: 78, dy: 46, dz: 44, ops: [`${tc.micro_refinement_depth} × bias-free UNetConvBlock1D`], role: "Bias-free contracting encoder." }, 18);
+            gb.placeSequential({ id: "h1_mu_bot", parentId: c.parentId, title: `Micro Bot`, subtitle: `${botC}ch`, dx: 78, dy: chHeight(botC, 42, 70), dz: 38, ops: ["Bias-free UNetConvBlock1D", ...(filmActive ? ["FiLM: γ · h"] : [])], role: "Bottleneck receiving optional scale-only FiLM." }, 18);
+            gb.placeSequential({ id: "h1_mu_dec", parentId: c.parentId, title: `Micro Dec`, subtitle: `${tc.micro_refinement_depth} levels`, dx: 78, dy: 46, dz: 44, ops: ["Upsample + Skip Concat + Zero-Init 1×1"], role: "Bias-free decoder with zero-initialized output." }, 14);
+            gb.addEdge("h1_mu_enc", "h1_mu_bot", "data");
+            gb.addEdge("h1_mu_bot", "h1_mu_dec", "data");
+            gb.addEdge("h1_mu_enc", "h1_mu_dec", "skip", "skips", { archY: 22 });
+            return { entryId: "h1_mu_enc", exitId: "h1_mu_dec", filmAnchors: filmActive ? ["h1_mu_bot"] : [] };
+          },
+          28
+        );
+        gb.addEdge(b3.exitId, b4.entryId, "data");
+        const addNode = gb.placeSequential(
+          {
+            id: "h1_micro_add",
+            title: "+",
+            subtitle: "y_phys + Δ",
+            kind: "op",
+            tone: "shortcut",
+            dx: 48,
+            dy: 44,
+            dz: 44,
+            role: "Adds optional zero-initialized micro-refinement residual onto the physical transfer output.",
+            ops: ["y_phys + micro_refinement(y_phys)"],
+            params: { shape: `(B, 1, ${effLen})` },
+          },
+          30
+        );
+        gb.addEdge(b4.exitId, addNode.id, "data");
+        gb.addEdge(b3.exitId, addNode.id, "shortcut", "y_phys", { archY: 46 });
+        if (filmActive) filmTargets.push(...b4.filmAnchors);
+        exitId = addNode.id;
+      }
+
+      return { exitId, filmTargets };
+    }
+
+    function buildMLP(gb, ctx, isBasis) {
+      const { tc, is1Homo, stemCh, effLen, filmActive } = ctx;
+      const hidden = tc.mlp_hidden_dim;
+      const nLayers = tc.mlp_num_layers;
+      const bias = !is1Homo;
+      const bn = !is1Homo && tc.use_batch_norm;
+      const modes = tc.basis_modes;
+      const inDim = isBasis ? `${modes} modes` : `${stemCh * effLen}`;
+      const outDim = isBasis ? `${modes} modes` : `${effLen}`;
+
+      const pre = gb.placeSequential(
+        {
+          id: isBasis ? "bmlp_dct" : "mlp_flat",
+          title: isBasis ? "DCT Analysis" : "Flatten",
+          subtitle: isBasis ? `M=${modes} modes` : `(B, ${stemCh * effLen})`,
+          tone: "wrapper",
+          dx: 92,
+          dy: 46,
+          dz: 48,
+          role: isBasis
+            ? "Projects arbitrary-length spectrum onto cached orthonormal Type-II DCT basis."
+            : "Flattens fixed-length spectral patch into a 1D dense vector.",
+          ops: isBasis
+            ? [`Type-II DCT MatMul / √L`, `Pad/truncate to ${modes} modes`]
+            : [`x.flatten(1) → (B, ${stemCh * effLen})`],
+          params: isBasis ? { basis_modes: modes, condition_number: 1.0 } : { in_dim: stemCh * effLen },
+        },
+        30
+      );
+      gb.addEdge(ctx.prevId, pre.id, "data");
+
+      const trunk = gb.placeContainer(
+        "mlp_trunk",
+        isBasis ? "DCT Residual Trunk" : "Residual Dense Trunk",
+        `${nLayers} linear · ${hidden}w`,
+        {
+          childCount: nLayers,
+          macroDx: 126,
+          macroDy: chHeight(hidden, 50, 96),
+          macroDz: 54,
+          role: "Residual MLP trunk with small normal-initialized output head avoiding zero-gradient FiLM saddle.",
+          ops: [
+            `Linear(${inDim} → ${hidden}, bias=${bias})`,
+            `${Math.max(0, nLayers - 2)} × Residual Linear(${hidden} → ${hidden})`,
+            `Linear(${hidden} → ${outDim}, bias=${bias})`,
+          ],
+          params: {
+            mlp_hidden_dim: hidden,
+            mlp_num_layers: nLayers,
+            bias,
+            use_batch_norm: bn,
+            activation: tc.activation,
+            dropout: tc.dropout,
+          },
+          filmAnchors: (open, c) => (open ? c.filmAnchors : ["mlp_trunk"]),
+        },
+        (c) => {
+          const inId = "mlp_in";
+          gb.placeSequential(
+            {
+              id: inId,
+              parentId: c.parentId,
+              title: "Input Linear",
+              subtitle: `${inDim}→${hidden}`,
+              dx: 86,
+              dy: chHeight(hidden, 42, 80),
+              dz: 46,
+              role: "Input projection into hidden width.",
+              ops: [`Linear(${inDim}→${hidden}, bias=${bias})`, ...(bn ? [`SafeBatchNorm1d`] : []), ...(filmActive ? [is1Homo ? "FiLM: γ·h" : "FiLM: γ·h+β"] : []), tc.activation, ...(tc.dropout > 0 ? [`Dropout(${tc.dropout})`] : [])],
+              params: { out_dim: hidden, bias },
+            },
+            20
+          );
+          let p = inId;
+          const fTargets = filmActive ? [inId] : [];
+          for (let i = 0; i < Math.max(0, nLayers - 2); i += 1) {
+            const lid = `mlp_h_${i}`;
+            gb.placeSequential(
+              {
+                id: lid,
+                parentId: c.parentId,
+                title: `Dense Res ${i + 1}`,
+                subtitle: `${hidden}→${hidden}`,
+                dx: 84,
+                dy: chHeight(hidden, 42, 80),
+                dz: 46,
+                role: `Residual hidden linear block ${i + 1} with identity skip.`,
+                ops: [`Linear(${hidden}→${hidden}, bias=${bias})`, ...(bn ? ["SafeBatchNorm1d"] : []), ...(filmActive ? [is1Homo ? "FiLM: γ·h" : "FiLM: γ·h+β"] : []), tc.activation, ...(tc.dropout > 0 ? [`Dropout(${tc.dropout})`] : []), "Add(h)"],
+                params: { hidden_dim: hidden, bias },
+              },
+              20
+            );
+            gb.addEdge(p, lid, "data");
+            gb.addEdge(lid, lid, "local_skip", "res");
+            if (filmActive) fTargets.push(lid);
+            p = lid;
+          }
+          const outId = "mlp_out";
+          gb.placeSequential(
+            {
+              id: outId,
+              parentId: c.parentId,
+              title: "Output Linear",
+              subtitle: `${hidden}→${outDim}`,
+              dx: 86,
+              dy: 44,
+              dz: 44,
+              role: "Projects hidden vector back to spectral delta coefficients.",
+              ops: [`Linear(${hidden}→${outDim}, bias=${bias})`, "init: Normal(0, 1e-3)"],
+              params: { out_dim: outDim, bias },
+            },
+            14
+          );
+          gb.addEdge(p, outId, "data");
+          return { entryId: inId, exitId: outId, filmAnchors: fTargets };
+        },
+        30
+      );
+      gb.addEdge(pre.id, trunk.entryId, "data");
+
+      const post = gb.placeSequential(
+        {
+          id: isBasis ? "bmlp_idct" : "mlp_unflat",
+          title: isBasis ? "Inverse DCT" : "Unflatten",
+          subtitle: `(B, 1, ${effLen})`,
+          tone: "wrapper",
+          dx: 90,
+          dy: 44,
+          dz: 48,
+          role: isBasis ? "Reconstructs length-L spectrum from modified DCT basis modes." : "Reshapes dense vector back to 1D spectrum.",
+          ops: isBasis ? ["MatMul(delta_coeffs, basis) · √L"] : [`unsqueeze(1) → (B, 1, ${effLen})`],
+          params: { shape: `(B, 1, ${effLen})` },
+        },
+        34
+      );
+      gb.addEdge(trunk.exitId, post.id, "data");
+      return { exitId: post.id, filmTargets: filmActive ? trunk.filmAnchors : [] };
+    }
+
+    function buildScene() {
+      const meta = getModelMeta();
+      const g = appState.cfg.global;
+      const ds = appState.cfg.dataset;
+      const tc = appState.cfg.train_config;
+      const fc = appState.cfg.film;
+      const ss = appState.cfg.second_stage;
+      const is1Homo = Boolean(meta.spec.is_1homo);
+      const useSW = Boolean(g.use_sliding_window);
+      const halo = computeContextHaloRadius();
+      const useEnergy = Boolean(g.use_energy_input_channels);
+      const stemCh = useEnergy ? 3 : 1;
+      const baseLen = ds.seq_len || 120;
+      const effLen = useSW ? ds.window_size : baseLen;
+      const filmActive = isInternalFilmActive();
+      const hasOuterShortcut = meta.id !== "1homo" && Boolean(tc.shortcut);
+
+      const gb = createGraphBuilder();
+
+      // Input spectrum
+      const inp = gb.placeSequential(
+        {
+          id: "input_spec",
+          title: "Input Spectrum",
+          subtitle: `(B, 1, ${baseLen}) · ${g.unified_model ? "Unified" : "Per-Region"}`,
+          tone: "io",
+          dx: 102,
+          dy: 46,
+          dz: 54,
+          role: "Normalized source-tool regional spectrum entering the transfer model.",
+          ops: [`Source tool: ${g.source_tool} → Target: ${g.target_tool}`, `Unified model: ${g.unified_model}`],
+          params: { shape: `(B, 1, ${baseLen})`, source_tool: g.source_tool, target_tool: g.target_tool, unified_model: g.unified_model },
+        },
+        30
+      );
+
+      let prevId = inp.id;
+      let shortcutAnchorId = inp.id;
+
+      // Optional sliding-window slicer
+      if (useSW) {
+        const sw = gb.placeSequential(
+          {
+            id: "sw_slice",
+            title: "Window Slicer",
+            subtitle: `w=${ds.window_size} · s=${ds.stride}${halo > 0 ? ` · ±${halo}` : ""}`,
+            tone: "wrapper",
+            dx: 108,
+            dy: 48,
+            dz: 54,
+            role: "Slices regional spectra into overlapping patches with optional true-boundary context halo.",
+            ops: [
+              `extract_sliding_windows(w=${ds.window_size}, s=${ds.stride})`,
+              ...(halo > 0 ? [`Context Halo: ±${halo} pts (total patch ${ds.window_size + 2 * halo})`] : ["Context Halo: off"]),
+            ],
+            params: {
+              window_size: ds.window_size,
+              stride: ds.stride,
+              context_halo_radius: halo,
+              window_weight_mode: tc.window_weight_mode,
+              patch_shape: `(B_p, 1, ${ds.window_size + 2 * halo})`,
+            },
+          },
+          30
+        );
+        gb.addEdge(prevId, sw.id, "data");
+        prevId = sw.id;
+        shortcutAnchorId = sw.id;
+      }
+
+      // Optional 3-channel energy stem
+      if (useEnergy) {
+        const estem = gb.placeSequential(
+          {
+            id: "energy_stem",
+            title: "3-Ch Energy Stem",
+            subtitle: "[I, E/scale, dE]",
+            tone: "wrapper",
+            dx: 104,
+            dy: 50,
+            dz: 52,
+            role: "Concatenates intensity with scaled binding energy and local spacing dE.",
+            ops: [`[x, E_B / ${tc.energy_scale_ev}, gradient(E_B)]`],
+            params: { out_channels: 3, energy_scale_ev: tc.energy_scale_ev, shape: `(B, 3, ${effLen + 2 * halo})` },
+          },
+          30
+        );
+        gb.addEdge(prevId, estem.id, "data");
+        prevId = estem.id;
+      }
+
+      // Core model
+      const coreStartX = gb.getCursorX();
+      const core = buildCoreModel(gb, { tc, is1Homo, stemCh, effLen, halo, filmActive, prevId });
+      const coreEndX = gb.getCursorX();
+      prevId = core.exitId;
+
+      // Global shortcut summation
+      if (hasOuterShortcut) {
+        const scFilm = Boolean(tc.film_shortcut && tc.use_film);
+        const addNode = gb.placeSequential(
+          {
+            id: "global_add",
+            title: "+",
+            subtitle: scFilm ? "γ_out·x + Δ" : "x + Δ(x)",
+            kind: "op",
+            tone: "shortcut",
+            dx: 56,
+            dy: 46,
+            dz: 46,
+            role: scFilm
+              ? "Combines FiLM-scaled baseline γ_out·x with neural residual delta Δ(x)."
+              : "Preserves baseline spectral intensity via identity residual shortcut y = x + Δ(x).",
+            ops: [scFilm ? "where(γ_out >= 0, γ_out, softplus(γ_out)) · x + Δ(x)" : "x + Δ(x)"],
+            params: { shortcut: true, film_shortcut: scFilm, shape: `(B, 1, ${effLen})` },
+          },
+          42
+        );
+        gb.addEdge(prevId, addNode.id, "data");
+        const maxContainerTop = gb.containers.length
+          ? Math.max(...gb.containers.map((c) => c.y + c.dy / 2))
+          : 44;
+        gb.addEdge(
+          shortcutAnchorId,
+          addNode.id,
+          "shortcut",
+          scFilm ? "γ_out · x" : halo > 0 ? "crop(x)" : "x",
+          { archY: Math.max(92, maxContainerTop + 44) }
+        );
+        prevId = addNode.id;
+
+        if (scFilm) {
+          gb.addNode({
+            id: "shortcut_film_gen",
+            title: "Shortcut FiLM",
+            subtitle: "γ_out gain",
+            tone: "film",
+            x: (coreStartX + addNode.x) / 2,
+            y: 78,
+            z: 112,
+            dx: 112,
+            dy: 42,
+            dz: 42,
+            role: "Dedicated FiLMGenerator([1]) scaling the global residual shortcut x.",
+            ops: [`MLP(${fc.num_hidden_layers}×${fc.hidden_dim}) → γ_out (where γ≥0 else softplus)`],
+            params: { output_channels: 1, hidden_dim: fc.hidden_dim, num_hidden_layers: fc.num_hidden_layers },
+          });
+          gb.addEdge("shortcut_film_gen", addNode.id, "film", "γ_out");
+        }
+      }
+
+      // Optional window reconstructor
+      if (useSW) {
+        const rec = gb.placeSequential(
+          {
+            id: "sw_recon",
+            title: "Reconstructor",
+            subtitle: `${tc.window_weight_mode}${halo > 0 ? " · crop" : ""}`,
+            tone: "wrapper",
+            dx: 112,
+            dy: 46,
+            dz: 54,
+            role: "Stitches overlapping patch predictions back into a full regional spectrum.",
+            ops: [
+              ...(halo > 0 ? [`crop_center_halo(±${halo})`] : []),
+              `reconstruct_from_patches(weight=${tc.window_weight_mode})`,
+            ],
+            params: { window_weight_mode: tc.window_weight_mode, halo_cropped: halo, output_shape: `(B, 1, ${baseLen})` },
+          },
+          42
+        );
+        gb.addEdge(prevId, rec.id, "data");
+        prevId = rec.id;
+      }
+
+      // Optional internal FiLM Generator on +Z rail (save/restore cursorX so main pipeline stays aligned).
+      if (filmActive) {
+        const savedMainCursorX = gb.getCursorX();
+        const activeFeats = countActiveFilmInputDim();
+        const railCenterX = (coreStartX + coreEndX) / 2;
+        const maxCoreZ = gb.nodes.length ? Math.max(...gb.nodes.map((n) => n.z + n.dz / 2)) : 40;
+        const railZ = Math.max(168, maxCoreZ + 110);
+        const isHomoPhysical = meta.id === "1homo";
+        const filmHeadLabel = isHomoPhysical ? "γ/β + γ Heads" : is1Homo ? "γ Head" : "γ / β Heads";
+        const filmHeadSubtitle = isHomoPhysical ? "mixed (1-homo)" : is1Homo ? "scale-only" : "affine γ,β";
+        const filmHeadOps = isHomoPhysical
+          ? [
+              "Warp shift: (g_shift - 1) + b_shift",
+              "Gain: g_gain · log_G + b_gain",
+              "Tail & Micro: scale-only γ (β dropped)",
+            ]
+          : [is1Homo ? "γ = 1 + Linear(h) (β dropped)" : "γ = 1 + Linear(h), β = Linear(h)"];
+        const fgen = gb.placeContainer(
+          "film_gen",
+          "FiLM Generator",
+          `${fc.num_hidden_layers}L · ${fc.hidden_dim}w · ${filmHeadSubtitle}`,
+          {
+            childCount: 3,
+            macroDx: 136,
+            macroDy: 48,
+            macroDz: 50,
+            tone: "film",
+            role: "Maps sample metadata into affine (or scale-only γ on *_1homo CNN/MLP models; mixed on Homo1D) modulation parameters.",
+            ops: [
+              `Pack [${activeFeats.join(", ") || "none"}]`,
+              `${fc.num_hidden_layers} × Linear(${fc.hidden_dim}) + ReLU`,
+              ...filmHeadOps,
+            ],
+            params: {
+              active_features: activeFeats.length,
+              hidden_dim: fc.hidden_dim,
+              num_hidden_layers: fc.num_hidden_layers,
+              relative_learning_rate: fc.relative_learning_rate,
+              mode: filmHeadSubtitle,
+            },
+          },
+          (c) => {
+            gb.placeSequential({ id: "fg_pack", parentId: c.parentId, title: "Cond Pack", subtitle: `${activeFeats.length} feats`, tone: "film", dx: 88, dy: 40, dz: 38, ops: activeFeats.length ? activeFeats : ["No flags enabled!"], role: "Packs enabled metadata tensors without target leakage." }, 26);
+            gb.placeSequential({ id: "fg_mlp", parentId: c.parentId, title: "FiLM MLP", subtitle: `${fc.num_hidden_layers}×${fc.hidden_dim}`, tone: "film", dx: 88, dy: 42, dz: 38, ops: [`${fc.num_hidden_layers} × [Linear(${fc.hidden_dim}) + ReLU]`], role: "Shared dense conditioning trunk." }, 26);
+            gb.placeSequential({ id: "fg_head", parentId: c.parentId, title: filmHeadLabel, subtitle: "zero-init", tone: "film", dx: 102, dy: 40, dz: 38, ops: filmHeadOps, role: "Zero-initialized so initial pass is exact identity." }, 16);
+            gb.addEdge("fg_pack", "fg_mlp", "film");
+            gb.addEdge("fg_mlp", "fg_head", "film");
+            return { entryId: "fg_pack", exitId: "fg_head" };
+          },
+          0
+        );
+
+        const shiftX = fgen.container ? railCenterX - fgen.container.x : railCenterX - fgen.node.x;
+        const shiftZ = railZ;
+        if (fgen.container) {
+          fgen.container.x += shiftX;
+          fgen.container.z += shiftZ;
+          gb.nodes.filter((n) => n.parentId === "film_gen").forEach((n) => {
+            n.x += shiftX;
+            n.z += shiftZ;
+          });
+        } else {
+          fgen.node.x += shiftX;
+          fgen.node.z += shiftZ;
+        }
+        gb.setCursorX(savedMainCursorX);
+
+        const srcId = fgen.expanded ? "fg_head" : "film_gen";
+        const targets = core.filmTargets || [];
+        targets.forEach((tid) => {
+          const isHomoFullAffine = isHomoPhysical && ["h1_warp", "h1_warp_clamp", "h1_trans", "h1_tr_gain"].includes(tid);
+          const edgeLabel = isHomoFullAffine ? "γ,β" : is1Homo ? "γ" : "γ,β";
+          gb.addEdge(srcId, tid, "film", edgeLabel);
+        });
+      }
+
+      // Optional Stage 11: 2nd-Stage Residual Correction CNN
+      if (ss.enabled) {
+        const stc = ss.train_config;
+        const sfc = ss.film;
+        const r2 = gb.placeContainer(
+          "stage11_res",
+          "Stage 11 Residual",
+          `${stc.num_layers}L · ${stc.resnet_channel}ch`,
+          {
+            childCount: stc.num_layers,
+            macroDx: 128,
+            macroDy: chHeight(stc.resnet_channel, 44, 78),
+            macroDz: 54,
+            tone: "residual2nd",
+            role: "Optional 2nd-stage shortcut-free ResNet1D correcting wafer thickness/temperature residuals: I_pred_1 + r_pred.",
+            ops: [
+              `ResNet1D(${stc.num_layers}L, ${stc.resnet_channel}ch, k=${stc.kernel_size}, shortcut=False)`,
+              ...(stc.use_film ? [`Wafer FiLM (thickness=${sfc.encode_thickness}, temp=${sfc.encode_temperature})`] : []),
+              "Output = I_pred_1 + r_pred",
+            ],
+            params: {
+              num_layers: stc.num_layers,
+              resnet_channel: stc.resnet_channel,
+              kernel_size: stc.kernel_size,
+              use_batch_norm: stc.use_batch_norm,
+              use_film: stc.use_film,
+              padding_mode: stc.padding_mode,
+            },
+          },
+          (c) => {
+            let p = null;
+            for (let i = 0; i < stc.num_layers; i += 1) {
+              const isOut = i === stc.num_layers - 1;
+              const lid = `s11_l_${i}`;
+              const inC = i === 0 ? 1 : stc.resnet_channel;
+              const outC = isOut ? 1 : stc.resnet_channel;
+              gb.placeSequential(
+                {
+                  id: lid,
+                  parentId: c.parentId,
+                  title: isOut ? "r_pred Out" : `Res Conv ${i + 1}`,
+                  subtitle: `${inC}→${outC}ch`,
+                  tone: "residual2nd",
+                  dx: 92,
+                  dy: 40,
+                  dz: 44,
+                  role: isOut ? "Predicts additive spectral residual r_pred." : "Stage 11 hidden conv layer.",
+                  ops: convLayerOps(inC, outC, stc.kernel_size, 1, stc.padding_mode, true, isOut ? false : stc.use_batch_norm, isOut ? null : "relu", isOut ? 0 : stc.dropout, !isOut && stc.use_film, false),
+                  params: { in_channels: inC, out_channels: outC, kernel_size: stc.kernel_size },
+                },
+                28
+              );
+              if (p) gb.addEdge(p, lid, "residual_2nd");
+              p = lid;
+            }
+            return { entryId: "s11_l_0", exitId: p };
+          },
+          42
+        );
+        gb.addEdge(prevId, r2.entryId, "residual_2nd");
+        if (stc.use_film) {
+          const r2Anchor = r2.container || r2.node;
+          gb.addNode({
+            id: "s11_film_gen",
+            title: "Wafer FiLM",
+            subtitle: `${sfc.hidden_dim}w · T/d`,
+            tone: "film",
+            x: r2Anchor.x,
+            y: 0,
+            z: r2Anchor.z + r2Anchor.dz / 2 + 92,
+            dx: 108,
+            dy: 40,
+            dz: 40,
+            role: "Dedicated Stage 11 FiLMGenerator encoding wafer thickness & temperature.",
+            ops: [
+              `thickness=${sfc.encode_thickness}, temperature=${sfc.encode_temperature}`,
+              `${sfc.num_hidden_layers} × Linear(${sfc.hidden_dim}) → γ, β`,
+            ],
+            params: { hidden_dim: sfc.hidden_dim, num_hidden_layers: sfc.num_hidden_layers },
+          });
+          gb.addEdge("s11_film_gen", r2.expanded ? "s11_l_0" : "stage11_res", "film", "γ,β");
+        }
+        const add2 = gb.placeSequential(
+          {
+            id: "s11_add",
+            title: "+",
+            subtitle: "I₁ + r",
+            kind: "op",
+            tone: "residual2nd",
+            dx: 54,
+            dy: 44,
+            dz: 44,
+            role: "Reconstructs final Stage 11 spectrum by adding residual correction.",
+            ops: ["I_pred_2 = I_pred_1 + r_pred"],
+            params: { shape: `(B, 1, ${baseLen})` },
+          },
+          42
+        );
+        gb.addEdge(r2.exitId, add2.id, "residual_2nd");
+        gb.addEdge(prevId, add2.id, "shortcut", "I₁", { archY: r2.expanded ? 86 : 62 });
+        prevId = add2.id;
+      }
+
+      // Output spectrum
+      const out = gb.placeSequential(
+        {
+          id: "output_spec",
+          title: "Predicted Spectrum",
+          subtitle: `(B, 1, ${baseLen})`,
+          tone: "io",
+          dx: 108,
+          dy: 46,
+          dz: 54,
+          role: "Predicted target-tool regional spectrum (clamped non-negative at inference if enabled).",
+          ops: [`Target tool: ${g.target_tool}`, "Shape preserved"],
+          params: { shape: `(B, 1, ${baseLen})`, target_tool: g.target_tool },
+        },
+        0
+      );
+      gb.addEdge(prevId, out.id, "data");
+
+      // Center entire scene around origin (X=0, Y=0, Z=0).
+      const allBoxes = [...gb.nodes, ...gb.containers];
+      const minX = Math.min(...allBoxes.map((b) => b.x - b.dx / 2));
+      const maxX = Math.max(...allBoxes.map((b) => b.x + b.dx / 2));
+      const minY = Math.min(...allBoxes.map((b) => b.y - b.dy / 2)) - 20;
+      const maxY = Math.max(...allBoxes.map((b) => b.y + b.dy / 2)) + 86;
+      const minZ = Math.min(...allBoxes.map((b) => b.z - b.dz / 2)) - 16;
+      const maxZ = Math.max(...allBoxes.map((b) => b.z + b.dz / 2)) + 16;
+      const cx = (minX + maxX) / 2;
+      const cz = (minZ + maxZ) / 2;
+      gb.nodes.forEach((n) => { n.x -= cx; n.z -= cz; });
+      gb.containers.forEach((c) => { c.x -= cx; c.z -= cz; });
+
+      return {
+        nodes: gb.nodes,
+        containers: gb.containers,
+        edges: gb.edges,
+        bounds: {
+          minX: minX - cx,
+          maxX: maxX - cx,
+          minY,
+          maxY,
+          minZ: minZ - cz,
+          maxZ: maxZ - cz,
+        },
+      };
+    }
+
+    // =========================================================================
+    // 4. Minimalist Orthographic 3D Canvas Renderer
+    // =========================================================================
+    const canvas = document.getElementById("scene");
+    const ctx2d = canvas.getContext("2d");
+
+    function getThemePalette() {
+      const dark = appState.theme === "dark";
+      return dark
+        ? {
+            bg: "#0c0d10",
+            grid: "rgba(255,255,255,0.035)",
+            text: "#eceef2",
+            muted: "#9aa0ad",
+            edgeData: "#7d8596",
+            edgeShortcut: "#2dd4bf",
+            edgeSkip: "#818cf8",
+            edgeFilm: "#f59e0b",
+            edgeRes2: "#fb7185",
+            labelBg: "rgba(18,20,26,0.82)",
+            tones: {
+              neutral: { top: "#282c36", front: "#1d2028", side: "#16181f", stroke: "#474f63" },
+              io: { top: "#232a36", front: "#191e27", side: "#12161e", stroke: "#64748b" },
+              wrapper: { top: "#193042", front: "#132331", side: "#0e1b26", stroke: "#38bdf8" },
+              shortcut: { top: "#153633", front: "#102826", side: "#0b1e1c", stroke: "#2dd4bf" },
+              film: { top: "#3b2c15", front: "#2c200f", side: "#21180b", stroke: "#f59e0b" },
+              homo: { top: "#1e3230", front: "#162624", side: "#101c1b", stroke: "#2dd4bf" },
+              residual2nd: { top: "#3c1d28", front: "#2c151e", side: "#210f16", stroke: "#fb7185" },
+            },
+            containerFill: "rgba(255,255,255,0.025)",
+            containerStroke: "#4d5568",
+            hoverStroke: "#ffffff",
+            selectStroke: "#38bdf8",
+          }
+        : {
+            bg: "#f6f6f3",
+            grid: "rgba(24,24,27,0.045)",
+            text: "#18181b",
+            muted: "#5c5c66",
+            edgeData: "#62626c",
+            edgeShortcut: "#0d9488",
+            edgeSkip: "#4f46e5",
+            edgeFilm: "#d97706",
+            edgeRes2: "#e11d48",
+            labelBg: "rgba(255,255,255,0.88)",
+            tones: {
+              neutral: { top: "#ffffff", front: "#efefea", side: "#e2e2da", stroke: "#8a8a93" },
+              io: { top: "#f2f4f7", front: "#e5e8ed", side: "#d7dbe2", stroke: "#475569" },
+              wrapper: { top: "#eef8ff", front: "#dff1fc", side: "#cde6f7", stroke: "#0284c7" },
+              shortcut: { top: "#ecfbf9", front: "#d7f5f0", side: "#bfece5", stroke: "#0d9488" },
+              film: { top: "#fff8eb", front: "#fdeecf", side: "#fae2b2", stroke: "#d97706" },
+              homo: { top: "#eefbf8", front: "#dcf5ee", side: "#c4ebe0", stroke: "#0d9488" },
+              residual2nd: { top: "#fff1f4", front: "#ffe0e7", side: "#fbccd7", stroke: "#e11d48" },
+            },
+            containerFill: "rgba(24,24,27,0.025)",
+            containerStroke: "#8e8e98",
+            hoverStroke: "#18181b",
+            selectStroke: "#0284c7",
+          };
+    }
+
+    function projectPoint(px, py, pz, w, h) {
+      const cam = appState.camera;
+      const cosY = Math.cos(cam.yaw);
+      const sinY = Math.sin(cam.yaw);
+      const cosP = Math.cos(cam.pitch);
+      const sinP = Math.sin(cam.pitch);
+      const rx = px * cosY + pz * sinY;
+      const rz = -px * sinY + pz * cosY;
+      const ry = py * cosP - rz * sinP;
+      const depth = py * sinP + rz * cosP;
+      return {
+        x: w / 2 + cam.panX + rx * cam.zoom,
+        y: h / 2 + cam.panY - ry * cam.zoom,
+        depth,
+      };
+    }
+
+    function fitCamera(instant = false) {
+      const b = appState.scene.bounds;
+      if (!b) return;
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(300, rect.width);
+      const h = Math.max(240, rect.height);
+      const corners = [
+        [b.minX, b.minY, b.minZ], [b.maxX, b.minY, b.minZ],
+        [b.minX, b.maxY, b.minZ], [b.maxX, b.maxY, b.minZ],
+        [b.minX, b.minY, b.maxZ], [b.maxX, b.minY, b.maxZ],
+        [b.minX, b.maxY, b.maxZ], [b.maxX, b.maxY, b.maxZ],
+      ];
+      const cam = appState.camera;
+      const savedZ = cam.zoom;
+      const savedPX = cam.panX;
+      const savedPY = cam.panY;
+      const oldY = cam.yaw;
+      const oldP = cam.pitch;
+      cam.yaw = cam.targetYaw;
+      cam.pitch = cam.targetPitch;
+      cam.zoom = 1;
+      cam.panX = 0;
+      cam.panY = 0;
+      const pts = corners.map(([x, y, z]) => projectPoint(x, y, z, 0, 0));
+      cam.yaw = oldY;
+      cam.pitch = oldP;
+      cam.zoom = savedZ;
+      cam.panX = savedPX;
+      cam.panY = savedPY;
+
+      const minSX = Math.min(...pts.map((p) => p.x));
+      const maxSX = Math.max(...pts.map((p) => p.x));
+      const minSY = Math.min(...pts.map((p) => p.y));
+      const maxSY = Math.max(...pts.map((p) => p.y));
+      const spanX = Math.max(120, maxSX - minSX + 120);
+      const spanY = Math.max(120, maxSY - minSY + 90);
+      const zoom = Math.max(0.18, Math.min(1.55, Math.min((w - 72) / spanX, (h - 108) / spanY)));
+      cam.targetZoom = zoom;
+      cam.targetPanX = -((minSX + maxSX) / 2) * zoom;
+      cam.targetPanY = -((minSY + maxSY) / 2) * zoom;
+      if (instant) {
+        cam.yaw = cam.targetYaw;
+        cam.pitch = cam.targetPitch;
+        cam.zoom = cam.targetZoom;
+        cam.panX = cam.targetPanX;
+        cam.panY = cam.targetPanY;
+      }
+    }
+
+    function getBoxVertices(b) {
+      const hx = b.dx / 2;
+      const hy = b.dy / 2;
+      const hz = b.dz / 2;
+      return [
+        [b.x - hx, b.y - hy, b.z - hz],
+        [b.x + hx, b.y - hy, b.z - hz],
+        [b.x + hx, b.y + hy, b.z - hz],
+        [b.x - hx, b.y + hy, b.z - hz],
+        [b.x - hx, b.y - hy, b.z + hz],
+        [b.x + hx, b.y - hy, b.z + hz],
+        [b.x + hx, b.y + hy, b.z + hz],
+        [b.x - hx, b.y + hy, b.z + hz],
+      ];
+    }
+
+    const BOX_FACES = [
+      { idx: [4, 5, 6, 7], shade: "front" },
+      { idx: [0, 3, 2, 1], shade: "front" },
+      { idx: [3, 7, 6, 2], shade: "top" },
+      { idx: [0, 1, 5, 4], shade: "side" },
+      { idx: [1, 2, 6, 5], shade: "side" },
+      { idx: [0, 4, 7, 3], shade: "side" },
+    ];
+
+    const BOX_EDGES = [
+      [0, 1], [1, 2], [2, 3], [3, 0],
+      [4, 5], [5, 6], [6, 7], [7, 4],
+      [0, 4], [1, 5], [2, 6], [3, 7],
+    ];
+
+    function getEntityById(id) {
+      return appState.scene.nodes.find((n) => n.id === id) || appState.scene.containers.find((c) => c.id === id) || null;
+    }
+
+    function drawFloorGrid(w, h, pal) {
+      const b = appState.scene.bounds;
+      if (!b) return;
+      const step = 60;
+      const pad = 160;
+      const gx0 = Math.floor((b.minX - pad) / step) * step;
+      const gx1 = Math.ceil((b.maxX + pad) / step) * step;
+      const gz0 = Math.floor((b.minZ - pad) / step) * step;
+      const gz1 = Math.ceil((b.maxZ + pad) / step) * step;
+      const y = b.minY - 8;
+
+      ctx2d.strokeStyle = pal.grid;
+      ctx2d.lineWidth = 1;
+      ctx2d.beginPath();
+      for (let x = gx0; x <= gx1; x += step) {
+        const a = projectPoint(x, y, gz0, w, h);
+        const c = projectPoint(x, y, gz1, w, h);
+        ctx2d.moveTo(a.x, a.y);
+        ctx2d.lineTo(c.x, c.y);
+      }
+      for (let z = gz0; z <= gz1; z += step) {
+        const a = projectPoint(gx0, y, z, w, h);
+        const c = projectPoint(gx1, y, z, w, h);
+        ctx2d.moveTo(a.x, a.y);
+        ctx2d.lineTo(c.x, c.y);
+      }
+      ctx2d.stroke();
+    }
+
+    function drawArrowHead(tipX, tipY, dirX, dirY, color, size = 7) {
+      const len = Math.hypot(dirX, dirY) || 1;
+      const ux = dirX / len;
+      const uy = dirY / len;
+      const px = -uy;
+      const py = ux;
+      ctx2d.fillStyle = color;
+      ctx2d.beginPath();
+      ctx2d.moveTo(tipX, tipY);
+      ctx2d.lineTo(tipX - ux * size + px * (size * 0.55), tipY - uy * size + py * (size * 0.55));
+      ctx2d.lineTo(tipX - ux * size - px * (size * 0.55), tipY - uy * size - py * (size * 0.55));
+      ctx2d.closePath();
+      ctx2d.fill();
+    }
+
+    function drawPillLabel(text, cx, cy, pal, colorOverride = null, bgOverride = null, borderOverride = null) {
+      ctx2d.font = `500 12px ${appState.fontSans}`;
+      const tw = ctx2d.measureText(text).width;
+      const padX = 7;
+      const ph = 18;
+      ctx2d.fillStyle = bgOverride || pal.labelBg;
+      ctx2d.beginPath();
+      ctx2d.roundRect(cx - tw / 2 - padX, cy - ph / 2, tw + padX * 2, ph, 5);
+      ctx2d.fill();
+      if (borderOverride) {
+        ctx2d.strokeStyle = borderOverride;
+        ctx2d.lineWidth = 1;
+        ctx2d.stroke();
+      }
+      ctx2d.fillStyle = colorOverride || pal.text;
+      ctx2d.textAlign = "center";
+      ctx2d.textBaseline = "middle";
+      ctx2d.fillText(text, cx, cy + 0.5);
+      return { x: cx - tw / 2 - padX, y: cy - ph / 2, w: tw + padX * 2, h: ph };
+    }
+
+    function drawEdge(edge, w, h, pal) {
+      const a = getEntityById(edge.from);
+      const b = getEntityById(edge.to);
+      if (!a || !b) return;
+
+      let color = pal.edgeData;
+      let width = 1.6;
+      let dashed = false;
+      if (edge.type === "shortcut" || edge.type === "local_skip") {
+        color = pal.edgeShortcut;
+        width = edge.type === "shortcut" ? 2.0 : 1.4;
+      } else if (edge.type === "skip") {
+        color = pal.edgeSkip;
+        width = 1.6;
+      } else if (edge.type === "film") {
+        color = pal.edgeFilm;
+        width = 1.5;
+        dashed = true;
+      } else if (edge.type === "residual_2nd") {
+        color = pal.edgeRes2;
+        width = 1.8;
+      }
+
+      ctx2d.save();
+      ctx2d.strokeStyle = color;
+      ctx2d.lineWidth = width;
+      ctx2d.setLineDash(dashed ? [5, 4] : []);
+
+      let pts3d;
+      if (edge.type === "local_skip") {
+        const yTop = a.y + a.dy / 2;
+        pts3d = [
+          [a.x - a.dx * 0.35, yTop, a.z],
+          [a.x - a.dx * 0.2, yTop + 16, a.z],
+          [a.x + a.dx * 0.2, yTop + 16, a.z],
+          [a.x + a.dx * 0.35, yTop, a.z],
+        ];
+      } else if (edge.type === "shortcut" || edge.type === "skip") {
+        const archY = Math.max(a.y + a.dy / 2, b.y + b.dy / 2) + (edge.archY || 56);
+        pts3d = [
+          [a.x, a.y + a.dy / 2, a.z],
+          [a.x, archY, a.z],
+          [b.x, archY, b.z],
+          [b.x, b.y + b.dy / 2, b.z],
+        ];
+      } else if (edge.type === "film") {
+        const startZ = a.z - a.dz / 2;
+        const targetZ = b.z + b.dz / 2;
+        pts3d = [
+          [a.x, a.y, startZ],
+          [a.x, a.y, (startZ + targetZ) / 2],
+          [b.x, b.y, (startZ + targetZ) / 2],
+          [b.x, b.y, targetZ],
+        ];
+      } else {
+        const startX = a.x + a.dx / 2;
+        const endX = b.x - b.dx / 2;
+        const midX = (startX + endX) / 2;
+        pts3d = [
+          [startX, a.y, a.z],
+          [midX, a.y, a.z],
+          [midX, b.y, b.z],
+          [endX, b.y, b.z],
+        ];
+      }
+
+      const sp = pts3d.map(([x, y, z]) => projectPoint(x, y, z, w, h));
+      ctx2d.beginPath();
+      ctx2d.moveTo(sp[0].x, sp[0].y);
+      ctx2d.bezierCurveTo(sp[1].x, sp[1].y, sp[2].x, sp[2].y, sp[3].x, sp[3].y);
+      ctx2d.stroke();
+      ctx2d.setLineDash([]);
+
+      drawArrowHead(sp[3].x, sp[3].y, sp[3].x - sp[2].x, sp[3].y - sp[2].y, color, 7);
+      if (edge.label) {
+        const mx = (sp[1].x + sp[2].x) / 2;
+        const my = (sp[1].y + sp[2].y) / 2;
+        if (edge.type === "shortcut" || edge.type === "film") {
+          pendingOverlayPills.push({ text: edge.label, cx: mx, cy: my, color });
+        }
+      }
+      ctx2d.restore();
+    }
+
+    let pendingOverlayPills = [];
+
+    function drawContainer(c, w, h, pal) {
+      const verts = getBoxVertices(c).map(([x, y, z]) => projectPoint(x, y, z, w, h));
+      const toneStroke = pal.tones[c.tone]?.stroke || pal.containerStroke;
+      const isSelected = appState.selectedId === c.id;
+      const stroke = isSelected ? pal.selectStroke : toneStroke;
+
+      ctx2d.save();
+      // Subtle translucent back-projected 3D faces matching perspective angle
+      const backFaces = BOX_FACES.map((face) => {
+        const pts = face.idx.map((i) => verts[i]);
+        const avgD = pts.reduce((acc, p) => acc + p.depth, 0) / pts.length;
+        return { pts, avgD };
+      }).sort((a, b) => a.avgD - b.avgD).slice(0, 3);
+      ctx2d.fillStyle = pal.containerFill;
+      backFaces.forEach((f) => {
+        ctx2d.beginPath();
+        ctx2d.moveTo(f.pts[0].x, f.pts[0].y);
+        for (let i = 1; i < f.pts.length; i += 1) ctx2d.lineTo(f.pts[i].x, f.pts[i].y);
+        ctx2d.closePath();
+        ctx2d.fill();
+      });
+
+      ctx2d.strokeStyle = stroke;
+      ctx2d.lineWidth = isSelected ? 1.8 : 1.25;
+      ctx2d.setLineDash([5, 4]);
+      ctx2d.beginPath();
+      BOX_EDGES.forEach(([i, j]) => {
+        ctx2d.moveTo(verts[i].x, verts[i].y);
+        ctx2d.lineTo(verts[j].x, verts[j].y);
+      });
+      ctx2d.stroke();
+      ctx2d.setLineDash([]);
+
+      const topAnchor = projectPoint(c.x, c.y + c.dy / 2 + 6, c.z, w, h);
+      pendingOverlayPills.push({
+        collapseId: c.id,
+        text: `− ${c.title}`,
+        cx: topAnchor.x,
+        cy: Math.max(46, topAnchor.y - 10),
+        color: stroke,
+      });
+      ctx2d.restore();
+    }
+
+    function drawNodePrism(node, w, h, pal) {
+      const verts = getBoxVertices(node).map(([x, y, z]) => projectPoint(x, y, z, w, h));
+      const palette = pal.tones[node.tone] || pal.tones.neutral;
+      const isHovered = appState.hoveredId === node.id;
+      const isSelected = appState.selectedId === node.id;
+      const stroke = isSelected ? pal.selectStroke : isHovered ? pal.hoverStroke : palette.stroke;
+      const lineWidth = isSelected ? 2.2 : isHovered ? 1.8 : 1.2;
+
+      const sortedFaces = BOX_FACES.map((face) => {
+        const pts = face.idx.map((i) => verts[i]);
+        const avgD = pts.reduce((acc, p) => acc + p.depth, 0) / pts.length;
+        return { pts, avgD, shade: face.shade };
+      }).sort((a, b) => a.avgD - b.avgD);
+
+      const frontFaces = sortedFaces.slice(3);
+      frontFaces.forEach((f) => {
+        ctx2d.beginPath();
+        ctx2d.moveTo(f.pts[0].x, f.pts[0].y);
+        for (let i = 1; i < f.pts.length; i += 1) ctx2d.lineTo(f.pts[i].x, f.pts[i].y);
+        ctx2d.closePath();
+        ctx2d.fillStyle = palette[f.shade];
+        ctx2d.fill();
+        ctx2d.strokeStyle = stroke;
+        ctx2d.lineWidth = lineWidth;
+        ctx2d.lineJoin = "round";
+        ctx2d.stroke();
+      });
+
+      const center = projectPoint(node.x, node.y, node.z, w, h);
+      const minX = Math.min(...verts.map((v) => v.x));
+      const maxX = Math.max(...verts.map((v) => v.x));
+      const minY = Math.min(...verts.map((v) => v.y));
+      const maxY = Math.max(...verts.map((v) => v.y));
+      appState.hitBoxes.push({ id: node.id, faces: frontFaces.map((f) => f.pts), depth: center.depth, minX, maxX, minY, maxY });
+
+      // Crisp screen-space labels
+      const zoom = appState.camera.zoom;
+      const fontSans = appState.fontSans;
+      ctx2d.textAlign = "center";
+      ctx2d.textBaseline = "middle";
+
+      if (node.kind === "op") {
+        ctx2d.font = `700 18px ${fontSans}`;
+        ctx2d.fillStyle = palette.stroke;
+        ctx2d.fillText(node.title, center.x, center.y - (node.subtitle && zoom > 0.55 ? 4 : 0));
+        if (node.subtitle && zoom > 0.55) {
+          ctx2d.font = `500 12px ${fontSans}`;
+          ctx2d.fillStyle = pal.muted;
+          ctx2d.fillText(node.subtitle, center.x, center.y + 13);
+        }
+        return;
+      }
+
+      if (zoom >= 0.36) {
+        const title = node.title;
+        ctx2d.font = `600 12px ${fontSans}`;
+        const tw = ctx2d.measureText(title).width;
+        const showSub = Boolean(node.subtitle) && zoom >= 0.6;
+        const sw = showSub ? ctx2d.measureText(node.subtitle).width : 0;
+        const bw = Math.max(tw, sw) + 12;
+        const bh = showSub ? 32 : 20;
+        ctx2d.fillStyle = pal.labelBg;
+        ctx2d.beginPath();
+        ctx2d.roundRect(center.x - bw / 2, center.y - bh / 2, bw, bh, 5);
+        ctx2d.fill();
+        ctx2d.fillStyle = pal.text;
+        ctx2d.fillText(title, center.x, center.y - (showSub ? 6 : 0));
+        if (showSub) {
+          ctx2d.font = `400 12px ${fontSans}`;
+          ctx2d.fillStyle = pal.muted;
+          ctx2d.fillText(node.subtitle, center.x, center.y + 9);
+        }
+      }
+
+      if (node.expandable) {
+        const badgePos = projectPoint(node.x, node.y + node.dy / 2 + 2, node.z, w, h);
+        pendingOverlayPills.push({
+          text: `+ ${node.childCount || ""}`.trim(),
+          cx: badgePos.x,
+          cy: badgePos.y - 11,
+          color: palette.stroke,
+          border: palette.stroke,
+        });
+      }
+    }
+
+    function renderFrame() {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.max(1, Math.floor(rect.width));
+      const h = Math.max(1, Math.floor(rect.height));
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+      }
+
+      // Smooth camera interpolation
+      const cam = appState.camera;
+      const lerp = 0.22;
+      cam.yaw += (cam.targetYaw - cam.yaw) * lerp;
+      cam.pitch += (cam.targetPitch - cam.pitch) * lerp;
+      cam.zoom += (cam.targetZoom - cam.zoom) * lerp;
+      cam.panX += (cam.targetPanX - cam.panX) * lerp;
+      cam.panY += (cam.targetPanY - cam.panY) * lerp;
+
+      ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const pal = getThemePalette();
+      ctx2d.fillStyle = pal.bg;
+      ctx2d.fillRect(0, 0, w, h);
+      appState.hitBoxes = [];
+      appState.collapsePills = [];
+      pendingOverlayPills = [];
+
+      if (appState.cameraMode === "3d") drawFloorGrid(w, h, pal);
+
+      // Draw back-to-front: containers first, then edges, then solid nodes, then overlay pills
+      const sortedContainers = [...appState.scene.containers].sort((a, b) => {
+        const da = projectPoint(a.x, a.y, a.z, w, h).depth;
+        const db = projectPoint(b.x, b.y, b.z, w, h).depth;
+        return da - db;
+      });
+      sortedContainers.forEach((c) => drawContainer(c, w, h, pal));
+      appState.scene.edges.forEach((e) => drawEdge(e, w, h, pal));
+
+      const sortedNodes = [...appState.scene.nodes].sort((a, b) => {
+        const da = projectPoint(a.x, a.y, a.z, w, h).depth;
+        const db = projectPoint(b.x, b.y, b.z, w, h).depth;
+        return da - db;
+      });
+      sortedNodes.forEach((n) => drawNodePrism(n, w, h, pal));
+
+      pendingOverlayPills.forEach((pill) => {
+        const isHov = pill.collapseId && appState.hoveredCollapseId === pill.collapseId;
+        const box = drawPillLabel(
+          pill.text,
+          pill.cx,
+          pill.cy,
+          pal,
+          isHov ? pal.text : pill.color,
+          null,
+          pill.collapseId ? (isHov ? pal.text : pill.color) : pill.border || null
+        );
+        if (pill.collapseId) {
+          appState.collapsePills.push({ id: pill.collapseId, ...box });
+        }
+      });
+
+      requestAnimationFrame(renderFrame);
+    }
+
+    // =========================================================================
+    // 5. Hit-Testing & Pointer Controls
+    // =========================================================================
+    function pointInPoly(px, py, pts) {
+      let inside = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i, i += 1) {
+        const xi = pts[i].x, yi = pts[i].y;
+        const xj = pts[j].x, yj = pts[j].y;
+        const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi;
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+
+    function hitTest(mx, my) {
+      for (let i = appState.collapsePills.length - 1; i >= 0; i -= 1) {
+        const p = appState.collapsePills[i];
+        if (mx >= p.x && mx <= p.x + p.w && my >= p.y && my <= p.y + p.h) {
+          return { kind: "collapse", id: p.id };
+        }
+      }
+      const candidates = appState.hitBoxes.filter(
+        (hb) => mx >= hb.minX && mx <= hb.maxX && my >= hb.minY && my <= hb.maxY
+      );
+      candidates.sort((a, b) => b.depth - a.depth);
+      for (const hb of candidates) {
+        if (hb.faces.some((poly) => pointInPoly(mx, my, poly))) {
+          return { kind: "node", id: hb.id };
+        }
+      }
+      return null;
+    }
+
+    let dragState = null;
+    canvas.addEventListener("pointerdown", (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      const rect = canvas.getBoundingClientRect();
+      dragState = {
+        startX: e.clientX - rect.left,
+        startY: e.clientY - rect.top,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        moved: false,
+        pan: e.shiftKey || e.button === 1 || e.button === 2 || appState.cameraMode === "2d",
+      };
+    });
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    canvas.addEventListener("pointermove", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+
+      if (dragState) {
+        const dx = e.clientX - dragState.lastX;
+        const dy = e.clientY - dragState.lastY;
+        dragState.lastX = e.clientX;
+        dragState.lastY = e.clientY;
+        if (Math.hypot(mx - dragState.startX, my - dragState.startY) > 4) {
+          dragState.moved = true;
+          canvas.classList.add("dragging");
+        }
+        if (dragState.pan) {
+          appState.camera.targetPanX += dx;
+          appState.camera.targetPanY += dy;
+          appState.camera.panX += dx;
+          appState.camera.panY += dy;
+        } else {
+          appState.camera.targetYaw += dx * 0.007;
+          appState.camera.targetPitch = Math.max(-0.2, Math.min(1.45, appState.camera.targetPitch + dy * 0.007));
+        }
+        return;
+      }
+
+      const hit = hitTest(mx, my);
+      appState.hoveredId = hit && hit.kind === "node" ? hit.id : null;
+      appState.hoveredCollapseId = hit && hit.kind === "collapse" ? hit.id : null;
+      canvas.classList.toggle("pointer", Boolean(hit));
+    });
+
+    canvas.addEventListener("pointerup", (e) => {
+      if (!dragState) return;
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const wasClick = !dragState.moved;
+      dragState = null;
+      canvas.classList.remove("dragging");
+      if (!wasClick) return;
+
+      const hit = hitTest(mx, my);
+      if (!hit) {
+        appState.selectedId = null;
+        renderInspector();
+        return;
+      }
+      if (hit.kind === "collapse") {
+        appState.expanded.delete(hit.id);
+        appState.selectedId = hit.id;
+        rebuildScene(true);
+        renderInspector();
+        return;
+      }
+      const node = appState.scene.nodes.find((n) => n.id === hit.id);
+      if (node && node.expandable) {
+        appState.expanded.add(node.id);
+        appState.selectedId = node.id;
+        rebuildScene(true);
+        renderInspector();
+      } else {
+        appState.selectedId = hit.id;
+        renderInspector();
+      }
+    });
+
+    canvas.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        appState.camera.targetZoom = Math.max(0.22, Math.min(2.6, appState.camera.targetZoom * factor));
+      },
+      { passive: false }
+    );
+
+    // =========================================================================
+    // 6. Sidebar Controls, Inspector & YAML Exporter
+    // =========================================================================
+    function hEl(tag, attrs = {}, children = []) {
+      const el = document.createElement(tag);
+      Object.entries(attrs).forEach(([k, v]) => {
+        if (k === "class") el.className = v;
+        else if (k === "text") el.textContent = v;
+        else if (k === "on") Object.entries(v).forEach(([ev, fn]) => el.addEventListener(ev, fn));
+        else if (v !== false && v != null) el.setAttribute(k, v === true ? "" : String(v));
+      });
+      children.forEach((c) => {
+        if (c == null) return;
+        el.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+      });
+      return el;
+    }
+
+    function addToggleRow(parent, label, checked, onChange, lockReason = null) {
+      const input = hEl("input", {
+        type: "checkbox",
+        class: "toggle",
+        disabled: Boolean(lockReason),
+        on: { change: (e) => { onChange(e.target.checked); onConfigChanged(); } },
+      });
+      input.checked = Boolean(checked);
+      const labelNode = hEl("span", { class: `ctrl-label${lockReason ? " muted" : ""}`, text: label });
+      if (lockReason) labelNode.title = lockReason;
+      parent.appendChild(
+        hEl("div", { class: "ctrl-row" }, [
+          hEl("label", { class: "ctrl-inline" }, [labelNode, input]),
+          lockReason ? hEl("span", { class: "badge lock", text: `Locked: ${lockReason}` }) : null,
+        ])
+      );
+    }
+
+    function addStepperRow(parent, label, value, opts, onChange) {
+      const inp = hEl("input", {
+        type: "number",
+        value,
+        min: opts.min,
+        max: opts.max,
+        step: opts.step || 1,
+        on: {
+          change: (e) => {
+            const num = opts.float ? parseFloat(e.target.value) : parseInt(e.target.value, 10);
+            if (!Number.isFinite(num)) return;
+            const clamped = Math.max(opts.min, Math.min(opts.max, opts.odd && num % 2 === 0 ? num + 1 : num));
+            onChange(clamped);
+            onConfigChanged();
+          },
+        },
+      });
+      const step = opts.step || 1;
+      const btnDec = hEl("button", {
+        text: "−",
+        on: {
+          click: () => {
+            let next = Math.max(opts.min, Number((value - step).toFixed(2)));
+            if (opts.odd && next % 2 === 0) next = Math.max(opts.min, next - 1);
+            onChange(next);
+            onConfigChanged();
+          },
+        },
+      });
+      const btnInc = hEl("button", {
+        text: "+",
+        on: {
+          click: () => {
+            let next = Math.min(opts.max, Number((value + step).toFixed(2)));
+            if (opts.odd && next % 2 === 0) next = Math.min(opts.max, next + 1);
+            onChange(next);
+            onConfigChanged();
+          },
+        },
+      });
+      parent.appendChild(
+        hEl("div", { class: "ctrl-inline" }, [
+          hEl("span", { class: "ctrl-label", text: label }),
+          hEl("div", { class: "stepper" }, [btnDec, inp, btnInc]),
+        ])
+      );
+    }
+
+    function addSelectRow(parent, label, value, options, onChange) {
+      const sel = hEl(
+        "select",
+        { on: { change: (e) => { onChange(e.target.value); onConfigChanged(); } } },
+        options.map((opt) => {
+          const [val, txt] = Array.isArray(opt) ? opt : [opt, String(opt)];
+          return hEl("option", { value: val, text: txt, selected: String(val) === String(value) });
+        })
+      );
+      parent.appendChild(hEl("div", { class: "ctrl-inline" }, [hEl("span", { class: "ctrl-label", text: label }), sel]));
+    }
+
+    function addIntListRow(parent, key, label, arr, opts, onChange) {
+      const err = appState.listErrors[key] || null;
+      const inp = hEl("input", {
+        type: "text",
+        class: "mono-input",
+        value: arr.join(", "),
+        on: {
+          change: (e) => {
+            const parts = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
+            const nums = parts.map((p) => Number(p));
+            if (
+              !nums.length ||
+              nums.some((n) => !Number.isInteger(n) || n < 1) ||
+              (opts.exactLen && nums.length !== opts.exactLen) ||
+              (opts.odd && nums.some((n) => n % 2 === 0))
+            ) {
+              appState.listErrors[key] = opts.exactLen
+                ? `Need exactly ${opts.exactLen} positive integers.`
+                : opts.odd
+                  ? "Need positive odd integers."
+                  : "Need positive integers separated by commas.";
+              renderSidebar();
+              return;
+            }
+            delete appState.listErrors[key];
+            onChange(nums);
+            onConfigChanged();
+          },
+        },
+      });
+      parent.appendChild(
+        hEl("div", { class: "ctrl-row" }, [
+          hEl("span", { class: "ctrl-label", text: label }),
+          inp,
+          err ? hEl("span", { class: "inline-err", text: err }) : null,
+        ])
+      );
+    }
+
+    function onConfigChanged() {
+      enforceConstraints();
+      rebuildSceneAndUI(true);
+    }
+
+    function renderSidebar() {
+      const side = document.getElementById("sidebar");
+      side.innerHTML = "";
+      const meta = getModelMeta();
+      const g = appState.cfg.global;
+      const ds = appState.cfg.dataset;
+      const tc = appState.cfg.train_config;
+      const fc = appState.cfg.film;
+      const ss = appState.cfg.second_stage;
+      const locks = appState.locks || {};
+      const halo = computeContextHaloRadius();
+
+      side.appendChild(hEl("p", { class: "model-summary", text: meta.summary }));
+      (appState.warnings || []).forEach((msg) => {
+        side.appendChild(hEl("span", { class: "inline-err", text: `⚠ ${msg}` }));
+      });
+      side.appendChild(
+        hEl("div", { class: "stats-grid" }, [
+          hEl("div", { class: "stat-box" }, [
+            hEl("span", { class: "stat-label", text: "Macro" }),
+            hEl("span", { class: "stat-val", text: String(appState.scene.nodes.filter((n) => !n.parentId).length) }),
+          ]),
+          hEl("div", { class: "stat-box" }, [
+            hEl("span", { class: "stat-label", text: "Halo" }),
+            hEl("span", { class: "stat-val", text: halo > 0 ? `±${halo} pt` : "0 pt" }),
+          ]),
+          hEl("div", { class: "stat-box" }, [
+            hEl("span", { class: "stat-label", text: "Mode" }),
+            hEl("span", { class: "stat-val", text: meta.spec.is_1homo ? "1-Homo" : "Std" }),
+          ]),
+        ])
+      );
+
+      // Pipeline & Wrappers
+      const secPipe = hEl("div", { class: "ctrl-section" }, [hEl("h3", { class: "ctrl-title", text: "Pipeline & Wrappers" })]);
+      addToggleRow(secPipe, "Sliding Window", g.use_sliding_window, (v) => { g.use_sliding_window = v; }, locks.use_sliding_window);
+      if (g.use_sliding_window) {
+        addStepperRow(secPipe, "window_size (pts)", ds.window_size, { min: 5, max: 101, step: 2 }, (v) => { ds.window_size = v; });
+        addStepperRow(secPipe, "stride (pts)", ds.stride, { min: 1, max: ds.window_size, step: 1 }, (v) => { ds.stride = v; });
+        if (meta.supports_context_halo) {
+          addToggleRow(secPipe, "Context Halo", tc.use_sliding_window_context_halo, (v) => { tc.use_sliding_window_context_halo = v; });
+        }
+        addSelectRow(secPipe, "window_weight_mode", tc.window_weight_mode, ["uniform", "hann"], (v) => { tc.window_weight_mode = v; });
+      }
+      addToggleRow(secPipe, "3-Ch Energy Stem", g.use_energy_input_channels, (v) => { g.use_energy_input_channels = v; }, locks.use_energy_input_channels);
+      addToggleRow(secPipe, "Unified Model", g.unified_model, (v) => { g.unified_model = v; });
+      addToggleRow(secPipe, "Global Shortcut", tc.shortcut, (v) => { tc.shortcut = v; }, locks.shortcut);
+      side.appendChild(secPipe);
+
+      // Architecture-specific controls
+      const secArch = hEl("div", { class: "ctrl-section" }, [hEl("h3", { class: "ctrl-title", text: `${meta.display_name} Options` })]);
+      renderModelControls(secArch, meta.id, tc, locks);
+      side.appendChild(secArch);
+
+      // FiLM conditioning
+      const secFilm = hEl("div", { class: "ctrl-section" }, [hEl("h3", { class: "ctrl-title", text: "FiLM Conditioning" })]);
+      addToggleRow(secFilm, "use_film", tc.use_film, (v) => { tc.use_film = v; });
+      if (tc.use_film) {
+        addToggleRow(secFilm, "film_shortcut", tc.film_shortcut, (v) => { tc.film_shortcut = v; }, locks.film_shortcut);
+        if (tc.film_shortcut) {
+          addToggleRow(secFilm, "film_internal_layers", tc.film_internal_layers, (v) => { tc.film_internal_layers = v; });
+        }
+        addStepperRow(secFilm, "hidden_dim", fc.hidden_dim, { min: 4, max: 128, step: 4 }, (v) => { fc.hidden_dim = v; });
+        addStepperRow(secFilm, "num_hidden_layers", fc.num_hidden_layers, { min: 1, max: 6, step: 1 }, (v) => { fc.num_hidden_layers = v; });
+        const toggleBtn = hEl("button", {
+          text: `${appState.filmFlagsOpen ? "▾" : "▸"} encode_* flags (${countActiveFilmInputDim().length})`,
+          on: { click: () => { appState.filmFlagsOpen = !appState.filmFlagsOpen; renderSidebar(); } },
+        });
+        secFilm.appendChild(toggleBtn);
+        if (appState.filmFlagsOpen) {
+          const grid = hEl("div", { class: "film-flags" });
+          FILM_FLAG_LABELS.forEach(([k, lbl]) => {
+            const locked = locks[k];
+            const cb = hEl("input", {
+              type: "checkbox",
+              disabled: Boolean(locked),
+              on: { change: (e) => { fc[k] = e.target.checked; onConfigChanged(); } },
+            });
+            cb.checked = Boolean(fc[k]);
+            grid.appendChild(hEl("label", { class: `flag-item${locked ? " locked" : ""}`, title: locked || "" }, [cb, lbl]));
+          });
+          secFilm.appendChild(grid);
+        }
+      }
+      side.appendChild(secFilm);
+
+      // Stage 11 Residual Correction
+      const secS11 = hEl("div", { class: "ctrl-section" }, [hEl("h3", { class: "ctrl-title", text: "Stage 11 Residual CNN" })]);
+      addToggleRow(secS11, "second_stage.enabled", ss.enabled, (v) => { ss.enabled = v; });
+      if (ss.enabled) {
+        const stc = ss.train_config;
+        addStepperRow(secS11, "num_layers", stc.num_layers, { min: stc.use_film ? 2 : 1, max: 3, step: 1 }, (v) => { stc.num_layers = v; });
+        addStepperRow(secS11, "resnet_channel", stc.resnet_channel, { min: 4, max: 64, step: 4 }, (v) => { stc.resnet_channel = v; });
+        addStepperRow(secS11, "kernel_size", stc.kernel_size, { min: 3, max: 11, step: 2, odd: true }, (v) => { stc.kernel_size = v; });
+        addToggleRow(secS11, "use_film (wafer)", stc.use_film, (v) => { stc.use_film = v; });
+      }
+      side.appendChild(secS11);
+    }
+
+    function renderModelControls(parent, id, tc, locks) {
+      if (id === "resnet" || id === "resnet_1homo") {
+        addStepperRow(parent, "num_layers", tc.num_layers, { min: tc.use_film ? 2 : 1, max: 8, step: 1 }, (v) => { tc.num_layers = v; });
+        addStepperRow(parent, "resnet_channel", tc.resnet_channel, { min: 4, max: 128, step: 4 }, (v) => { tc.resnet_channel = v; });
+        addStepperRow(parent, "kernel_size", tc.kernel_size, { min: 1, max: 21, step: 2, odd: true }, (v) => { tc.kernel_size = v; });
+        addSelectRow(parent, "padding_mode", tc.padding_mode, ["reflect", "zeros"], (v) => { tc.padding_mode = v; });
+        addToggleRow(parent, "use_batch_norm", tc.use_batch_norm, (v) => { tc.use_batch_norm = v; }, locks.use_batch_norm);
+        addStepperRow(parent, "dropout", tc.dropout, { min: 0, max: 0.5, step: 0.05, float: true }, (v) => { tc.dropout = v; });
+      } else if (id === "unet" || id === "unet_1homo") {
+        addStepperRow(parent, "depth", tc.depth, { min: 1, max: 5, step: 1 }, (v) => { tc.depth = v; });
+        addStepperRow(parent, "unet_channel", tc.unet_channel, { min: 4, max: 64, step: 4 }, (v) => { tc.unet_channel = v; });
+        addStepperRow(parent, "kernel_size", tc.kernel_size, { min: 1, max: 15, step: 2, odd: true }, (v) => { tc.kernel_size = v; });
+        addSelectRow(parent, "padding_mode", tc.padding_mode, ["reflect", "zeros"], (v) => { tc.padding_mode = v; });
+        addToggleRow(parent, "use_batch_norm", tc.use_batch_norm, (v) => { tc.use_batch_norm = v; }, locks.use_batch_norm);
+        addSelectRow(parent, "activation", tc.activation, ["relu", "leaky_relu"], (v) => { tc.activation = v; });
+        addStepperRow(parent, "dropout", tc.dropout, { min: 0, max: 0.5, step: 0.05, float: true }, (v) => { tc.dropout = v; });
+      } else if (id === "aspp" || id === "aspp_1homo") {
+        addStepperRow(parent, "aspp_backbone_channel", tc.aspp_backbone_channel, { min: 4, max: 128, step: 4 }, (v) => { tc.aspp_backbone_channel = v; });
+        addStepperRow(parent, "aspp_channel", tc.aspp_channel, { min: 4, max: 128, step: 4 }, (v) => { tc.aspp_channel = v; });
+        addStepperRow(parent, "kernel_size", tc.kernel_size, { min: 3, max: 15, step: 2, odd: true }, (v) => { tc.kernel_size = v; });
+        addIntListRow(parent, "multi_grid", "multi_grid", tc.multi_grid, {}, (v) => { tc.multi_grid = v; });
+        addIntListRow(parent, "aspp_rates", "aspp_rates (len 3)", tc.aspp_rates, { exactLen: 3 }, (v) => { tc.aspp_rates = v; });
+        addToggleRow(parent, "use_batch_norm", tc.use_batch_norm, (v) => { tc.use_batch_norm = v; }, locks.use_batch_norm);
+      } else if (id === "aspp_with_transformer") {
+        addStepperRow(parent, "aspp_backbone_channel", tc.aspp_backbone_channel, { min: 4, max: 128, step: 4 }, (v) => { tc.aspp_backbone_channel = v; });
+        addStepperRow(parent, "aspp_channel", tc.aspp_channel, { min: 4, max: 128, step: 4 }, (v) => { tc.aspp_channel = v; });
+        addStepperRow(parent, "fov_transformer_layers", tc.fov_transformer_layers, { min: 1, max: 4, step: 1 }, (v) => { tc.fov_transformer_layers = v; });
+        addStepperRow(parent, "energy_transformer_layers", tc.energy_transformer_layers, { min: 1, max: 6, step: 1 }, (v) => { tc.energy_transformer_layers = v; });
+        const validHeads = validTransformerHeads(tc.aspp_channel, tc.energy_pos_encoding_mode);
+        addSelectRow(
+          parent,
+          "transformer_heads",
+          tc.transformer_heads,
+          validHeads.length ? validHeads : [tc.transformer_heads],
+          (v) => { tc.transformer_heads = Number(v); }
+        );
+        addSelectRow(parent, "energy_pos_encoding_mode", tc.energy_pos_encoding_mode, ["rope_and_macro", "grid"], (v) => { tc.energy_pos_encoding_mode = v; });
+        addToggleRow(parent, "use_channel_attention", tc.use_channel_attention, (v) => { tc.use_channel_attention = v; });
+        if (tc.use_channel_attention) {
+          addStepperRow(parent, "channel_attn_reduction", tc.channel_attention_reduction, { min: 1, max: 16, step: 1 }, (v) => { tc.channel_attention_reduction = v; });
+        }
+        addIntListRow(parent, "multi_grid", "multi_grid", tc.multi_grid, {}, (v) => { tc.multi_grid = v; });
+        addIntListRow(parent, "aspp_rates", "aspp_rates (len 3)", tc.aspp_rates, { exactLen: 3 }, (v) => { tc.aspp_rates = v; });
+      } else if (id === "fpn") {
+        addStepperRow(parent, "depth", tc.depth, { min: 2, max: 5, step: 1 }, (v) => { tc.depth = v; });
+        addStepperRow(parent, "fpn_base_channel", tc.fpn_base_channel, { min: 4, max: 64, step: 4 }, (v) => { tc.fpn_base_channel = v; });
+        addStepperRow(parent, "fpn_pyramid_channel", tc.fpn_pyramid_channel, { min: 4, max: 128, step: 4 }, (v) => { tc.fpn_pyramid_channel = v; });
+        addStepperRow(parent, "kernel_size", tc.kernel_size, { min: 1, max: 11, step: 2, odd: true }, (v) => { tc.kernel_size = v; });
+        addToggleRow(parent, "use_batch_norm", tc.use_batch_norm, (v) => { tc.use_batch_norm = v; });
+      } else if (id === "inception_time") {
+        addStepperRow(parent, "num_blocks", tc.num_blocks, { min: 1, max: 6, step: 1 }, (v) => { tc.num_blocks = v; });
+        addStepperRow(parent, "modules_per_block", tc.modules_per_block, { min: 1, max: 4, step: 1 }, (v) => { tc.modules_per_block = v; });
+        addStepperRow(parent, "inception_channel", tc.inception_channel, { min: 4, max: 64, step: 4 }, (v) => { tc.inception_channel = v; });
+        addToggleRow(parent, "use_bottleneck", tc.use_bottleneck, (v) => { tc.use_bottleneck = v; });
+        if (tc.use_bottleneck) {
+          addStepperRow(parent, "bottleneck_channels", tc.bottleneck_channels, { min: 4, max: 64, step: 4 }, (v) => { tc.bottleneck_channels = v; });
+        }
+        addIntListRow(parent, "kernel_sizes", "kernel_sizes (odd)", tc.kernel_sizes, { odd: true }, (v) => { tc.kernel_sizes = v; });
+        addToggleRow(parent, "use_batch_norm", tc.use_batch_norm, (v) => { tc.use_batch_norm = v; });
+      } else if (id === "tcn") {
+        addStepperRow(parent, "tcn_channel", tc.tcn_channel, { min: 4, max: 128, step: 4 }, (v) => { tc.tcn_channel = v; });
+        addStepperRow(parent, "kernel_size", tc.kernel_size, { min: 3, max: 15, step: 2, odd: true }, (v) => { tc.kernel_size = v; });
+        addIntListRow(parent, "dilations", "dilations", tc.dilations, {}, (v) => { tc.dilations = v; });
+        addToggleRow(parent, "use_batch_norm", tc.use_batch_norm, (v) => { tc.use_batch_norm = v; });
+      } else if (id === "1homo") {
+        addSelectRow(parent, "energy_curve_mode", tc.energy_curve_mode, ["chebyshev", "mlp"], (v) => { tc.energy_curve_mode = v; });
+        if (tc.energy_curve_mode === "chebyshev") {
+          addStepperRow(parent, "shift_polynomial_degree", tc.shift_polynomial_degree, { min: 0, max: 8, step: 1 }, (v) => { tc.shift_polynomial_degree = v; });
+          addStepperRow(parent, "gain_polynomial_degree", tc.gain_polynomial_degree, { min: 0, max: 12, step: 1 }, (v) => { tc.gain_polynomial_degree = v; });
+        } else {
+          addStepperRow(parent, "energy_mlp_hidden_dim", tc.energy_mlp_hidden_dim, { min: 4, max: 64, step: 4 }, (v) => { tc.energy_mlp_hidden_dim = v; });
+        }
+        addStepperRow(parent, "resolution_kernel_points", tc.resolution_kernel_points, { min: 3, max: 15, step: 2, odd: true }, (v) => { tc.resolution_kernel_points = v; });
+        addStepperRow(parent, "resolution_span_ev", tc.resolution_span_ev, { min: 0.2, max: 4.0, step: 0.2, float: true }, (v) => { tc.resolution_span_ev = v; });
+        addStepperRow(parent, "max_shift_ev", tc.max_shift_ev, { min: 0.5, max: 10.0, step: 0.5, float: true }, (v) => { tc.max_shift_ev = v; });
+        addSelectRow(parent, "padding_mode", tc.padding_mode, ["reflect", "clamp", "zeros"], (v) => { tc.padding_mode = v; });
+        addToggleRow(parent, "use_inelastic_tail", tc.use_inelastic_tail, (v) => { tc.use_inelastic_tail = v; });
+        addSelectRow(parent, "micro_refinement_type", tc.micro_refinement_type, ["none", "cnn", "unet"], (v) => { tc.micro_refinement_type = v; });
+        if (tc.micro_refinement_type !== "none") {
+          addStepperRow(parent, "micro_channels", tc.micro_refinement_channels, { min: 4, max: 64, step: 4 }, (v) => { tc.micro_refinement_channels = v; });
+          addStepperRow(parent, "micro_kernel_size", tc.micro_refinement_kernel_size, { min: 3, max: 11, step: 2, odd: true }, (v) => { tc.micro_refinement_kernel_size = v; });
+          if (tc.micro_refinement_type === "cnn") {
+            addStepperRow(parent, "micro_layers", tc.micro_refinement_layers, { min: 2, max: 6, step: 1 }, (v) => { tc.micro_refinement_layers = v; });
+          } else {
+            addStepperRow(parent, "micro_depth", tc.micro_refinement_depth, { min: 1, max: 4, step: 1 }, (v) => { tc.micro_refinement_depth = v; });
+          }
+        }
+      } else {
+        if (id === "basis_mlp" || id === "basis_mlp_1homo") {
+          addStepperRow(parent, "basis_modes", tc.basis_modes, { min: 8, max: 128, step: 8 }, (v) => { tc.basis_modes = v; });
+        }
+        addStepperRow(parent, "mlp_hidden_dim", tc.mlp_hidden_dim, { min: 16, max: 512, step: 16 }, (v) => { tc.mlp_hidden_dim = v; });
+        addStepperRow(parent, "mlp_num_layers", tc.mlp_num_layers, { min: 2, max: 6, step: 1 }, (v) => { tc.mlp_num_layers = v; });
+        addToggleRow(parent, "use_batch_norm", tc.use_batch_norm, (v) => { tc.use_batch_norm = v; }, locks.use_batch_norm);
+      }
+    }
+
+    function renderInspector() {
+      const insp = document.getElementById("inspector");
+      if (!appState.selectedId) {
+        insp.classList.add("hidden");
+        return;
+      }
+      const entity = getEntityById(appState.selectedId);
+      if (!entity) {
+        insp.classList.add("hidden");
+        return;
+      }
+      insp.classList.remove("hidden");
+      insp.innerHTML = "";
+      const isContainer = appState.scene.containers.some((c) => c.id === entity.id);
+      const parent = entity.parentId ? getEntityById(entity.parentId) : null;
+      const crumb = parent ? `${parent.title} › ${entity.title}` : getModelMeta().display_name;
+
+      insp.appendChild(
+        hEl("div", { class: "insp-head" }, [
+          hEl("div", {}, [
+            hEl("div", { class: "insp-crumb", text: crumb }),
+            hEl("h3", { class: "insp-title", text: entity.title }),
+          ]),
+          hEl("button", {
+            class: "ghost",
+            text: "×",
+            "aria-label": "Close inspector",
+            on: { click: () => { appState.selectedId = null; renderInspector(); } },
+          }),
+        ])
+      );
+      if (entity.role) insp.appendChild(hEl("p", { class: "insp-role", text: entity.role }));
+      if (isContainer) {
+        insp.appendChild(
+          hEl("button", {
+            text: `− Collapse ${entity.title}`,
+            on: { click: () => { appState.expanded.delete(entity.id); rebuildScene(true); renderInspector(); } },
+          })
+        );
+      }
+      if (entity.ops && entity.ops.length) {
+        insp.appendChild(hEl("h4", { class: "ctrl-title", text: "Operations" }));
+        insp.appendChild(hEl("ul", { class: "op-list" }, entity.ops.map((op) => hEl("li", { class: "op-item", text: op }))));
+      }
+      const entries = Object.entries(entity.params || {});
+      if (entries.length) {
+        insp.appendChild(hEl("h4", { class: "ctrl-title", text: "Settings" }));
+        insp.appendChild(
+          hEl(
+            "table",
+            { class: "kv-table" },
+            entries.map(([k, v]) => hEl("tr", {}, [hEl("td", { text: k }), hEl("td", { text: String(v) })]))
+          )
+        );
+      }
+    }
+
+    function formatYamlValue(val) {
+      if (val === null || val === undefined) return "null";
+      if (typeof val === "boolean") return val ? "true" : "false";
+      if (typeof val === "number") return String(val);
+      if (Array.isArray(val)) return `[${val.map(formatYamlValue).join(", ")}]`;
+      const escaped = String(val).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+      return `"${escaped}"`;
+    }
+
+    function getModelExportKeys(id) {
+      if (id === "resnet" || id === "resnet_1homo") {
+        return ["num_layers", "resnet_channel", "kernel_size", "padding_mode", "dropout"];
+      }
+      if (id === "unet" || id === "unet_1homo") {
+        return ["depth", "unet_channel", "kernel_size", "padding_mode", "activation", "dropout"];
+      }
+      if (id === "aspp" || id === "aspp_1homo") {
+        return ["aspp_backbone_channel", "aspp_channel", "kernel_size", "multi_grid", "aspp_rates", "padding_mode", "dropout"];
+      }
+      if (id === "aspp_with_transformer") {
+        return [
+          "aspp_backbone_channel",
+          "aspp_channel",
+          "kernel_size",
+          "multi_grid",
+          "aspp_rates",
+          "fov_transformer_layers",
+          "energy_transformer_layers",
+          "transformer_heads",
+          "transformer_feedforward_multiplier",
+          "transformer_dropout",
+          "use_channel_attention",
+          "channel_attention_reduction",
+          "energy_pos_encoding_mode",
+          "rope_wavelength_bounds_ev",
+          "macro_wavelength_bounds_ev",
+          "padding_mode",
+          "dropout",
+        ];
+      }
+      if (id === "fpn") {
+        return ["depth", "fpn_base_channel", "fpn_pyramid_channel", "kernel_size", "activation", "dropout"];
+      }
+      if (id === "inception_time") {
+        return ["num_blocks", "modules_per_block", "inception_channel", "bottleneck_channels", "use_bottleneck", "kernel_sizes", "activation", "dropout"];
+      }
+      if (id === "tcn") {
+        return ["tcn_channel", "kernel_size", "dilations", "activation", "dropout"];
+      }
+      if (id === "1homo") {
+        return [
+          "energy_curve_mode",
+          "shift_polynomial_degree",
+          "gain_polynomial_degree",
+          "energy_mlp_hidden_dim",
+          "max_shift_ev",
+          "resolution_kernel_points",
+          "resolution_span_ev",
+          "use_inelastic_tail",
+          "inelastic_scale_ev",
+          "micro_refinement_type",
+          "micro_refinement_channels",
+          "micro_refinement_layers",
+          "micro_refinement_depth",
+          "micro_refinement_kernel_size",
+          "padding_mode",
+          "activation",
+        ];
+      }
+      if (id === "basis_mlp" || id === "basis_mlp_1homo") {
+        return ["basis_modes", "mlp_hidden_dim", "mlp_num_layers", "activation", "dropout"];
+      }
+      return ["mlp_hidden_dim", "mlp_num_layers", "activation", "dropout"];
+    }
+
+    function buildExportYaml() {
+      const g = appState.cfg.global;
+      const ds = appState.cfg.dataset;
+      const tc = appState.cfg.train_config;
+      const fc = appState.cfg.film;
+      const ss = appState.cfg.second_stage;
+      const lines = [
+        "global:",
+        `  model_type: ${formatYamlValue(appState.modelId)}`,
+        `  use_sliding_window: ${formatYamlValue(g.use_sliding_window)}`,
+        `  use_energy_input_channels: ${formatYamlValue(g.use_energy_input_channels)}`,
+        `  unified_model: ${formatYamlValue(g.unified_model)}`,
+        "training:",
+        "  train_config:",
+        `    shortcut: ${formatYamlValue(tc.shortcut)}`,
+        `    use_film: ${formatYamlValue(tc.use_film)}`,
+        `    film_shortcut: ${formatYamlValue(tc.film_shortcut)}`,
+        `    film_internal_layers: ${formatYamlValue(tc.film_internal_layers)}`,
+        `    use_batch_norm: ${formatYamlValue(tc.use_batch_norm)}`,
+        `    window_weight_mode: ${formatYamlValue(tc.window_weight_mode)}`,
+        `    use_sliding_window_context_halo: ${formatYamlValue(tc.use_sliding_window_context_halo)}`,
+      ];
+      getModelExportKeys(appState.modelId).forEach((key) => {
+        if (key in tc) lines.push(`    ${key}: ${formatYamlValue(tc[key])}`);
+      });
+      if (g.use_sliding_window) {
+        lines.push(`# Sliding window preview: window_size=${ds.window_size}, stride=${ds.stride}`);
+      }
+      if (tc.use_film) {
+        lines.push("film:", `  hidden_dim: ${fc.hidden_dim}`, `  num_hidden_layers: ${fc.num_hidden_layers}`);
+        FILM_FLAG_LABELS.forEach(([k]) => lines.push(`  ${k}: ${formatYamlValue(Boolean(fc[k]))}`));
+      }
+      if (ss.enabled) {
+        lines.push(
+          "second_stage:",
+          "  enabled: true",
+          "  train_config:",
+          `    num_layers: ${ss.train_config.num_layers}`,
+          `    resnet_channel: ${ss.train_config.resnet_channel}`,
+          `    kernel_size: ${ss.train_config.kernel_size}`,
+          `    use_batch_norm: ${formatYamlValue(ss.train_config.use_batch_norm)}`,
+          `    padding_mode: ${formatYamlValue(ss.train_config.padding_mode)}`,
+          `    dropout: ${formatYamlValue(ss.train_config.dropout)}`,
+          `    use_film: ${formatYamlValue(ss.train_config.use_film)}`
+        );
+      }
+      return lines.join("\n") + "\n";
+    }
+
+    function rebuildScene(shouldFit) {
+      appState.scene = buildScene();
+      if (shouldFit) fitCamera(false);
+    }
+
+    function rebuildSceneAndUI(shouldFit) {
+      rebuildScene(shouldFit);
+      renderSidebar();
+      renderInspector();
+      const meta = getModelMeta();
+      document.getElementById("homo-badge").style.display = meta.spec.is_1homo ? "inline-flex" : "none";
+      document.getElementById("model-select").value = meta.id;
+      document.getElementById("preset-select").value = appState.preset;
+    }
+
+    // =========================================================================
+    // 7. Wire Top Toolbar & Initialize
+    // =========================================================================
+    function populateSelectors() {
+      const modelSel = document.getElementById("model-select");
+      const groups = new Map();
+      DATA.model_order.forEach((id) => {
+        const meta = DATA.models[id];
+        if (!groups.has(meta.family)) groups.set(meta.family, []);
+        groups.get(meta.family).push(meta);
+      });
+      groups.forEach((list, fam) => {
+        const og = hEl("optgroup", { label: fam });
+        list.forEach((m) => og.appendChild(hEl("option", { value: m.id, text: `${m.display_name} (${m.id})` })));
+        modelSel.appendChild(og);
+      });
+      modelSel.addEventListener("change", (e) => loadModelState(e.target.value, "defaults"));
+
+      const presetSel = document.getElementById("preset-select");
+      if (DATA.experiment_preset) {
+        presetSel.appendChild(
+          hEl("option", { value: "experiment", text: `Experiment: ${DATA.experiment_preset.name}` })
+        );
+      }
+      presetSel.addEventListener("change", (e) => {
+        const val = e.target.value;
+        if (val === "experiment" && DATA.experiment_preset) {
+          loadModelState(DATA.experiment_preset.model_type, "experiment");
+        } else {
+          loadModelState(appState.modelId, "defaults");
+        }
+      });
+    }
+
+    document.getElementById("btn-camera").addEventListener("click", (e) => {
+      appState.cameraMode = appState.cameraMode === "3d" ? "2d" : "3d";
+      const is3D = appState.cameraMode === "3d";
+      e.target.textContent = is3D ? "3D" : "2D";
+      e.target.classList.toggle("active", is3D);
+      // 2D mode uses true top-down (X vs Z) so parallel branches & FiLM rail never collapse.
+      appState.camera.targetYaw = is3D ? -0.48 : 0;
+      appState.camera.targetPitch = is3D ? 0.54 : Math.PI / 2;
+      const hint = document.getElementById("stage-hint-text");
+      if (hint) {
+        hint.textContent = is3D
+          ? "Drag to orbit · Scroll to zoom · Click block to expand / inspect"
+          : "Drag to pan · Scroll to zoom · Click block to expand / inspect";
+      }
+      fitCamera(false);
+    });
+
+    document.getElementById("btn-expand-all").addEventListener("click", () => {
+      appState.scene.nodes.filter((n) => n.expandable).forEach((n) => appState.expanded.add(n.id));
+      rebuildScene(false);
+      // One more pass to reveal nested expandable nodes (if any)
+      appState.scene.nodes.filter((n) => n.expandable).forEach((n) => appState.expanded.add(n.id));
+      rebuildScene(true);
+      renderInspector();
+    });
+
+    document.getElementById("btn-collapse-all").addEventListener("click", () => {
+      appState.expanded.clear();
+      appState.selectedId = null;
+      rebuildScene(true);
+      renderInspector();
+    });
+
+    document.getElementById("btn-fit").addEventListener("click", () => fitCamera(false));
+    document.getElementById("btn-zoom-in").addEventListener("click", () => {
+      appState.camera.targetZoom = Math.min(2.6, appState.camera.targetZoom * 1.18);
+    });
+    document.getElementById("btn-zoom-out").addEventListener("click", () => {
+      appState.camera.targetZoom = Math.max(0.22, appState.camera.targetZoom * 0.85);
+    });
+
+    document.getElementById("btn-theme").addEventListener("click", (e) => {
+      appState.theme = appState.theme === "light" ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", appState.theme);
+      e.target.textContent = appState.theme === "light" ? "Dark" : "Light";
+    });
+
+    document.getElementById("btn-sidebar").addEventListener("click", () => {
+      const ws = document.getElementById("workspace");
+      if (window.innerWidth <= 820) ws.classList.toggle("mobile-open");
+      else ws.classList.toggle("sidebar-collapsed");
+      setTimeout(() => fitCamera(false), 60);
+    });
+
+    document.getElementById("btn-copy-yaml").addEventListener("click", async (e) => {
+      const yamlText = buildExportYaml();
+      try {
+        await navigator.clipboard.writeText(yamlText);
+        const orig = e.target.textContent;
+        e.target.textContent = "Copied!";
+        setTimeout(() => { e.target.textContent = orig; }, 1400);
+      } catch {
+        document.getElementById("yaml-textarea").value = yamlText;
+        document.getElementById("yaml-modal").classList.remove("hidden");
+      }
+    });
+
+    document.getElementById("btn-close-modal").addEventListener("click", () => {
+      document.getElementById("yaml-modal").classList.add("hidden");
+    });
+    document.getElementById("btn-select-yaml").addEventListener("click", () => {
+      const ta = document.getElementById("yaml-textarea");
+      ta.focus();
+      ta.select();
+    });
+
+    window.addEventListener("resize", () => fitCamera(true));
+
+    populateSelectors();
+    loadModelState(appState.modelId, appState.preset);
+    fitCamera(true);
+    requestAnimationFrame(renderFrame);
+  </script>
+</body>
+</html>
