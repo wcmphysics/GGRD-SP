@@ -70,7 +70,7 @@ class MetricsReportConfig(BaseModel):
 class QuantificationConfig(BaseModel):
     """Shirley background subtraction and atomic percentage calculation."""
 
-    material: str | None = None
+    subject: str | None = None
     measurement_id: str | None = None
     rsf_table: dict[str, float] | None = None
     default_endpoint_strategy: str = "minima"

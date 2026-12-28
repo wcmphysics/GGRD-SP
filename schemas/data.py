@@ -216,7 +216,7 @@ def _interval_shift_bounds(
 
 def validate_peak_window_containment(
     *,
-    material_name: str,
+    subject_name: str,
     recipe_name: str,
     tool_name: str,
     region_name: str,
@@ -246,7 +246,7 @@ def validate_peak_window_containment(
         if shifted_min < allowed_lo or shifted_max > allowed_hi:
             raise ValueError(
                 f"Calibration ranges {shift_coefficient_ranges!r} for "
-                f"tool={tool_name!r}, material={material_name!r}, "
+                f"tool={tool_name!r}, subject={subject_name!r}, "
                 f"recipe={recipe_name!r}, region={region_name!r} can shift "
                 f"peak center={center} eV (FWHM={fwhm} eV) to "
                 f"[{shifted_min:.4f}, {shifted_max:.4f}] eV, outside required "
@@ -341,7 +341,7 @@ class WaferPropertiesConfig(BaseModel):
 
 
 class WaferPropertiesOverrideConfig(BaseModel):
-    """Optional per-material override for wafer property ranges."""
+    """Optional per-subject override for wafer property ranges."""
 
     thickness_range: tuple[float, float] | list[float] | None = None
     temperature_range: tuple[float, float] | list[float] | None = None
@@ -366,7 +366,7 @@ class WaferPropertiesOverrideConfig(BaseModel):
 def _validate_region_profile_shirley(
     region_name: str, profile: dict[str, Any]
 ) -> None:
-    """Validate optional Shirley flags inside a material region profile."""
+    """Validate optional Shirley flags inside a subject region profile."""
     if "shirley_enabled" in profile and not isinstance(
         profile["shirley_enabled"], bool
     ):
@@ -389,14 +389,35 @@ def _validate_region_profile_shirley(
             )
 
 
-class MaterialGenerationSpec(BaseModel):
-    """Active spectral regions and optional physics overrides for a material."""
+class SubjectGenerationSpec(BaseModel):
+    """Active spectral regions and optional physics/element overrides for a subject."""
 
     regions: list[str] = Field(..., min_length=1)
+    elements: list[str] | None = None
     relative_strengths: dict[str, float] = Field(default_factory=dict)
     region_profiles: dict[str, dict[str, Any]] = Field(default_factory=dict)
     wafer_properties: WaferPropertiesOverrideConfig | None = None
     model_config = ConfigDict(extra="allow")
+
+    @field_validator("elements")
+    @classmethod
+    def validate_elements(cls, val: list[str] | None) -> list[str] | None:
+        """Ensure optional explicit element symbol list is non-empty strings."""
+        if val is None:
+            return None
+        if not val:
+            raise ValueError(
+                "Subject 'elements' override must be a non-empty list of strings."
+            )
+        cleaned: list[str] = []
+        for elem in val:
+            if not isinstance(elem, str) or not elem.strip():
+                raise ValueError(
+                    f"Subject 'elements' contains invalid symbol {elem!r}; "
+                    "expected non-empty strings."
+                )
+            cleaned.append(elem.strip())
+        return cleaned
 
     @field_validator("region_profiles")
     @classmethod
@@ -457,12 +478,12 @@ def _validate_recipe_bounds(
 
 
 def _validate_tool_counts(
-    mat_name: str, recipe_name: str, tool_counts: dict[str, int]
+    subj_name: str, recipe_name: str, tool_counts: dict[str, int]
 ) -> int:
     """Validate tool names and non-negative integer counts for one group."""
     if not tool_counts:
         raise ValueError(
-            f"material_recipes['{mat_name}']['{recipe_name}'] must specify "
+            f"subject_recipes['{subj_name}']['{recipe_name}'] must specify "
             "at least one tool count."
         )
     subtotal = 0
@@ -470,42 +491,42 @@ def _validate_tool_counts(
         _validate_identifier_token(tool_name, "Tool", forbid_underscore=True)
         if count < 0:
             raise ValueError(
-                f"Measurement count for ({mat_name!r}, {recipe_name!r}, "
+                f"Measurement count for ({subj_name!r}, {recipe_name!r}, "
                 f"{tool_name!r}) must be a non-negative integer, got {count!r}."
             )
         subtotal += count
     return subtotal
 
 
-def _validate_material_recipe_schedule(
-    materials: dict[str, MaterialGenerationSpec],
+def _validate_subject_recipe_schedule(
+    subjects: dict[str, SubjectGenerationSpec],
     recipes: dict[str, dict[str, tuple[float, float] | list[float]]],
-    material_recipes: dict[str, dict[str, dict[str, int]]],
+    subject_recipes: dict[str, dict[str, dict[str, int]]],
 ) -> None:
-    """Validate material -> recipe -> {tool: count} schedule and tools."""
+    """Validate subject -> recipe -> {tool: count} schedule and tools."""
     total_measurements = 0
-    for mat_name, recipe_map in material_recipes.items():
-        if mat_name not in materials:
+    for subj_name, recipe_map in subject_recipes.items():
+        if subj_name not in subjects:
             raise ValueError(
-                f"material_recipes references unknown material '{mat_name}'. "
-                f"Defined materials: {sorted(materials.keys())}."
+                f"subject_recipes references unknown subject '{subj_name}'. "
+                f"Defined subjects: {sorted(subjects.keys())}."
             )
         if not recipe_map:
             raise ValueError(
-                f"material_recipes['{mat_name}'] must assign at least one recipe."
+                f"subject_recipes['{subj_name}'] must assign at least one recipe."
             )
         for recipe_name, tool_counts in recipe_map.items():
             if recipe_name not in recipes:
                 raise ValueError(
-                    f"material_recipes['{mat_name}'] references unknown recipe "
+                    f"subject_recipes['{subj_name}'] references unknown recipe "
                     f"'{recipe_name}'. Defined recipes: {sorted(recipes.keys())}."
                 )
             total_measurements += _validate_tool_counts(
-                mat_name, recipe_name, tool_counts
+                subj_name, recipe_name, tool_counts
             )
     if total_measurements <= 0:
         raise ValueError(
-            "material_recipes must specify at least one (material, recipe, tool) "
+            "subject_recipes must specify at least one (subject, recipe, tool) "
             "group with measurement count > 0."
         )
 
@@ -569,27 +590,27 @@ def _validate_configured_profile_peaks_in_windows(
     cfg: "DataGenerationConfig",
 ) -> None:
     """Validate peaks in explicitly configured region_profiles against windows."""
-    for mat_name, recipe_map in cfg.material_recipes.items():
-        mat_spec = cfg.materials[mat_name]
-        if not mat_spec.region_profiles:
+    for subj_name, recipe_map in cfg.subject_recipes.items():
+        subj_spec = cfg.subjects[subj_name]
+        if not subj_spec.region_profiles:
             continue
-        active_mat_regions = set(mat_spec.regions)
+        active_subj_regions = set(subj_spec.regions)
         for recipe_name, tool_counts in recipe_map.items():
             rcp_regions = cfg.recipes[recipe_name]
-            common_regions = active_mat_regions & set(rcp_regions)
-            _validate_material_recipe_profiles_for_tools(
+            common_regions = active_subj_regions & set(rcp_regions)
+            _validate_subject_recipe_profiles_for_tools(
                 cfg,
-                mat_name,
+                subj_name,
                 recipe_name,
                 tool_counts,
                 common_regions,
-                mat_spec.region_profiles,
+                subj_spec.region_profiles,
             )
 
 
-def _validate_material_recipe_profiles_for_tools(
+def _validate_subject_recipe_profiles_for_tools(
     cfg: "DataGenerationConfig",
-    mat_name: str,
+    subj_name: str,
     recipe_name: str,
     tool_counts: dict[str, int],
     common_regions: set[str],
@@ -612,7 +633,7 @@ def _validate_material_recipe_profiles_for_tools(
             if not isinstance(peaks, list) or not peaks:
                 continue
             validate_peak_window_containment(
-                material_name=mat_name,
+                subject_name=subj_name,
                 recipe_name=recipe_name,
                 tool_name=tool_name,
                 region_name=region_name,
@@ -624,13 +645,13 @@ def _validate_material_recipe_profiles_for_tools(
 
 
 class DataGenerationConfig(BaseModel):
-    """Synthetic multi-material and recipe-driven generation parameters."""
+    """Synthetic multi-subject and recipe-driven generation parameters."""
 
-    materials: dict[str, MaterialGenerationSpec] = Field(..., min_length=1)
+    subjects: dict[str, SubjectGenerationSpec] = Field(..., min_length=1)
     recipes: dict[str, dict[str, tuple[float, float] | list[float]]] = Field(
         ..., min_length=1
     )
-    material_recipes: dict[str, dict[str, dict[str, int]]] = Field(
+    subject_recipes: dict[str, dict[str, dict[str, int]]] = Field(
         ..., min_length=1
     )
     n_die: int = Field(9, ge=1)
@@ -679,13 +700,13 @@ class DataGenerationConfig(BaseModel):
             return None
         return _reject_bool_number(val, info)
 
-    @field_validator("material_recipes", mode="before")
+    @field_validator("subject_recipes", mode="before")
     @classmethod
     def validate_strict_tool_counts(cls, val: Any) -> Any:
         """Reject boolean or non-integer counts before Pydantic coercion."""
         if not isinstance(val, dict):
             return val
-        for mat_name, recipe_map in val.items():
+        for subj_name, recipe_map in val.items():
             if not isinstance(recipe_map, dict):
                 continue
             for recipe_name, tool_counts in recipe_map.items():
@@ -694,7 +715,7 @@ class DataGenerationConfig(BaseModel):
                 for tool_name, count in tool_counts.items():
                     if isinstance(count, bool) or not isinstance(count, int):
                         raise ValueError(
-                            f"Measurement count for ({mat_name!r}, "
+                            f"Measurement count for ({subj_name!r}, "
                             f"{recipe_name!r}, {tool_name!r}) must be an "
                             f"integer, got {count!r}."
                         )
@@ -703,8 +724,8 @@ class DataGenerationConfig(BaseModel):
     @model_validator(mode="after")
     def validate_generation_structure(self) -> Self:
         """Validate identifiers, bounds, intervals, and schedule."""
-        for mat_name in self.materials:
-            _validate_identifier_token(mat_name, "Material")
+        for subj_name in self.subjects:
+            _validate_identifier_token(subj_name, "Subject")
         for tool_name in self.tool_offsets:
             _validate_identifier_token(tool_name, "Tool", forbid_underscore=True)
         _validate_recipe_bounds(self.recipes)
@@ -715,8 +736,8 @@ class DataGenerationConfig(BaseModel):
                 f"got n_points={self.n_points} with "
                 f"region_point_variation_ratio={self.region_point_variation_ratio}."
             )
-        _validate_material_recipe_schedule(
-            self.materials, self.recipes, self.material_recipes
+        _validate_subject_recipe_schedule(
+            self.subjects, self.recipes, self.subject_recipes
         )
         _validate_boundary_fluctuation_and_delta_e(
             self.recipes,
@@ -774,11 +795,11 @@ class PairingConfig(BaseModel):
     """Source-to-target temporal bipartite matching parameters."""
 
     time_threshold_hours: float = Field(12.0, gt=0.0)
-    material_time_threshold_hours: dict[str, float] = Field(default_factory=dict)
+    subject_time_threshold_hours: dict[str, float] = Field(default_factory=dict)
     method: Literal["optimal", "greedy"] = "optimal"
     source_tool: str | None = None
     target_tool: str | None = None
-    material: str | None = None
+    subject: str | None = None
     match_t7_code: bool = True
     match_recipe: bool = True
     model_config = ConfigDict(extra="allow")
@@ -801,20 +822,20 @@ class PairingConfig(BaseModel):
             )
         return self
 
-    @field_validator("material_time_threshold_hours")
+    @field_validator("subject_time_threshold_hours")
     @classmethod
-    def validate_material_time_thresholds(
+    def validate_subject_time_thresholds(
         cls, val: dict[str, float]
     ) -> dict[str, float]:
-        """Ensure per-material pairing thresholds are positive floats."""
-        for mat, thresh in val.items():
-            if not str(mat).strip():
+        """Ensure per-subject pairing thresholds are positive floats."""
+        for subj, thresh in val.items():
+            if not str(subj).strip():
                 raise ValueError(
-                    "material_time_threshold_hours keys must be non-empty strings."
+                    "subject_time_threshold_hours keys must be non-empty strings."
                 )
             if thresh <= 0.0:
                 raise ValueError(
-                    f"material_time_threshold_hours[{mat!r}] must be > 0.0, "
+                    f"subject_time_threshold_hours[{subj!r}] must be > 0.0, "
                     f"got {thresh}."
                 )
         return val
@@ -843,8 +864,8 @@ class StandardizationConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class MaterialSplitRatios(BaseModel):
-    """Per-material train/val/test split ratios summing to 1.0."""
+class SubjectSplitRatios(BaseModel):
+    """Per-subject train/val/test split ratios summing to 1.0."""
 
     train: float = Field(0.0, ge=0.0, le=1.0)
     val: float = Field(0.0, ge=0.0, le=1.0)
@@ -857,11 +878,11 @@ class MaterialSplitRatios(BaseModel):
 
     @model_validator(mode="after")
     def validate_sum_to_one(self) -> Self:
-        """Ensure per-material split ratios are finite and sum to 1.0."""
+        """Ensure per-subject split ratios are finite and sum to 1.0."""
         total = self.train + self.val + self.test
         if abs(total - 1.0) > 1e-4:
             raise ValueError(
-                f"Material split ratios must sum to 1.0, got {total:.4f} "
+                f"Subject split ratios must sum to 1.0, got {total:.4f} "
                 f"(train={self.train}, val={self.val}, test={self.test})."
             )
         return self
@@ -914,7 +935,7 @@ def _validate_direct_assignment_mapping(
 class SplittingConfig(BaseModel):
     """Session-level train-val-test partitioning parameters."""
 
-    method: Literal["random", "direct", "material"] = "random"
+    method: Literal["random", "direct", "subject"] = "random"
     train_ratio: float = Field(0.5, ge=0.0, le=1.0)
     val_ratio: float = Field(0.2, ge=0.0, le=1.0)
     test_ratio: float = Field(0.3, ge=0.0, le=1.0)
@@ -924,33 +945,33 @@ class SplittingConfig(BaseModel):
     allow_unassigned: bool = False
     split_column: str = "split"
     direct_assignment: dict[str, list[str]] | None = None
-    material_splits: dict[str, MaterialSplitRatios] | None = None
+    subject_splits: dict[str, SubjectSplitRatios] | None = None
     model_config = ConfigDict(extra="allow")
 
     _strict_ratios = field_validator(
         "train_ratio", "val_ratio", "test_ratio", mode="before"
     )(_reject_bool_number)
 
-    def _validate_material_splits(self) -> None:
-        """Validate per-material split ratios and train/eval coverage."""
-        if not self.material_splits:
+    def _validate_subject_splits(self) -> None:
+        """Validate per-subject split ratios and train/eval coverage."""
+        if not self.subject_splits:
             raise ValueError(
-                "method='material' requires non-empty 'material_splits' mapping."
+                "method='subject' requires non-empty 'subject_splits' mapping."
             )
         seen: set[str] = set()
         has_train = False
         has_eval = False
-        for raw_mat, ratios in self.material_splits.items():
-            mat = raw_mat.strip()
-            if not mat:
+        for raw_subj, ratios in self.subject_splits.items():
+            subj = raw_subj.strip()
+            if not subj:
                 raise ValueError(
-                    "material_splits contains an empty material name."
+                    "subject_splits contains an empty subject name."
                 )
-            if mat in seen:
+            if subj in seen:
                 raise ValueError(
-                    f"Duplicate material name '{mat}' in material_splits."
+                    f"Duplicate subject name '{subj}' in subject_splits."
                 )
-            seen.add(mat)
+            seen.add(subj)
             if ratios.train > 0.0:
                 has_train = True
             if ratios.val > 0.0 or ratios.test > 0.0:
@@ -958,13 +979,13 @@ class SplittingConfig(BaseModel):
 
         if not has_train:
             raise ValueError(
-                "method='material' requires at least one material with "
-                "train > 0.0 in 'material_splits'."
+                "method='subject' requires at least one subject with "
+                "train > 0.0 in 'subject_splits'."
             )
         if not has_eval:
             raise ValueError(
-                "method='material' requires at least one material with "
-                "val > 0.0 or test > 0.0 in 'material_splits'."
+                "method='subject' requires at least one subject with "
+                "val > 0.0 or test > 0.0 in 'subject_splits'."
             )
 
     @model_validator(mode="after")
@@ -987,6 +1008,6 @@ class SplittingConfig(BaseModel):
                 )
         elif self.method == "direct":
             _validate_direct_assignment_mapping(self.direct_assignment)
-        elif self.method == "material":
-            self._validate_material_splits()
+        elif self.method == "subject":
+            self._validate_subject_splits()
         return self

@@ -13,13 +13,25 @@ from schemas.stage_contracts import (
     thaw_config_copy,
     validate_stage_transition,
 )
+from schemas.subjects import (
+    SUBJECT_COMPOSITIONS,
+    SubjectComposition,
+    build_subject_elements_map,
+    get_subject_composition,
+    get_subject_elements,
+)
 
 __all__ = [
     "PlotMode",
     "PlotTogglesConfig",
     "STAGE_COLUMN_CONTRACTS",
+    "SUBJECT_COMPOSITIONS",
     "StageColumnContract",
+    "SubjectComposition",
+    "build_subject_elements_map",
     "freeze_config",
+    "get_subject_composition",
+    "get_subject_elements",
     "is_plot_active",
     "is_save_only_mode",
     "thaw_config_copy",

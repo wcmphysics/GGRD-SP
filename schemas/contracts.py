@@ -124,7 +124,7 @@ def _validate_1d_spectrum_pair(
 
 def _validate_stage1_meta_values(df_meta: pd.DataFrame) -> None:
     """Validate non-null string identifiers and finite scale_total values."""
-    for str_col in ("measurement_id", "material", "recipe", "tool", "region"):
+    for str_col in ("measurement_id", "subject", "recipe", "tool", "region"):
         if df_meta[str_col].isna().any():
             raise ValueError(
                 f"Stage1RecipeRegionMetadata.df_meta['{str_col}'] contains "
@@ -237,7 +237,7 @@ class Stage1RecipeRegionMetadata:
         """Validate metadata columns, recipe-region counts, and noise draws."""
         req = {
             "measurement_id",
-            "material",
+            "subject",
             "recipe",
             "tool",
             "die",

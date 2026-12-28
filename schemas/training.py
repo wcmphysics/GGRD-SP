@@ -677,8 +677,8 @@ class SecondStageConfig(BaseModel):
     unified_model: bool | None = None
     splitting: dict[str, Any] = Field(
         default_factory=lambda: {
-            "method": "material",
-            "material_splits": {},
+            "method": "subject",
+            "subject_splits": {},
             "seed": None,
         }
     )

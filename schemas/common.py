@@ -12,7 +12,7 @@ from schemas.stage_contracts import thaw_config_copy
 class GlobalConfig(BaseModel):
     """Global experiment and pipeline execution parameters."""
 
-    material: str = "all"
+    subject: str = "all"
     model_type: str = "resnet"
     use_sliding_window: bool = False
     use_energy_input_channels: bool = False

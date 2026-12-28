@@ -228,7 +228,7 @@ class DenoiseConfig(BaseModel):
     apply_to: Literal["both", "source", "target"] = "both"
     source_tool: str | None = None
     target_tool: str | None = None
-    material: str | None = None
+    subject: str | None = None
     snr_definition: Literal["range", "std"] = "range"
     confidence_z: float = Field(1.96, gt=0.0)
     savgol: DenoiseSavgolConfig = Field(default_factory=DenoiseSavgolConfig)

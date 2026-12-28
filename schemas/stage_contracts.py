@@ -58,7 +58,7 @@ class StageColumnContract:
 _STAGE_10_REQUIRED_PRODUCES: frozenset[str] = frozenset(
     {
         "spectrum_index",
-        "material",
+        "subject",
         "tool",
         "target_tool",
         "measurement_id",
@@ -111,7 +111,7 @@ _STAGE_10_OPTIONAL_PRODUCES: frozenset[str] = frozenset(
 _STAGE_1_GENERATION_COLS: frozenset[str] = frozenset(
     {
         "spectrum_index",
-        "material",
+        "subject",
         "recipe",
         "tool",
         "measurement_id",
