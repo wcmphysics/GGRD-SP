@@ -617,10 +617,10 @@
       listErrors: {},
       scene: { nodes: [], containers: [], edges: [], bounds: null },
       camera: {
-        yaw: -0.48,
-        pitch: 0.54,
-        targetYaw: -0.48,
-        targetPitch: 0.54,
+        yaw: -0.36,
+        pitch: 0.44,
+        targetYaw: -0.36,
+        targetPitch: 0.44,
         zoom: 1.0,
         targetZoom: 1.0,
         panX: 0,
@@ -817,13 +817,27 @@
     // =========================================================================
     // 3. Parametric Hierarchical 3D Graph Builder (All 15 Models + Wrappers)
     // =========================================================================
-    function chHeight(ch, minH = 44, maxH = 104) {
+    function channelHeight(ch) {
       const val = Math.max(1, Number(ch) || 1);
-      return Math.round(minH + Math.min(1, Math.log2(val) / 8) * (maxH - minH));
+      if (val <= 1) return 22;
+      if (val <= 3) return 34;
+      return Math.max(22, Math.min(126, Math.round(22 + 12.5 * Math.pow(Math.log2(val), 1.06))));
     }
 
-    function seqDepth(ratio, base = 58) {
-      return Math.max(26, Math.round(base * Math.pow(Math.max(0.125, ratio), 0.35)));
+    function seqSlabDepth(curLen, baseLen) {
+      const l = Math.max(1, Number(curLen) || 1);
+      if (l <= 1) return 28;
+      const b = Math.max(1, Number(baseLen) || 120);
+      const ratio = Math.max(0.05, Math.min(1.4, l / b));
+      return Math.round(28 + 88 * Math.pow(ratio, 0.6));
+    }
+
+    function chHeight(ch, minH = 22, maxH = 126) {
+      return Math.max(minH, Math.min(maxH, channelHeight(ch)));
+    }
+
+    function seqDepth(ratio, base = 116) {
+      return seqSlabDepth(Math.max(1, Math.round(ratio * 120)), Math.round((116 / Math.max(28, base)) * 120));
     }
 
     function createGraphBuilder() {
@@ -839,14 +853,16 @@
           title: spec.title,
           subtitle: spec.subtitle || "",
           role: spec.role || "",
-          tone: spec.tone || "neutral",
+          tone: spec.tone || "conv",
           kind: spec.kind || "block",
           x: spec.x,
           y: spec.y ?? 0,
           z: spec.z ?? 0,
-          dx: spec.dx ?? 96,
+          dx: spec.dx ?? 98,
           dy: spec.dy ?? 56,
           dz: spec.dz ?? 54,
+          channels: spec.channels ?? null,
+          seqLen: spec.seqLen ?? null,
           expandable: Boolean(spec.expandable),
           expanded: appState.expanded.has(spec.id),
           childCount: spec.childCount ?? 0,
@@ -861,7 +877,7 @@
         edges.push({ from, to, type, label, ...extra });
       }
 
-      function placeSequential(spec, gap = 36) {
+      function placeSequential(spec, gap = 50) {
         const dx = spec.dx ?? 98;
         const x = cursorX + dx / 2;
         const n = addNode({ ...spec, x, dx });
@@ -869,8 +885,10 @@
         return n;
       }
 
-      function placeContainer(id, title, subtitle, meta, childBuilder, gap = 52) {
+      function placeContainer(id, title, subtitle, meta, childBuilder, gap = 56) {
         const isOpen = appState.expanded.has(id);
+        const anchorY = meta.y ?? 0;
+        const anchorZ = meta.z ?? 0;
         if (!isOpen) {
           const macro = placeSequential(
             {
@@ -880,10 +898,14 @@
               expandable: true,
               childCount: meta.childCount || 0,
               role: meta.role,
-              tone: meta.tone || "neutral",
-              dx: meta.macroDx || 124,
+              tone: meta.tone || "conv",
+              y: anchorY,
+              z: anchorZ,
+              dx: meta.macroDx || 126,
               dy: meta.macroDy || 66,
               dz: meta.macroDz || 62,
+              channels: meta.channels ?? null,
+              seqLen: meta.seqLen ?? null,
               ops: meta.ops || [],
               params: meta.params || {},
             },
@@ -914,23 +936,23 @@
         const innerNodes = nodes.filter((n) => n.parentId === id);
         let minX = startX;
         let maxX = cursorX;
-        let minY = -36;
-        let maxY = 36;
-        let minZ = -40;
-        let maxZ = 40;
+        let minY = anchorY - 36;
+        let maxY = anchorY + 36;
+        let minZ = anchorZ - 40;
+        let maxZ = anchorZ + 40;
         if (innerNodes.length > 0) {
-          minX = Math.min(...innerNodes.map((n) => n.x - n.dx / 2)) - 26;
-          maxX = Math.max(...innerNodes.map((n) => n.x + n.dx / 2)) + 26;
-          minY = Math.min(...innerNodes.map((n) => n.y - n.dy / 2)) - 20;
-          maxY = Math.max(...innerNodes.map((n) => n.y + n.dy / 2)) + 26;
-          minZ = Math.min(...innerNodes.map((n) => n.z - n.dz / 2)) - 26;
-          maxZ = Math.max(...innerNodes.map((n) => n.z + n.dz / 2)) + 26;
+          minX = Math.min(...innerNodes.map((n) => n.x - n.dx / 2)) - 28;
+          maxX = Math.max(...innerNodes.map((n) => n.x + n.dx / 2)) + 28;
+          minY = Math.min(...innerNodes.map((n) => n.y - n.dy / 2)) - 24;
+          maxY = Math.max(...innerNodes.map((n) => n.y + n.dy / 2)) + 28;
+          minZ = Math.min(...innerNodes.map((n) => n.z - n.dz / 2)) - 28;
+          maxZ = Math.max(...innerNodes.map((n) => n.z + n.dz / 2)) + 28;
         }
         const container = {
           id,
           title,
           subtitle,
-          tone: meta.tone || "neutral",
+          tone: meta.tone || "conv",
           x: (minX + maxX) / 2,
           y: (minY + maxY) / 2,
           z: (minZ + maxZ) / 2,
@@ -1001,12 +1023,14 @@
     }
 
     function buildResNet(gb, ctx) {
-      const { tc, is1Homo, stemCh, effLen, filmActive } = ctx;
+      const { tc, is1Homo, stemCh, effLen, baseLen, halo, filmActive } = ctx;
       const ch = tc.resnet_channel;
       const k = tc.kernel_size;
       const nLayers = tc.num_layers;
       const bias = !is1Homo;
       const bn = !is1Homo && tc.use_batch_norm;
+      const slabZ = seqSlabDepth(effLen, baseLen);
+      const entryZ = seqSlabDepth(effLen + 2 * halo, baseLen);
 
       const block = gb.placeContainer(
         "resnet_stack",
@@ -1014,9 +1038,12 @@
         `${nLayers} CNN layers · ${ch}ch`,
         {
           childCount: nLayers,
-          macroDx: 132,
-          macroDy: chHeight(ch),
-          macroDz: seqDepth(1.0),
+          tone: "encoder",
+          macroDx: 136,
+          macroDy: channelHeight(ch),
+          macroDz: slabZ,
+          channels: ch,
+          seqLen: effLen,
           role: "Length-preserving 1D convolutional stack predicting the tool-to-tool delta spectrum Δ(x).",
           ops: [
             `${nLayers - 1} × Hidden Conv1d(${ch}ch, k=${k})`,
@@ -1031,7 +1058,7 @@
             use_batch_norm: bn,
             dropout: tc.dropout,
             film_mode: filmActive ? (is1Homo ? "scale-only γ" : "affine γ·h+β") : "off",
-            shape: `(B, ${stemCh}, ${effLen}${ctx.halo > 0 ? `+${2 * ctx.halo}` : ""}) → (B, 1, ${effLen})`,
+            shape: `(B, ${stemCh}, ${effLen}${halo > 0 ? `+${2 * halo}` : ""}) → (B, 1, ${effLen})`,
           },
           filmAnchors: (open, c) => (open ? c.filmAnchors : ["resnet_stack"]),
         },
@@ -1043,15 +1070,19 @@
             const inC = i === 0 ? stemCh : ch;
             const outC = isOut ? 1 : ch;
             const nodeId = isOut ? "resnet_out" : `resnet_h_${i}`;
-            const n = gb.placeSequential(
+            const curLen = isOut ? effLen : effLen + Math.max(0, 2 * halo - 2 * i * Math.floor((k - 1) / 2));
+            gb.placeSequential(
               {
                 id: nodeId,
                 parentId: c.parentId,
                 title: isOut ? "Output Conv" : `CNN Block ${i + 1}`,
                 subtitle: `${inC}→${outC}ch · k=${k}`,
+                tone: isOut ? "head" : "encoder",
                 dx: 108,
-                dy: chHeight(isOut ? 12 : ch, 40, 88),
-                dz: 50,
+                dy: channelHeight(outC),
+                dz: isOut ? slabZ : (i === 0 ? entryZ : seqSlabDepth(curLen, baseLen)),
+                channels: outC,
+                seqLen: curLen,
                 role: isOut
                   ? "Projects hidden feature maps back to a single residual intensity channel."
                   : `Hidden conv layer ${i + 1} extracting local spectral shifts and broadening.`,
@@ -1072,10 +1103,10 @@
                   bias,
                   batch_norm: isOut ? false : bn,
                   dropout: isOut ? 0 : tc.dropout,
-                  shape: `(B, ${outC}, ${effLen}${ctx.halo > 0 ? " (halo cropped at out)" : ""})`,
+                  shape: `(B, ${outC}, ${effLen}${halo > 0 ? " (halo cropped at out)" : ""})`,
                 },
               },
-              38
+              46
             );
             if (prev) gb.addEdge(prev, nodeId, "data");
             prev = nodeId;
@@ -1086,7 +1117,8 @@
             exitId: "resnet_out",
             filmAnchors: filmTargets,
           };
-        }
+        },
+        62
       );
 
       gb.addEdge(ctx.prevId, block.entryId, "data");
@@ -1094,7 +1126,7 @@
     }
 
     function buildUNet(gb, ctx) {
-      const { tc, is1Homo, stemCh, effLen, filmActive } = ctx;
+      const { tc, is1Homo, stemCh, effLen, baseLen, filmActive } = ctx;
       const base = tc.unet_channel;
       const depth = tc.depth;
       const k = tc.kernel_size;
@@ -1102,82 +1134,138 @@
       const bn = !is1Homo && tc.use_batch_norm;
       const botCh = base * Math.pow(2, depth);
       const botLen = Math.max(1, Math.floor(effLen / Math.pow(2, depth)));
+      const levelDropY = 128;
+      const stepGap = 52;
 
-      const enc = gb.placeContainer(
-        "unet_enc",
-        "Encoder Path",
-        `${depth} levels · ${base}→${base * Math.pow(2, depth - 1)}ch`,
-        {
-          childCount: depth,
-          macroDx: 118,
-          macroDy: chHeight(base * Math.pow(2, Math.max(0, depth - 1))),
-          macroDz: seqDepth(1.0),
-          role: "Contracting pathway capturing multi-scale peak and background features via MaxPool1d(2).",
-          ops: [`${depth} × [UNetConvBlock1D (2×Conv) + MaxPool1d(2)]`],
-          params: {
-            depth,
-            base_channels: base,
-            kernel_size: k,
-            padding_mode: tc.padding_mode,
-            bias,
-            use_batch_norm: bn,
-            activation: tc.activation,
+      const encStages = [];
+      let prevId = ctx.prevId;
+      for (let i = 0; i < depth; i += 1) {
+        const inC = i === 0 ? stemCh : base * Math.pow(2, i - 1);
+        const outC = base * Math.pow(2, i);
+        const lvlLen = Math.max(1, Math.floor(effLen / Math.pow(2, i)));
+        const nextLen = Math.max(1, Math.floor(effLen / Math.pow(2, i + 1)));
+        const stageId = `unet_enc_${i}`;
+        const yPos = -i * levelDropY;
+        const slabZ = seqSlabDepth(lvlLen, baseLen);
+        const dyCh = channelHeight(outC);
+
+        const st = gb.placeContainer(
+          stageId,
+          `Enc Stage ${i}`,
+          `${outC}ch · L=${lvlLen}`,
+          {
+            childCount: 3,
+            tone: "encoder",
+            y: yPos,
+            macroDx: 108,
+            macroDy: dyCh,
+            macroDz: slabZ,
+            channels: outC,
+            seqLen: lvlLen,
+            role: `Contracting stage ${i}: double 1D conv followed by MaxPool1d(2) down to L=${nextLen}.`,
+            ops: [
+              ...convLayerOps(inC, outC, k, 1, tc.padding_mode, bias, bn, tc.activation, tc.dropout, false, is1Homo),
+              ...convLayerOps(outC, outC, k, 1, tc.padding_mode, bias, bn, tc.activation, 0, false, is1Homo),
+              `MaxPool1d(2, stride=2) → L=${nextLen}`,
+            ],
+            params: {
+              in_channels: inC,
+              out_channels: outC,
+              kernel_size: k,
+              pool: "MaxPool1d(2, 2)",
+              shape: `(B, ${outC}, ${lvlLen})`,
+            },
           },
-        },
-        (c) => {
-          let prev = null;
-          const levelIds = [];
-          for (let i = 0; i < depth; i += 1) {
-            const inC = i === 0 ? stemCh : base * Math.pow(2, i - 1);
-            const outC = base * Math.pow(2, i);
-            const ratio = 1 / Math.pow(2, i);
-            const lvlLen = Math.max(1, Math.floor(effLen * ratio));
-            const lid = `unet_enc_${i}`;
+          (c) => {
+            const c1Id = `${stageId}_c1`;
+            const c2Id = `${stageId}_c2`;
+            const pId = `${stageId}_pool`;
             gb.placeSequential(
               {
-                id: lid,
+                id: c1Id,
                 parentId: c.parentId,
-                title: `Enc Level ${i}`,
-                subtitle: `${outC}ch · L=${lvlLen}`,
+                title: `Conv 1`,
+                subtitle: `${inC}→${outC}ch`,
+                tone: "encoder",
+                y: yPos,
                 dx: 84,
-                dy: chHeight(outC, 38, 92),
-                dz: seqDepth(ratio, 56),
-                role: `Contracting stage ${i}: double 1D conv followed by MaxPool1d(stride=2).`,
-                ops: [
-                  ...convLayerOps(inC, outC, k, 1, tc.padding_mode, bias, bn, tc.activation, tc.dropout, false, is1Homo),
-                  ...convLayerOps(outC, outC, k, 1, tc.padding_mode, bias, bn, tc.activation, 0, false, is1Homo),
-                  "MaxPool1d(kernel_size=2, stride=2)",
-                ],
-                params: {
-                  in_channels: inC,
-                  out_channels: outC,
-                  kernel_size: k,
-                  pool: "MaxPool1d(2, 2)",
-                  shape: `(B, ${outC}, ${lvlLen})`,
-                },
+                dy: dyCh,
+                dz: slabZ,
+                channels: outC,
+                seqLen: lvlLen,
+                role: `First conv layer at encoder stage ${i}.`,
+                ops: convLayerOps(inC, outC, k, 1, tc.padding_mode, bias, bn, tc.activation, tc.dropout, false, is1Homo),
+                params: { in_channels: inC, out_channels: outC, kernel_size: k, shape: `(B, ${outC}, ${lvlLen})` },
               },
-              22
+              24
             );
-            if (prev) gb.addEdge(prev, lid, "data");
-            prev = lid;
-            levelIds.push(lid);
-          }
-          return { entryId: levelIds[0], exitId: levelIds[levelIds.length - 1], levelIds };
-        },
-        32
-      );
+            gb.placeSequential(
+              {
+                id: c2Id,
+                parentId: c.parentId,
+                title: `Conv 2`,
+                subtitle: `${outC}ch · skip`,
+                tone: "encoder",
+                y: yPos,
+                dx: 84,
+                dy: dyCh,
+                dz: slabZ,
+                channels: outC,
+                seqLen: lvlLen,
+                role: `Second conv layer; sends horizontal skip_${i} across the U to Dec Stage ${i}.`,
+                ops: convLayerOps(outC, outC, k, 1, tc.padding_mode, bias, bn, tc.activation, 0, false, is1Homo),
+                params: { in_channels: outC, out_channels: outC, kernel_size: k, shape: `(B, ${outC}, ${lvlLen})` },
+              },
+              24
+            );
+            gb.placeSequential(
+              {
+                id: pId,
+                parentId: c.parentId,
+                title: "MaxPool",
+                subtitle: `÷2 · L=${nextLen}`,
+                tone: "wrapper",
+                y: yPos,
+                dx: 76,
+                dy: Math.max(36, dyCh - 10),
+                dz: seqSlabDepth(nextLen, baseLen),
+                channels: outC,
+                seqLen: nextLen,
+                role: `Halves sequence length from ${lvlLen} to ${nextLen}.`,
+                ops: ["MaxPool1d(kernel_size=2, stride=2)"],
+                params: { shape: `(B, ${outC}, ${nextLen})` },
+              },
+              12
+            );
+            gb.addEdge(c1Id, c2Id, "data");
+            gb.addEdge(c2Id, pId, "data");
+            return { entryId: c1Id, exitId: pId, skipOutId: c2Id };
+          },
+          stepGap
+        );
+        gb.addEdge(prevId, st.entryId, "data");
+        encStages.push({ i, stageId, skipOutId: st.expanded ? st.extra.skipOutId : stageId });
+        prevId = st.exitId;
+      }
 
-      gb.addEdge(ctx.prevId, enc.entryId, "data");
-
-      const bot = gb.placeSequential(
+      // Bottom valley of the U: Bottleneck (tallest channels, narrowest sequence length).
+      const botY = -depth * levelDropY;
+      const botDy = channelHeight(botCh);
+      const botDz = seqSlabDepth(botLen, baseLen);
+      const bot = gb.placeContainer(
+        "unet_bottleneck",
+        "Bottleneck",
+        `${botCh}ch · L=${botLen}`,
         {
-          id: "unet_bottleneck",
-          title: "Bottleneck",
-          subtitle: `${botCh}ch · L=${botLen}`,
-          dx: 96,
-          dy: chHeight(botCh, 56, 108),
-          dz: seqDepth(1 / Math.pow(2, depth), 56),
-          role: "Deepest coarse-scale context block; target site for optional FiLM modulation.",
+          childCount: filmActive ? 3 : 2,
+          tone: "bottleneck",
+          y: botY,
+          macroDx: 120,
+          macroDy: botDy,
+          macroDz: botDz,
+          channels: botCh,
+          seqLen: botLen,
+          role: "Deepest coarse-scale valley of the U; target site for optional FiLM modulation.",
           ops: [
             ...convLayerOps(base * Math.pow(2, depth - 1), botCh, k, 1, tc.padding_mode, bias, bn, tc.activation, tc.dropout, false, is1Homo),
             ...convLayerOps(botCh, botCh, k, 1, tc.padding_mode, bias, bn, tc.activation, 0, false, is1Homo),
@@ -1191,84 +1279,197 @@
             film: filmActive ? (is1Homo ? "scale-only γ" : "affine γ·h+β") : "off",
             shape: `(B, ${botCh}, ${botLen})`,
           },
-        },
-        32
-      );
-      gb.addEdge(enc.exitId, bot.id, "data");
-
-      const dec = gb.placeContainer(
-        "unet_dec",
-        "Decoder Path",
-        `${depth} levels · upsample + skip`,
-        {
-          childCount: depth,
-          macroDx: 118,
-          macroDy: chHeight(base * Math.pow(2, Math.max(0, depth - 1))),
-          macroDz: seqDepth(1.0),
-          role: "Expanding pathway restoring full spectral resolution by concatenating encoder skips.",
-          ops: [`${depth} × [Linear Upsample + 1×1 UpConv + Concat + UNetConvBlock1D]`],
-          params: {
-            depth,
-            kernel_size: k,
-            upsample: "linear (align_corners=False)",
-            bias,
-            use_batch_norm: bn,
-          },
+          filmAnchors: (open, c) => (open ? [c.filmId] : ["unet_bottleneck"]),
         },
         (c) => {
-          let prev = null;
-          const levelIds = [];
-          for (let i = depth - 1; i >= 0; i -= 1) {
-            const skipCh = base * Math.pow(2, i);
-            const ratio = 1 / Math.pow(2, i);
-            const lvlLen = Math.max(1, Math.floor(effLen * ratio));
-            const lid = `unet_dec_${i}`;
+          const b1Id = "unet_bot_c1";
+          const b2Id = "unet_bot_c2";
+          const prevCh = base * Math.pow(2, depth - 1);
+          gb.placeSequential(
+            {
+              id: b1Id,
+              parentId: c.parentId,
+              title: "Bot Conv 1",
+              subtitle: `${prevCh}→${botCh}ch`,
+              tone: "bottleneck",
+              y: botY,
+              dx: 88,
+              dy: botDy,
+              dz: botDz,
+              channels: botCh,
+              seqLen: botLen,
+              role: "First coarse-scale bottleneck convolution.",
+              ops: convLayerOps(prevCh, botCh, k, 1, tc.padding_mode, bias, bn, tc.activation, tc.dropout, false, is1Homo),
+              params: { in_channels: prevCh, out_channels: botCh, kernel_size: k },
+            },
+            24
+          );
+          gb.placeSequential(
+            {
+              id: b2Id,
+              parentId: c.parentId,
+              title: "Bot Conv 2",
+              subtitle: `${botCh}ch`,
+              tone: "bottleneck",
+              y: botY,
+              dx: 88,
+              dy: botDy,
+              dz: botDz,
+              channels: botCh,
+              seqLen: botLen,
+              role: "Second coarse-scale bottleneck convolution.",
+              ops: convLayerOps(botCh, botCh, k, 1, tc.padding_mode, bias, bn, tc.activation, 0, false, is1Homo),
+              params: { in_channels: botCh, out_channels: botCh, kernel_size: k },
+            },
+            filmActive ? 24 : 12
+          );
+          gb.addEdge(b1Id, b2Id, "data");
+          let exitNode = b2Id;
+          if (filmActive) {
+            const bfId = "unet_bot_film";
             gb.placeSequential(
               {
-                id: lid,
+                id: bfId,
                 parentId: c.parentId,
-                title: `Dec Level ${i}`,
-                subtitle: `${skipCh}ch · L=${lvlLen}`,
-                dx: 84,
-                dy: chHeight(skipCh, 38, 92),
-                dz: seqDepth(ratio, 56),
-                role: `Upsamples coarse features, fuses skip from Enc Level ${i}, then runs double conv.`,
+                title: "FiLM Mod",
+                subtitle: is1Homo ? "γ · h" : "γ · h + β",
+                tone: "film",
+                y: botY,
+                dx: 80,
+                dy: Math.max(42, botDy - 14),
+                dz: botDz,
+                channels: botCh,
+                seqLen: botLen,
+                role: "Modulates bottleneck features post-activation.",
+                ops: [is1Homo ? "h = γ(cond) · h" : "h = γ(cond) · h + β(cond)"],
+                params: { channels: botCh },
+              },
+              12
+            );
+            gb.addEdge(b2Id, bfId, "data");
+            exitNode = bfId;
+          }
+          return { entryId: b1Id, exitId: exitNode, filmId: filmActive ? "unet_bot_film" : b2Id };
+        },
+        stepGap
+      );
+      gb.addEdge(prevId, bot.entryId, "data");
+      prevId = bot.exitId;
+
+      // Right ascending arm of the U: Decoder stages mirrored symmetrically at y = -i * levelDropY.
+      for (let i = depth - 1; i >= 0; i -= 1) {
+        const skipCh = base * Math.pow(2, i);
+        const prevDecCh = skipCh * 2;
+        const lvlLen = Math.max(1, Math.floor(effLen / Math.pow(2, i)));
+        const stageId = `unet_dec_${i}`;
+        const yPos = -i * levelDropY;
+        const slabZ = seqSlabDepth(lvlLen, baseLen);
+        const dyCh = channelHeight(skipCh);
+        const encRef = encStages[i];
+
+        const st = gb.placeContainer(
+          stageId,
+          `Dec Stage ${i}`,
+          `${skipCh}ch · L=${lvlLen}`,
+          {
+            childCount: 3,
+            tone: "decoder",
+            y: yPos,
+            macroDx: 108,
+            macroDy: dyCh,
+            macroDz: slabZ,
+            channels: skipCh,
+            seqLen: lvlLen,
+            role: `Upsamples coarse features, concatenates skip_${i} from Enc Stage ${i}, and runs double conv.`,
+            ops: [
+              `F.interpolate(size=${lvlLen}, mode='linear')`,
+              `Conv1d(${prevDecCh} → ${skipCh}, k=1, bias=${bias})`,
+              `Concat([up, skip_${i}]) → ${skipCh * 2}ch`,
+              ...convLayerOps(skipCh * 2, skipCh, k, 1, tc.padding_mode, bias, bn, tc.activation, tc.dropout, false, is1Homo),
+              ...convLayerOps(skipCh, skipCh, k, 1, tc.padding_mode, bias, bn, tc.activation, 0, false, is1Homo),
+            ],
+            params: {
+              in_channels: skipCh * 2,
+              out_channels: skipCh,
+              kernel_size: k,
+              shape: `(B, ${skipCh}, ${lvlLen})`,
+            },
+          },
+          (c) => {
+            const upId = `${stageId}_up`;
+            const c1Id = `${stageId}_c1`;
+            const c2Id = `${stageId}_c2`;
+            gb.placeSequential(
+              {
+                id: upId,
+                parentId: c.parentId,
+                title: "Up + 1×1",
+                subtitle: `${prevDecCh}→${skipCh}ch`,
+                tone: "wrapper",
+                y: yPos,
+                dx: 80,
+                dy: Math.max(36, dyCh - 8),
+                dz: slabZ,
+                channels: skipCh,
+                seqLen: lvlLen,
+                role: `Linearly upsamples to L=${lvlLen} and halves channels via 1×1 conv.`,
+                ops: [`F.interpolate(size=${lvlLen}, mode='linear')`, `Conv1d(${prevDecCh}→${skipCh}, k=1, bias=${bias})`],
+                params: { shape: `(B, ${skipCh}, ${lvlLen})` },
+              },
+              24
+            );
+            gb.placeSequential(
+              {
+                id: c1Id,
+                parentId: c.parentId,
+                title: "Cat+Conv 1",
+                subtitle: `${skipCh * 2}→${skipCh}ch`,
+                tone: "decoder",
+                y: yPos,
+                dx: 88,
+                dy: channelHeight(skipCh * 2),
+                dz: slabZ,
+                channels: skipCh,
+                seqLen: lvlLen,
+                role: `Concatenates horizontal skip_${i} and runs first decoder conv.`,
                 ops: [
-                  `F.interpolate(size=${lvlLen}, mode='linear')`,
-                  `Conv1d(${skipCh * 2} → ${skipCh}, k=1, bias=${bias})`,
                   `Concat([up, skip_${i}]) → ${skipCh * 2}ch`,
                   ...convLayerOps(skipCh * 2, skipCh, k, 1, tc.padding_mode, bias, bn, tc.activation, tc.dropout, false, is1Homo),
-                  ...convLayerOps(skipCh, skipCh, k, 1, tc.padding_mode, bias, bn, tc.activation, 0, false, is1Homo),
                 ],
-                params: {
-                  in_channels: skipCh * 2,
-                  out_channels: skipCh,
-                  kernel_size: k,
-                  shape: `(B, ${skipCh}, ${lvlLen})`,
-                },
+                params: { in_channels: skipCh * 2, out_channels: skipCh, kernel_size: k },
               },
-              22
+              24
             );
-            if (prev) gb.addEdge(prev, lid, "data");
-            prev = lid;
-            levelIds.push({ i, id: lid });
-          }
-          return { entryId: levelIds[0].id, exitId: levelIds[levelIds.length - 1].id, levelIds };
-        },
-        30
-      );
-
-      gb.addEdge(bot.id, dec.entryId, "data");
-      if (enc.expanded && dec.expanded) {
-        for (const item of dec.extra.levelIds) {
-          gb.addEdge(`unet_enc_${item.i}`, item.id, "skip", `skip ${item.i}`, { archY: 28 + item.i * 16 });
-        }
-      } else if (enc.expanded && !dec.expanded) {
-        gb.addEdge("unet_enc", "unet_dec", "skip", `${depth} skips`, { archY: 54 });
-      } else if (!enc.expanded && dec.expanded) {
-        gb.addEdge("unet_enc", "unet_dec", "skip", `${depth} skips`, { archY: 54 });
-      } else {
-        gb.addEdge("unet_enc", "unet_dec", "skip", `${depth} skips`, { archY: 54 });
+            gb.placeSequential(
+              {
+                id: c2Id,
+                parentId: c.parentId,
+                title: "Conv 2",
+                subtitle: `${skipCh}ch`,
+                tone: "decoder",
+                y: yPos,
+                dx: 82,
+                dy: dyCh,
+                dz: slabZ,
+                channels: skipCh,
+                seqLen: lvlLen,
+                role: `Second decoder conv refining features at stage ${i}.`,
+                ops: convLayerOps(skipCh, skipCh, k, 1, tc.padding_mode, bias, bn, tc.activation, 0, false, is1Homo),
+                params: { in_channels: skipCh, out_channels: skipCh, kernel_size: k, shape: `(B, ${skipCh}, ${lvlLen})` },
+              },
+              12
+            );
+            gb.addEdge(upId, c1Id, "data");
+            gb.addEdge(c1Id, c2Id, "data");
+            return { entryId: upId, exitId: c2Id, skipInId: c1Id };
+          },
+          stepGap
+        );
+        gb.addEdge(prevId, st.entryId, "data");
+        // Horizontal multi-scale skip bridge spanning straight across the U valley!
+        const skipTargetId = st.expanded ? st.extra.skipInId : stageId;
+        gb.addEdge(encRef.skipOutId, skipTargetId, "skip", `skip ${i}`, { horizontalSkip: true });
+        prevId = st.exitId;
       }
 
       const head = gb.placeSequential(
@@ -1276,29 +1477,42 @@
           id: "unet_head",
           title: "1×1 Head",
           subtitle: `${base}→1ch`,
-          dx: 76,
-          dy: 40,
-          dz: 46,
+          tone: "head",
+          y: 0,
+          dx: 82,
+          dy: channelHeight(1),
+          dz: seqSlabDepth(effLen, baseLen),
+          channels: 1,
+          seqLen: effLen,
           role: "Pointwise 1×1 convolution producing the residual spectrum Δ(x).",
           ops: [`Conv1d(${base} → 1, k=1, bias=${bias})`],
           params: { in_channels: base, out_channels: 1, kernel_size: 1, bias, shape: `(B, 1, ${effLen})` },
         },
-        34
+        66
       );
-      gb.addEdge(dec.exitId, head.id, "data");
-      return { exitId: head.id, filmTargets: filmActive ? [bot.id] : [] };
+      gb.addEdge(prevId, head.id, "data");
+      return {
+        exitId: head.id,
+        filmTargets: filmActive ? bot.filmAnchors : [],
+        filmRailY: botY,
+      };
     }
 
-    function buildResNetBackbone(gb, id, parentId, inCh, outCh, multiGrid, k, tc, bias, bn) {
+    function buildResNetBackbone(gb, id, parentId, inCh, outCh, multiGrid, k, tc, bias, bn, effLen = 120, baseLen = 120) {
+      const slabZ = seqSlabDepth(effLen, baseLen);
+      const dyCh = channelHeight(outCh);
       return gb.placeContainer(
         id,
         "Multi-Grid Backbone",
         `${outCh}ch · grid [${multiGrid.join(",")}]`,
         {
           childCount: 1 + multiGrid.length,
-          macroDx: 122,
-          macroDy: chHeight(outCh),
-          macroDz: seqDepth(1.0),
+          tone: "encoder",
+          macroDx: 128,
+          macroDy: dyCh,
+          macroDz: slabZ,
+          channels: outCh,
+          seqLen: effLen,
           role: "ResNet 1D stem followed by dilated residual blocks matching multi_grid rates.",
           ops: [
             `Stem Conv1d(${inCh} → ${outCh}, k=${k})`,
@@ -1323,14 +1537,17 @@
               parentId: c.parentId,
               title: "Stem Conv",
               subtitle: `${inCh}→${outCh}ch · k=${k}`,
-              dx: 98,
-              dy: chHeight(outCh, 42, 82),
-              dz: 48,
+              tone: "encoder",
+              dx: 100,
+              dy: dyCh,
+              dz: slabZ,
+              channels: outCh,
+              seqLen: effLen,
               role: "Initial 1D convolution lifting raw input into backbone channel space.",
               ops: convLayerOps(inCh, outCh, k, 1, tc.padding_mode, bias, bn, "relu", 0, false, !bias),
               params: { in_channels: inCh, out_channels: outCh, kernel_size: k, dilation: 1, bias },
             },
-            34
+            38
           );
           let prev = stemId;
           multiGrid.forEach((rate, idx) => {
@@ -1341,9 +1558,12 @@
                 parentId: c.parentId,
                 title: `ResBlock d=${rate}`,
                 subtitle: `${outCh}ch · k=${k}`,
-                dx: 102,
-                dy: chHeight(outCh, 42, 82),
-                dz: 48,
+                tone: "encoder",
+                dx: 104,
+                dy: dyCh,
+                dz: slabZ,
+                channels: outCh,
+                seqLen: effLen,
                 role: `Dilated residual block (dilation=${rate}) with two conv layers and identity skip.`,
                 ops: [
                   ...convLayerOps(outCh, outCh, k, rate, tc.padding_mode, bias, bn, "relu", tc.dropout, false, !bias),
@@ -1352,7 +1572,7 @@
                 ],
                 params: { channels: outCh, kernel_size: k, dilation: rate, bias, batch_norm: bn },
               },
-              34
+              38
             );
             gb.addEdge(prev, bid, "data");
             gb.addEdge(bid, bid, "local_skip", "skip");
@@ -1360,26 +1580,36 @@
           });
           return { entryId: stemId, exitId: prev };
         },
-        32
+        48
       );
     }
 
-    function buildASPPBranchesExpanded(gb, c, prefix, inCh, outCh, rates, k, tc, bias, bn, includeProject, projectFilm) {
+    function buildASPPBranchesExpanded(
+      gb, c, prefix, inCh, outCh, rates, k, tc, bias, bn, includeProject, projectFilm, effLen = 120, baseLen = 120
+    ) {
+      const spatialDz = Math.min(54, Math.max(30, Math.round(seqSlabDepth(effLen, baseLen) * 0.48)));
+      const branchDy = Math.max(30, Math.min(54, Math.round(channelHeight(outCh) * 0.52)));
       const branchDefs = [
-        { id: `${prefix}_1x1`, title: "1×1 Conv", sub: `${outCh}ch`, bias: false, ops: convLayerOps(inCh, outCh, 1, 1, tc.padding_mode, false, bn, "relu", 0, false, !bias), role: "Pointwise local feature projection." },
+        { id: `${prefix}_1x1`, title: "1×1 Conv", sub: `${outCh}ch`, bias: false, dz: spatialDz, seqLen: effLen, tone: "pyramid", ops: convLayerOps(inCh, outCh, 1, 1, tc.padding_mode, false, bn, "relu", 0, false, !bias), role: "Pointwise local feature projection." },
         ...rates.map((r, i) => ({
           id: `${prefix}_r${i}`,
           title: `Atrous r=${r}`,
           sub: `${outCh}ch · k=${k}`,
           bias,
+          dz: spatialDz,
+          seqLen: effLen,
+          tone: "pyramid",
           ops: convLayerOps(inCh, outCh, k, r, tc.padding_mode, bias, bn, "relu", 0, false, !bias),
           role: `Dilated convolution branch with dilation rate ${r}.`,
         })),
         {
           id: `${prefix}_gap`,
           title: "Global AvgPool",
-          sub: `${outCh}ch`,
+          sub: `${outCh}ch · L=1`,
           bias: false,
+          dz: 24,
+          seqLen: 1,
+          tone: "attention",
           ops: [
             "AdaptiveAvgPool1d(1)",
             `Conv1d(${inCh} → ${outCh}, k=1, bias=False)`,
@@ -1391,8 +1621,8 @@
         },
       ];
 
-      const colX = c.getCursorX() + 56;
-      const spreadZ = 92;
+      const colX = c.getCursorX() + 58;
+      const spreadZ = 96;
       const startZ = -((branchDefs.length - 1) * spreadZ) / 2;
       const branchIds = [];
       branchDefs.forEach((b, idx) => {
@@ -1401,13 +1631,16 @@
           parentId: c.parentId,
           title: b.title,
           subtitle: b.sub,
+          tone: b.tone,
           role: b.role,
           x: colX,
           y: 0,
           z: startZ + idx * spreadZ,
           dx: 102,
-          dy: 38,
-          dz: 42,
+          dy: branchDy,
+          dz: b.dz,
+          channels: outCh,
+          seqLen: b.seqLen,
           ops: b.ops,
           params: {
             in_channels: inCh,
@@ -1418,7 +1651,7 @@
         });
         branchIds.push(b.id);
       });
-      c.setCursorX(colX + 51 + 40);
+      c.setCursorX(colX + 51 + 48);
 
       if (!includeProject) {
         return { entryId: branchIds, exitId: branchIds, branchIds };
@@ -1431,9 +1664,12 @@
           parentId: c.parentId,
           title: "Concat + 1×1",
           subtitle: `${outCh * branchDefs.length}→${outCh}ch`,
-          dx: 90,
-          dy: chHeight(outCh, 48, 88),
-          dz: 52,
+          tone: "bottleneck",
+          dx: 98,
+          dy: channelHeight(outCh),
+          dz: seqSlabDepth(effLen, baseLen),
+          channels: outCh,
+          seqLen: effLen,
           role: "Concatenates all 5 FOV branches and projects back to aspp_channel.",
           ops: [
             `Concat(5 branches) → ${outCh * branchDefs.length}ch`,
@@ -1450,7 +1686,7 @@
             film: projectFilm ? (!bias ? "scale-only γ" : "affine γ·h+β") : "off",
           },
         },
-        14
+        18
       );
       branchIds.forEach((bid) => gb.addEdge(bid, projId, "data"));
       return { entryId: branchIds, exitId: projId, branchIds, projId };
@@ -1463,14 +1699,15 @@
     }
 
     function buildASPP(gb, ctx) {
-      const { tc, is1Homo, stemCh, effLen, filmActive } = ctx;
+      const { tc, is1Homo, stemCh, effLen, baseLen, filmActive } = ctx;
       const bCh = tc.aspp_backbone_channel;
       const aCh = tc.aspp_channel;
       const k = tc.kernel_size;
       const bias = !is1Homo;
       const bn = !is1Homo && tc.use_batch_norm;
+      const slabZ = seqSlabDepth(effLen, baseLen);
 
-      const back = buildResNetBackbone(gb, "aspp_backbone", null, stemCh, bCh, tc.multi_grid, k, tc, bias, bn);
+      const back = buildResNetBackbone(gb, "aspp_backbone", null, stemCh, bCh, tc.multi_grid, k, tc, bias, bn, effLen, baseLen);
       connectFromTo(gb, ctx.prevId, back.entryId, "data");
 
       const aspp = gb.placeContainer(
@@ -1479,9 +1716,12 @@
         `5 branches · r=[${tc.aspp_rates.join(",")}]`,
         {
           childCount: 6,
-          macroDx: 120,
-          macroDy: chHeight(aCh),
-          macroDz: 84,
+          tone: "pyramid",
+          macroDx: 126,
+          macroDy: channelHeight(aCh),
+          macroDz: Math.max(84, slabZ),
+          channels: aCh,
+          seqLen: effLen,
           role: "Captures pointwise, 3 atrous multi-scale, and global context in parallel before 1×1 fusion.",
           ops: [
             `1×1 + Atrous [${tc.aspp_rates.join(", ")}] + GlobalAvgPool`,
@@ -1497,8 +1737,8 @@
           },
           filmAnchors: (open, c) => (open ? [c.projId] : ["aspp_module"]),
         },
-        (c) => buildASPPBranchesExpanded(gb, c, "aspp", bCh, aCh, tc.aspp_rates, k, tc, bias, bn, true, filmActive),
-        34
+        (c) => buildASPPBranchesExpanded(gb, c, "aspp", bCh, aCh, tc.aspp_rates, k, tc, bias, bn, true, filmActive, effLen, baseLen),
+        48
       );
       connectFromTo(gb, back.exitId, aspp.entryId, "data");
 
@@ -1507,14 +1747,17 @@
           id: "aspp_head",
           title: "1×1 Head",
           subtitle: `${aCh}→1ch`,
-          dx: 76,
-          dy: 40,
-          dz: 46,
+          tone: "head",
+          dx: 82,
+          dy: channelHeight(1),
+          dz: slabZ,
+          channels: 1,
+          seqLen: effLen,
           role: "Final 1×1 projection yielding residual delta spectrum Δ(x).",
           ops: [`Conv1d(${aCh} → 1, k=1, bias=${bias})`],
           params: { in_channels: aCh, out_channels: 1, kernel_size: 1, bias, shape: `(B, 1, ${effLen})` },
         },
-        34
+        46
       );
       connectFromTo(gb, aspp.exitId, head.id, "data");
       const filmTargets = filmActive ? [...back.filmAnchors, ...aspp.filmAnchors] : [];
@@ -1522,7 +1765,7 @@
     }
 
     function buildASPPTransformer(gb, ctx) {
-      const { tc, stemCh, effLen, filmActive } = ctx;
+      const { tc, stemCh, effLen, baseLen, filmActive } = ctx;
       const bCh = tc.aspp_backbone_channel;
       const aCh = tc.aspp_channel;
       const k = tc.kernel_size;
@@ -1530,8 +1773,10 @@
       const heads = tc.transformer_heads;
       const ffnDim = aCh * tc.transformer_feedforward_multiplier;
       const useRope = tc.energy_pos_encoding_mode === "rope_and_macro";
+      const slabZ = seqSlabDepth(effLen, baseLen);
+      const aDy = channelHeight(aCh);
 
-      const back = buildResNetBackbone(gb, "at_backbone", null, stemCh, bCh, tc.multi_grid, k, tc, true, bn);
+      const back = buildResNetBackbone(gb, "at_backbone", null, stemCh, bCh, tc.multi_grid, k, tc, true, bn, effLen, baseLen);
       connectFromTo(gb, ctx.prevId, back.entryId, "data");
 
       const aspp = gb.placeContainer(
@@ -1540,15 +1785,18 @@
         `5 stacked FOV · (B,5,${aCh},L)`,
         {
           childCount: 5,
-          macroDx: 118,
-          macroDy: chHeight(aCh),
-          macroDz: 84,
+          tone: "pyramid",
+          macroDx: 126,
+          macroDy: aDy,
+          macroDz: Math.max(84, slabZ),
+          channels: aCh,
+          seqLen: effLen,
           role: "Parallel 5-branch ASPP extractor preserving each FOV as a separate token for attention.",
           ops: [`Stack([1×1, Atrous ${tc.aspp_rates.join("/")}, GAP]) → (B, 5, ${aCh}, L)`],
           params: { in_channels: bCh, out_channels: aCh, aspp_rates: `[${tc.aspp_rates.join(", ")}]`, kernel_size: k },
         },
-        (c) => buildASPPBranchesExpanded(gb, c, "at_br", bCh, aCh, tc.aspp_rates, k, tc, true, bn, false, false),
-        30
+        (c) => buildASPPBranchesExpanded(gb, c, "at_br", bCh, aCh, tc.aspp_rates, k, tc, true, bn, false, false, effLen, baseLen),
+        46
       );
       connectFromTo(gb, back.exitId, aspp.entryId, "data");
 
@@ -1558,9 +1806,12 @@
         `${tc.fov_transformer_layers}L · ${heads}H`,
         {
           childCount: tc.fov_transformer_layers + 2,
-          macroDx: 122,
-          macroDy: chHeight(aCh),
-          macroDz: 60,
+          tone: "bottleneck",
+          macroDx: 126,
+          macroDy: aDy,
+          macroDz: slabZ,
+          channels: aCh,
+          seqLen: effLen,
           role: "Attends across the 5 FOV tokens at every energy point, then pools via softmax gate.",
           ops: [
             `Add FOV Scale Embedding (1, 5, ${aCh})`,
@@ -1583,14 +1834,17 @@
               parentId: c.parentId,
               title: "FOV Embed",
               subtitle: `(1, 5, ${aCh})`,
-              dx: 78,
-              dy: 46,
+              tone: "bottleneck",
+              dx: 84,
+              dy: Math.max(42, aDy - 12),
               dz: 48,
+              channels: aCh,
+              seqLen: 5,
               role: "Learnable scale embedding distinguishing each of the 5 ASPP branches.",
               ops: [`Parameter(1, 5, ${aCh})`],
               params: { shape: `(B·L, 5, ${aCh})` },
             },
-            20
+            26
           );
           let prev = embId;
           for (let i = 0; i < tc.fov_transformer_layers; i += 1) {
@@ -1601,14 +1855,17 @@
                 parentId: c.parentId,
                 title: `FOV Attn ${i + 1}`,
                 subtitle: `${heads}H · FFN ${ffnDim}`,
-                dx: 84,
-                dy: chHeight(aCh, 44, 78),
+                tone: "bottleneck",
+                dx: 92,
+                dy: aDy,
                 dz: 48,
+                channels: aCh,
+                seqLen: 5,
                 role: "Pre-LayerNorm multi-head self-attention across FOV scales + GELU FFN.",
                 ops: ["LayerNorm → MHA", "Residual Add", `LayerNorm → Linear(${aCh}→${ffnDim}→${aCh}) GELU`],
                 params: { heads, d_model: aCh, dim_feedforward: ffnDim, dropout: tc.transformer_dropout },
               },
-              20
+              26
             );
             gb.addEdge(prev, lid, "data");
             prev = lid;
@@ -1620,9 +1877,12 @@
               parentId: c.parentId,
               title: "FOV Pool",
               subtitle: "softmax gate",
-              dx: 78,
-              dy: 46,
-              dz: 48,
+              tone: "bottleneck",
+              dx: 84,
+              dy: aDy,
+              dz: slabZ,
+              channels: aCh,
+              seqLen: effLen,
               role: "Zero-initialized softmax attention pooling collapsing 5 FOV tokens into 1 vector per point.",
               ops: ["LayerNorm", `Linear(${aCh} → 1) → Softmax`, "Weighted Sum → (B, C, L)"],
               params: { output_shape: `(B, ${aCh}, ${effLen})` },
@@ -1632,7 +1892,7 @@
           gb.addEdge(prev, poolId, "data");
           return { entryId: embId, exitId: poolId };
         },
-        30
+        46
       );
       connectFromTo(gb, aspp.exitId, fov.entryId, "data");
 
@@ -1646,9 +1906,12 @@
           `SE ÷${tc.channel_attention_reduction}`,
           {
             childCount: 2,
-            macroDx: 108,
-            macroDy: chHeight(aCh, 46, 74),
+            tone: "attention",
+            macroDx: 112,
+            macroDy: aDy,
             macroDz: 54,
+            channels: aCh,
+            seqLen: 1,
             role: "Dual-pool (mean + max) Squeeze-and-Excitation gate recalibrating fused FOV channels.",
             ops: ["AvgPool + MaxPool → 2C", `MLP(${2 * aCh} → ${hid} → ${aCh})`, "x · 2·sigmoid(g)"],
             params: { channels: aCh, reduction: tc.channel_attention_reduction, hidden: hid },
@@ -1660,14 +1923,17 @@
                 parentId: c.parentId,
                 title: "Avg+Max Pool",
                 subtitle: `2×${aCh}`,
-                dx: 76,
-                dy: 44,
-                dz: 44,
+                tone: "attention",
+                dx: 84,
+                dy: Math.max(44, aDy - 8),
+                dz: 28,
+                channels: aCh,
+                seqLen: 1,
                 role: "Global mean and peak pooling along binding energy.",
                 ops: ["Concat(mean(-1), amax(-1))"],
                 params: { output_dim: 2 * aCh },
               },
-              20
+              24
             );
             gb.placeSequential(
               {
@@ -1675,9 +1941,12 @@
                 parentId: c.parentId,
                 title: "SE Gate",
                 subtitle: `${hid}→${aCh}`,
-                dx: 76,
-                dy: 44,
-                dz: 44,
+                tone: "attention",
+                dx: 84,
+                dy: aDy,
+                dz: 36,
+                channels: aCh,
+                seqLen: 1,
                 role: "Identity-centered 2·sigmoid gate initialized at 1.0.",
                 ops: [`Linear(${2 * aCh}→${hid}) → GELU`, `Linear(${hid}→${aCh}) → 2·σ`, "x · gate"],
                 params: { reduction: tc.channel_attention_reduction },
@@ -1687,7 +1956,7 @@
             gb.addEdge("at_se_pool", "at_se_gate", "data");
             return { entryId: "at_se_pool", exitId: "at_se_gate" };
           },
-          28
+          44
         );
         gb.addEdge(prevId, se.entryId, "data");
         prevId = se.exitId;
@@ -1700,14 +1969,16 @@
             title: "FiLM Modulate",
             subtitle: `γ·h + β (${aCh}ch)`,
             tone: "film",
-            dx: 92,
-            dy: 48,
-            dz: 48,
+            dx: 98,
+            dy: Math.max(46, aDy - 10),
+            dz: slabZ,
+            channels: aCh,
+            seqLen: effLen,
             role: "Applies metadata conditioning before Energy-Axis self-attention.",
             ops: ["fused = γ(cond) · fused + β(cond)"],
             params: { channels: aCh, shape: `(B, ${aCh}, ${effLen})` },
           },
-          28
+          42
         );
         gb.addEdge(prevId, fm.id, "data");
         prevId = fm.id;
@@ -1720,9 +1991,12 @@
         `${tc.energy_transformer_layers}L · ${useRope ? "RoPE+Macro" : "Grid PE"}`,
         {
           childCount: tc.energy_transformer_layers + 2,
-          macroDx: 128,
-          macroDy: chHeight(aCh),
-          macroDz: 60,
+          tone: "decoder",
+          macroDx: 132,
+          macroDy: aDy,
+          macroDz: slabZ,
+          channels: aCh,
+          seqLen: effLen,
           role: "Models long-range spectral correlations along binding energy with physical-eV positional awareness.",
           ops: [
             useRope
@@ -1749,16 +2023,19 @@
               parentId: c.parentId,
               title: useRope ? "Macro PE" : "Grid PE",
               subtitle: useRope ? `${tc.macro_wavelength_bounds_ev[0]}–${tc.macro_wavelength_bounds_ev[1]}eV` : "[0, 100]",
-              dx: 80,
-              dy: 46,
-              dz: 46,
+              tone: "decoder",
+              dx: 84,
+              dy: Math.max(44, aDy - 10),
+              dz: slabZ,
+              channels: aCh,
+              seqLen: effLen,
               role: useRope
                 ? "Coarse sinusoidal absolute binding-energy encoding."
                 : "Normalized index sinusoidal encoding.",
               ops: [useRope ? "MacroEnergyPositionalEncoding1D" : "SinusoidalPositionalEncoding1D"],
               params: { mode: tc.energy_pos_encoding_mode },
             },
-            20
+            26
           );
           let p = peId;
           for (let i = 0; i < tc.energy_transformer_layers; i += 1) {
@@ -1769,9 +2046,12 @@
                 parentId: c.parentId,
                 title: `Energy Attn ${i + 1}`,
                 subtitle: useRope ? `RoPE ${heads}H` : `MHA ${heads}H`,
-                dx: 86,
-                dy: chHeight(aCh, 44, 78),
-                dz: 48,
+                tone: "decoder",
+                dx: 92,
+                dy: aDy,
+                dz: slabZ,
+                channels: aCh,
+                seqLen: effLen,
                 role: useRope
                   ? "Pre-LN attention rotating Q/K by physical ΔE wavelengths."
                   : "Pre-LN multi-head self-attention along sequence axis.",
@@ -1783,7 +2063,7 @@
                 ],
                 params: { heads, head_dim: Math.floor(aCh / heads), d_model: aCh, dim_feedforward: ffnDim },
               },
-              20
+              26
             );
             gb.addEdge(p, lid, "data");
             p = lid;
@@ -1795,9 +2075,12 @@
               parentId: c.parentId,
               title: "Energy Norm",
               subtitle: `LN(${aCh})`,
-              dx: 84,
-              dy: 42,
-              dz: 46,
+              tone: "decoder",
+              dx: 86,
+              dy: Math.max(42, aDy - 10),
+              dz: slabZ,
+              channels: aCh,
+              seqLen: effLen,
               role: "Final LayerNorm applied after all Energy-Axis Transformer blocks.",
               ops: [`LayerNorm(${aCh})`],
               params: { normalized_shape: aCh },
@@ -1807,7 +2090,7 @@
           gb.addEdge(p, normId, "data");
           return { entryId: peId, exitId: normId };
         },
-        30
+        46
       );
       gb.addEdge(prevId, en.entryId, "data");
 
@@ -1816,137 +2099,114 @@
           id: "at_head",
           title: "1×1 Head",
           subtitle: `${aCh}→1ch`,
-          dx: 76,
-          dy: 40,
-          dz: 46,
+          tone: "head",
+          dx: 82,
+          dy: channelHeight(1),
+          dz: slabZ,
+          channels: 1,
+          seqLen: effLen,
           role: "Projects Energy Transformer tokens back to 1-channel residual Δ(x).",
           ops: [`Conv1d(${aCh} → 1, k=1)`],
           params: { in_channels: aCh, out_channels: 1, kernel_size: 1, shape: `(B, 1, ${effLen})` },
         },
-        34
+        46
       );
       gb.addEdge(en.exitId, head.id, "data");
       return { exitId: head.id, filmTargets: filmTarget ? [filmTarget] : [] };
     }
 
     function buildFPN(gb, ctx) {
-      const { tc, effLen, filmActive } = ctx;
+      const { tc, effLen, baseLen, filmActive } = ctx;
       const base = tc.fpn_base_channel;
       const pyr = tc.fpn_pyramid_channel;
       const depth = tc.depth;
       const k = tc.kernel_size;
       const bn = tc.use_batch_norm;
+      const levelDropY = 92;
 
-      const bu = gb.placeContainer(
-        "fpn_bu",
-        "Bottom-Up Encoder",
-        `${depth} scales · base ${base}ch`,
-        {
-          childCount: depth,
-          macroDx: 118,
-          macroDy: chHeight(base * Math.pow(2, depth - 1)),
-          macroDz: seqDepth(1.0),
-          role: "Multi-scale feature extractor building bottom-up pyramid levels.",
-          ops: [`${depth} × FPNConvBlock1D (double Conv, MaxPool between levels)`],
-          params: { depth, fpn_base_channel: base, kernel_size: k, use_batch_norm: bn },
-        },
-        (c) => {
-          let prev = null;
-          const ids = [];
-          for (let i = 0; i < depth; i += 1) {
-            const inC = i === 0 ? 1 : base * Math.pow(2, i - 1);
-            const outC = base * Math.pow(2, i);
-            const ratio = 1 / Math.pow(2, i);
-            const lid = `fpn_bu_${i}`;
-            gb.placeSequential(
-              {
-                id: lid,
-                parentId: c.parentId,
-                title: `Stage C${i}`,
-                subtitle: `${outC}ch · L/${Math.pow(2, i)}`,
-                dx: 82,
-                dy: chHeight(outC, 38, 86),
-                dz: seqDepth(ratio, 54),
-                role: `Bottom-up pyramid level ${i}${i > 0 ? " after MaxPool1d(2)" : ""}.`,
-                ops: [
-                  ...(i > 0 ? ["MaxPool1d(2, 2)"] : []),
-                  ...convLayerOps(inC, outC, k, 1, "reflect", true, bn, tc.activation, tc.dropout, false, false, 0.2),
-                  ...convLayerOps(outC, outC, k, 1, "reflect", true, bn, tc.activation, tc.dropout, false, false, 0.2),
-                ],
-                params: { in_channels: inC, out_channels: outC, kernel_size: k, shape: `(B, ${outC}, ${Math.max(1, Math.floor(effLen * ratio))})` },
-              },
-              22
-            );
-            if (prev) gb.addEdge(prev, lid, "data");
-            prev = lid;
-            ids.push(lid);
-          }
-          return { entryId: ids[0], exitId: ids[ids.length - 1], ids };
-        },
-        32
-      );
-      gb.addEdge(ctx.prevId, bu.entryId, "data");
-
-      const td = gb.placeContainer(
-        "fpn_td",
-        "Top-Down Pyramid",
-        `${depth} lateral · ${pyr}ch`,
-        {
-          childCount: depth,
-          macroDx: 118,
-          macroDy: chHeight(pyr),
-          macroDz: seqDepth(1.0),
-          role: "Lateral 1×1 projections combined top-down via linear upsampling and smooth convolutions.",
-          ops: [`${depth} × Lateral 1×1(→${pyr}ch)`, `${depth - 1} × Smooth Conv1d(k=${k})`],
-          params: { depth, fpn_pyramid_channel: pyr, kernel_size: k },
-        },
-        (c) => {
-          let prev = null;
-          const ids = [];
-          for (let i = depth - 1; i >= 0; i -= 1) {
-            const lid = `fpn_p_${i}`;
-            const ratio = 1 / Math.pow(2, i);
-            gb.placeSequential(
-              {
-                id: lid,
-                parentId: c.parentId,
-                title: `Pyramid P${i}`,
-                subtitle: `${pyr}ch · L/${Math.pow(2, i)}`,
-                dx: 82,
-                dy: chHeight(pyr, 42, 72),
-                dz: seqDepth(ratio, 54),
-                role: i === depth - 1 ? "Topmost lateral 1×1 projection." : "Lateral 1×1 + upsampled coarser level + smooth conv.",
-                ops: [
-                  `Lateral Conv1d(${base * Math.pow(2, i)} → ${pyr}, k=1)`,
-                  ...(i < depth - 1 ? ["Add(F.interpolate(P_next))", `Smooth Conv1d(${pyr} → ${pyr}, k=${k})`] : []),
-                ],
-                params: { channels: pyr, kernel_size: i < depth - 1 ? k : 1 },
-              },
-              22
-            );
-            if (prev) gb.addEdge(prev, lid, "data");
-            prev = lid;
-            ids.push({ i, id: lid });
-          }
-          return { entryId: ids[0].id, exitId: ids[ids.length - 1].id, ids };
-        },
-        32
-      );
-      gb.addEdge(bu.exitId, td.entryId, "data");
-      if (bu.expanded && td.expanded) {
-        td.extra.ids.forEach((item) => gb.addEdge(`fpn_bu_${item.i}`, item.id, "skip", `lat ${item.i}`, { archY: 28 + item.i * 14 }));
-      } else {
-        gb.addEdge("fpn_bu", "fpn_td", "skip", `${depth} laterals`, { archY: 50 });
+      // Bottom-up pyramid staircase descending in -Y (channels double, length halves).
+      const buX = gb.getCursorX();
+      const buStages = [];
+      let prevBu = ctx.prevId;
+      for (let i = 0; i < depth; i += 1) {
+        const inC = i === 0 ? 1 : base * Math.pow(2, i - 1);
+        const outC = base * Math.pow(2, i);
+        const lvlLen = Math.max(1, Math.floor(effLen / Math.pow(2, i)));
+        const yPos = -i * levelDropY;
+        const cid = `fpn_bu_${i}`;
+        const st = gb.addNode({
+          id: cid,
+          title: `Stage C${i}`,
+          subtitle: `${outC}ch · L=${lvlLen}`,
+          tone: "encoder",
+          x: buX + 56,
+          y: yPos,
+          z: 0,
+          dx: 108,
+          dy: channelHeight(outC),
+          dz: seqSlabDepth(lvlLen, baseLen),
+          channels: outC,
+          seqLen: lvlLen,
+          role: `Bottom-up pyramid level ${i}${i > 0 ? " after MaxPool1d(2)" : ""}.`,
+          ops: [
+            ...(i > 0 ? ["MaxPool1d(2, 2)"] : []),
+            ...convLayerOps(inC, outC, k, 1, "reflect", true, bn, tc.activation, tc.dropout, false, false, 0.2),
+            ...convLayerOps(outC, outC, k, 1, "reflect", true, bn, tc.activation, tc.dropout, false, false, 0.2),
+          ],
+          params: { in_channels: inC, out_channels: outC, kernel_size: k, shape: `(B, ${outC}, ${lvlLen})` },
+        });
+        gb.addEdge(prevBu, st.id, "data");
+        buStages.push(st);
+        prevBu = st.id;
       }
+
+      // Top-down pyramid column ascending from P_{depth-1} back up to P_0 with horizontal lateral bridges.
+      const tdX = buX + 260;
+      let prevTd = null;
+      const tdStages = [];
+      for (let i = depth - 1; i >= 0; i -= 1) {
+        const lvlLen = Math.max(1, Math.floor(effLen / Math.pow(2, i)));
+        const yPos = -i * levelDropY;
+        const pid = `fpn_p_${i}`;
+        const pNode = gb.addNode({
+          id: pid,
+          title: `Pyramid P${i}`,
+          subtitle: `${pyr}ch · L=${lvlLen}`,
+          tone: "pyramid",
+          x: tdX + 56,
+          y: yPos,
+          z: 0,
+          dx: 108,
+          dy: channelHeight(pyr),
+          dz: seqSlabDepth(lvlLen, baseLen),
+          channels: pyr,
+          seqLen: lvlLen,
+          role: i === depth - 1 ? "Topmost lateral 1×1 projection." : "Lateral 1×1 + upsampled coarser level + smooth conv.",
+          ops: [
+            `Lateral Conv1d(${base * Math.pow(2, i)} → ${pyr}, k=1)`,
+            ...(i < depth - 1 ? ["Add(F.interpolate(P_next))", `Smooth Conv1d(${pyr} → ${pyr}, k=${k})`] : []),
+          ],
+          params: { channels: pyr, kernel_size: i < depth - 1 ? k : 1, shape: `(B, ${pyr}, ${lvlLen})` },
+        });
+        if (prevTd) gb.addEdge(prevTd, pNode.id, "data");
+        gb.addEdge(buStages[i].id, pNode.id, "skip", `lat ${i}`, { horizontalSkip: true });
+        prevTd = pNode.id;
+        tdStages.push(pNode);
+      }
+      gb.setCursorX(tdX + 112 + 56);
 
       const fuse = gb.placeSequential(
         {
           id: "fpn_fuse",
           title: "Scale Fusion",
           subtitle: `${depth * pyr}→${pyr}ch`,
-          dx: 106,
-          dy: chHeight(pyr, 48, 86),
-          dz: 58,
+          tone: "bottleneck",
+          y: 0,
+          dx: 112,
+          dy: channelHeight(pyr),
+          dz: seqSlabDepth(effLen, baseLen),
+          channels: pyr,
+          seqLen: effLen,
           role: "Upsamples every pyramid level P_i to full length L, concatenates, and fuses (FiLM applied post-activation).",
           ops: [
             `Upsample P0..P${depth - 1} to L & Concat (${depth * pyr}ch)`,
@@ -1955,30 +2215,34 @@
           ],
           params: { in_channels: depth * pyr, out_channels: pyr, kernel_size: k, film: filmActive ? "affine γ·h+β" : "off" },
         },
-        34
+        48
       );
-      gb.addEdge(td.exitId, fuse.id, "data");
+      tdStages.forEach((pNode) => gb.addEdge(pNode.id, fuse.id, "data"));
 
       const head = gb.placeSequential(
         {
           id: "fpn_head",
           title: "1×1 Head",
           subtitle: `${pyr}→1ch`,
-          dx: 74,
-          dy: 40,
-          dz: 46,
+          tone: "head",
+          y: 0,
+          dx: 82,
+          dy: channelHeight(1),
+          dz: seqSlabDepth(effLen, baseLen),
+          channels: 1,
+          seqLen: effLen,
           role: "Projects fused pyramid representation to residual delta Δ(x).",
           ops: [`Conv1d(${pyr} → 1, k=1)`],
           params: { in_channels: pyr, out_channels: 1, kernel_size: 1 },
         },
-        34
+        48
       );
       gb.addEdge(fuse.id, head.id, "data");
       return { exitId: head.id, filmTargets: filmActive ? [fuse.id] : [] };
     }
 
     function buildInception(gb, ctx) {
-      const { tc, effLen, filmActive } = ctx;
+      const { tc, effLen, baseLen, filmActive } = ctx;
       const numBlocks = tc.num_blocks;
       const modPerBlock = tc.modules_per_block;
       const iCh = tc.inception_channel;
@@ -1986,6 +2250,8 @@
       const ks = tc.kernel_sizes;
       const outPerMod = iCh * (ks.length + 1);
       const bn = tc.use_batch_norm;
+      const slabZ = seqSlabDepth(effLen, baseLen);
+      const branchDz = Math.min(48, Math.max(28, Math.round(slabZ * 0.44)));
 
       let prev = ctx.prevId;
       let curIn = 1;
@@ -1998,9 +2264,12 @@
           `${modPerBlock} mod · ${outPerMod}ch`,
           {
             childCount: (ks.length + 2) * modPerBlock,
-            macroDx: 126,
-            macroDy: chHeight(outPerMod),
-            macroDz: 76,
+            tone: "pyramid",
+            macroDx: 128,
+            macroDy: channelHeight(outPerMod),
+            macroDz: Math.max(76, slabZ),
+            channels: outPerMod,
+            seqLen: effLen,
             role: `Residual block stacking ${modPerBlock} parallel multi-kernel Inception modules.`,
             ops: [
               `${modPerBlock} × InceptionModule1D(k=[${ks.join(",")}], pool=3)`,
@@ -2025,28 +2294,32 @@
             for (let m = 0; m < modPerBlock; m += 1) {
               const mid = `${blockId}_m${m}`;
               const useBn = tc.use_bottleneck && mIn > 1;
-              const startX = c.getCursorX() + 48;
-              const spreadZ = 72;
+              const startX = c.getCursorX() + 52;
+              const spreadZ = 76;
               const branches = [...ks.map((kv) => `k=${kv}`), "MaxPool(3)"];
               const z0 = -((branches.length - 1) * spreadZ) / 2;
               const bIds = [];
               branches.forEach((lbl, bi) => {
                 const bid = `${mid}_br_${bi}`;
+                const isPool = lbl.startsWith("Max");
                 gb.addNode({
                   id: bid,
                   parentId: c.parentId,
                   title: lbl,
                   subtitle: `${iCh}ch`,
+                  tone: isPool ? "attention" : "pyramid",
                   x: startX,
                   y: 0,
                   z: z0 + bi * spreadZ,
-                  dx: 84,
-                  dy: 32,
-                  dz: 34,
-                  role: lbl.startsWith("Max")
+                  dx: 88,
+                  dy: Math.max(30, Math.round(channelHeight(iCh) * 0.5)),
+                  dz: branchDz,
+                  channels: iCh,
+                  seqLen: effLen,
+                  role: isPool
                     ? "Parallel MaxPool1d(3, stride=1) + 1×1 conv branch."
                     : `Parallel ${lbl} conv branch${useBn ? ` after ${bCh}ch bottleneck` : ""}.`,
-                  ops: lbl.startsWith("Max")
+                  ops: isPool
                     ? ["Pad(1) → MaxPool1d(3, s=1)", `Conv1d(${mIn}→${iCh}, k=1)`]
                     : [
                         ...(useBn ? [`Bottleneck Conv1d(${mIn}→${bCh}, k=1)`] : []),
@@ -2056,7 +2329,7 @@
                 });
                 bIds.push(bid);
               });
-              c.setCursorX(startX + 42 + 28);
+              c.setCursorX(startX + 44 + 34);
               const catId = `${mid}_cat`;
               const incAct = tc.activation === "leaky_relu" ? "LeakyReLU(0.2)" : "ReLU";
               gb.placeSequential(
@@ -2065,14 +2338,17 @@
                   parentId: c.parentId,
                   title: `Concat M${m + 1}`,
                   subtitle: `${outPerMod}ch`,
-                  dx: 88,
-                  dy: chHeight(outPerMod, 42, 78),
-                  dz: 46,
+                  tone: "encoder",
+                  dx: 92,
+                  dy: channelHeight(outPerMod),
+                  dz: slabZ,
+                  channels: outPerMod,
+                  seqLen: effLen,
                   role: `Concatenates ${branches.length} parallel branches in module ${m + 1}.`,
                   ops: [`Concat → ${outPerMod}ch`, ...(bn ? [`SafeBatchNorm1d(${outPerMod})`] : []), incAct, ...(tc.dropout > 0 ? [`Dropout(${tc.dropout})`] : [])],
                   params: { out_channels: outPerMod },
                 },
-                32
+                38
               );
               bIds.forEach((bid) => gb.addEdge(bid, catId, "data"));
               if (innerPrev) bIds.forEach((bid) => gb.addEdge(innerPrev, bid, "data"));
@@ -2082,7 +2358,7 @@
             }
             return { entryId: firstId, exitId: innerPrev };
           },
-          30
+          48
         );
         connectFromTo(gb, prev, blk.entryId, "data");
         gb.addEdge(blockId, blockId, "local_skip", "res", { archY: blk.expanded ? 28 : 16 });
@@ -2098,14 +2374,16 @@
             title: "FiLM Modulate",
             subtitle: `${curIn}ch`,
             tone: "film",
-            dx: 88,
-            dy: 46,
-            dz: 46,
+            dx: 94,
+            dy: Math.max(46, channelHeight(curIn) - 10),
+            dz: slabZ,
+            channels: curIn,
+            seqLen: effLen,
             role: "Applies metadata conditioning before the 1×1 projection head.",
             ops: ["h = γ(cond) · h + β(cond)"],
             params: { channels: curIn },
           },
-          26
+          42
         );
         gb.addEdge(prev, fm.id, "data");
         prev = fm.id;
@@ -2117,25 +2395,30 @@
           id: "inc_head",
           title: "1×1 Head",
           subtitle: `${curIn}→1ch`,
-          dx: 74,
-          dy: 40,
-          dz: 46,
+          tone: "head",
+          dx: 82,
+          dy: channelHeight(1),
+          dz: slabZ,
+          channels: 1,
+          seqLen: effLen,
           role: "Final 1×1 projection yielding Δ(x).",
           ops: [`Conv1d(${curIn} → 1, k=1)`],
           params: { in_channels: curIn, out_channels: 1, shape: `(B, 1, ${effLen})` },
         },
-        34
+        46
       );
       gb.addEdge(prev, head.id, "data");
       return { exitId: head.id, filmTargets: filmTarget ? [filmTarget] : [] };
     }
 
     function buildTCN(gb, ctx) {
-      const { tc, effLen, filmActive } = ctx;
+      const { tc, effLen, baseLen, filmActive } = ctx;
       const ch = tc.tcn_channel;
       const k = tc.kernel_size;
       const dils = tc.dilations;
       const bn = tc.use_batch_norm;
+      const slabZ = seqSlabDepth(effLen, baseLen);
+      const dyCh = channelHeight(ch);
 
       const stack = gb.placeContainer(
         "tcn_stack",
@@ -2143,9 +2426,12 @@
         `${dils.length} blocks · d=[${dils.join(",")}]`,
         {
           childCount: dils.length,
-          macroDx: 130,
-          macroDy: chHeight(ch),
-          macroDz: seqDepth(1.0),
+          tone: "encoder",
+          macroDx: 132,
+          macroDy: dyCh,
+          macroDz: slabZ,
+          channels: ch,
+          seqLen: effLen,
           role: "Exponentially dilated residual conv blocks with symmetric reflection padding.",
           ops: dils.map((d) => `TCNResidualBlock1D(${ch}ch, k=${k}, dilation=${d})`),
           params: {
@@ -2168,9 +2454,12 @@
                 parentId: c.parentId,
                 title: `TCN d=${d}`,
                 subtitle: `${inC}→${ch}ch`,
-                dx: 84,
-                dy: chHeight(ch, 42, 82),
-                dz: 48,
+                tone: idx % 2 === 0 ? "encoder" : "pyramid",
+                dx: 92,
+                dy: dyCh,
+                dz: slabZ,
+                channels: ch,
+                seqLen: effLen,
                 role: `Non-causal dilated residual block (dilation=${d}, pad=${Math.floor(((k - 1) * d) / 2)}).`,
                 ops: [
                   ...convLayerOps(inC, ch, k, d, "reflect", true, bn, tc.activation, tc.dropout, false, false, 0.2),
@@ -2182,7 +2471,7 @@
                 ],
                 params: { in_channels: inC, out_channels: ch, kernel_size: k, dilation: d },
               },
-              22
+              36
             );
             if (prev) gb.addEdge(prev, bid, "data");
             gb.addEdge(bid, bid, "local_skip", "skip");
@@ -2192,7 +2481,7 @@
           });
           return { entryId: firstId, exitId: prev };
         },
-        30
+        48
       );
       gb.addEdge(ctx.prevId, stack.entryId, "data");
 
@@ -2205,14 +2494,16 @@
             title: "FiLM Modulate",
             subtitle: `${ch}ch`,
             tone: "film",
-            dx: 88,
-            dy: 46,
-            dz: 46,
+            dx: 94,
+            dy: Math.max(46, dyCh - 10),
+            dz: slabZ,
+            channels: ch,
+            seqLen: effLen,
             role: "Applies metadata conditioning before the 1×1 output head.",
             ops: ["h = γ(cond) · h + β(cond)"],
             params: { channels: ch },
           },
-          26
+          42
         );
         gb.addEdge(prev, fm.id, "data");
         prev = fm.id;
@@ -2224,32 +2515,38 @@
           id: "tcn_head",
           title: "1×1 Head",
           subtitle: `${ch}→1ch`,
-          dx: 74,
-          dy: 40,
-          dz: 46,
+          tone: "head",
+          dx: 82,
+          dy: channelHeight(1),
+          dz: slabZ,
+          channels: 1,
+          seqLen: effLen,
           role: "Pointwise 1×1 convolution yielding Δ(x).",
           ops: [`Conv1d(${ch} → 1, k=1)`],
           params: { in_channels: ch, out_channels: 1, shape: `(B, 1, ${effLen})` },
         },
-        34
+        46
       );
       gb.addEdge(prev, head.id, "data");
       return { exitId: head.id, filmTargets: filmTarget ? [filmTarget] : [] };
     }
 
     function buildHomo1D(gb, ctx) {
-      const { tc, effLen, filmActive } = ctx;
+      const { tc, effLen, baseLen, filmActive } = ctx;
       const mode = tc.energy_curve_mode;
+      const slabZ = seqSlabDepth(effLen, baseLen);
       const b1 = gb.placeContainer(
         "h1_warp",
         "1. Energy Warp",
         `ΔE(E) · ${mode} · ±${tc.max_shift_ev}eV`,
         {
           childCount: 3,
-          macroDx: 122,
-          macroDy: 56,
-          macroDz: 56,
-          tone: "homo",
+          macroDx: 128,
+          macroDy: 46,
+          macroDz: slabZ,
+          tone: "bottleneck",
+          channels: 1,
+          seqLen: effLen,
           role: "Strictly linear-in-intensity binding-energy calibration warp: I₁(E) = Interp(I, E + ΔE).",
           ops: [
             mode === "chebyshev"
@@ -2274,14 +2571,17 @@
               parentId: c.parentId,
               title: mode === "chebyshev" ? `Cheb deg ${tc.shift_polynomial_degree}` : `Shift MLP`,
               subtitle: "ΔE(E) curve",
-              dx: 84,
-              dy: 46,
-              dz: 46,
+              tone: "bottleneck",
+              dx: 90,
+              dy: 40,
+              dz: slabZ,
+              channels: 1,
+              seqLen: effLen,
               role: "Zero-initialized smooth curve over physical binding energy.",
               ops: [mode === "chebyshev" ? `Linear(${tc.shift_polynomial_degree + 1}→1, bias=False)` : `1→${tc.energy_mlp_hidden_dim}→${tc.energy_mlp_hidden_dim}→1 (SiLU)`],
               params: { mode },
             },
-            20
+            28
           );
           gb.placeSequential(
             {
@@ -2289,14 +2589,17 @@
               parentId: c.parentId,
               title: "tanh Clamp",
               subtitle: `±${tc.max_shift_ev} eV`,
-              dx: 78,
-              dy: 42,
-              dz: 42,
+              tone: "bottleneck",
+              dx: 86,
+              dy: 36,
+              dz: slabZ,
+              channels: 1,
+              seqLen: effLen,
               role: "Bounds calibration shift strictly within ±max_shift_ev.",
               ops: [`${tc.max_shift_ev} · tanh((ΔE + cond_shift) / ${tc.max_shift_ev})`],
               params: { max_shift_ev: tc.max_shift_ev, film: filmActive ? "cond_shift" : "off" },
             },
-            20
+            28
           );
           gb.placeSequential(
             {
@@ -2304,9 +2607,12 @@
               parentId: c.parentId,
               title: "1D Interp",
               subtitle: tc.padding_mode,
-              dx: 78,
-              dy: 46,
-              dz: 46,
+              tone: "bottleneck",
+              dx: 86,
+              dy: channelHeight(1),
+              dz: slabZ,
+              channels: 1,
+              seqLen: effLen,
               role: "Differentiable linear interpolation strictly 1-homogeneous in intensity.",
               ops: [`_interpolate_1d_on_energy(mode=${tc.padding_mode})`],
               params: { shape: `(B, 1, ${effLen})` },
@@ -2317,7 +2623,7 @@
           gb.addEdge("h1_warp_clamp", "h1_warp_interp", "data");
           return { entryId: "h1_warp_curve", exitId: "h1_warp_interp", shiftId: "h1_warp_clamp" };
         },
-        30
+        46
       );
       gb.addEdge(ctx.prevId, b1.entryId, "data");
 
@@ -2327,10 +2633,12 @@
         `${tc.resolution_kernel_points} pts · ${tc.resolution_span_ev}eV`,
         {
           childCount: 2,
-          macroDx: 122,
-          macroDy: 56,
-          macroDz: 56,
-          tone: "homo",
+          macroDx: 128,
+          macroDy: 46,
+          macroDz: slabZ,
+          tone: "pyramid",
+          channels: 1,
+          seqLen: effLen,
           role: "Unit-sum physical-eV stencil convolution modeling differential FWHM broadening.",
           ops: [
             `Offsets: linspace(±${(tc.resolution_span_ev / 2).toFixed(2)} eV, ${tc.resolution_kernel_points})`,
@@ -2349,14 +2657,17 @@
               parentId: c.parentId,
               title: "eV Stencil",
               subtitle: `${tc.resolution_kernel_points} offsets`,
-              dx: 82,
-              dy: 44,
-              dz: 46,
+              tone: "pyramid",
+              dx: 90,
+              dy: 38,
+              dz: Math.min(72, slabZ),
+              channels: 1,
+              seqLen: effLen,
               role: "Samples warped spectrum at symmetric physical eV offsets.",
               ops: [`linspace(-${(tc.resolution_span_ev / 2).toFixed(2)}, +${(tc.resolution_span_ev / 2).toFixed(2)}, ${tc.resolution_kernel_points})`],
               params: { points: tc.resolution_kernel_points, span_ev: tc.resolution_span_ev },
             },
-            20
+            28
           );
           gb.placeSequential(
             {
@@ -2364,9 +2675,12 @@
               parentId: c.parentId,
               title: "Unit-Sum Mix",
               subtitle: "Σw = 1",
-              dx: 82,
-              dy: 44,
-              dz: 46,
+              tone: "pyramid",
+              dx: 90,
+              dy: channelHeight(1),
+              dz: slabZ,
+              channels: 1,
+              seqLen: effLen,
               role: "Linear combination preserving total spectral area & identity init.",
               ops: ["einsum('k,bkl->bl', w, sampled)"],
               params: { identity_init: true },
@@ -2376,7 +2690,7 @@
           gb.addEdge("h1_res_grid", "h1_res_conv", "data");
           return { entryId: "h1_res_grid", exitId: "h1_res_conv" };
         },
-        30
+        46
       );
       gb.addEdge(b1.exitId, b2.entryId, "data");
 
@@ -2386,10 +2700,12 @@
         tc.use_inelastic_tail ? "Inelastic Tail + G(E)" : "Smooth Gain G(E)",
         {
           childCount: tc.use_inelastic_tail ? 3 : 2,
-          macroDx: 124,
-          macroDy: 56,
-          macroDz: tc.use_inelastic_tail ? 72 : 52,
-          tone: "homo",
+          macroDx: 128,
+          macroDy: 46,
+          macroDz: tc.use_inelastic_tail ? Math.max(82, slabZ) : slabZ,
+          tone: "decoder",
+          channels: 1,
+          seqLen: effLen,
           role: "Applies optional cumulative inelastic background tail and smooth multiplicative transmission gain.",
           ops: [
             ...(tc.use_inelastic_tail ? [`Signal + coef · TrapzTail / ${tc.inelastic_scale_ev}eV`] : []),
@@ -2406,7 +2722,7 @@
         },
         (c) => {
           const targets = [];
-          const colX = c.getCursorX() + 50;
+          const colX = c.getCursorX() + 52;
           const entryIds = [];
           if (tc.use_inelastic_tail) {
             gb.addNode({
@@ -2414,12 +2730,15 @@
               parentId: c.parentId,
               title: "Signal x",
               subtitle: "pass-through",
+              tone: "io",
               x: colX,
               y: 0,
-              z: -44,
+              z: -48,
               dx: 92,
-              dy: 36,
-              dz: 38,
+              dy: channelHeight(1),
+              dz: Math.min(54, slabZ),
+              channels: 1,
+              seqLen: effLen,
               role: "Unmodified output from the physical resolution stencil.",
               ops: ["x_res"],
               params: { shape: `(B, ${effLen})` },
@@ -2429,19 +2748,22 @@
               parentId: c.parentId,
               title: "Inelastic Tail",
               subtitle: `÷${tc.inelastic_scale_ev}eV`,
+              tone: "decoder",
               x: colX,
               y: 0,
-              z: 44,
-              dx: 96,
-              dy: 36,
-              dz: 38,
+              z: 48,
+              dx: 98,
+              dy: channelHeight(1) + 6,
+              dz: Math.min(54, slabZ),
+              channels: 1,
+              seqLen: effLen,
               role: "Cumulative trapezoidal integral modeling secondary inelastic electrons.",
               ops: ["cumsum(0.5*(x[i]+x[i+1])*dE)", `coef * tail / ${tc.inelastic_scale_ev}`],
               params: { film: filmActive ? "cond_tail_scale (γ)" : "off" },
             });
             entryIds.push("h1_tr_id", "h1_tr_tail");
             targets.push("h1_tr_tail");
-            c.setCursorX(colX + 48 + 34);
+            c.setCursorX(colX + 49 + 38);
           }
           const gainId = "h1_tr_gain";
           gb.placeSequential(
@@ -2450,9 +2772,12 @@
               parentId: c.parentId,
               title: "Gain exp(G)",
               subtitle: mode === "chebyshev" ? `deg ${tc.gain_polynomial_degree}` : `MLP`,
-              dx: 88,
-              dy: 48,
-              dz: 46,
+              tone: "decoder",
+              dx: 92,
+              dy: 38,
+              dz: slabZ,
+              channels: 1,
+              seqLen: effLen,
               role: "Multiplicative smooth transmission correction G(E) bounded by tanh.",
               ops: ["exp(2.5 · tanh(log_gain / 2.5)) · signal"],
               params: { film: filmActive ? "cond_gain_scale/shift" : "off" },
@@ -2467,7 +2792,7 @@
           targets.push(gainId);
           return { entryId: entryIds, exitId: gainId, filmTargets: targets };
         },
-        32
+        48
       );
       connectFromTo(gb, b2.exitId, b3.entryId, "data");
 
@@ -2484,9 +2809,12 @@
           `${mCh}ch · k=${mK} (bias=False)`,
           {
             childCount: isCnn ? tc.micro_refinement_layers : 3,
-            macroDx: 124,
-            macroDy: chHeight(mCh, 44, 78),
-            macroDz: 56,
+            macroDx: 128,
+            macroDy: channelHeight(mCh),
+            macroDz: slabZ,
+            tone: "attention",
+            channels: mCh,
+            seqLen: effLen,
             role: "Optional strictly 1-homogeneous residual refinement head initialized to zero.",
             ops: [
               isCnn
@@ -2519,14 +2847,17 @@
                     parentId: c.parentId,
                     title: isOut ? "Zero-Init Out" : `Micro Conv ${i + 1}`,
                     subtitle: `${inC}→${outC}ch`,
-                    dx: 80,
-                    dy: 40,
-                    dz: 42,
+                    tone: isOut ? "head" : "attention",
+                    dx: 88,
+                    dy: channelHeight(outC),
+                    dz: slabZ,
+                    channels: outC,
+                    seqLen: effLen,
                     role: isOut ? "Zero-initialized output conv preserving physical init." : "Bias-free, BN-free micro conv layer.",
                     ops: convLayerOps(inC, outC, mK, 1, tc.padding_mode, false, false, isOut ? null : tc.activation, 0, !isOut && filmActive, true),
                     params: { in_channels: inC, out_channels: outC, kernel_size: mK, bias: false, activation: isOut ? "none" : tc.activation },
                   },
-                  18
+                  24
                 );
                 if (p) gb.addEdge(p, mid, "data");
                 if (!isOut && filmActive) fIds.push(mid);
@@ -2535,15 +2866,16 @@
               return { entryId: tc.micro_refinement_layers > 1 ? "h1_mc_0" : "h1_mc_out", exitId: p, filmAnchors: fIds };
             }
             const botC = mCh * Math.pow(2, tc.micro_refinement_depth);
-            gb.placeSequential({ id: "h1_mu_enc", parentId: c.parentId, title: `Micro Enc`, subtitle: `${tc.micro_refinement_depth} levels`, dx: 78, dy: 46, dz: 44, ops: [`${tc.micro_refinement_depth} × bias-free UNetConvBlock1D`], role: "Bias-free contracting encoder." }, 18);
-            gb.placeSequential({ id: "h1_mu_bot", parentId: c.parentId, title: `Micro Bot`, subtitle: `${botC}ch`, dx: 78, dy: chHeight(botC, 42, 70), dz: 38, ops: ["Bias-free UNetConvBlock1D", ...(filmActive ? ["FiLM: γ · h"] : [])], role: "Bottleneck receiving optional scale-only FiLM." }, 18);
-            gb.placeSequential({ id: "h1_mu_dec", parentId: c.parentId, title: `Micro Dec`, subtitle: `${tc.micro_refinement_depth} levels`, dx: 78, dy: 46, dz: 44, ops: ["Upsample + Skip Concat + Zero-Init 1×1"], role: "Bias-free decoder with zero-initialized output." }, 14);
+            const botLen = Math.max(1, Math.floor(effLen / Math.pow(2, tc.micro_refinement_depth)));
+            gb.placeSequential({ id: "h1_mu_enc", parentId: c.parentId, title: `Micro Enc`, subtitle: `${tc.micro_refinement_depth} levels`, tone: "encoder", y: 0, dx: 82, dy: channelHeight(mCh), dz: slabZ, channels: mCh, seqLen: effLen, ops: [`${tc.micro_refinement_depth} × bias-free UNetConvBlock1D`], role: "Bias-free contracting encoder." }, 24);
+            gb.placeSequential({ id: "h1_mu_bot", parentId: c.parentId, title: `Micro Bot`, subtitle: `${botC}ch`, tone: "bottleneck", y: -64, dx: 84, dy: channelHeight(botC), dz: seqSlabDepth(botLen, baseLen), channels: botC, seqLen: botLen, ops: ["Bias-free UNetConvBlock1D", ...(filmActive ? ["FiLM: γ · h"] : [])], role: "Bottleneck receiving optional scale-only FiLM." }, 24);
+            gb.placeSequential({ id: "h1_mu_dec", parentId: c.parentId, title: `Micro Dec`, subtitle: `${tc.micro_refinement_depth} levels`, tone: "decoder", y: 0, dx: 82, dy: channelHeight(mCh), dz: slabZ, channels: mCh, seqLen: effLen, ops: ["Upsample + Skip Concat + Zero-Init 1×1"], role: "Bias-free decoder with zero-initialized output." }, 14);
             gb.addEdge("h1_mu_enc", "h1_mu_bot", "data");
             gb.addEdge("h1_mu_bot", "h1_mu_dec", "data");
-            gb.addEdge("h1_mu_enc", "h1_mu_dec", "skip", "skips", { archY: 22 });
+            gb.addEdge("h1_mu_enc", "h1_mu_dec", "skip", "skips", { horizontalSkip: true });
             return { entryId: "h1_mu_enc", exitId: "h1_mu_dec", filmAnchors: filmActive ? ["h1_mu_bot"] : [] };
           },
-          28
+          44
         );
         gb.addEdge(b3.exitId, b4.entryId, "data");
         const addNode = gb.placeSequential(
@@ -2553,17 +2885,18 @@
             subtitle: "y_phys + Δ",
             kind: "op",
             tone: "shortcut",
-            dx: 48,
+            dx: 54,
             dy: 44,
             dz: 44,
             role: "Adds optional zero-initialized micro-refinement residual onto the physical transfer output.",
             ops: ["y_phys + micro_refinement(y_phys)"],
             params: { shape: `(B, 1, ${effLen})` },
           },
-          30
+          46
         );
         gb.addEdge(b4.exitId, addNode.id, "data");
-        gb.addEdge(b3.exitId, addNode.id, "shortcut", "y_phys", { archY: 46 });
+        const b4Top = b4.container ? b4.container.y + b4.container.dy / 2 : b4.node.y + b4.node.dy / 2;
+        gb.addEdge(b3.exitId, addNode.id, "shortcut", "y_phys", { archY: Math.max(76, b4Top + 36) });
         if (filmActive) filmTargets.push(...b4.filmAnchors);
         exitId = addNode.id;
       }
@@ -2572,7 +2905,7 @@
     }
 
     function buildMLP(gb, ctx, isBasis) {
-      const { tc, is1Homo, stemCh, effLen, filmActive } = ctx;
+      const { tc, is1Homo, stemCh, effLen, baseLen, filmActive } = ctx;
       const hidden = tc.mlp_hidden_dim;
       const nLayers = tc.mlp_num_layers;
       const bias = !is1Homo;
@@ -2580,6 +2913,8 @@
       const modes = tc.basis_modes;
       const inDim = isBasis ? `${modes} modes` : `${stemCh * effLen}`;
       const outDim = isBasis ? `${modes} modes` : `${effLen}`;
+      const slabZ = seqSlabDepth(effLen, baseLen);
+      const hidDy = channelHeight(hidden);
 
       const pre = gb.placeSequential(
         {
@@ -2587,9 +2922,11 @@
           title: isBasis ? "DCT Analysis" : "Flatten",
           subtitle: isBasis ? `M=${modes} modes` : `(B, ${stemCh * effLen})`,
           tone: "wrapper",
-          dx: 92,
-          dy: 46,
-          dz: 48,
+          dx: 96,
+          dy: channelHeight(isBasis ? Math.min(32, modes) : stemCh * 4),
+          dz: isBasis ? 42 : 30,
+          channels: isBasis ? modes : stemCh * effLen,
+          seqLen: 1,
           role: isBasis
             ? "Projects arbitrary-length spectrum onto cached orthonormal Type-II DCT basis."
             : "Flattens fixed-length spectral patch into a 1D dense vector.",
@@ -2598,7 +2935,7 @@
             : [`x.flatten(1) → (B, ${stemCh * effLen})`],
           params: isBasis ? { basis_modes: modes, condition_number: 1.0 } : { in_dim: stemCh * effLen },
         },
-        30
+        46
       );
       gb.addEdge(ctx.prevId, pre.id, "data");
 
@@ -2608,9 +2945,12 @@
         `${nLayers} linear · ${hidden}w`,
         {
           childCount: nLayers,
-          macroDx: 126,
-          macroDy: chHeight(hidden, 50, 96),
-          macroDz: 54,
+          tone: "decoder",
+          macroDx: 130,
+          macroDy: hidDy,
+          macroDz: 44,
+          channels: hidden,
+          seqLen: 1,
           role: "Residual MLP trunk with small normal-initialized output head avoiding zero-gradient FiLM saddle.",
           ops: [
             `Linear(${inDim} → ${hidden}, bias=${bias})`,
@@ -2635,14 +2975,17 @@
               parentId: c.parentId,
               title: "Input Linear",
               subtitle: `${inDim}→${hidden}`,
-              dx: 86,
-              dy: chHeight(hidden, 42, 80),
-              dz: 46,
+              tone: "encoder",
+              dx: 92,
+              dy: hidDy,
+              dz: 34,
+              channels: hidden,
+              seqLen: 1,
               role: "Input projection into hidden width.",
               ops: [`Linear(${inDim}→${hidden}, bias=${bias})`, ...(bn ? [`SafeBatchNorm1d`] : []), ...(filmActive ? [is1Homo ? "FiLM: γ·h" : "FiLM: γ·h+β"] : []), tc.activation, ...(tc.dropout > 0 ? [`Dropout(${tc.dropout})`] : [])],
               params: { out_dim: hidden, bias },
             },
-            20
+            28
           );
           let p = inId;
           const fTargets = filmActive ? [inId] : [];
@@ -2654,14 +2997,17 @@
                 parentId: c.parentId,
                 title: `Dense Res ${i + 1}`,
                 subtitle: `${hidden}→${hidden}`,
-                dx: 84,
-                dy: chHeight(hidden, 42, 80),
-                dz: 46,
+                tone: "decoder",
+                dx: 90,
+                dy: hidDy,
+                dz: 34,
+                channels: hidden,
+                seqLen: 1,
                 role: `Residual hidden linear block ${i + 1} with identity skip.`,
                 ops: [`Linear(${hidden}→${hidden}, bias=${bias})`, ...(bn ? ["SafeBatchNorm1d"] : []), ...(filmActive ? [is1Homo ? "FiLM: γ·h" : "FiLM: γ·h+β"] : []), tc.activation, ...(tc.dropout > 0 ? [`Dropout(${tc.dropout})`] : []), "Add(h)"],
                 params: { hidden_dim: hidden, bias },
               },
-              20
+              28
             );
             gb.addEdge(p, lid, "data");
             gb.addEdge(lid, lid, "local_skip", "res");
@@ -2675,9 +3021,12 @@
               parentId: c.parentId,
               title: "Output Linear",
               subtitle: `${hidden}→${outDim}`,
-              dx: 86,
-              dy: 44,
-              dz: 44,
+              tone: "head",
+              dx: 92,
+              dy: 36,
+              dz: 34,
+              channels: isBasis ? modes : effLen,
+              seqLen: 1,
               role: "Projects hidden vector back to spectral delta coefficients.",
               ops: [`Linear(${hidden}→${outDim}, bias=${bias})`, "init: Normal(0, 1e-3)"],
               params: { out_dim: outDim, bias },
@@ -2687,7 +3036,7 @@
           gb.addEdge(p, outId, "data");
           return { entryId: inId, exitId: outId, filmAnchors: fTargets };
         },
-        30
+        48
       );
       gb.addEdge(pre.id, trunk.entryId, "data");
 
@@ -2697,14 +3046,16 @@
           title: isBasis ? "Inverse DCT" : "Unflatten",
           subtitle: `(B, 1, ${effLen})`,
           tone: "wrapper",
-          dx: 90,
-          dy: 44,
-          dz: 48,
+          dx: 94,
+          dy: channelHeight(1),
+          dz: slabZ,
+          channels: 1,
+          seqLen: effLen,
           role: isBasis ? "Reconstructs length-L spectrum from modified DCT basis modes." : "Reshapes dense vector back to 1D spectrum.",
           ops: isBasis ? ["MatMul(delta_coeffs, basis) · √L"] : [`unsqueeze(1) → (B, 1, ${effLen})`],
           params: { shape: `(B, 1, ${effLen})` },
         },
-        34
+        48
       );
       gb.addEdge(trunk.exitId, post.id, "data");
       return { exitId: post.id, filmTargets: filmActive ? trunk.filmAnchors : [] };
@@ -2729,21 +3080,26 @@
 
       const gb = createGraphBuilder();
 
-      // Input spectrum
+      // Input spectrum (1-channel thin wide slab)
+      const fullSlabZ = seqSlabDepth(baseLen, baseLen);
+      const effSlabZ = seqSlabDepth(effLen, baseLen);
+      const haloSlabZ = seqSlabDepth(effLen + 2 * halo, baseLen);
       const inp = gb.placeSequential(
         {
           id: "input_spec",
           title: "Input Spectrum",
           subtitle: `(B, 1, ${baseLen}) · ${g.unified_model ? "Unified" : "Per-Region"}`,
           tone: "io",
-          dx: 102,
-          dy: 46,
-          dz: 54,
+          dx: 108,
+          dy: channelHeight(1),
+          dz: fullSlabZ,
+          channels: 1,
+          seqLen: baseLen,
           role: "Normalized source-tool regional spectrum entering the transfer model.",
           ops: [`Source tool: ${g.source_tool} → Target: ${g.target_tool}`, `Unified model: ${g.unified_model}`],
           params: { shape: `(B, 1, ${baseLen})`, source_tool: g.source_tool, target_tool: g.target_tool, unified_model: g.unified_model },
         },
-        30
+        50
       );
 
       let prevId = inp.id;
@@ -2757,9 +3113,11 @@
             title: "Window Slicer",
             subtitle: `w=${ds.window_size} · s=${ds.stride}${halo > 0 ? ` · ±${halo}` : ""}`,
             tone: "wrapper",
-            dx: 108,
-            dy: 48,
-            dz: 54,
+            dx: 112,
+            dy: channelHeight(1) + 4,
+            dz: haloSlabZ,
+            channels: 1,
+            seqLen: ds.window_size + 2 * halo,
             role: "Slices regional spectra into overlapping patches with optional true-boundary context halo.",
             ops: [
               `extract_sliding_windows(w=${ds.window_size}, s=${ds.stride})`,
@@ -2773,7 +3131,7 @@
               patch_shape: `(B_p, 1, ${ds.window_size + 2 * halo})`,
             },
           },
-          30
+          50
         );
         gb.addEdge(prevId, sw.id, "data");
         prevId = sw.id;
@@ -2788,14 +3146,16 @@
             title: "3-Ch Energy Stem",
             subtitle: "[I, E/scale, dE]",
             tone: "wrapper",
-            dx: 104,
-            dy: 50,
-            dz: 52,
+            dx: 108,
+            dy: channelHeight(3),
+            dz: haloSlabZ,
+            channels: 3,
+            seqLen: effLen + 2 * halo,
             role: "Concatenates intensity with scaled binding energy and local spacing dE.",
             ops: [`[x, E_B / ${tc.energy_scale_ev}, gradient(E_B)]`],
             params: { out_channels: 3, energy_scale_ev: tc.energy_scale_ev, shape: `(B, 3, ${effLen + 2 * halo})` },
           },
-          30
+          50
         );
         gb.addEdge(prevId, estem.id, "data");
         prevId = estem.id;
@@ -2803,7 +3163,7 @@
 
       // Core model
       const coreStartX = gb.getCursorX();
-      const core = buildCoreModel(gb, { tc, is1Homo, stemCh, effLen, halo, filmActive, prevId });
+      const core = buildCoreModel(gb, { tc, is1Homo, stemCh, effLen, baseLen, halo, filmActive, prevId });
       const coreEndX = gb.getCursorX();
       prevId = core.exitId;
 
@@ -2817,8 +3177,9 @@
             subtitle: scFilm ? "γ_out·x + Δ" : "x + Δ(x)",
             kind: "op",
             tone: "shortcut",
+            y: 0,
             dx: 56,
-            dy: 46,
+            dy: 44,
             dz: 46,
             role: scFilm
               ? "Combines FiLM-scaled baseline γ_out·x with neural residual delta Δ(x)."
@@ -2826,18 +3187,19 @@
             ops: [scFilm ? "where(γ_out >= 0, γ_out, softplus(γ_out)) · x + Δ(x)" : "x + Δ(x)"],
             params: { shortcut: true, film_shortcut: scFilm, shape: `(B, 1, ${effLen})` },
           },
-          42
+          68
         );
         gb.addEdge(prevId, addNode.id, "data");
-        const maxContainerTop = gb.containers.length
-          ? Math.max(...gb.containers.map((c) => c.y + c.dy / 2))
-          : 44;
+        const maxTop = Math.max(
+          ...gb.nodes.map((n) => n.y + n.dy / 2),
+          ...(gb.containers.length ? gb.containers.map((c) => c.y + c.dy / 2) : [0])
+        );
         gb.addEdge(
           shortcutAnchorId,
           addNode.id,
           "shortcut",
           scFilm ? "γ_out · x" : halo > 0 ? "crop(x)" : "x",
-          { archY: Math.max(92, maxContainerTop + 44) }
+          { archYAbs: maxTop + 82 }
         );
         prevId = addNode.id;
 
@@ -2848,10 +3210,10 @@
             subtitle: "γ_out gain",
             tone: "film",
             x: (coreStartX + addNode.x) / 2,
-            y: 78,
-            z: 112,
+            y: maxTop + 32,
+            z: 120,
             dx: 112,
-            dy: 42,
+            dy: 40,
             dz: 42,
             role: "Dedicated FiLMGenerator([1]) scaling the global residual shortcut x.",
             ops: [`MLP(${fc.num_hidden_layers}×${fc.hidden_dim}) → γ_out (where γ≥0 else softplus)`],
@@ -2869,9 +3231,12 @@
             title: "Reconstructor",
             subtitle: `${tc.window_weight_mode}${halo > 0 ? " · crop" : ""}`,
             tone: "wrapper",
-            dx: 112,
-            dy: 46,
-            dz: 54,
+            y: 0,
+            dx: 114,
+            dy: channelHeight(1) + 4,
+            dz: fullSlabZ,
+            channels: 1,
+            seqLen: baseLen,
             role: "Stitches overlapping patch predictions back into a full regional spectrum.",
             ops: [
               ...(halo > 0 ? [`crop_center_halo(±${halo})`] : []),
@@ -2879,7 +3244,7 @@
             ],
             params: { window_weight_mode: tc.window_weight_mode, halo_cropped: halo, output_shape: `(B, 1, ${baseLen})` },
           },
-          42
+          52
         );
         gb.addEdge(prevId, rec.id, "data");
         prevId = rec.id;
@@ -2889,9 +3254,15 @@
       if (filmActive) {
         const savedMainCursorX = gb.getCursorX();
         const activeFeats = countActiveFilmInputDim();
-        const railCenterX = (coreStartX + coreEndX) / 2;
+        const targetEntities = (core.filmTargets || [])
+          .map((tid) => gb.nodes.find((n) => n.id === tid) || gb.containers.find((c) => c.id === tid))
+          .filter(Boolean);
+        const railCenterX = targetEntities.length
+          ? targetEntities.reduce((acc, e) => acc + e.x, 0) / targetEntities.length
+          : (coreStartX + coreEndX) / 2;
+        const railY = core.filmRailY ?? 0;
         const maxCoreZ = gb.nodes.length ? Math.max(...gb.nodes.map((n) => n.z + n.dz / 2)) : 40;
-        const railZ = Math.max(168, maxCoreZ + 110);
+        const railZ = Math.max(185, maxCoreZ + 115);
         const isHomoPhysical = meta.id === "1homo";
         const filmHeadLabel = isHomoPhysical ? "γ/β + γ Heads" : is1Homo ? "γ Head" : "γ / β Heads";
         const filmHeadSubtitle = isHomoPhysical ? "mixed (1-homo)" : is1Homo ? "scale-only" : "affine γ,β";
@@ -2908,9 +3279,10 @@
           `${fc.num_hidden_layers}L · ${fc.hidden_dim}w · ${filmHeadSubtitle}`,
           {
             childCount: 3,
-            macroDx: 136,
-            macroDy: 48,
-            macroDz: 50,
+            y: railY,
+            macroDx: 138,
+            macroDy: 46,
+            macroDz: 48,
             tone: "film",
             role: "Maps sample metadata into affine (or scale-only γ on *_1homo CNN/MLP models; mixed on Homo1D) modulation parameters.",
             ops: [
@@ -2927,9 +3299,9 @@
             },
           },
           (c) => {
-            gb.placeSequential({ id: "fg_pack", parentId: c.parentId, title: "Cond Pack", subtitle: `${activeFeats.length} feats`, tone: "film", dx: 88, dy: 40, dz: 38, ops: activeFeats.length ? activeFeats : ["No flags enabled!"], role: "Packs enabled metadata tensors without target leakage." }, 26);
-            gb.placeSequential({ id: "fg_mlp", parentId: c.parentId, title: "FiLM MLP", subtitle: `${fc.num_hidden_layers}×${fc.hidden_dim}`, tone: "film", dx: 88, dy: 42, dz: 38, ops: [`${fc.num_hidden_layers} × [Linear(${fc.hidden_dim}) + ReLU]`], role: "Shared dense conditioning trunk." }, 26);
-            gb.placeSequential({ id: "fg_head", parentId: c.parentId, title: filmHeadLabel, subtitle: "zero-init", tone: "film", dx: 102, dy: 40, dz: 38, ops: filmHeadOps, role: "Zero-initialized so initial pass is exact identity." }, 16);
+            gb.placeSequential({ id: "fg_pack", parentId: c.parentId, title: "Cond Pack", subtitle: `${activeFeats.length} feats`, tone: "film", y: railY, dx: 90, dy: 40, dz: 38, ops: activeFeats.length ? activeFeats : ["No flags enabled!"], role: "Packs enabled metadata tensors without target leakage." }, 28);
+            gb.placeSequential({ id: "fg_mlp", parentId: c.parentId, title: "FiLM MLP", subtitle: `${fc.num_hidden_layers}×${fc.hidden_dim}`, tone: "film", y: railY, dx: 90, dy: 42, dz: 38, ops: [`${fc.num_hidden_layers} × [Linear(${fc.hidden_dim}) + ReLU]`], role: "Shared dense conditioning trunk." }, 28);
+            gb.placeSequential({ id: "fg_head", parentId: c.parentId, title: filmHeadLabel, subtitle: "zero-init", tone: "film", y: railY, dx: 104, dy: 40, dz: 38, ops: filmHeadOps, role: "Zero-initialized so initial pass is exact identity." }, 16);
             gb.addEdge("fg_pack", "fg_mlp", "film");
             gb.addEdge("fg_mlp", "fg_head", "film");
             return { entryId: "fg_pack", exitId: "fg_head" };
@@ -2971,9 +3343,11 @@
           `${stc.num_layers}L · ${stc.resnet_channel}ch`,
           {
             childCount: stc.num_layers,
-            macroDx: 128,
-            macroDy: chHeight(stc.resnet_channel, 44, 78),
-            macroDz: 54,
+            macroDx: 130,
+            macroDy: channelHeight(stc.resnet_channel),
+            macroDz: fullSlabZ,
+            channels: stc.resnet_channel,
+            seqLen: baseLen,
             tone: "residual2nd",
             role: "Optional 2nd-stage shortcut-free ResNet1D correcting wafer thickness/temperature residuals: I_pred_1 + r_pred.",
             ops: [
@@ -3003,22 +3377,24 @@
                   parentId: c.parentId,
                   title: isOut ? "r_pred Out" : `Res Conv ${i + 1}`,
                   subtitle: `${inC}→${outC}ch`,
-                  tone: "residual2nd",
-                  dx: 92,
-                  dy: 40,
-                  dz: 44,
+                  tone: isOut ? "head" : "residual2nd",
+                  dx: 94,
+                  dy: channelHeight(outC),
+                  dz: fullSlabZ,
+                  channels: outC,
+                  seqLen: baseLen,
                   role: isOut ? "Predicts additive spectral residual r_pred." : "Stage 11 hidden conv layer.",
                   ops: convLayerOps(inC, outC, stc.kernel_size, 1, stc.padding_mode, true, isOut ? false : stc.use_batch_norm, isOut ? null : "relu", isOut ? 0 : stc.dropout, !isOut && stc.use_film, false),
                   params: { in_channels: inC, out_channels: outC, kernel_size: stc.kernel_size },
                 },
-                28
+                32
               );
               if (p) gb.addEdge(p, lid, "residual_2nd");
               p = lid;
             }
             return { entryId: "s11_l_0", exitId: p };
           },
-          42
+          50
         );
         gb.addEdge(prevId, r2.entryId, "residual_2nd");
         if (stc.use_film) {
@@ -3030,7 +3406,7 @@
             tone: "film",
             x: r2Anchor.x,
             y: 0,
-            z: r2Anchor.z + r2Anchor.dz / 2 + 92,
+            z: r2Anchor.z + r2Anchor.dz / 2 + 102,
             dx: 108,
             dy: 40,
             dz: 40,
@@ -3050,6 +3426,7 @@
             subtitle: "I₁ + r",
             kind: "op",
             tone: "residual2nd",
+            y: 0,
             dx: 54,
             dy: 44,
             dz: 44,
@@ -3057,23 +3434,27 @@
             ops: ["I_pred_2 = I_pred_1 + r_pred"],
             params: { shape: `(B, 1, ${baseLen})` },
           },
-          42
+          50
         );
         gb.addEdge(r2.exitId, add2.id, "residual_2nd");
-        gb.addEdge(prevId, add2.id, "shortcut", "I₁", { archY: r2.expanded ? 86 : 62 });
+        const r2Top = r2.container ? r2.container.y + r2.container.dy / 2 : r2.node.y + r2.node.dy / 2;
+        gb.addEdge(prevId, add2.id, "shortcut", "I₁", { archYAbs: r2Top + 46 });
         prevId = add2.id;
       }
 
-      // Output spectrum
+      // Output spectrum (1-channel thin wide slab)
       const out = gb.placeSequential(
         {
           id: "output_spec",
           title: "Predicted Spectrum",
           subtitle: `(B, 1, ${baseLen})`,
           tone: "io",
-          dx: 108,
-          dy: 46,
-          dz: 54,
+          y: 0,
+          dx: 112,
+          dy: channelHeight(1),
+          dz: fullSlabZ,
+          channels: 1,
+          seqLen: baseLen,
           role: "Predicted target-tool regional spectrum (clamped non-negative at inference if enabled).",
           ops: [`Target tool: ${g.target_tool}`, "Shape preserved"],
           params: { shape: `(B, 1, ${baseLen})`, target_tool: g.target_tool },
@@ -3086,14 +3467,18 @@
       const allBoxes = [...gb.nodes, ...gb.containers];
       const minX = Math.min(...allBoxes.map((b) => b.x - b.dx / 2));
       const maxX = Math.max(...allBoxes.map((b) => b.x + b.dx / 2));
-      const minY = Math.min(...allBoxes.map((b) => b.y - b.dy / 2)) - 20;
-      const maxY = Math.max(...allBoxes.map((b) => b.y + b.dy / 2)) + 86;
-      const minZ = Math.min(...allBoxes.map((b) => b.z - b.dz / 2)) - 16;
-      const maxZ = Math.max(...allBoxes.map((b) => b.z + b.dz / 2)) + 16;
+      const minY = Math.min(...allBoxes.map((b) => b.y - b.dy / 2)) - 22;
+      const maxY = Math.max(...allBoxes.map((b) => b.y + b.dy / 2)) + 96;
+      const minZ = Math.min(...allBoxes.map((b) => b.z - b.dz / 2)) - 20;
+      const maxZ = Math.max(...allBoxes.map((b) => b.z + b.dz / 2)) + 20;
       const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
       const cz = (minZ + maxZ) / 2;
-      gb.nodes.forEach((n) => { n.x -= cx; n.z -= cz; });
-      gb.containers.forEach((c) => { c.x -= cx; c.z -= cz; });
+      gb.nodes.forEach((n) => { n.x -= cx; n.y -= cy; n.z -= cz; });
+      gb.containers.forEach((c) => { c.x -= cx; c.y -= cy; c.z -= cz; });
+      gb.edges.forEach((e) => {
+        if (typeof e.archYAbs === "number") e.archYAbs -= cy;
+      });
 
       return {
         nodes: gb.nodes,
@@ -3102,8 +3487,8 @@
         bounds: {
           minX: minX - cx,
           maxX: maxX - cx,
-          minY,
-          maxY,
+          minY: minY - cy,
+          maxY: maxY - cy,
           minZ: minZ - cz,
           maxZ: maxZ - cz,
         },
@@ -3111,7 +3496,7 @@
     }
 
     // =========================================================================
-    // 4. Minimalist Orthographic 3D Canvas Renderer
+    // 4. Minimalist Orthographic 3D Canvas Renderer (True Depth Sorting)
     // =========================================================================
     const canvas = document.getElementById("scene");
     const ctx2d = canvas.getContext("2d");
@@ -3124,23 +3509,31 @@
             grid: "rgba(255,255,255,0.035)",
             text: "#eceef2",
             muted: "#9aa0ad",
-            edgeData: "#7d8596",
+            edgeData: "#8d96a8",
             edgeShortcut: "#2dd4bf",
             edgeSkip: "#818cf8",
             edgeFilm: "#f59e0b",
             edgeRes2: "#fb7185",
-            labelBg: "rgba(18,20,26,0.82)",
+            labelBg: "rgba(18,20,26,0.86)",
             tones: {
               neutral: { top: "#282c36", front: "#1d2028", side: "#16181f", stroke: "#474f63" },
-              io: { top: "#232a36", front: "#191e27", side: "#12161e", stroke: "#64748b" },
-              wrapper: { top: "#193042", front: "#132331", side: "#0e1b26", stroke: "#38bdf8" },
+              io: { top: "#252d3a", front: "#1b222c", side: "#131820", stroke: "#64748b" },
+              wrapper: { top: "#183147", front: "#122436", side: "#0d1a27", stroke: "#38bdf8" },
+              encoder: { top: "#22264a", front: "#191c38", side: "#12152a", stroke: "#818cf8" },
+              conv: { top: "#22264a", front: "#191c38", side: "#12152a", stroke: "#818cf8" },
+              pyramid: { top: "#2d2147", front: "#221836", side: "#181127", stroke: "#a78bfa" },
+              bottleneck: { top: "#3f2518", front: "#2f1b12", side: "#22130c", stroke: "#fb923c" },
+              decoder: { top: "#16382b", front: "#102a20", side: "#0b1e17", stroke: "#34d399" },
+              attention: { top: "#3d1c33", front: "#2e1526", side: "#210e1b", stroke: "#f472b6" },
+              head: { top: "#332c22", front: "#262119", side: "#1b1711", stroke: "#c4a47c" },
               shortcut: { top: "#153633", front: "#102826", side: "#0b1e1c", stroke: "#2dd4bf" },
               film: { top: "#3b2c15", front: "#2c200f", side: "#21180b", stroke: "#f59e0b" },
               homo: { top: "#1e3230", front: "#162624", side: "#101c1b", stroke: "#2dd4bf" },
               residual2nd: { top: "#3c1d28", front: "#2c151e", side: "#210f16", stroke: "#fb7185" },
             },
-            containerFill: "rgba(255,255,255,0.025)",
-            containerStroke: "#4d5568",
+            containerBackFill: "rgba(255,255,255,0.03)",
+            containerFrontFill: "rgba(255,255,255,0.045)",
+            containerStroke: "#64748b",
             hoverStroke: "#ffffff",
             selectStroke: "#38bdf8",
           }
@@ -3149,22 +3542,30 @@
             grid: "rgba(24,24,27,0.045)",
             text: "#18181b",
             muted: "#5c5c66",
-            edgeData: "#62626c",
+            edgeData: "#52525b",
             edgeShortcut: "#0d9488",
             edgeSkip: "#4f46e5",
             edgeFilm: "#d97706",
             edgeRes2: "#e11d48",
-            labelBg: "rgba(255,255,255,0.88)",
+            labelBg: "rgba(255,255,255,0.90)",
             tones: {
               neutral: { top: "#ffffff", front: "#efefea", side: "#e2e2da", stroke: "#8a8a93" },
-              io: { top: "#f2f4f7", front: "#e5e8ed", side: "#d7dbe2", stroke: "#475569" },
-              wrapper: { top: "#eef8ff", front: "#dff1fc", side: "#cde6f7", stroke: "#0284c7" },
-              shortcut: { top: "#ecfbf9", front: "#d7f5f0", side: "#bfece5", stroke: "#0d9488" },
-              film: { top: "#fff8eb", front: "#fdeecf", side: "#fae2b2", stroke: "#d97706" },
+              io: { top: "#f1f5f9", front: "#e2e8f0", side: "#cbd5e1", stroke: "#64748b" },
+              wrapper: { top: "#eef8ff", front: "#dbeafe", side: "#bfdbfe", stroke: "#0284c7" },
+              encoder: { top: "#eef2ff", front: "#e0e7ff", side: "#c7d2fe", stroke: "#4f46e5" },
+              conv: { top: "#eef2ff", front: "#e0e7ff", side: "#c7d2fe", stroke: "#4f46e5" },
+              pyramid: { top: "#f5f0ff", front: "#ede4ff", side: "#ddd0fc", stroke: "#7c3aed" },
+              bottleneck: { top: "#fff4ed", front: "#ffe6d5", side: "#fed0b5", stroke: "#ea580c" },
+              decoder: { top: "#ecfdf5", front: "#d1fae5", side: "#a7f3d0", stroke: "#059669" },
+              attention: { top: "#fdf2f8", front: "#fce7f3", side: "#fbcfe8", stroke: "#db2777" },
+              head: { top: "#faf6f0", front: "#f0e7da", side: "#e3d5c1", stroke: "#8c6d46" },
+              shortcut: { top: "#ecfdfb", front: "#ccfbf1", side: "#99f6e4", stroke: "#0d9488" },
+              film: { top: "#fffbeb", front: "#fef3c7", side: "#fde68a", stroke: "#d97706" },
               homo: { top: "#eefbf8", front: "#dcf5ee", side: "#c4ebe0", stroke: "#0d9488" },
-              residual2nd: { top: "#fff1f4", front: "#ffe0e7", side: "#fbccd7", stroke: "#e11d48" },
+              residual2nd: { top: "#fff1f4", front: "#ffe4e6", side: "#fecdd3", stroke: "#e11d48" },
             },
-            containerFill: "rgba(24,24,27,0.025)",
+            containerBackFill: "rgba(24,24,27,0.032)",
+            containerFrontFill: "rgba(255,255,255,0.07)",
             containerStroke: "#8e8e98",
             hoverStroke: "#18181b",
             selectStroke: "#0284c7",
@@ -3254,19 +3655,33 @@
     }
 
     const BOX_FACES = [
-      { idx: [4, 5, 6, 7], shade: "front" },
-      { idx: [0, 3, 2, 1], shade: "front" },
-      { idx: [3, 7, 6, 2], shade: "top" },
-      { idx: [0, 1, 5, 4], shade: "side" },
-      { idx: [1, 2, 6, 5], shade: "side" },
-      { idx: [0, 4, 7, 3], shade: "side" },
+      { idx: [4, 5, 6, 7], normal: [0, 0, 1], shade: "front" },  // +Z
+      { idx: [0, 3, 2, 1], normal: [0, 0, -1], shade: "front" }, // -Z
+      { idx: [3, 7, 6, 2], normal: [0, 1, 0], shade: "top" },    // +Y
+      { idx: [0, 1, 5, 4], normal: [0, -1, 0], shade: "side" },  // -Y
+      { idx: [1, 2, 6, 5], normal: [1, 0, 0], shade: "side" },   // +X
+      { idx: [0, 4, 7, 3], normal: [-1, 0, 0], shade: "side" },  // -X
     ];
 
     const BOX_EDGES = [
-      [0, 1], [1, 2], [2, 3], [3, 0],
-      [4, 5], [5, 6], [6, 7], [7, 4],
-      [0, 4], [1, 5], [2, 6], [3, 7],
+      [0, 1, 1, 3], [1, 2, 1, 4], [2, 3, 1, 2], [3, 0, 1, 5],
+      [4, 5, 0, 3], [5, 6, 0, 4], [6, 7, 0, 2], [7, 4, 0, 5],
+      [0, 4, 3, 5], [1, 5, 3, 4], [2, 6, 2, 4], [3, 7, 2, 5],
     ];
+
+    function getCameraEyeVector() {
+      const cam = appState.camera;
+      const cosY = Math.cos(cam.yaw);
+      const sinY = Math.sin(cam.yaw);
+      const cosP = Math.cos(cam.pitch);
+      const sinP = Math.sin(cam.pitch);
+      return { x: -sinY * cosP, y: sinP, z: cosY * cosP };
+    }
+
+    function isFaceFrontFacing(faceIdx, eye) {
+      const n = BOX_FACES[faceIdx].normal;
+      return n[0] * eye.x + n[1] * eye.y + n[2] * eye.z > 1e-5;
+    }
 
     function getEntityById(id) {
       return appState.scene.nodes.find((n) => n.id === id) || appState.scene.containers.find((c) => c.id === id) || null;
@@ -3275,7 +3690,7 @@
     function drawFloorGrid(w, h, pal) {
       const b = appState.scene.bounds;
       if (!b) return;
-      const step = 60;
+      const step = 64;
       const pad = 160;
       const gx0 = Math.floor((b.minX - pad) / step) * step;
       const gx1 = Math.ceil((b.maxX + pad) / step) * step;
@@ -3301,7 +3716,7 @@
       ctx2d.stroke();
     }
 
-    function drawArrowHead(tipX, tipY, dirX, dirY, color, size = 7) {
+    function drawArrowHead(tipX, tipY, dirX, dirY, color, size = 7.5) {
       const len = Math.hypot(dirX, dirY) || 1;
       const ux = dirX / len;
       const uy = dirY / len;
@@ -3310,10 +3725,20 @@
       ctx2d.fillStyle = color;
       ctx2d.beginPath();
       ctx2d.moveTo(tipX, tipY);
-      ctx2d.lineTo(tipX - ux * size + px * (size * 0.55), tipY - uy * size + py * (size * 0.55));
-      ctx2d.lineTo(tipX - ux * size - px * (size * 0.55), tipY - uy * size - py * (size * 0.55));
+      ctx2d.lineTo(tipX - ux * size + px * (size * 0.56), tipY - uy * size + py * (size * 0.56));
+      ctx2d.lineTo(tipX - ux * size - px * (size * 0.56), tipY - uy * size - py * (size * 0.56));
       ctx2d.closePath();
       ctx2d.fill();
+    }
+
+    function drawPortDot(x, y, color, bg) {
+      ctx2d.beginPath();
+      ctx2d.arc(x, y, 3.2, 0, Math.PI * 2);
+      ctx2d.fillStyle = color;
+      ctx2d.fill();
+      ctx2d.lineWidth = 1.2;
+      ctx2d.strokeStyle = bg;
+      ctx2d.stroke();
     }
 
     function drawPillLabel(text, cx, cy, pal, colorOverride = null, bgOverride = null, borderOverride = null) {
@@ -3337,126 +3762,335 @@
       return { x: cx - tw / 2 - padX, y: cy - ph / 2, w: tw + padX * 2, h: ph };
     }
 
-    function drawEdge(edge, w, h, pal) {
-      const a = getEntityById(edge.from);
-      const b = getEntityById(edge.to);
-      if (!a || !b) return;
+    function evalCubic3D(p0, p1, p2, p3, t) {
+      const u = 1 - t;
+      const w0 = u * u * u;
+      const w1 = 3 * u * u * t;
+      const w2 = 3 * u * t * t;
+      const w3 = t * t * t;
+      return [
+        w0 * p0[0] + w1 * p1[0] + w2 * p2[0] + w3 * p3[0],
+        w0 * p0[1] + w1 * p1[1] + w2 * p2[1] + w3 * p3[1],
+        w0 * p0[2] + w1 * p1[2] + w2 * p2[2] + w3 * p3[2],
+      ];
+    }
 
-      let color = pal.edgeData;
-      let width = 1.6;
-      let dashed = false;
+    function resolveEdgeStyle(edge, pal) {
       if (edge.type === "shortcut" || edge.type === "local_skip") {
-        color = pal.edgeShortcut;
-        width = edge.type === "shortcut" ? 2.0 : 1.4;
-      } else if (edge.type === "skip") {
-        color = pal.edgeSkip;
-        width = 1.6;
-      } else if (edge.type === "film") {
-        color = pal.edgeFilm;
-        width = 1.5;
-        dashed = true;
-      } else if (edge.type === "residual_2nd") {
-        color = pal.edgeRes2;
-        width = 1.8;
+        return { color: pal.edgeShortcut, width: edge.type === "shortcut" ? 2.2 : 1.6, dashed: false };
       }
+      if (edge.type === "skip") {
+        return { color: pal.edgeSkip, width: 1.9, dashed: false };
+      }
+      if (edge.type === "film") {
+        return { color: pal.edgeFilm, width: 1.7, dashed: true };
+      }
+      if (edge.type === "residual_2nd") {
+        return { color: pal.edgeRes2, width: 2.0, dashed: false };
+      }
+      return { color: pal.edgeData, width: 1.8, dashed: false };
+    }
 
-      ctx2d.save();
-      ctx2d.strokeStyle = color;
-      ctx2d.lineWidth = width;
-      ctx2d.setLineDash(dashed ? [5, 4] : []);
-
-      let pts3d;
+    function computeEdgeCurve3D(edge, a, b) {
       if (edge.type === "local_skip") {
         const yTop = a.y + a.dy / 2;
-        pts3d = [
-          [a.x - a.dx * 0.35, yTop, a.z],
-          [a.x - a.dx * 0.2, yTop + 16, a.z],
-          [a.x + a.dx * 0.2, yTop + 16, a.z],
-          [a.x + a.dx * 0.35, yTop, a.z],
-        ];
-      } else if (edge.type === "shortcut" || edge.type === "skip") {
+        return {
+          pts: [
+            [a.x - a.dx * 0.34, yTop, a.z],
+            [a.x - a.dx * 0.2, yTop + (edge.archY || 22), a.z],
+            [a.x + a.dx * 0.2, yTop + (edge.archY || 22), a.z],
+            [a.x + a.dx * 0.34, yTop, a.z],
+          ],
+          startFace: 2,
+          endFace: 2,
+          showMidArrow: false,
+        };
+      }
+      if (edge.type === "shortcut") {
+        const archY =
+          typeof edge.archYAbs === "number"
+            ? edge.archYAbs
+            : Math.max(a.y + a.dy / 2, b.y + b.dy / 2) + (edge.archY || 64);
+        return {
+          pts: [
+            [a.x, a.y + a.dy / 2, a.z],
+            [a.x, archY, a.z],
+            [b.x, archY, b.z],
+            [b.x, b.y + b.dy / 2, b.z],
+          ],
+          startFace: 2,
+          endFace: 2,
+          showMidArrow: false,
+        };
+      }
+      if (edge.type === "skip") {
+        if (edge.horizontalSkip || (Math.abs(a.y - b.y) < 12 && !edge.archY)) {
+          const sx = a.x + a.dx / 2;
+          const ex = b.x - b.dx / 2;
+          return {
+            pts: [
+              [sx, a.y, a.z],
+              [sx + (ex - sx) * 0.33, a.y + 10, a.z],
+              [sx + (ex - sx) * 0.67, b.y + 10, b.z],
+              [ex, b.y, b.z],
+            ],
+            startFace: 4,
+            endFace: 5,
+            showMidArrow: true,
+          };
+        }
         const archY = Math.max(a.y + a.dy / 2, b.y + b.dy / 2) + (edge.archY || 56);
-        pts3d = [
-          [a.x, a.y + a.dy / 2, a.z],
-          [a.x, archY, a.z],
-          [b.x, archY, b.z],
-          [b.x, b.y + b.dy / 2, b.z],
-        ];
-      } else if (edge.type === "film") {
+        return {
+          pts: [
+            [a.x, a.y + a.dy / 2, a.z],
+            [a.x, archY, a.z],
+            [b.x, archY, b.z],
+            [b.x, b.y + b.dy / 2, b.z],
+          ],
+          startFace: 2,
+          endFace: 2,
+          showMidArrow: false,
+        };
+      }
+      if (edge.type === "film") {
+        if (a.y < b.y - 40 && Math.abs(a.z - b.z) < 40) {
+          return {
+            pts: [
+              [a.x, a.y + a.dy / 2, a.z],
+              [a.x, (a.y + b.y) / 2, a.z],
+              [b.x, (a.y + b.y) / 2, b.z],
+              [b.x, b.y - b.dy / 2, b.z],
+            ],
+            startFace: 2,
+            endFace: 3,
+            showMidArrow: true,
+          };
+        }
         const startZ = a.z - a.dz / 2;
         const targetZ = b.z + b.dz / 2;
-        pts3d = [
-          [a.x, a.y, startZ],
-          [a.x, a.y, (startZ + targetZ) / 2],
-          [b.x, b.y, (startZ + targetZ) / 2],
-          [b.x, b.y, targetZ],
-        ];
-      } else {
-        const startX = a.x + a.dx / 2;
-        const endX = b.x - b.dx / 2;
-        const midX = (startX + endX) / 2;
-        pts3d = [
+        return {
+          pts: [
+            [a.x, a.y, startZ],
+            [a.x, a.y, (startZ + targetZ) / 2],
+            [b.x, b.y, (startZ + targetZ) / 2],
+            [b.x, b.y, targetZ],
+          ],
+          startFace: 1,
+          endFace: 0,
+          showMidArrow: false,
+        };
+      }
+      // Primary data / residual_2nd connectors: descend from bottom -> visible top, ascend from top -> bottom.
+      if (b.y < a.y - 26) {
+        const ax = a.x + a.dx * 0.2;
+        const bx = b.x - b.dx * 0.2;
+        const midY = (a.y - a.dy / 2 + (b.y + b.dy / 2)) / 2;
+        return {
+          pts: [
+            [ax, a.y - a.dy / 2, a.z],
+            [ax, midY, a.z],
+            [bx, midY, b.z],
+            [bx, b.y + b.dy / 2, b.z],
+          ],
+          startFace: 3,
+          endFace: 2,
+          showMidArrow: true,
+        };
+      }
+      if (b.y > a.y + 26) {
+        const ax = a.x + a.dx * 0.2;
+        const bx = b.x - b.dx * 0.2;
+        const midY = (a.y + a.dy / 2 + (b.y - b.dy / 2)) / 2;
+        return {
+          pts: [
+            [ax, a.y + a.dy / 2, a.z],
+            [ax, midY, a.z],
+            [bx, midY, b.z],
+            [bx, b.y - b.dy / 2, b.z],
+          ],
+          startFace: 2,
+          endFace: 3,
+          showMidArrow: true,
+        };
+      }
+      const startX = a.x + a.dx / 2;
+      const endX = b.x - b.dx / 2;
+      const midX = (startX + endX) / 2;
+      return {
+        pts: [
           [startX, a.y, a.z],
           [midX, a.y, a.z],
           [midX, b.y, b.z],
           [endX, b.y, b.z],
-        ];
+        ],
+        startFace: 4,
+        endFace: 5,
+        showMidArrow: true,
+      };
+    }
+
+    function queueEdgePrimitives(edge, w, h, pal, eye, primitives) {
+      const a = getEntityById(edge.from);
+      const b = getEntityById(edge.to);
+      if (!a || !b) return;
+      const style = resolveEdgeStyle(edge, pal);
+      const geom = computeEdgeCurve3D(edge, a, b);
+      const [p0, p1, p2, p3] = geom.pts;
+      const startFront = isFaceFrontFacing(geom.startFace, eye);
+      const endFront = isFaceFrontFacing(geom.endFace, eye);
+      const steps = 18;
+      const samples = [];
+      for (let i = 0; i <= steps; i += 1) {
+        const pt3 = evalCubic3D(p0, p1, p2, p3, i / steps);
+        samples.push({ pt3, sp: projectPoint(pt3[0], pt3[1], pt3[2], w, h) });
       }
 
-      const sp = pts3d.map(([x, y, z]) => projectPoint(x, y, z, w, h));
-      ctx2d.beginPath();
-      ctx2d.moveTo(sp[0].x, sp[0].y);
-      ctx2d.bezierCurveTo(sp[1].x, sp[1].y, sp[2].x, sp[2].y, sp[3].x, sp[3].y);
-      ctx2d.stroke();
-      ctx2d.setLineDash([]);
+      // Compute slight positive depth bias on segments touching front-facing ports so curves never sink under blocks.
+      const boostCurve = edge.type === "shortcut" || edge.type === "local_skip" || edge.type === "skip";
+      for (let i = 0; i < steps; i += 1) {
+        const s0 = samples[i];
+        const s1 = samples[i + 1];
+        const tMid = (i + 0.5) / steps;
+        const nearStart = tMid < 0.25 && startFront;
+        const nearEnd = tMid > 0.75 && endFront;
+        const portBias = nearStart || nearEnd || boostCurve ? 4.5 : 1.0;
+        const segDepth = (s0.sp.depth + s1.sp.depth) / 2 + portBias;
+        primitives.push({
+          depth: segDepth,
+          bias: 1.5,
+          draw: () => {
+            ctx2d.save();
+            ctx2d.strokeStyle = style.color;
+            ctx2d.lineWidth = style.width;
+            ctx2d.lineCap = "round";
+            if (style.dashed) {
+              ctx2d.setLineDash([5, 4]);
+              ctx2d.lineDashOffset = -(i * 4.5);
+            }
+            ctx2d.beginPath();
+            ctx2d.moveTo(s0.sp.x, s0.sp.y);
+            ctx2d.lineTo(s1.sp.x, s1.sp.y);
+            ctx2d.stroke();
+            ctx2d.restore();
+          },
+        });
+      }
 
-      drawArrowHead(sp[3].x, sp[3].y, sp[3].x - sp[2].x, sp[3].y - sp[2].y, color, 7);
+      // Surface port dot at curve origin when originating from a visible block face.
+      if (startFront) {
+        const sp0 = samples[0].sp;
+        primitives.push({
+          depth: sp0.depth + 6.5,
+          bias: 2.2,
+          draw: () => drawPortDot(sp0.x, sp0.y, style.color, pal.bg),
+        });
+      }
+
+      // Endpoint arrowhead rendered crisply on top when landing face is visible (or mid-curve chevron otherwise).
+      const last = samples[steps].sp;
+      const prev = samples[steps - 1].sp;
+      if (endFront || boostCurve) {
+        primitives.push({
+          depth: last.depth + 6.5,
+          bias: 2.5,
+          draw: () => drawArrowHead(last.x, last.y, last.x - prev.x, last.y - prev.y, style.color, 7.5),
+        });
+      }
+      if (geom.showMidArrow && (!endFront || edge.type === "skip")) {
+        const midIdx = Math.floor(steps * 0.56);
+        const m0 = samples[midIdx - 1].sp;
+        const m1 = samples[midIdx].sp;
+        primitives.push({
+          depth: m1.depth + 5.5,
+          bias: 2.4,
+          draw: () => drawArrowHead(m1.x, m1.y, m1.x - m0.x, m1.y - m0.y, style.color, 7.0),
+        });
+      }
+
       if (edge.label) {
-        const mx = (sp[1].x + sp[2].x) / 2;
-        const my = (sp[1].y + sp[2].y) / 2;
+        const midSample = samples[Math.floor(steps * 0.5)].sp;
         if (edge.type === "shortcut" || edge.type === "film") {
-          pendingOverlayPills.push({ text: edge.label, cx: mx, cy: my, color });
+          pendingOverlayPills.push({ text: edge.label, cx: midSample.x, cy: midSample.y - 10, color: style.color });
+        } else if (edge.type === "skip" && edge.horizontalSkip) {
+          pendingOverlayPills.push({ text: edge.label, cx: midSample.x, cy: midSample.y - 12, color: style.color });
         }
       }
-      ctx2d.restore();
     }
 
     let pendingOverlayPills = [];
 
-    function drawContainer(c, w, h, pal) {
-      const verts = getBoxVertices(c).map(([x, y, z]) => projectPoint(x, y, z, w, h));
+    function queueContainerPrimitives(c, w, h, pal, eye, primitives) {
+      const verts3d = getBoxVertices(c);
+      const verts = verts3d.map(([x, y, z]) => projectPoint(x, y, z, w, h));
       const toneStroke = pal.tones[c.tone]?.stroke || pal.containerStroke;
       const isSelected = appState.selectedId === c.id;
       const stroke = isSelected ? pal.selectStroke : toneStroke;
 
-      ctx2d.save();
-      // Subtle translucent back-projected 3D faces matching perspective angle
-      const backFaces = BOX_FACES.map((face) => {
+      // Compute enclosed children's exact depth interval so back shell always sits behind and front shell always encloses!
+      const children = appState.scene.nodes.filter((n) => n.parentId === c.id);
+      let childMinDepth = Math.min(...verts.map((v) => v.depth));
+      let childMaxDepth = Math.max(...verts.map((v) => v.depth));
+      if (children.length > 0) {
+        const childDepths = [];
+        children.forEach((ch) => {
+          getBoxVertices(ch).forEach(([x, y, z]) => {
+            childDepths.push(projectPoint(x, y, z, w, h).depth);
+          });
+        });
+        childMinDepth = Math.min(...childDepths);
+        childMaxDepth = Math.max(...childDepths);
+      }
+
+      const isFront = BOX_FACES.map((_, idx) => isFaceFrontFacing(idx, eye));
+
+      // Back and front translucent shell walls.
+      BOX_FACES.forEach((face, fIdx) => {
         const pts = face.idx.map((i) => verts[i]);
         const avgD = pts.reduce((acc, p) => acc + p.depth, 0) / pts.length;
-        return { pts, avgD };
-      }).sort((a, b) => a.avgD - b.avgD).slice(0, 3);
-      ctx2d.fillStyle = pal.containerFill;
-      backFaces.forEach((f) => {
-        ctx2d.beginPath();
-        ctx2d.moveTo(f.pts[0].x, f.pts[0].y);
-        for (let i = 1; i < f.pts.length; i += 1) ctx2d.lineTo(f.pts[i].x, f.pts[i].y);
-        ctx2d.closePath();
-        ctx2d.fill();
+        const front = isFront[fIdx];
+        const depth = front ? Math.max(avgD, childMaxDepth + 5) : Math.min(avgD, childMinDepth - 6);
+        primitives.push({
+          depth,
+          bias: front ? 3.0 : -3.0,
+          draw: () => {
+            ctx2d.save();
+            ctx2d.beginPath();
+            ctx2d.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < pts.length; i += 1) ctx2d.lineTo(pts[i].x, pts[i].y);
+            ctx2d.closePath();
+            ctx2d.fillStyle = front ? pal.containerFrontFill : pal.containerBackFill;
+            ctx2d.fill();
+            ctx2d.restore();
+          },
+        });
       });
 
-      ctx2d.strokeStyle = stroke;
-      ctx2d.lineWidth = isSelected ? 1.8 : 1.25;
-      ctx2d.setLineDash([5, 4]);
-      ctx2d.beginPath();
-      BOX_EDGES.forEach(([i, j]) => {
-        ctx2d.moveTo(verts[i].x, verts[i].y);
-        ctx2d.lineTo(verts[j].x, verts[j].y);
+      // Back-only edges render softer behind children; front/silhouette edges render crisp & dashed in front of children.
+      BOX_EDGES.forEach(([v0, v1, fA, fB]) => {
+        const a = verts[v0];
+        const b = verts[v1];
+        const midD = (a.depth + b.depth) / 2;
+        const frontEdge = isFront[fA] || isFront[fB];
+        const depth = frontEdge ? Math.max(midD, childMaxDepth + 6) : Math.min(midD, childMinDepth - 5);
+        primitives.push({
+          depth,
+          bias: frontEdge ? 3.5 : -2.0,
+          draw: () => {
+            ctx2d.save();
+            ctx2d.strokeStyle = stroke;
+            ctx2d.globalAlpha = frontEdge ? 0.92 : 0.34;
+            ctx2d.lineWidth = frontEdge ? (isSelected ? 2.0 : 1.45) : 1.05;
+            ctx2d.setLineDash(frontEdge ? [6, 4] : [4, 5]);
+            ctx2d.beginPath();
+            ctx2d.moveTo(a.x, a.y);
+            ctx2d.lineTo(b.x, b.y);
+            ctx2d.stroke();
+            ctx2d.restore();
+          },
+        });
       });
-      ctx2d.stroke();
-      ctx2d.setLineDash([]);
 
-      const topAnchor = projectPoint(c.x, c.y + c.dy / 2 + 6, c.z, w, h);
+      const topAnchor = projectPoint(c.x, c.y + c.dy / 2 + 12, c.z, w, h);
       pendingOverlayPills.push({
         collapseId: c.id,
         text: `− ${c.title}`,
@@ -3464,35 +4098,76 @@
         cy: Math.max(46, topAnchor.y - 10),
         color: stroke,
       });
+    }
+
+    function drawChannelSliceTicks(node, fIdx, stroke, w, h) {
+      if (!node.channels || node.channels < 8 || node.kind === "op") return;
+      const numSlices = Math.min(4, Math.max(1, Math.floor(Math.log2(node.channels)) - 2));
+      if (numSlices <= 0) return;
+      ctx2d.save();
+      ctx2d.strokeStyle = stroke;
+      ctx2d.globalAlpha = 0.2;
+      ctx2d.lineWidth = 0.9;
+      ctx2d.beginPath();
+      for (let s = 1; s <= numSlices; s += 1) {
+        const frac = s / (numSlices + 1);
+        if (fIdx === 0) {
+          const yy = node.y - node.dy / 2 + frac * node.dy;
+          const a = projectPoint(node.x - node.dx / 2, yy, node.z + node.dz / 2, w, h);
+          const b = projectPoint(node.x + node.dx / 2, yy, node.z + node.dz / 2, w, h);
+          ctx2d.moveTo(a.x, a.y);
+          ctx2d.lineTo(b.x, b.y);
+        } else if (fIdx === 4) {
+          const yy = node.y - node.dy / 2 + frac * node.dy;
+          const a = projectPoint(node.x + node.dx / 2, yy, node.z - node.dz / 2, w, h);
+          const b = projectPoint(node.x + node.dx / 2, yy, node.z + node.dz / 2, w, h);
+          ctx2d.moveTo(a.x, a.y);
+          ctx2d.lineTo(b.x, b.y);
+        } else if (fIdx === 5) {
+          const yy = node.y - node.dy / 2 + frac * node.dy;
+          const a = projectPoint(node.x - node.dx / 2, yy, node.z - node.dz / 2, w, h);
+          const b = projectPoint(node.x - node.dx / 2, yy, node.z + node.dz / 2, w, h);
+          ctx2d.moveTo(a.x, a.y);
+          ctx2d.lineTo(b.x, b.y);
+        }
+      }
+      ctx2d.stroke();
       ctx2d.restore();
     }
 
-    function drawNodePrism(node, w, h, pal) {
+    function queueNodePrimitives(node, w, h, pal, eye, primitives, labelQueue) {
       const verts = getBoxVertices(node).map(([x, y, z]) => projectPoint(x, y, z, w, h));
-      const palette = pal.tones[node.tone] || pal.tones.neutral;
+      const palette = pal.tones[node.tone] || pal.tones.conv || pal.tones.neutral;
       const isHovered = appState.hoveredId === node.id;
       const isSelected = appState.selectedId === node.id;
       const stroke = isSelected ? pal.selectStroke : isHovered ? pal.hoverStroke : palette.stroke;
-      const lineWidth = isSelected ? 2.2 : isHovered ? 1.8 : 1.2;
+      const lineWidth = isSelected ? 2.2 : isHovered ? 1.8 : 1.25;
 
-      const sortedFaces = BOX_FACES.map((face) => {
+      const frontFaces = [];
+      BOX_FACES.forEach((face, fIdx) => {
+        if (!isFaceFrontFacing(fIdx, eye)) return;
         const pts = face.idx.map((i) => verts[i]);
         const avgD = pts.reduce((acc, p) => acc + p.depth, 0) / pts.length;
-        return { pts, avgD, shade: face.shade };
-      }).sort((a, b) => a.avgD - b.avgD);
-
-      const frontFaces = sortedFaces.slice(3);
-      frontFaces.forEach((f) => {
-        ctx2d.beginPath();
-        ctx2d.moveTo(f.pts[0].x, f.pts[0].y);
-        for (let i = 1; i < f.pts.length; i += 1) ctx2d.lineTo(f.pts[i].x, f.pts[i].y);
-        ctx2d.closePath();
-        ctx2d.fillStyle = palette[f.shade];
-        ctx2d.fill();
-        ctx2d.strokeStyle = stroke;
-        ctx2d.lineWidth = lineWidth;
-        ctx2d.lineJoin = "round";
-        ctx2d.stroke();
+        frontFaces.push({ pts, avgD, shade: face.shade, fIdx });
+        primitives.push({
+          depth: avgD,
+          bias: 0,
+          draw: () => {
+            ctx2d.beginPath();
+            ctx2d.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < pts.length; i += 1) ctx2d.lineTo(pts[i].x, pts[i].y);
+            ctx2d.closePath();
+            ctx2d.fillStyle = palette[face.shade];
+            ctx2d.fill();
+            ctx2d.strokeStyle = stroke;
+            ctx2d.lineWidth = lineWidth;
+            ctx2d.lineJoin = "round";
+            ctx2d.stroke();
+            if (face.shade !== "top") {
+              drawChannelSliceTicks(node, fIdx, palette.stroke, w, h);
+            }
+          },
+        });
       });
 
       const center = projectPoint(node.x, node.y, node.z, w, h);
@@ -3501,8 +4176,11 @@
       const minY = Math.min(...verts.map((v) => v.y));
       const maxY = Math.max(...verts.map((v) => v.y));
       appState.hitBoxes.push({ id: node.id, faces: frontFaces.map((f) => f.pts), depth: center.depth, minX, maxX, minY, maxY });
+      labelQueue.push({ node, center, palette });
+    }
 
-      // Crisp screen-space labels
+    function drawNodeLabel(item, w, h, pal) {
+      const { node, center, palette } = item;
       const zoom = appState.camera.zoom;
       const fontSans = appState.fontSans;
       ctx2d.textAlign = "center";
@@ -3511,8 +4189,8 @@
       if (node.kind === "op") {
         ctx2d.font = `700 18px ${fontSans}`;
         ctx2d.fillStyle = palette.stroke;
-        ctx2d.fillText(node.title, center.x, center.y - (node.subtitle && zoom > 0.55 ? 4 : 0));
-        if (node.subtitle && zoom > 0.55) {
+        ctx2d.fillText(node.title, center.x, center.y - (node.subtitle && zoom > 0.5 ? 4 : 0));
+        if (node.subtitle && zoom > 0.5) {
           ctx2d.font = `500 12px ${fontSans}`;
           ctx2d.fillStyle = pal.muted;
           ctx2d.fillText(node.subtitle, center.x, center.y + 13);
@@ -3520,11 +4198,11 @@
         return;
       }
 
-      if (zoom >= 0.36) {
+      if (zoom >= 0.34) {
         const title = node.title;
         ctx2d.font = `600 12px ${fontSans}`;
         const tw = ctx2d.measureText(title).width;
-        const showSub = Boolean(node.subtitle) && zoom >= 0.6;
+        const showSub = Boolean(node.subtitle) && zoom >= 0.52;
         const sw = showSub ? ctx2d.measureText(node.subtitle).width : 0;
         const bw = Math.max(tw, sw) + 12;
         const bh = showSub ? 32 : 20;
@@ -3582,22 +4260,19 @@
 
       if (appState.cameraMode === "3d") drawFloorGrid(w, h, pal);
 
-      // Draw back-to-front: containers first, then edges, then solid nodes, then overlay pills
-      const sortedContainers = [...appState.scene.containers].sort((a, b) => {
-        const da = projectPoint(a.x, a.y, a.z, w, h).depth;
-        const db = projectPoint(b.x, b.y, b.z, w, h).depth;
-        return da - db;
-      });
-      sortedContainers.forEach((c) => drawContainer(c, w, h, pal));
-      appState.scene.edges.forEach((e) => drawEdge(e, w, h, pal));
+      // Unified 3D depth-sorted pass: container back shell, solid prisms, 3D surface-anchored curves, container front shell.
+      const eye = getCameraEyeVector();
+      const primitives = [];
+      const labelQueue = [];
+      appState.scene.containers.forEach((c) => queueContainerPrimitives(c, w, h, pal, eye, primitives));
+      appState.scene.nodes.forEach((n) => queueNodePrimitives(n, w, h, pal, eye, primitives, labelQueue));
+      appState.scene.edges.forEach((e) => queueEdgePrimitives(e, w, h, pal, eye, primitives));
+      primitives.sort((a, b) => a.depth - b.depth || a.bias - b.bias);
+      primitives.forEach((p) => p.draw());
 
-      const sortedNodes = [...appState.scene.nodes].sort((a, b) => {
-        const da = projectPoint(a.x, a.y, a.z, w, h).depth;
-        const db = projectPoint(b.x, b.y, b.z, w, h).depth;
-        return da - db;
-      });
-      sortedNodes.forEach((n) => drawNodePrism(n, w, h, pal));
-
+      // Foreground screen-space labels and interactive pills stay razor-sharp.
+      labelQueue.sort((a, b) => a.center.depth - b.center.depth);
+      labelQueue.forEach((item) => drawNodeLabel(item, w, h, pal));
       pendingOverlayPills.forEach((pill) => {
         const isHov = pill.collapseId && appState.hoveredCollapseId === pill.collapseId;
         const box = drawPillLabel(
@@ -4314,8 +4989,8 @@
       e.target.textContent = is3D ? "3D" : "2D";
       e.target.classList.toggle("active", is3D);
       // 2D mode uses true top-down (X vs Z) so parallel branches & FiLM rail never collapse.
-      appState.camera.targetYaw = is3D ? -0.48 : 0;
-      appState.camera.targetPitch = is3D ? 0.54 : Math.PI / 2;
+      appState.camera.targetYaw = is3D ? -0.36 : 0;
+      appState.camera.targetPitch = is3D ? 0.44 : Math.PI / 2;
       const hint = document.getElementById("stage-hint-text");
       if (hint) {
         hint.textContent = is3D
