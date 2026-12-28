@@ -9,6 +9,7 @@ from scipy.signal import savgol_filter
 from schemas.bundle import SpectralDataBundle
 
 __all__ = [
+    "estimate_peak_energies_batch",
     "estimate_peak_energy",
     "compute_paired_energy_shifts",
 ]
@@ -276,6 +277,22 @@ def _estimate_peak_energies_batch(
             y_smooth[local_i], e_work[local_i], top_fraction
         )
     return out
+
+
+def estimate_peak_energies_batch(
+    ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
+    *,
+    smooth_window_ev: float = 0.8,
+    top_fraction: float = 0.85,
+) -> np.ndarray:
+    """Estimate sub-grid major peak binding energies (eV) for a 2D batch."""
+    return _estimate_peak_energies_batch(
+        ary_intensity,
+        ary_energy,
+        smooth_window_ev=smooth_window_ev,
+        top_fraction=top_fraction,
+    )
 
 
 def compute_paired_energy_shifts(

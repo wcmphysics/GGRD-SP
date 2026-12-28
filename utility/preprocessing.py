@@ -6,11 +6,13 @@ feature standardization, and canonical scalar categorical index/bitmask mapping.
 
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
 from schemas.contracts import DatasetEncodingSpec, PreprocessResult
 from schemas.subjects import get_subject_elements
+from utility.energy_shift import estimate_peak_energies_batch
 from utility.flux_and_intensity import (
     calculate_flux_and_intensity,
     standardize_metadata_features,
@@ -54,6 +56,107 @@ def _compute_region_mappings(
     }
     df_res["region_index"] = df_res["region"].map(region_index_mapping)
     return region_index_mapping, len(region_index_mapping), unique_regions
+
+
+def _build_per_die_region_tuples(
+    df_res: pd.DataFrame,
+    values: np.ndarray,
+    num_regions: int,
+    *,
+    field_label: str,
+) -> pd.Series:
+    """Aggregate per-row scalar values into immutable per-die region tuples."""
+    if df_res["region_index"].isna().any():
+        bad_rows = np.flatnonzero(df_res["region_index"].isna().to_numpy())
+        first_bad = int(bad_rows[0])
+        raise ValueError(
+            f"Cannot build '{field_label}': df_meta['region'] is missing or "
+            f"unmapped at row position {first_bad} "
+            f"(value={df_res['region'].iloc[first_bad]!r})."
+        )
+    reg_indices = df_res["region_index"].astype(int).to_numpy()
+    meas_ids = df_res["measurement_id"].tolist()
+    dies = df_res["die"].tolist()
+    die_vecs: dict[tuple[Any, Any], list[float]] = {}
+    seen_slots: set[tuple[Any, Any, int]] = set()
+    for meas_id, die_val, reg_idx, val in zip(
+        meas_ids, dies, reg_indices.tolist(), values.tolist(), strict=True
+    ):
+        key = (meas_id, die_val)
+        slot = (meas_id, die_val, reg_idx)
+        if slot in seen_slots:
+            prev_val = die_vecs[key][reg_idx]
+            raise ValueError(
+                f"Duplicate entry for '{field_label}' at "
+                f"measurement_id={meas_id!r}, die={die_val!r}, "
+                f"region_index={reg_idx} (existing={prev_val!r}, "
+                f"new={float(val)!r}); expected at most one row per "
+                "(measurement_id, die, region)."
+            )
+        seen_slots.add(slot)
+        if key not in die_vecs:
+            die_vecs[key] = [0.0] * num_regions
+        die_vecs[key][reg_idx] = float(val)
+    die_tuples = {key: tuple(vec) for key, vec in die_vecs.items()}
+    return pd.Series(
+        [die_tuples[(m, d)] for m, d in zip(meas_ids, dies, strict=True)],
+        index=df_res.index,
+        dtype=object,
+    )
+
+
+def _compute_die_peak_positions(
+    df_res: pd.DataFrame,
+    ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
+    num_regions: int,
+) -> None:
+    """Compute per-die major peak binding-energy tuples (eV) per region."""
+    if df_res.empty:
+        df_res["die_peak_positions"] = pd.Series(dtype=object)
+        return
+    spec_indices = df_res["spectrum_index"].astype(int).to_numpy()
+    peak_ev = estimate_peak_energies_batch(
+        ary_intensity[spec_indices], ary_energy[spec_indices]
+    )
+    bad_rows = np.flatnonzero(~np.isfinite(peak_ev))
+    if bad_rows.size > 0:
+        first_bad = int(bad_rows[0])
+        raise ValueError(
+            "Failed to estimate finite major peak position at "
+            f"spectrum_index={int(spec_indices[first_bad])} "
+            f"(got {peak_ev[first_bad]!r}); expected finite binding energy in eV."
+        )
+    df_res["die_peak_positions"] = _build_per_die_region_tuples(
+        df_res, peak_ev, num_regions, field_label="die_peak_positions"
+    )
+
+
+def _compute_die_chemical_composition(
+    df_res: pd.DataFrame,
+    num_regions: int,
+) -> None:
+    """Compute per-die region-indexed Shirley fraction tuples in [0, 1]."""
+    if "atomic_percentage" not in df_res.columns:
+        return
+    if df_res.empty:
+        df_res["die_chemical_composition"] = pd.Series(dtype=object)
+        return
+    at_pct = df_res["atomic_percentage"].to_numpy(dtype=np.float64)
+    bad_rows = np.flatnonzero(
+        ~np.isfinite(at_pct) | (at_pct < 0.0) | (at_pct > 100.0 + 1e-3)
+    )
+    if bad_rows.size > 0:
+        first_bad = int(bad_rows[0])
+        raise ValueError(
+            "df_meta['atomic_percentage'] contains invalid value "
+            f"{at_pct[first_bad]!r} at row position {first_bad}; expected "
+            "finite percentages in [0.0, 100.0]."
+        )
+    fractions = at_pct / 100.0
+    df_res["die_chemical_composition"] = _build_per_die_region_tuples(
+        df_res, fractions, num_regions, field_label="die_chemical_composition"
+    )
 
 
 def _clean_element_set(subj_name: str, raw_elems: Any) -> set[str]:
@@ -240,6 +343,10 @@ def preprocess(
     die_index_mapping, num_dies = _compute_die_mappings(df_res)
     tool_index_mapping, num_tools = _compute_tool_mappings(df_res)
     region_index_mapping, num_regions, _ = _compute_region_mappings(df_res)
+    _compute_die_peak_positions(
+        df_res, data.ary_intensity, data.ary_energy, num_regions
+    )
+    _compute_die_chemical_composition(df_res, num_regions)
     element_index_mapping, num_elements = _compute_element_mappings(
         df_res, cfg
     )
