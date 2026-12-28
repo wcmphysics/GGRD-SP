@@ -411,6 +411,118 @@ class TestPreprocessing(unittest.TestCase):
                         )
                     )
 
+    def test_t7_elapsed_hours_groups_across_subjects_per_tool(self) -> None:
+        """t7_elapsed_hours groups strictly by (t7_code, tool) across subjects."""
+        df_t7 = pd.DataFrame(
+            [
+                {
+                    "spectrum_index": 0,
+                    "tool": "K4",
+                    "target_tool": "J5",
+                    "measurement_id": "M1",
+                    "subject": "NMG_QC",
+                    "t7_code": "T7_SHARED",
+                    "die": 0,
+                    "region": "Al2p",
+                    "time": "2026-01-01T00:00:00",
+                    "split": "train",
+                },
+                {
+                    "spectrum_index": 1,
+                    "tool": "K4",
+                    "target_tool": "J5",
+                    "measurement_id": "M2",
+                    "subject": "NMG_E",
+                    "t7_code": "T7_SHARED",
+                    "die": 0,
+                    "region": "Al2p",
+                    "time": "2026-01-01T06:00:00",
+                    "split": "test",
+                },
+                {
+                    "spectrum_index": 2,
+                    "tool": "J5",
+                    "target_tool": "K4",
+                    "measurement_id": "M3",
+                    "subject": "NMG_QC",
+                    "t7_code": "T7_SHARED",
+                    "die": 0,
+                    "region": "Al2p",
+                    "time": "2026-01-01T02:00:00",
+                    "split": "val",
+                },
+                {
+                    "spectrum_index": 3,
+                    "tool": "J5",
+                    "target_tool": "K4",
+                    "measurement_id": "M4",
+                    "subject": "NMG_E",
+                    "t7_code": "T7_SHARED",
+                    "die": 0,
+                    "region": "Al2p",
+                    "time": "2026-01-01T14:00:00",
+                    "split": "test",
+                },
+            ]
+        )
+        res = preprocess(
+            SpectralDataBundle(self.ary_intensity, self.ary_energy, df_t7)
+        )
+        elapsed = res.bundle.df_meta["t7_elapsed_hours"].tolist()
+        self.assertEqual(elapsed, [0.0, 6.0, 0.0, 12.0])
+
+        # Missing or blank t7_code rows stay NaN instead of pooling together.
+        df_uncoded = df_t7.copy()
+        df_uncoded["t7_code"] = [np.nan, "   ", None, "T7_ONLY"]
+        res_uncoded = preprocess(
+            SpectralDataBundle(self.ary_intensity, self.ary_energy, df_uncoded)
+        )
+        uncoded_vals = res_uncoded.bundle.df_meta["t7_elapsed_hours"].tolist()
+        self.assertTrue(np.isnan(uncoded_vals[0]))
+        self.assertTrue(np.isnan(uncoded_vals[1]))
+        self.assertTrue(np.isnan(uncoded_vals[2]))
+        self.assertEqual(uncoded_vals[3], 0.0)
+
+        # Boolean (Python and NumPy) t7_code and unparseable time fail fast.
+        for bad_flag in (True, np.bool_(True)):
+            df_bool = df_t7.copy()
+            df_bool["t7_code"] = pd.Series(
+                [bad_flag, "T7_A", "T7_A", "T7_A"], dtype=object
+            )
+            with self.subTest(bad_flag=bad_flag):
+                with self.assertRaisesRegex(ValueError, "bool"):
+                    preprocess(
+                        SpectralDataBundle(
+                            self.ary_intensity, self.ary_energy, df_bool
+                        )
+                    )
+        df_bad_time = df_t7.copy()
+        df_bad_time.loc[1, "time"] = "not-a-timestamp"
+        with self.assertRaisesRegex(ValueError, "unparseable"):
+            preprocess(
+                SpectralDataBundle(
+                    self.ary_intensity, self.ary_energy, df_bad_time
+                )
+            )
+
+        # Mixed timezone-naive and timezone-aware ISO strings parse cleanly.
+        df_mixed = df_t7.drop(columns=["split"]).copy()
+        df_mixed["t7_code"] = "T7_MIX"
+        df_mixed["tool"] = "K4"
+        df_mixed["time"] = [
+            "2026-01-01T00:00:00",
+            "2026-01-01T03:00:00+02:00",
+            "2026-01-01 03:00:00Z",
+            "2026-01-01",
+        ]
+        res_mixed = preprocess(
+            SpectralDataBundle(self.ary_intensity, self.ary_energy, df_mixed)
+        )
+        self.assertEqual(
+            res_mixed.bundle.df_meta["t7_elapsed_hours"].tolist(),
+            [0.0, 1.0, 3.0, 0.0],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

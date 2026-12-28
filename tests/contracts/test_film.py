@@ -707,6 +707,133 @@ class TestFiLMModulation(unittest.TestCase):
                 self.assertTrue(model.film_gen.encode_peak_positions)
                 self.assertFalse(model.film_gen.encode_chemical_composition)
 
+    def test_t7_elapsed_time_formats_validation_and_propagation(self) -> None:
+        """Verify t7_elapsed_hours FiLM extraction, guards, and Stage 10 propagation."""
+        from models.inference import predict_spectra
+        from schemas.bundle import SpectralDataBundle
+
+        cfg = {
+            **self.base_cfg,
+            "encode_t7_elapsed_time": True,
+            "t7_elapsed_time_scale_hours": 24.0,
+        }
+        rows = [
+            {**self.sample_meta[0], "t7_code": "T7_001", "t7_elapsed_hours": 0.0},
+            {**self.sample_meta[1], "t7_code": "T7_001", "t7_elapsed_hours": 12.0},
+        ]
+        we = np.array([[452.0, 470.0], [97.0, 107.0]])
+        gen = FiLMGenerator(channels_list=[8], config=cfg)
+        # Base 19 + 1 for t7_elapsed_time = 20.
+        self.assertEqual(gen.in_dim, 20)
+        cond_list = gen.prepare_condition_tensor(rows, energy_bounds=we)
+        self.assertEqual(cond_list["t7_elapsed_time_scaled"].shape, (2, 1))
+        self.assertAlmostEqual(
+            cond_list["t7_elapsed_time_scaled"][0, 0].item(), 0.0, places=6
+        )
+        self.assertAlmostEqual(
+            cond_list["t7_elapsed_time_scaled"][1, 0].item(), 0.5, places=6
+        )
+        gamma, beta = gen(cond_list)[0]
+        torch.testing.assert_close(gamma, torch.ones_like(gamma))
+        torch.testing.assert_close(beta, torch.zeros_like(beta))
+
+        # Check DataFrame, batched dict, and single-sample dict formats.
+        cond_df = gen.prepare_condition_tensor(
+            pd.DataFrame(rows), energy_bounds=we
+        )
+        torch.testing.assert_close(
+            cond_df["t7_elapsed_time_scaled"],
+            cond_list["t7_elapsed_time_scaled"],
+        )
+        batched_dict = {k: [r[k] for r in rows] for k in rows[0]}
+        cond_batched = gen.prepare_condition_tensor(
+            batched_dict, energy_bounds=we
+        )
+        torch.testing.assert_close(
+            cond_batched["t7_elapsed_time_scaled"],
+            cond_list["t7_elapsed_time_scaled"],
+        )
+        cond_single = gen.prepare_condition_tensor(rows[1], energy_bounds=we[1:])
+        self.assertEqual(cond_single["t7_elapsed_time_scaled"].shape, (1, 1))
+        self.assertAlmostEqual(
+            cond_single["t7_elapsed_time_scaled"][0, 0].item(), 0.5, places=6
+        )
+
+        # Reject invalid t7_code, elapsed hours, and scale configurations.
+        minimal_cfg = {
+            **self.base_cfg,
+            "encode_die": False,
+            "encode_tool": False,
+            "encode_flux": False,
+            "encode_time": False,
+            "encode_energy": False,
+            "encode_region": False,
+            "encode_relative_intensity": False,
+            "encode_elements": False,
+            "encode_t7_elapsed_time": True,
+            "t7_elapsed_time_scale_hours": 24.0,
+        }
+        for bad_row in (
+            {"t7_code": "T7_001"},
+            {"t7_code": "T7_001", "t7_elapsed_hours": float("nan")},
+            {"t7_code": "T7_001", "t7_elapsed_hours": -0.5},
+            {"t7_code": "T7_001", "t7_elapsed_hours": True},
+            {"t7_code": None, "t7_elapsed_hours": 0.0},
+            {"t7_code": "   ", "t7_elapsed_hours": 0.0},
+            {"t7_code": True, "t7_elapsed_hours": 0.0},
+            {"t7_code": ["T7_001", "T7_002"], "t7_elapsed_hours": 0.0},
+        ):
+            with self.subTest(bad_row=bad_row):
+                with self.assertRaises(ValueError):
+                    prepare_film_condition_tensor([bad_row], config=minimal_cfg)
+        with self.assertRaisesRegex(ValueError, "t7_elapsed_hours"):
+            prepare_film_condition_tensor(
+                {"t7_code": ["T7_001", "T7_002"]},
+                config={**minimal_cfg, "num_samples": 2},
+            )
+        for bad_scale in (0.0, -24.0, float("inf"), True):
+            with self.subTest(bad_scale=bad_scale):
+                with self.assertRaises(ValueError):
+                    prepare_film_condition_tensor(
+                        [{"t7_code": "T7_001", "t7_elapsed_hours": 1.0}],
+                        config={
+                            **minimal_cfg,
+                            "t7_elapsed_time_scale_hours": bad_scale,
+                        },
+                    )
+
+        # Verify Stage 10 predict_spectra propagates t7_elapsed_hours.
+        df_src = pd.DataFrame(
+            {
+                "spectrum_index": [0, 1],
+                "measurement_id": [
+                    "PMG_QC-TiN_RCP-M-K4-00000",
+                    "PMG_QC-TiN_RCP-M-K4-00001",
+                ],
+                "subject": ["PMG_QC", "PMG_QC"],
+                "tool": ["K4", "K4"],
+                "target_tool": ["J5", "J5"],
+                "t7_code": ["T7_001", "T7_001"],
+                "t7_elapsed_hours": [0.0, 6.0],
+                "die": [0, 0],
+                "region": ["Ti2p", "Ti2p"],
+                "split": ["train", "test"],
+            }
+        )
+        bundle = SpectralDataBundle(
+            np.ones((2, 16), dtype=np.float32),
+            np.tile(
+                np.linspace(452.0, 470.0, 16, dtype=np.float32), (2, 1)
+            ),
+            df_src,
+        ).validate()
+        pred = predict_spectra(
+            nn.Identity(),
+            bundle,
+            config={"source_tool": "K4", "target_tool": "J5"},
+        )
+        self.assertEqual(pred.df_meta["t7_elapsed_hours"].tolist(), [0.0, 6.0])
+
 
 if __name__ == "__main__":
     unittest.main()

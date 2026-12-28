@@ -459,6 +459,47 @@ class TestConfigSchema(unittest.TestCase):
         ):
             PipelineConfig.model_validate(bad_1homo)
 
+    def test_film_t7_elapsed_time_schema_and_one_homo_support(self) -> None:
+        """Verify t7_elapsed_time FiLM defaults, scale validation, and 1homo support."""
+        from schemas.pipeline import PipelineConfig
+        from utility.config_io import load_layered_raw_config
+
+        film_def = FiLMConfig()
+        self.assertFalse(film_def.encode_t7_elapsed_time)
+        self.assertEqual(film_def.t7_elapsed_time_scale_hours, 24.0)
+        sec_film = SecondStageConfig().film
+        self.assertFalse(sec_film.encode_t7_elapsed_time)
+        self.assertEqual(sec_film.t7_elapsed_time_scale_hours, 24.0)
+
+        for bad_scale in (0.0, -12.0, True, float("nan"), float("inf"), "24"):
+            with self.subTest(t7_elapsed_time_scale_hours=bad_scale):
+                with self.assertRaises(ValidationError):
+                    FiLMConfig.model_validate(
+                        {"t7_elapsed_time_scale_hours": bad_scale}
+                    )
+
+        base_raw, _ = load_layered_raw_config("config/config.yaml")
+        valid_1homo = {
+            **base_raw,
+            "global": {**base_raw["global"], "model_type": "1homo"},
+            "training": {
+                **base_raw["training"],
+                "train_config": {
+                    **base_raw["training"]["train_config"],
+                    "use_film": True,
+                    "use_batch_norm": False,
+                },
+            },
+            "film": {
+                **base_raw["film"],
+                "encode_flux": False,
+                "encode_relative_intensity": False,
+                "encode_chemical_composition": False,
+                "encode_t7_elapsed_time": True,
+            },
+        }
+        PipelineConfig.model_validate(valid_1homo)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -630,6 +630,98 @@ class TestScientificFitness(unittest.TestCase):
                     atol=1e-4,
                 )
 
+    def test_one_homo_scale_equivariance_with_t7_elapsed_time_film(
+        self,
+    ) -> None:
+        """All 1-homo models preserve f(c*x)=c*f(x) with encode_t7_elapsed_time=True."""
+        seq_len = 32
+        n_rows = 4
+        scale_c = 3.3
+        rng = np.random.default_rng(77)
+        ary_e = np.tile(
+            np.linspace(452.0, 470.0, seq_len, dtype=np.float32), (n_rows, 1)
+        )
+        ary_i = rng.uniform(0.5, 2.5, size=(n_rows, seq_len)).astype(np.float32)
+        df_meta = pd.DataFrame(
+            {
+                "spectrum_index": np.arange(n_rows),
+                "measurement_id": [
+                    f"PMG_QC-TiN_RCP-M-K4-{i:05d}" for i in range(n_rows)
+                ],
+                "subject": ["PMG_QC", "PMG_QC", "PMG_E", "PMG_E"],
+                "tool": ["K4"] * n_rows,
+                "target_tool": ["J5"] * n_rows,
+                "t7_code": ["T7_001", "T7_001", "T7_001", "T7_002"],
+                "time": pd.date_range(
+                    "2026-01-01", periods=n_rows, freq="6h"
+                ),
+                "die": [0, 0, 0, 0],
+                "region": ["Ti2p"] * n_rows,
+                "split": ["train", "train", "val", "test"],
+            }
+        )
+        prep = utility.preprocess(
+            SpectralDataBundle(ary_i, ary_e, df_meta).validate()
+        )
+        prep_scaled = utility.preprocess(
+            SpectralDataBundle(
+                ary_i * np.float32(scale_c), ary_e.copy(), df_meta.copy()
+            ).validate()
+        )
+        self.assertEqual(
+            prep.bundle.df_meta["t7_elapsed_hours"].tolist(),
+            [0.0, 6.0, 12.0, 0.0],
+        )
+        film_cfg = prep.encoding_spec.merge_into(
+            make_film_config(hardware_only=True, encode_t7_elapsed_time=True)
+        )
+        for model_type in sorted(ONE_HOMO_MODEL_TYPES):
+            with self.subTest(model_type=model_type):
+                torch.manual_seed(17)
+                model_cfg = {
+                    **film_cfg,
+                    "use_film": True,
+                    "use_batch_norm": False,
+                    "dropout": 0.0,
+                    "padding_mode": "reflect",
+                    "kernel_size": 3,
+                    "num_layers": 2,
+                    "depth": 2,
+                    "resnet_channel": 8,
+                    "unet_channel": 8,
+                    "aspp_backbone_channel": 8,
+                    "aspp_channel": 8,
+                    "multi_grid": [1, 2, 4],
+                    "aspp_rates": [2, 4, 6],
+                    "micro_refinement_type": "none",
+                }
+                model = models.instantiate_model(
+                    model_type, seq_len=seq_len, config=model_cfg
+                )
+                film_gen = getattr(model, "film_gen", None)
+                assert film_gen is not None
+                with torch.no_grad():
+                    for proj in (*film_gen.gamma_projs, *film_gen.beta_projs):
+                        proj.weight.normal_(mean=0.0, std=0.05)
+                pred_cfg = {
+                    "source_tool": "K4",
+                    "target_tool": "J5",
+                    "clamp_non_negative": False,
+                    "batch_size": 2,
+                }
+                pred = models.predict_spectra(
+                    model, prep.bundle, config=pred_cfg
+                )
+                pred_scaled = models.predict_spectra(
+                    model, prep_scaled.bundle, config=pred_cfg
+                )
+                np.testing.assert_allclose(
+                    pred_scaled.ary_intensity,
+                    pred.ary_intensity * np.float32(scale_c),
+                    rtol=1e-4,
+                    atol=1e-4,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
