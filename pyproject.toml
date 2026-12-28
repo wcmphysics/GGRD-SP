@@ -29,5 +29,6 @@ files = [
     "diagnostics",
     "visualization",
     "skills/audit-all",
+    "skills/visualize-model-architecture",
     "tests",
 ]

@@ -45,6 +45,7 @@ class TestAuditAllRunner(unittest.TestCase):
             "skill-tests:audit-package-dependency",
             "skill-tests:audit-test-suite",
             "skill-tests:audit-all",
+            "skill-tests:visualize-model-architecture",
         ]
         default_steps = _AUDIT_ALL._build_steps(full=False)
         full_steps = _AUDIT_ALL._build_steps(full=True)

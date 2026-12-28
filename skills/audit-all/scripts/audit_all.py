@@ -63,6 +63,17 @@ def _build_steps(full: bool) -> list[tuple[str, list[str]]]:
                 "skills/audit-all/tests",
             ],
         ),
+        (
+            "skill-tests:visualize-model-architecture",
+            [
+                py,
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "skills/visualize-model-architecture/tests",
+            ],
+        ),
     ]
     if full:
         steps.append(
