@@ -317,7 +317,7 @@ def _extract_die_position_tensor(
     device: torch.device | None,
     config: dict[str, Any],
 ) -> dict[str, torch.Tensor]:
-    """Extract and physically scale 3D wafer die coordinates (x, y, z)."""
+    """Extract and scale wafer die coords [x, y, x^2 + y^2, z]."""
     if not bool(config.get("encode_die_position", False)):
         return {}
     scale_mm = _validate_positive_scale(
@@ -342,17 +342,18 @@ def _extract_die_position_tensor(
                 f"Metadata field '{field_name}' length ({len(vals)}) does not "
                 f"match expected batch size ({n})."
             )
-    coords = [
-        [
-            _parse_required_float(x, "die_x") / scale_mm,
-            _parse_required_float(y, "die_y") / scale_mm,
-            (_parse_required_float(z, "die_z") - offset_z) / scale_z,
-        ]
-        for x, y, z in zip(x_vals, y_vals, z_vals, strict=True)
-    ]
+    coords: list[list[float]] = []
+    for x, y, z in zip(x_vals, y_vals, z_vals, strict=True):
+        sx = _parse_required_float(x, "die_x") / scale_mm
+        sy = _parse_required_float(y, "die_y") / scale_mm
+        sr2 = sx * sx + sy * sy
+        sz = (_parse_required_float(z, "die_z") - offset_z) / scale_z
+        coords.append([sx, sy, sr2, sz])
     return {
-        "die_position_scaled": torch.tensor(
-            coords, dtype=torch.float32, device=device
+        "die_position_scaled": (
+            torch.tensor(coords, dtype=torch.float32, device=device)
+            if coords
+            else torch.zeros((0, 4), dtype=torch.float32, device=device)
         )
     }
 
@@ -450,6 +451,54 @@ def _validate_composition_fraction_rows(rows: list[list[float]]) -> None:
                 )
 
 
+def _extract_peak_positions_tensor(
+    meta: Any,
+    n: int,
+    device: torch.device | None,
+    config: dict[str, Any],
+) -> torch.Tensor:
+    """Extract train-centered per-region peak shifts scaled to O(1)."""
+    num_regions = _require_num_classes(
+        config, "num_regions", "encode_peak_positions"
+    )
+    raw_refs = config.get("region_peak_reference_ev")
+    if raw_refs is None:
+        raise KeyError(
+            "FiLM configuration with 'encode_peak_positions=True' "
+            "requires 'region_peak_reference_ev'."
+        )
+    peak_refs = _parse_regional_vector_row(
+        raw_refs, "region_peak_reference_ev", num_regions
+    )
+    shift_scale_ev = _validate_positive_scale(
+        config.get("peak_shift_scale_ev", 1.0), "peak_shift_scale_ev"
+    )
+    raw_peaks = _extract_meta_column(meta, "die_peak_positions", n)
+    if len(raw_peaks) != n:
+        raise ValueError(
+            f"Metadata field 'die_peak_positions' length ({len(raw_peaks)}) "
+            f"does not match expected batch size ({n})."
+        )
+    rows = [
+        [
+            (val - ref) / shift_scale_ev
+            for val, ref in zip(
+                _parse_regional_vector_row(
+                    raw_row, "die_peak_positions", num_regions
+                ),
+                peak_refs,
+                strict=True,
+            )
+        ]
+        for raw_row in raw_peaks
+    ]
+    return (
+        torch.tensor(rows, dtype=torch.float32, device=device)
+        if rows
+        else torch.zeros((0, num_regions), dtype=torch.float32, device=device)
+    )
+
+
 def _extract_regional_die_condition_tensors(
     meta: Any,
     n: int,
@@ -459,31 +508,8 @@ def _extract_regional_die_condition_tensors(
     """Extract per-die regional peak positions and chemical composition."""
     ret: dict[str, torch.Tensor] = {}
     if bool(config.get("encode_peak_positions", False)):
-        num_regions = _require_num_classes(
-            config, "num_regions", "encode_peak_positions"
-        )
-        scale_ev = _validate_positive_scale(
-            config.get("energy_scale_ev", 1000.0), "energy_scale_ev"
-        )
-        raw_peaks = _extract_meta_column(meta, "die_peak_positions", n)
-        if len(raw_peaks) != n:
-            raise ValueError(
-                f"Metadata field 'die_peak_positions' length ({len(raw_peaks)}) "
-                f"does not match expected batch size ({n})."
-            )
-        rows = [
-            [
-                val / scale_ev
-                for val in _parse_regional_vector_row(
-                    raw_row, "die_peak_positions", num_regions
-                )
-            ]
-            for raw_row in raw_peaks
-        ]
-        ret["die_peak_positions_scaled"] = (
-            torch.tensor(rows, dtype=torch.float32, device=device)
-            if rows
-            else torch.zeros((0, num_regions), dtype=torch.float32, device=device)
+        ret["die_peak_positions_scaled"] = _extract_peak_positions_tensor(
+            meta, n, device, config
         )
 
     if bool(config.get("encode_chemical_composition", False)):
@@ -600,6 +626,43 @@ def _extract_t7_elapsed_time_tensor(
     return {"t7_elapsed_time_scaled": tensor}
 
 
+def scale_energy_bounds_tensor(
+    bounds_2d: torch.Tensor,
+    energy_scale_ev: float,
+    energy_span_scale_ev: float = 10.0,
+) -> torch.Tensor:
+    """Convert raw [e_start, e_end] eV bounds into scaled [E_center, E_span]."""
+    center_scale = _validate_positive_scale(energy_scale_ev, "energy_scale_ev")
+    span_scale = _validate_positive_scale(
+        energy_span_scale_ev, "energy_span_scale_ev"
+    )
+    if not torch.isfinite(bounds_2d).all():
+        raise ValueError("energy_bounds contains non-finite (NaN/Inf) values.")
+    e_center = 0.5 * (bounds_2d[:, 0] + bounds_2d[:, 1]) / center_scale
+    e_span = torch.abs(bounds_2d[:, 1] - bounds_2d[:, 0]) / span_scale
+    return torch.stack((e_center, e_span), dim=-1)
+
+
+def resolve_model_energy_bound_scales(model: nn.Module) -> tuple[float, float]:
+    """Return (energy_scale_ev, energy_span_scale_ev) configured on model."""
+    energy_scale_ev = _validate_positive_scale(
+        getattr(model, "energy_scale_ev", 1000.0), "energy_scale_ev"
+    )
+    primary_gen = getattr(model, "film_gen", None) or getattr(
+        model, "shortcut_film_gen", None
+    )
+    gen_cfg = getattr(primary_gen, "config", None)
+    raw_span_scale = (
+        gen_cfg.get("energy_span_scale_ev", 10.0)
+        if isinstance(gen_cfg, dict)
+        else 10.0
+    )
+    energy_span_scale_ev = _validate_positive_scale(
+        raw_span_scale, "energy_span_scale_ev"
+    )
+    return energy_scale_ev, energy_span_scale_ev
+
+
 def _extract_energy_bounds_tensor(
     meta: Any,
     n: int,
@@ -607,8 +670,9 @@ def _extract_energy_bounds_tensor(
     energy_bounds: torch.Tensor | np.ndarray | None,
     energy_scale_ev: float,
     encode_energy: bool,
+    energy_span_scale_ev: float = 10.0,
 ) -> torch.Tensor | None:
-    """Extract and scale bounding binding energy interval."""
+    """Extract and scale binding-energy interval as [E_center, E_span]."""
     we_data: Any = energy_bounds
     if we_data is None:
         we_from_meta = _extract_meta_column(meta, "energy_bounds", n)
@@ -622,7 +686,9 @@ def _extract_energy_bounds_tensor(
             else torch.as_tensor(np.asarray(we_data), dtype=torch.float32)
         )
         we_2d = we_t.view(n, 2) if we_t.numel() == 2 * n else we_t.view(-1, 2)
-        scaled_we = we_2d / max(energy_scale_ev, 1e-6)
+        scaled_we = scale_energy_bounds_tensor(
+            we_2d, energy_scale_ev, energy_span_scale_ev
+        )
         return scaled_we.to(device) if device is not None else scaled_we
     elif encode_energy:
         raise ValueError(
@@ -797,8 +863,9 @@ def prepare_film_condition_tensor(
         n,
         dev,
         energy_bounds,
-        float(config["energy_scale_ev"]) if "energy_scale_ev" in config else 1000.0,
+        config.get("energy_scale_ev", 1000.0),
         bool(config["encode_energy"]),
+        energy_span_scale_ev=config.get("energy_span_scale_ev", 10.0),
     )
     if eb is not None:
         elem_energy_tensors["energy_bounds"] = eb
@@ -816,7 +883,7 @@ def prepare_film_condition_tensor(
 
 _FILM_DIMENSION_SPECS: tuple[tuple[str, bool, str | None, int], ...] = (
     ("encode_die", True, "num_dies", 1),
-    ("encode_die_position", False, None, 3),
+    ("encode_die_position", False, None, 4),
     ("encode_tool", True, "num_tools", 2),
     ("encode_region", True, "num_regions", 1),
     ("encode_elements", True, "num_elements", 1),
@@ -892,16 +959,30 @@ def _resolve_num_hidden_layers(config: dict[str, Any]) -> int:
     return raw_layers
 
 
+class SwiGLUResidualBlock(nn.Module):
+    """Pre-LayerNorm residual SwiGLU block for FiLM metadata conditioning."""
+
+    def __init__(self, hidden_dim: int) -> None:
+        super().__init__()
+        self.norm = nn.LayerNorm(hidden_dim)
+        self.gate_proj = nn.Linear(hidden_dim, 2 * hidden_dim)
+        self.down_proj = nn.Linear(hidden_dim, hidden_dim)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Apply Pre-LN gated bilinear SwiGLU residual update."""
+        u, v = self.gate_proj(self.norm(x)).chunk(2, dim=-1)
+        return x + self.down_proj(F.silu(u) * v)
+
+
 def _build_film_mlp(
     in_dim: int, hidden_dim: int, num_hidden_layers: int
 ) -> nn.Sequential:
-    """Build shared FiLM MLP trunk with num_hidden_layers Linear+ReLU blocks."""
-    layers: list[nn.Module] = []
-    layer_in = in_dim
-    for _ in range(num_hidden_layers):
-        layers.append(nn.Linear(layer_in, hidden_dim))
-        layers.append(nn.ReLU(inplace=True))
-        layer_in = hidden_dim
+    """Build FiLM trunk: input projection, Pre-LN SwiGLU blocks, final LN."""
+    layers: list[nn.Module] = [nn.Linear(in_dim, hidden_dim)]
+    layers.extend(
+        SwiGLUResidualBlock(hidden_dim) for _ in range(num_hidden_layers)
+    )
+    layers.append(nn.LayerNorm(hidden_dim))
     return nn.Sequential(*layers)
 
 
@@ -1032,17 +1113,37 @@ class FiLMGenerator(nn.Module):
             for gamma_proj, beta_proj in zip(self.gamma_projs, self.beta_projs, strict=True)
         ]
 
+    def get_l2_regularization(self) -> torch.Tensor:
+        """Compute sum of squared weights across trainable FiLM linear layers."""
+        weights = [
+            m.weight
+            for m in self.modules()
+            if isinstance(m, nn.Linear) and m.weight.requires_grad
+        ]
+        if not weights:
+            device = next(
+                (p.device for p in self.parameters()), torch.device("cpu")
+            )
+            return torch.tensor(0.0, device=device)
+        norms = torch._foreach_norm(weights)
+        return torch.stack([n * n for n in norms]).sum()
+
     def get_condition_config(
         self,
         num_samples: int = 1,
-        energy_scale_ev: float = 1000.0,
+        energy_scale_ev: float | None = None,
         extra_config: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Export canonical conditioning config matching this generator."""
+        resolved_energy_scale = (
+            self.config.get("energy_scale_ev", 1000.0)
+            if energy_scale_ev is None
+            else energy_scale_ev
+        )
         base: dict[str, Any] = {
             **self.config,
             "num_samples": num_samples,
-            "energy_scale_ev": energy_scale_ev,
+            "energy_scale_ev": resolved_energy_scale,
             "encode_die": self.encode_die,
             "encode_die_position": self.encode_die_position,
             "encode_tool": self.encode_tool,
@@ -1068,7 +1169,7 @@ class FiLMGenerator(nn.Module):
         *,
         device: torch.device | None = None,
         energy_bounds: torch.Tensor | np.ndarray | None = None,
-        energy_scale_ev: float = 1000.0,
+        energy_scale_ev: float | None = None,
         extra_config: dict[str, Any] | None = None,
     ) -> dict[str, torch.Tensor]:
         """Pack conditioning tensors using this generator's configuration."""
@@ -1125,9 +1226,26 @@ def build_model_film_condition(
 
     # Attach normalized regional energy bounds for sliding-window shortcuts.
     if region_energy_bounds is not None:
-        scale_floor = max(energy_scale_ev, 1e-6)
+        e_scale, span_scale = resolve_model_energy_bound_scales(model)
         reg_t = torch.as_tensor(
             region_energy_bounds, dtype=torch.float32, device=device
         ).view(-1, 2)
-        cond["region_energy_bounds"] = reg_t / scale_floor
+        cond["region_energy_bounds"] = scale_energy_bounds_tensor(
+            reg_t, e_scale, span_scale
+        )
     return cond
+
+
+def compute_film_l2_reg(module: nn.Module) -> torch.Tensor:
+    """Sum L2 linear-weight penalties across unique FiLMGenerator submodules."""
+    film_modules = [
+        m for m in module.modules() if isinstance(m, FiLMGenerator)
+    ]
+    if not film_modules:
+        device = next(
+            (p.device for p in module.parameters()), torch.device("cpu")
+        )
+        return torch.tensor(0.0, device=device)
+    return torch.stack(
+        [fg.get_l2_regularization() for fg in film_modules]
+    ).sum()

@@ -7,7 +7,11 @@ from typing import Any
 import torch
 import torch.nn as nn
 
-from models.layers import validate_3d_spectrum_tensor
+from models.film import compute_film_l2_reg
+from models.layers import (
+    validate_3d_spectrum_tensor,
+    validate_non_negative_finite_float,
+)
 
 
 def format_loss_log10(loss_val: float) -> str:
@@ -44,6 +48,8 @@ class SpectralLoss(nn.Module):
         - 'w_shape' (float): Weight for cosine shape distance (default 0.0).
         - 'w_gradient' (float): Weight for intensity gradient MSE (default 0.0).
         - 'l2_weight' (float): Weight for parameter L2 penalty (default 0.0).
+        - 'film_l2_weight' (float): Weight for FiLM linear-weight L2 penalty
+          (default 1e-5).
         - 'eps' (float): Small positive floor (default 1e-4).
         - 'region_weights' (dict[str, float] | None): Regional weight factors.
         - 'normalized_by_target_max' (bool): Divide by max(|y_true|) (True).
@@ -62,6 +68,10 @@ class SpectralLoss(nn.Module):
         self.w_shape = float(cfg.get("w_shape", defaults.w_shape))
         self.w_gradient = float(cfg.get("w_gradient", defaults.w_gradient))
         self.l2_weight = float(cfg.get("l2_weight", defaults.l2_weight))
+        self.film_l2_weight = validate_non_negative_finite_float(
+            cfg.get("film_l2_weight", defaults.film_l2_weight),
+            "film_l2_weight",
+        )
         self.eps = float(cfg.get("eps", 1e-4))
         self.region_weights = dict(cfg.get("region_weights") or {})
         self.normalized_by_target_max = bool(
@@ -192,6 +202,31 @@ class SpectralLoss(nn.Module):
             return torch.zeros(())
         return torch.stack(terms).sum()
 
+    @staticmethod
+    def _compute_film_l2(model: nn.Module) -> torch.Tensor:
+        """Retrieve FiLM linear-weight L2 penalty via hook or module scan."""
+        film_l2_hook = getattr(model, "get_film_l2_regularization", None)
+        if callable(film_l2_hook):
+            res: torch.Tensor = film_l2_hook()
+            return res
+        return compute_film_l2_reg(model)
+
+    def _apply_regularization_penalties(
+        self, total_loss: torch.Tensor, model: nn.Module | None
+    ) -> torch.Tensor:
+        """Add backbone and FiLM L2 penalties when model is supplied."""
+        if model is None:
+            return total_loss
+        if self.l2_weight > 0.0:
+            total_loss = (
+                total_loss + self.l2_weight * self._compute_model_l2(model)
+            )
+        if self.film_l2_weight > 0.0:
+            total_loss = (
+                total_loss + self.film_l2_weight * self._compute_film_l2(model)
+            )
+        return total_loss
+
     def forward(
         self,
         y_pred: torch.Tensor,
@@ -238,6 +273,4 @@ class SpectralLoss(nn.Module):
         )
         if region is not None and region in self.region_weights:
             total_loss = total_loss * float(self.region_weights[region])
-        if self.l2_weight > 0.0 and model is not None:
-            return total_loss + self.l2_weight * self._compute_model_l2(model)
-        return total_loss
+        return self._apply_regularization_penalties(total_loss, model)

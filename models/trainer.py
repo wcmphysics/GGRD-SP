@@ -28,6 +28,7 @@ from models.factory import (
 from models.halo import resolve_effective_halo_radius
 from models.layers import (
     resolve_model_device,
+    validate_non_negative_finite_float,
     validate_odd_kernel_size,
     validate_positive_int,
 )
@@ -83,6 +84,10 @@ def _validate_training_hyperparameters(
     train_defaults = TrainConfig()
     learning_rate = float(cfg.get("learning_rate", train_defaults.learning_rate))
     l2_weight = float(cfg.get("l2_weight", CostConfig().l2_weight))
+    film_l2_weight = validate_non_negative_finite_float(
+        cfg.get("film_l2_weight", CostConfig().film_l2_weight),
+        "film_l2_weight",
+    )
     rel_lr = float(
         cfg.get("relative_learning_rate", FiLMConfig().relative_learning_rate)
     )
@@ -132,6 +137,7 @@ def _validate_training_hyperparameters(
     return {
         "lr": learning_rate,
         "l2_weight": l2_weight,
+        "film_l2_weight": film_l2_weight,
         "use_sched": use_lr_sched,
         "reduce_factor": reduce_factor,
         "sched_patience": sched_patience,
@@ -140,13 +146,17 @@ def _validate_training_hyperparameters(
     }
 
 
-def _setup_loss_criterion(cfg: dict[str, Any], l2_weight: float) -> SpectralLoss:
+def _setup_loss_criterion(
+    cfg: dict[str, Any], l2_weight: float, film_l2_weight: float
+) -> SpectralLoss:
     """Instantiate or configure the SpectralLoss criterion."""
     passed_criterion = cfg.get("criterion")
     if passed_criterion is not None:
         criterion = copy.copy(passed_criterion)
         if "l2_weight" in cfg and hasattr(criterion, "l2_weight"):
             criterion.l2_weight = l2_weight
+        if "film_l2_weight" in cfg and hasattr(criterion, "film_l2_weight"):
+            criterion.film_l2_weight = film_l2_weight
         if "balance_sliding_window_loss" in cfg and hasattr(
             criterion, "balance_sliding_window_loss"
         ):
@@ -154,7 +164,9 @@ def _setup_loss_criterion(cfg: dict[str, Any], l2_weight: float) -> SpectralLoss
                 cfg["balance_sliding_window_loss"]
             )
         return criterion
-    return SpectralLoss(config={**cfg, "l2_weight": l2_weight})
+    return SpectralLoss(
+        config={**cfg, "l2_weight": l2_weight, "film_l2_weight": film_l2_weight}
+    )
 
 
 def _build_sliding_window_train_loader(
@@ -372,6 +384,7 @@ def _package_training_result(
             "batch_size": exec_meta["batch_size"],
             "learning_rate": lr_params["lr"],
             "l2_weight": lr_params["l2_weight"],
+            "film_l2_weight": lr_params["film_l2_weight"],
             "early_stopping_patience": lr_params["patience"],
             "model_type": exec_meta["model_type"],
             "use_sliding_window": exec_meta["use_sw"],
@@ -417,7 +430,9 @@ def train_model_region(
         cfg.get("model")
         or instantiate_model(model_type, seq_len=seq_len, config=cfg)
     ).to(device)
-    criterion = _setup_loss_criterion(cfg, lr_params["l2_weight"])
+    criterion = _setup_loss_criterion(
+        cfg, lr_params["l2_weight"], lr_params["film_l2_weight"]
+    )
     opt_cfg = {
         **cfg,
         "learning_rate": lr_params["lr"],

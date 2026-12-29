@@ -8,7 +8,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from models.film import FiLMGenerator
+from models.film import FiLMGenerator, compute_film_l2_reg
 
 
 class SafeReflectionPad1d(nn.Module):
@@ -161,6 +161,10 @@ class BaseSpectralModel1D(nn.Module):
         """Compute the sum of squared weights for conv layers."""
         return compute_conv1d_l2_reg(self)
 
+    def get_film_l2_regularization(self) -> torch.Tensor:
+        """Compute sum of squared linear weights across unique FiLM modules."""
+        return compute_film_l2_reg(self)
+
     def compute_conv1d_l2_reg(self) -> torch.Tensor:
         """Alias for get_l2_regularization."""
         return compute_conv1d_l2_reg(self)
@@ -301,6 +305,20 @@ def validate_positive_finite_float(val: Any, name: str) -> float:
     num = float(val)
     if not math.isfinite(num) or num <= 0.0:
         raise ValueError(f"{name} must be a finite positive float, got {val!r}.")
+    return num
+
+
+def validate_non_negative_finite_float(val: Any, name: str) -> float:
+    """Validate that a value is a finite non-negative float (not bool)."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(
+            f"{name} must be a finite float >= 0.0, got {val!r}."
+        )
+    num = float(val)
+    if not math.isfinite(num) or num < 0.0:
+        raise ValueError(
+            f"{name} must be a finite float >= 0.0, got {val!r}."
+        )
     return num
 
 

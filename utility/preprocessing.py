@@ -105,16 +105,123 @@ def _build_per_die_region_tuples(
     )
 
 
+def _resolve_fit_split_name(cfg: dict[str, Any]) -> str:
+    """Resolve training split name used for leak-free reference statistics."""
+    raw_prep = cfg.get("preprocessing")
+    prep_split = (
+        raw_prep.get("fit_split") if isinstance(raw_prep, dict) else None
+    )
+    return str(cfg.get("fit_split") or prep_split or "train")
+
+
+def _resolve_optional_source_tool(cfg: dict[str, Any]) -> str | None:
+    """Resolve optional source_tool filter from top-level or global config."""
+    raw_global = cfg.get("global")
+    tool = cfg.get("source_tool")
+    if tool is None and isinstance(raw_global, dict):
+        tool = raw_global.get("source_tool")
+    if tool is None:
+        return None
+    cleaned = str(tool).strip()
+    return cleaned if cleaned else None
+
+
+def _compute_energy_window_midpoint_fallback(
+    ary_energy: np.ndarray,
+    spec_indices: np.ndarray,
+    reg_mask: np.ndarray,
+) -> float:
+    """Compute mean binding-energy window midpoint without reading intensities."""
+    if not reg_mask.any():
+        return 0.0
+    midpoints: list[float] = []
+    for row_idx in spec_indices[reg_mask].tolist():
+        row_e = ary_energy[int(row_idx)]
+        valid_e = row_e[np.isfinite(row_e)]
+        if valid_e.size > 0:
+            midpoints.append(0.5 * float(valid_e[0] + valid_e[-1]))
+    return float(np.mean(midpoints)) if midpoints else 0.0
+
+
+def _compute_single_region_peak_ref(
+    reg_idx: int,
+    reg_indices: np.ndarray,
+    peak_ev: np.ndarray,
+    ary_energy: np.ndarray,
+    spec_indices: np.ndarray,
+    split_vals: np.ndarray | None,
+    fit_split: str,
+    tool_vals: np.ndarray | None,
+    source_tool: str | None,
+) -> float:
+    """Compute leak-free peak reference (eV) for one region index."""
+    reg_mask = reg_indices == reg_idx
+    if not reg_mask.any():
+        raise ValueError(
+            f"Cannot compute peak reference for region_index={reg_idx}: "
+            "no rows found in df_meta."
+        )
+    if split_vals is not None:
+        ref_mask = reg_mask & (split_vals == fit_split)
+    else:
+        ref_mask = reg_mask
+    if source_tool is not None and tool_vals is not None:
+        ref_mask = ref_mask & (tool_vals == source_tool)
+    if ref_mask.any():
+        return float(np.mean(peak_ev[ref_mask]))
+    return _compute_energy_window_midpoint_fallback(
+        ary_energy, spec_indices, reg_mask
+    )
+
+
+def _compute_region_peak_references(
+    df_res: pd.DataFrame,
+    peak_ev: np.ndarray,
+    ary_energy: np.ndarray,
+    num_regions: int,
+    cfg: dict[str, Any],
+) -> tuple[float, ...]:
+    """Compute leak-free per-region peak binding-energy references (eV)."""
+    if df_res.empty or num_regions <= 0:
+        return ()
+    spec_indices = df_res["spectrum_index"].astype(int).to_numpy()
+    reg_indices = df_res["region_index"].astype(int).to_numpy()
+    has_split = "split" in df_res.columns and bool(df_res["split"].notna().any())
+    fit_split = _resolve_fit_split_name(cfg) if has_split else ""
+    split_vals = df_res["split"].to_numpy() if has_split else None
+    source_tool = _resolve_optional_source_tool(cfg)
+    tool_vals = (
+        df_res["tool"].astype(str).to_numpy()
+        if "tool" in df_res.columns
+        else None
+    )
+    return tuple(
+        _compute_single_region_peak_ref(
+            reg_idx,
+            reg_indices,
+            peak_ev,
+            ary_energy,
+            spec_indices,
+            split_vals,
+            fit_split,
+            tool_vals,
+            source_tool,
+        )
+        for reg_idx in range(num_regions)
+    )
+
+
 def _compute_die_peak_positions(
     df_res: pd.DataFrame,
     ary_intensity: np.ndarray,
     ary_energy: np.ndarray,
     num_regions: int,
-) -> None:
-    """Compute per-die major peak binding-energy tuples (eV) per region."""
+    cfg: dict[str, Any] | None = None,
+) -> tuple[float, ...]:
+    """Compute per-die major peak eV tuples and leak-free region references."""
     if df_res.empty:
         df_res["die_peak_positions"] = pd.Series(dtype=object)
-        return
+        return ()
     spec_indices = df_res["spectrum_index"].astype(int).to_numpy()
     peak_ev = estimate_peak_energies_batch(
         ary_intensity[spec_indices], ary_energy[spec_indices]
@@ -129,6 +236,9 @@ def _compute_die_peak_positions(
         )
     df_res["die_peak_positions"] = _build_per_die_region_tuples(
         df_res, peak_ev, num_regions, field_label="die_peak_positions"
+    )
+    return _compute_region_peak_references(
+        df_res, peak_ev, ary_energy, num_regions, cfg or {}
     )
 
 
@@ -383,15 +493,7 @@ def _standardize_if_split_present(
     """Standardize continuous metadata features if split column is valid."""
     if "split" not in df_res.columns or not df_res["split"].notna().any():
         return df_res
-    fit_split = str(
-        cfg.get("fit_split")
-        or (
-            cfg.get("preprocessing", {}).get("fit_split")
-            if isinstance(cfg.get("preprocessing"), dict)
-            else None
-        )
-        or "train"
-    )
+    fit_split = _resolve_fit_split_name(cfg)
     return standardize_metadata_features(
         df_res, config={"fit_split": fit_split}, copy=False
     )
@@ -436,8 +538,8 @@ def preprocess(
     die_index_mapping, num_dies = _compute_die_mappings(df_res)
     tool_index_mapping, num_tools = _compute_tool_mappings(df_res)
     region_index_mapping, num_regions, _ = _compute_region_mappings(df_res)
-    _compute_die_peak_positions(
-        df_res, data.ary_intensity, data.ary_energy, num_regions
+    region_peak_refs = _compute_die_peak_positions(
+        df_res, data.ary_intensity, data.ary_energy, num_regions, cfg
     )
     _compute_die_chemical_composition(df_res, num_regions)
     element_index_mapping, num_elements = _compute_element_mappings(
@@ -457,6 +559,7 @@ def preprocess(
         tool_index_mapping=tool_index_mapping,
         region_index_mapping=region_index_mapping,
         element_index_mapping=element_index_mapping,
+        region_peak_reference_ev=region_peak_refs,
     )
     bundle_out = SpectralDataBundle(
         data.ary_intensity, data.ary_energy, df_res

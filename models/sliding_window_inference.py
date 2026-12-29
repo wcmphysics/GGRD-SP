@@ -6,6 +6,10 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from models.film import (
+    resolve_model_energy_bound_scales,
+    scale_energy_bounds_tensor,
+)
 from models.halo import (
     HaloBounds,
     extract_batched_halo_patches,
@@ -104,13 +108,16 @@ def _attach_patch_energy_bounds(
     reg_bounds = [[float(energy_np[0]), float(energy_np[-1])]] * len(
         batch_starts
     )
-    scale_floor = max(float(getattr(model, "energy_scale_ev", 1000.0)), 1e-6)
-    b_cond["energy_bounds"] = (
-        torch.tensor(bounds, dtype=torch.float32, device=device) / scale_floor
+    e_scale, span_scale = resolve_model_energy_bound_scales(model)
+    b_cond["energy_bounds"] = scale_energy_bounds_tensor(
+        torch.tensor(bounds, dtype=torch.float32, device=device),
+        e_scale,
+        span_scale,
     )
-    b_cond["region_energy_bounds"] = (
-        torch.tensor(reg_bounds, dtype=torch.float32, device=device)
-        / scale_floor
+    b_cond["region_energy_bounds"] = scale_energy_bounds_tensor(
+        torch.tensor(reg_bounds, dtype=torch.float32, device=device),
+        e_scale,
+        span_scale,
     )
 
 
@@ -308,7 +315,7 @@ def _expand_cond_for_patches(
             "Energy-conditioned batched sliding-window inference requires an "
             "explicit energy tensor (energy=None is not allowed)."
         )
-    scale_floor = max(float(getattr(model, "energy_scale_ev", 1000.0)), 1e-6)
+    e_scale, span_scale = resolve_model_energy_bound_scales(model)
     last_idx = e_dev.shape[-1] - 1
     end_indices = [min(s + w_size - 1, last_idx) for s in start_indices]
     patch_bounds = torch.stack(
@@ -317,8 +324,12 @@ def _expand_cond_for_patches(
     reg_bounds = torch.stack(
         [e_dev[:, 0, 0], e_dev[:, 0, -1]], dim=-1
     ).repeat_interleave(n_windows, dim=0)
-    flat_cond["energy_bounds"] = patch_bounds / scale_floor
-    flat_cond["region_energy_bounds"] = reg_bounds / scale_floor
+    flat_cond["energy_bounds"] = scale_energy_bounds_tensor(
+        patch_bounds, e_scale, span_scale
+    )
+    flat_cond["region_energy_bounds"] = scale_energy_bounds_tensor(
+        reg_bounds, e_scale, span_scale
+    )
     return flat_cond
 
 
