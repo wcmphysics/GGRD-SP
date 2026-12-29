@@ -1073,6 +1073,7 @@ visualization:
     normalized_max_intensity: false
     pairing_timeline: false
     prediction_comparison: true
+    ranked_spectrum_comparison: false
     regional_spectrum_distribution: false
     second_stage_comparison: false
     shirley_background: false
@@ -1094,4 +1095,13 @@ visualization:
       train: null
       val: null
       test: null
+    use_original_intensity: false
+  # Bottom/Middle/Top ranked test spectrum triptych settings
+  ranked_spectrum_comparison:
+    die: 0
+    major_element: null
+    measurement_ids:
+      bottom: null
+      middle: null
+      top: null
     use_original_intensity: false

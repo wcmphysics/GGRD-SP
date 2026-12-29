@@ -430,7 +430,7 @@ def _match_comparison_indices(
     matched_indices: dict[str, list[tuple[int, int, int]]],
     meta_pred: pd.DataFrame,
     meas_id: str,
-    die: int,
+    die: int | str,
     regions: list[str],
 ) -> dict[str, list[tuple[int, int, int]]]:
     """Filter precomputed triplets to one source measurement session and die."""

@@ -50,6 +50,9 @@ from visualization.plot_quantification import (
     plot_atomic_percentage_mae,
     plot_shirley_background,
 )
+from visualization.plot_ranked_spectrum_comparison import (
+    plot_ranked_spectrum_comparison,
+)
 from visualization.plot_regional_distribution import (
     plot_regional_spectrum_distribution,
 )
@@ -126,6 +129,7 @@ __all__ = [
     "plot_ratio_t7_reuse_and_residuals",
     "plot_ratio_variance_decomposition",
     "plot_ratio_vs_signed_time_diff",
+    "plot_ranked_spectrum_comparison",
     "plot_regional_spectra",
     "plot_regional_spectrum_distribution",
     "plot_second_stage_atomic_comparison",

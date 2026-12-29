@@ -56,4 +56,5 @@ denoise:
 
 visualization:
   plots:
+    ranked_spectrum_comparison: true
     second_stage_comparison: true

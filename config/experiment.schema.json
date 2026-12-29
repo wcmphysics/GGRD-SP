@@ -2754,6 +2754,19 @@
           "default": true,
           "title": "Prediction Comparison"
         },
+        "ranked_spectrum_comparison": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Ranked Spectrum Comparison"
+        },
         "regional_spectrum_distribution": {
           "anyOf": [
             {
@@ -3063,6 +3076,84 @@
         }
       },
       "title": "QuantificationConfig",
+      "type": "object"
+    },
+    "RankedMeasurementIdsConfig": {
+      "additionalProperties": false,
+      "description": "Optional explicit source or target measurement IDs per rank slot.",
+      "properties": {
+        "bottom": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bottom"
+        },
+        "middle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Middle"
+        },
+        "top": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Top"
+        }
+      },
+      "title": "RankedMeasurementIdsConfig",
+      "type": "object"
+    },
+    "RankedSpectrumComparisonPlotConfig": {
+      "additionalProperties": true,
+      "description": "Configuration for Bottom/Middle/Top ranked test spectrum triptych.",
+      "properties": {
+        "die": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Die",
+          "type": "integer"
+        },
+        "major_element": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Major Element"
+        },
+        "measurement_ids": {
+          "$ref": "#/$defs/RankedMeasurementIdsConfig"
+        },
+        "use_original_intensity": {
+          "default": false,
+          "title": "Use Original Intensity",
+          "type": "boolean"
+        }
+      },
+      "title": "RankedSpectrumComparisonPlotConfig",
       "type": "object"
     },
     "RecipeRegionSpec": {
@@ -4043,6 +4134,9 @@
         },
         "prediction_comparison": {
           "$ref": "#/$defs/PredictionComparisonPlotConfig"
+        },
+        "ranked_spectrum_comparison": {
+          "$ref": "#/$defs/RankedSpectrumComparisonPlotConfig"
         }
       },
       "title": "VisualizationConfig",

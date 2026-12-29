@@ -722,6 +722,7 @@ class VisualizationInputs:
     df_atomic_percentage_samples_1st_on_2nd: pd.DataFrame | None = None
     df_atomic_percentage_samples_2nd: pd.DataFrame | None = None
     df_atomic_comparison_2nd: pd.DataFrame | None = None
+    df_metrics_1st: pd.DataFrame | None = None
     df_metrics_1st_on_2nd: pd.DataFrame | None = None
     df_metrics_2nd: pd.DataFrame | None = None
     df_spectral_comparison_2nd: pd.DataFrame | None = None

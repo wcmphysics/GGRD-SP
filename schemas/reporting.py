@@ -43,6 +43,7 @@ class PlotTogglesConfig(BaseModel):
     normalized_max_intensity: PlotMode = False
     pairing_timeline: PlotMode = False
     prediction_comparison: PlotMode = True
+    ranked_spectrum_comparison: PlotMode = False
     regional_spectrum_distribution: PlotMode = False
     second_stage_comparison: PlotMode = False
     shirley_background: PlotMode = False
@@ -101,6 +102,27 @@ class PredictionComparisonPlotConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+class RankedMeasurementIdsConfig(BaseModel):
+    """Optional explicit source or target measurement IDs per rank slot."""
+
+    bottom: str | None = None
+    middle: str | None = None
+    top: str | None = None
+    model_config = ConfigDict(extra="forbid")
+
+
+class RankedSpectrumComparisonPlotConfig(BaseModel):
+    """Configuration for Bottom/Middle/Top ranked test spectrum triptych."""
+
+    die: int = Field(0, ge=0)
+    major_element: str | None = None
+    measurement_ids: RankedMeasurementIdsConfig = Field(
+        default_factory=RankedMeasurementIdsConfig
+    )
+    use_original_intensity: bool = False
+    model_config = ConfigDict(extra="allow")
+
+
 class AtomicPercentagePlotConfig(BaseModel):
     """Split selection for atomic percentage diagnostic plots."""
 
@@ -118,5 +140,8 @@ class VisualizationConfig(BaseModel):
     )
     prediction_comparison: PredictionComparisonPlotConfig = Field(
         default_factory=PredictionComparisonPlotConfig
+    )
+    ranked_spectrum_comparison: RankedSpectrumComparisonPlotConfig = Field(
+        default_factory=RankedSpectrumComparisonPlotConfig
     )
     model_config = ConfigDict(extra="allow")

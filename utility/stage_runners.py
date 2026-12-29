@@ -626,6 +626,7 @@ def _populate_matched_prediction_indices(
         is_plot_active(plots_cfg["prediction_comparison"])
         or is_plot_active(plots_cfg["regional_spectrum_distribution"])
         or is_plot_active(plots_cfg["second_stage_comparison"])
+        or is_plot_active(plots_cfg["ranked_spectrum_comparison"])
     )
     if not wants_match:
         return
@@ -728,6 +729,7 @@ def prepare_stage14_utility_payloads(
         ),
         df_atomic_percentage_samples_2nd=stage13.df_atomic_samples_2nd,
         df_atomic_comparison_2nd=stage13.df_atomic_comparison_2nd,
+        df_metrics_1st=stage12.df_metrics_1st,
         df_metrics_1st_on_2nd=stage12.df_metrics_1st_on_2nd,
         df_metrics_2nd=stage12.df_metrics_2nd,
         df_spectral_comparison_2nd=stage12.df_spectral_comparison_2nd,

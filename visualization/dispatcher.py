@@ -46,6 +46,9 @@ from visualization.plot_quantification import (
     plot_atomic_percentage_mae,
     plot_shirley_background,
 )
+from visualization.plot_ranked_spectrum_comparison import (
+    plot_ranked_spectrum_comparison,
+)
 from visualization.plot_regional_distribution import (
     plot_regional_spectrum_distribution,
 )
@@ -751,6 +754,85 @@ def _render_second_stage_comparison(
     return rendered
 
 
+def _resolve_ranked_dispatch_payload(
+    inputs: VisualizationInputs,
+) -> tuple[
+    SpectralDataBundle,
+    pd.DataFrame | None,
+    pd.DataFrame | None,
+    pd.DataFrame | None,
+    pd.DataFrame | None,
+    bool,
+] | None:
+    """Resolve 1st-only or 2nd-stage tables for ranked_spectrum_comparison."""
+    has_second = inputs.data_predicted_2nd is not None
+    orig = (
+        (inputs.data_original_2nd or inputs.data_original)
+        if has_second
+        else inputs.data_original
+    )
+    df_at_1st = (
+        inputs.df_atomic_percentage_samples_1st_on_2nd
+        if has_second
+        else inputs.df_atomic_percentage_samples
+    )
+    df_at_2nd = inputs.df_atomic_percentage_samples_2nd if has_second else None
+    missing_second = has_second and (
+        df_at_2nd is None or inputs.matched_prediction_indices_2nd is None
+    )
+    if (
+        inputs.data_predicted is None
+        or inputs.matched_prediction_indices is None
+        or df_at_1st is None
+        or missing_second
+    ):
+        return None
+    df_m1 = inputs.df_metrics_1st_on_2nd if has_second else inputs.df_metrics_1st
+    df_m2 = inputs.df_metrics_2nd if has_second else None
+    return orig, df_at_1st, df_at_2nd, df_m1, df_m2, has_second
+
+
+def _render_ranked_spectrum_comparison(
+    inputs: VisualizationInputs, ctx: DispatchContext
+) -> list[str]:
+    """Render Bottom/Middle/Top ranked test spectrum triptych."""
+    resolved = _resolve_ranked_dispatch_payload(inputs)
+    if resolved is None or inputs.data_predicted is None:
+        warnings.warn(
+            "ranked_spectrum_comparison plot is enabled, but required "
+            "prediction or atomic percentage tables are missing; skipping.",
+            UserWarning,
+            stacklevel=2,
+        )
+        return []
+    orig, df_at_1st, df_at_2nd, df_m1, df_m2, has_second = resolved
+    assert df_at_1st is not None
+    ranked_cfg = ctx.raw_config.get("ranked_spectrum_comparison") or {}
+    plot_cfg: dict[str, Any] = {
+        "die": ranked_cfg.get("die", 0),
+        "major_element": ranked_cfg.get("major_element"),
+        "measurement_ids": dict(ranked_cfg.get("measurement_ids") or {}),
+        "use_original_intensity": ranked_cfg.get(
+            "use_original_intensity", False
+        ),
+        "matched_indices_1st": inputs.matched_prediction_indices,
+        "matched_indices_2nd": inputs.matched_prediction_indices_2nd,
+        "split": "test",
+        "save_path": f"{ctx.output_dir}/ranked_spectrum_comparison_test.png",
+    }
+    plot_ranked_spectrum_comparison(
+        orig,
+        inputs.data_predicted,
+        df_atomic_1st=df_at_1st,
+        data_predicted_2nd=inputs.data_predicted_2nd if has_second else None,
+        df_atomic_2nd=df_at_2nd,
+        df_metrics_1st=df_m1,
+        df_metrics_2nd=df_m2,
+        config=plot_cfg,
+    )
+    return ["ranked_spectrum_comparison"]
+
+
 def _register_builtin_plots() -> None:
     """Populate PLOT_REGISTRY with all core visualization PlotSpecs."""
     builtins = (
@@ -776,6 +858,7 @@ def _register_builtin_plots() -> None:
         ("atomic_percentage_distributions", _render_atomic_percentage_distributions, 240),
         ("atomic_percentage_mae", _render_atomic_percentage_mae, 250),
         ("second_stage_comparison", _render_second_stage_comparison, 260),
+        ("ranked_spectrum_comparison", _render_ranked_spectrum_comparison, 265),
     )
     for name, fn, order in builtins:
         register_plot(PlotSpec(name=name, render_fn=fn, order=order))
