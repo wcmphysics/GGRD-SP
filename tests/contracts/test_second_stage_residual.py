@@ -343,6 +343,36 @@ class TestWaferFiLMAndResNet(unittest.TestCase):
         y = wrapper(x, cond=cond)
         self.assertTrue(torch.allclose(y, x + r, atol=1e-6))
 
+    def test_second_stage_deep_layers_validated_and_forward(self) -> None:
+        """Verify num_layers >= 4 validates cleanly and preserves shape."""
+        from schemas.training import SecondStageTrainConfig
+
+        for n_layers in (4, 5):
+            parsed = SecondStageTrainConfig(num_layers=n_layers, use_film=True)
+            self.assertEqual(parsed.num_layers, n_layers)
+
+        cfg = {
+            "resnet_channel": 8,
+            "num_layers": 5,
+            "kernel_size": 3,
+            "dropout": 0.0,
+            "use_batch_norm": False,
+            "padding_mode": "reflect",
+            "use_film": True,
+            **_base_film_cfg(),
+        }
+        wrapper = ResidualCorrectionWrapper(24, cfg)
+        x = torch.randn(2, 1, 24)
+        cond = prepare_film_condition_tensor(
+            [
+                {"thickness": 3.0, "temperature": 350.0},
+                {"thickness": 5.0, "temperature": 450.0},
+            ],
+            config=cfg,
+        )
+        y = wrapper(x, cond=cond)
+        self.assertEqual(y.shape, x.shape)
+
 
 class TestSecondStageEndToEnd(unittest.TestCase):
     """End-to-end Stage 9B dataset, training, inference, and comparison tests."""

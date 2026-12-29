@@ -647,7 +647,7 @@ class SecondStageTrainConfig(BaseModel):
     """Training hyperparameters for the 2nd-stage residual CNN."""
 
     resnet_channel: int = Field(16, gt=0)
-    num_layers: int = Field(2, ge=1, le=3)
+    num_layers: int = Field(2, ge=1)
     kernel_size: int = Field(5, gt=0)
     dropout: float = Field(0.0, ge=0.0, lt=1.0)
     use_batch_norm: bool = False

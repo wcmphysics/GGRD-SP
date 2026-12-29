@@ -3114,7 +3114,6 @@
         },
         "num_layers": {
           "default": 2,
-          "maximum": 3,
           "minimum": 1,
           "title": "Num Layers",
           "type": "integer"
