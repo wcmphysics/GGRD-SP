@@ -246,6 +246,70 @@ class TestGenerateModelSchematic(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "__MODEL_SCHEMATIC_JSON__"):
                 _GENERATOR._load_html_template(bad_template)
 
+    def test_second_stage_film_parity_and_html_controls(self) -> None:
+        """Payload and HTML template expose all 14 Stage 11 FiLM encode_* flags."""
+        payload = _GENERATOR.build_schematic_payload(_REPO_ROOT)
+        resnet_defaults = payload["models"]["resnet"]["defaults"]
+        primary_encode_keys = {
+            k for k in resnet_defaults["film"] if k.startswith("encode_")
+        }
+        sec_film_defaults = resnet_defaults["second_stage"]["film"]
+        sec_encode_keys = {
+            k for k in sec_film_defaults if k.startswith("encode_")
+        }
+        self.assertEqual(len(primary_encode_keys), 14)
+        self.assertEqual(sec_encode_keys, primary_encode_keys)
+        self.assertTrue(sec_film_defaults["encode_thickness"])
+        self.assertTrue(sec_film_defaults["encode_temperature"])
+        for key in sec_encode_keys - {"encode_thickness", "encode_temperature"}:
+            self.assertFalse(sec_film_defaults[key])
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            exp_path = tmp / "s11_film_override.yaml"
+            exp_path.write_text(
+                "\n".join(
+                    [
+                        "global:",
+                        "  model_type: resnet",
+                        "second_stage:",
+                        "  enabled: true",
+                        "  film:",
+                        "    encode_flux: true",
+                        "    encode_peak_positions: true",
+                        "    hidden_dim: 24",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            html_out = tmp / "schematic.html"
+            with redirect_stdout(io.StringIO()):
+                exit_code = _GENERATOR.main(
+                    [
+                        "--root",
+                        str(_REPO_ROOT),
+                        "--template",
+                        str(_TEMPLATE_PATH),
+                        "--experiment",
+                        str(exp_path),
+                        "--html",
+                        str(html_out),
+                    ]
+                )
+            self.assertEqual(exit_code, 0)
+            html_text = html_out.read_text(encoding="utf-8")
+            self.assertIsNone(_EXTERNAL_URL_RE.search(html_text))
+            self.assertIn("Stage 11 FiLM", html_text)
+            self.assertIn("secondStageFilmFlagsOpen", html_text)
+            self.assertIn("Die (x, y, z)", html_text)
+            match = _DATA_SCRIPT_RE.search(html_text)
+            assert match is not None
+            embedded = json.loads(match.group(1))
+            exp_sec_film = embedded["experiment_preset"]["state"]["second_stage"]["film"]
+            self.assertTrue(exp_sec_film["encode_flux"])
+            self.assertTrue(exp_sec_film["encode_peak_positions"])
+            self.assertEqual(exp_sec_film["hidden_dim"], 24)
+
 
 if __name__ == "__main__":
     unittest.main()

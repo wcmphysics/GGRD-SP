@@ -604,6 +604,281 @@ class TestSecondStageEndToEnd(unittest.TestCase):
             ary_res_unseen[np.isfinite(ary_res_unseen)], 0.0
         )
 
+    def _enrich_bundle_for_all_film_encodings(
+        self, bundle: SpectralDataBundle, quant_cfg: dict[str, Any]
+    ) -> SpectralDataBundle:
+        """Add timestamp, wafer, die coords, and Stage 3 raw quantification."""
+        from utility.quantification import populate_bundle_quantification_columns
+
+        df_meta = bundle.df_meta.copy()
+        n_rows = len(df_meta)
+        base_time = pd.Timestamp("2026-01-01T00:00:00Z")
+        meas_ids = df_meta["measurement_id"].unique()
+        time_map = {
+            mid: base_time + pd.Timedelta(hours=4 * i)
+            for i, mid in enumerate(meas_ids)
+        }
+        df_meta["time"] = df_meta["measurement_id"].map(time_map)
+        df_meta["t7_code"] = "T7_001"
+        df_meta["die_x"] = np.linspace(-75.0, 75.0, n_rows)
+        df_meta["die_y"] = np.linspace(30.0, -30.0, n_rows)
+        df_meta["die_z"] = np.linspace(-1.0, 1.0, n_rows)
+        enriched = SpectralDataBundle(
+            bundle.ary_intensity.copy(), bundle.ary_energy.copy(), df_meta
+        ).validate()
+        return populate_bundle_quantification_columns(
+            enriched, quant_cfg, tier="raw"
+        )
+
+    def _all_enabled_film_overrides(self) -> dict[str, bool]:
+        """Return dict enabling all 14 FiLMConfig encode_* flags."""
+        return {
+            "encode_die": True,
+            "encode_die_position": True,
+            "encode_tool": True,
+            "encode_flux": True,
+            "encode_time": True,
+            "encode_t7_elapsed_time": True,
+            "encode_energy": True,
+            "encode_region": True,
+            "encode_relative_intensity": True,
+            "encode_elements": True,
+            "encode_peak_positions": True,
+            "encode_chemical_composition": True,
+            "encode_thickness": True,
+            "encode_temperature": True,
+        }
+
+    def _make_stage5_and_stage10_for_all_film(
+        self,
+    ) -> tuple[dict[str, Any], Any, SpectralDataBundle]:
+        """Build Stage 5 and quantified Stage 10 bundles with all FiLM cols."""
+        import torch.nn as nn
+
+        from models.inference import predict_spectra
+        from utility.config_loader import load_config
+        from utility.quantification import populate_bundle_quantification_columns
+        from utility.stage_runners import run_stage5_preprocessing
+
+        cfg = load_config("experiments/pmg_2nd_stage.yaml", validate=True)
+        bundle_target, _ = _make_three_material_bundles()
+        bundle_enriched = self._enrich_bundle_for_all_film_encodings(
+            bundle_target, cfg["quantification"]
+        )
+        s5 = run_stage5_preprocessing(bundle_enriched, cfg)
+        stage10_raw = predict_spectra(
+            models={"all": nn.Identity()},
+            data=s5.bundle_standardized,
+            config={
+                "source_tool": "K4",
+                "target_tool": "J5",
+                "clamp_non_negative": True,
+            },
+            encoding_spec=s5.encoding_spec,
+        )
+        stage10_pred = populate_bundle_quantification_columns(
+            stage10_raw, cfg["quantification"], tier="active"
+        )
+        return cfg, s5, stage10_pred
+
+    def test_stage11_all_14_film_encodings_end_to_end(self) -> None:
+        """All 14 FiLMConfig encode_* flags work through Stage 5 -> 10 -> 11."""
+        from models.residual_stage import run_stage11_residual_correction
+
+        base_cfg, s5, stage10_pred = self._make_stage5_and_stage10_for_all_film()
+        spec = s5.encoding_spec
+        expected_in_dim = (
+            spec.num_dies
+            + 2 * spec.num_tools
+            + 3 * spec.num_regions
+            + spec.num_elements
+            + 11
+        )
+        for unified_model in (True, False):
+            with self.subTest(unified_model=unified_model):
+                sec_cfg = {**base_cfg["second_stage"]}
+                sec_cfg["enabled"] = True
+                sec_cfg["unified_model"] = unified_model
+                sec_cfg["train_config"] = {
+                    **sec_cfg["train_config"],
+                    "epochs": 2,
+                    "batch_size": 4,
+                    "verbose": False,
+                    "use_film": True,
+                }
+                sec_cfg["film"] = {
+                    **sec_cfg["film"],
+                    **self._all_enabled_film_overrides(),
+                }
+                s11 = run_stage11_residual_correction(s5, stage10_pred, sec_cfg)
+                self.assertTrue(s11.enabled)
+                self.assertIsNotNone(s11.training_results_2nd)
+                self.assertIsNotNone(s11.bundle_predicted_2nd)
+                assert s11.training_results_2nd is not None
+                assert s11.bundle_predicted_2nd is not None
+                for model in s11.training_results_2nd.models.values():
+                    self.assertEqual(model.film_gen.in_dim, expected_in_dim)
+                pred_arr = s11.bundle_predicted_2nd.ary_intensity
+                self.assertTrue(np.all(np.isfinite(pred_arr)))
+                self.assertGreaterEqual(float(pred_arr.min()), 0.0)
+                none_mask = (
+                    stage10_pred.df_meta["split_2nd_model"] == "none"
+                ).to_numpy()
+                np.testing.assert_allclose(
+                    pred_arr[none_mask], stage10_pred.ary_intensity[none_mask]
+                )
+
+    def test_post_load_film_mutation_and_schema_dict_take_precedence(
+        self,
+    ) -> None:
+        """Canonical second_stage.film overrides stale film_config or works standalone."""
+        from models.residual_stage import run_stage11_residual_correction
+        from schemas.training import SecondStageConfig
+
+        cfg, s5, stage10_pred = self._make_stage5_and_stage10_for_all_film()
+
+        # Mutate canonical second_stage.film without updating stale film_config.
+        sec_mutated = dict(cfg["second_stage"])
+        sec_mutated["train_config"] = {
+            **sec_mutated["train_config"],
+            "epochs": 1,
+            "batch_size": 4,
+            "verbose": False,
+        }
+        sec_mutated["film"] = {
+            **sec_mutated["film"],
+            "encode_flux": True,
+            "encode_time": True,
+            "encode_t7_elapsed_time": True,
+            "encode_energy": True,
+            "encode_relative_intensity": True,
+            "encode_peak_positions": True,
+            "encode_chemical_composition": True,
+        }
+        s11_mut = run_stage11_residual_correction(s5, stage10_pred, sec_mutated)
+        assert s11_mut.training_results_2nd is not None
+        expected_mut_dim = 2 + 1 + 1 + 1 + 2 + 1 + s5.encoding_spec.num_regions * 2
+        self.assertEqual(
+            s11_mut.training_results_2nd.models["all"].film_gen.in_dim,
+            expected_mut_dim,
+        )
+
+        # Direct SecondStageConfig().model_dump() has no film_config key.
+        sec_direct = SecondStageConfig(
+            enabled=True,
+            unified_model=True,
+            splitting=cfg["second_stage"]["splitting"],
+        ).model_dump()
+        sec_direct["train_config"]["epochs"] = 1
+        sec_direct["train_config"]["batch_size"] = 4
+        sec_direct["train_config"]["verbose"] = False
+        sec_direct["film"]["encode_energy"] = True
+        sec_direct["quantification"] = cfg["quantification"]
+        s11_dir = run_stage11_residual_correction(s5, stage10_pred, sec_direct)
+        assert s11_dir.training_results_2nd is not None
+        self.assertEqual(
+            s11_dir.training_results_2nd.models["all"].film_gen.in_dim, 4
+        )
+
+    def test_standalone_encode_region_derives_index_without_mutating_columns(
+        self,
+    ) -> None:
+        """Standalone encode_region=True derives region_index and preserves columns."""
+        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        self.assertNotIn("region_index", bundle_pred_1st.df_meta.columns)
+        orig_cols = list(bundle_pred_1st.df_meta.columns)
+        sec_cfg: dict[str, Any] = {
+            "unified_model": True,
+            "train_config": {
+                "resnet_channel": 8,
+                "num_layers": 2,
+                "kernel_size": 3,
+                "dropout": 0.0,
+                "use_batch_norm": False,
+                "padding_mode": "reflect",
+                "use_film": True,
+                "learning_rate": 0.005,
+                "epochs": 1,
+                "batch_size": 4,
+                "patience": 5,
+                "verbose": False,
+            },
+            "film": {
+                **_base_film_cfg(
+                    encode_region=True,
+                    encode_thickness=False,
+                    encode_temperature=False,
+                ),
+                "num_regions": None,
+            },
+            "prediction": {"clamp_non_negative": True},
+        }
+        datasets = build_second_stage_datasets(
+            bundle_target, bundle_pred_1st, config=sec_cfg
+        )
+        criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
+        res = train_second_stage_models(datasets, criterion, config=sec_cfg)
+        self.assertEqual(res.models["all"].film_gen.in_dim, 2)
+        bundle_pred_2nd, _ = predict_second_stage_spectra(
+            res.models,
+            bundle_pred_1st,
+            config={**sec_cfg["prediction"], "film": sec_cfg["film"]},
+        )
+        self.assertEqual(list(bundle_pred_2nd.df_meta.columns), orig_cols)
+
+    def test_standalone_region_index_handles_alphabetically_earlier_unseen(
+        self,
+    ) -> None:
+        """Standalone num_regions covers unseen regions sorting before trained ones."""
+        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        df_pred = bundle_pred_1st.df_meta.copy()
+        extra_row = df_pred.iloc[[0]].copy()
+        extra_row["region"] = "C1s"
+        extra_row["split_2nd_model"] = "test"
+        extra_row["spectrum_index"] = len(df_pred)
+        df_pred_ext = pd.concat([df_pred, extra_row], ignore_index=True)
+        ary_int_ext = np.vstack(
+            [bundle_pred_1st.ary_intensity, bundle_pred_1st.ary_intensity[:1]]
+        )
+        ary_e_ext = np.vstack(
+            [bundle_pred_1st.ary_energy, bundle_pred_1st.ary_energy[:1]]
+        )
+        bundle_ext = SpectralDataBundle(
+            ary_int_ext, ary_e_ext, df_pred_ext
+        ).validate()
+        sec_cfg: dict[str, Any] = {
+            "unified_model": True,
+            "train_config": {
+                "resnet_channel": 8,
+                "num_layers": 2,
+                "kernel_size": 3,
+                "dropout": 0.0,
+                "use_batch_norm": False,
+                "padding_mode": "reflect",
+                "use_film": True,
+                "learning_rate": 0.005,
+                "epochs": 1,
+                "batch_size": 4,
+                "patience": 5,
+                "verbose": False,
+            },
+            "film": {
+                **_base_film_cfg(
+                    encode_region=True,
+                    encode_thickness=False,
+                    encode_temperature=False,
+                ),
+                "num_regions": None,
+            },
+            "prediction": {"clamp_non_negative": True},
+        }
+        datasets = build_second_stage_datasets(
+            bundle_target, bundle_ext, config=sec_cfg
+        )
+        criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
+        res = train_second_stage_models(datasets, criterion, config=sec_cfg)
+        self.assertEqual(res.models["all"].film_gen.in_dim, 3)
+
 
 if __name__ == "__main__":
     unittest.main()
