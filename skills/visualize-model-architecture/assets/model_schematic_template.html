@@ -591,7 +591,7 @@
 
     const FILM_FLAG_LABELS = [
       ["encode_die", "Die ID"],
-      ["encode_die_position", "Die (x, y)"],
+      ["encode_die_position", "Die (x, y, z)"],
       ["encode_tool", "Tool"],
       ["encode_region", "Region"],
       ["encode_elements", "Elements"],
@@ -617,6 +617,7 @@
       cameraMode: "3d",
       theme: "light",
       filmFlagsOpen: false,
+      secondStageFilmFlagsOpen: false,
       listErrors: {},
       scene: { nodes: [], containers: [], edges: [], bounds: null },
       camera: {
@@ -749,6 +750,14 @@
       if (ss.enabled && ss.train_config.use_film && ss.train_config.num_layers < 2) {
         ss.train_config.num_layers = 2;
       }
+      if (tc.use_film && countActiveFilmInputDim(fc).length === 0) {
+        warnings.push("Primary FiLM has use_film=true, but all encode_* flags are disabled.");
+      }
+      if (ss.enabled && ss.train_config.use_film && countActiveFilmInputDim(ss.film).length === 0) {
+        warnings.push(
+          "Stage 11 FiLM has use_film=true, but all second_stage.film encode_* flags are disabled."
+        );
+      }
       if (ds.stride > ds.window_size) {
         ds.stride = ds.window_size;
       }
@@ -801,11 +810,11 @@
       return true;
     }
 
-    function countActiveFilmInputDim() {
-      const fc = appState.cfg.film;
+    function countActiveFilmInputDim(filmCfg = appState.cfg.film) {
+      const fc = filmCfg;
       const specs = [
         ["encode_die", "N (dies)"],
-        ["encode_die_position", "2"],
+        ["encode_die_position", "3"],
         ["encode_tool", "2×T"],
         ["encode_region", "R"],
         ["encode_elements", "E"],
@@ -3345,6 +3354,7 @@
       if (ss.enabled) {
         const stc = ss.train_config;
         const sfc = ss.film;
+        const s11ActiveFeats = countActiveFilmInputDim(sfc);
         const r2 = gb.placeContainer(
           "stage11_res",
           "Stage 11 Residual",
@@ -3357,10 +3367,12 @@
             channels: stc.resnet_channel,
             seqLen: baseLen,
             tone: "residual2nd",
-            role: "Optional 2nd-stage shortcut-free ResNet1D correcting wafer thickness/temperature residuals: I_pred_1 + r_pred.",
+            role: "Optional 2nd-stage shortcut-free ResNet1D correcting residuals with configurable FiLMConfig encodings: I_pred_1 + r_pred.",
             ops: [
               `ResNet1D(${stc.num_layers}L, ${stc.resnet_channel}ch, k=${stc.kernel_size}, shortcut=False)`,
-              ...(stc.use_film ? [`Wafer FiLM (thickness=${sfc.encode_thickness}, temp=${sfc.encode_temperature})`] : []),
+              ...(stc.use_film
+                ? [`Stage 11 FiLM (${s11ActiveFeats.length} active encode_* flags)`]
+                : []),
               "Output = I_pred_1 + r_pred",
             ],
             params: {
@@ -3406,26 +3418,113 @@
         );
         gb.addEdge(prevId, r2.entryId, "residual_2nd");
         if (stc.use_film) {
+          const savedS11CursorX = gb.getCursorX();
           const r2Anchor = r2.container || r2.node;
-          gb.addNode({
-            id: "s11_film_gen",
-            title: "Wafer FiLM",
-            subtitle: `${sfc.hidden_dim}w · T/d`,
-            tone: "film",
-            x: r2Anchor.x,
-            y: 0,
-            z: r2Anchor.z + r2Anchor.dz / 2 + 102,
-            dx: 108,
-            dy: 40,
-            dz: 40,
-            role: "Dedicated Stage 11 FiLMGenerator encoding wafer thickness & temperature.",
-            ops: [
-              `thickness=${sfc.encode_thickness}, temperature=${sfc.encode_temperature}`,
-              `${sfc.num_hidden_layers} × Linear(${sfc.hidden_dim}) → γ, β`,
-            ],
-            params: { hidden_dim: sfc.hidden_dim, num_hidden_layers: sfc.num_hidden_layers },
-          });
-          gb.addEdge("s11_film_gen", r2.expanded ? "s11_l_0" : "stage11_res", "film", "γ,β");
+          const s11RailZ = r2Anchor.z + r2Anchor.dz / 2 + 115;
+          const s11Film = gb.placeContainer(
+            "s11_film_gen",
+            "Stage 11 FiLM",
+            `${sfc.num_hidden_layers}L · ${sfc.hidden_dim}w · affine γ,β`,
+            {
+              childCount: 3,
+              y: 0,
+              macroDx: 138,
+              macroDy: 46,
+              macroDz: 48,
+              tone: "film",
+              role: "Dedicated Stage 11 FiLMGenerator supporting all 14 FiLMConfig metadata encodings (defaults to thickness & temperature).",
+              ops: [
+                `Pack [${s11ActiveFeats.join(", ") || "none"}]`,
+                `${sfc.num_hidden_layers} × Linear(${sfc.hidden_dim}) + ReLU`,
+                "γ = 1 + Linear(h), β = Linear(h)",
+              ],
+              params: {
+                active_features: s11ActiveFeats.length,
+                hidden_dim: sfc.hidden_dim,
+                num_hidden_layers: sfc.num_hidden_layers,
+                relative_learning_rate: sfc.relative_learning_rate,
+                mode: "affine γ,β",
+              },
+            },
+            (c) => {
+              gb.placeSequential(
+                {
+                  id: "s11_fg_pack",
+                  parentId: c.parentId,
+                  title: "Cond Pack",
+                  subtitle: `${s11ActiveFeats.length} feats`,
+                  tone: "film",
+                  y: 0,
+                  dx: 90,
+                  dy: 40,
+                  dz: 38,
+                  ops: s11ActiveFeats.length ? s11ActiveFeats : ["No flags enabled!"],
+                  role: "Packs enabled Stage 11 metadata tensors without target leakage.",
+                },
+                28
+              );
+              gb.placeSequential(
+                {
+                  id: "s11_fg_mlp",
+                  parentId: c.parentId,
+                  title: "FiLM MLP",
+                  subtitle: `${sfc.num_hidden_layers}×${sfc.hidden_dim}`,
+                  tone: "film",
+                  y: 0,
+                  dx: 90,
+                  dy: 42,
+                  dz: 38,
+                  ops: [`${sfc.num_hidden_layers} × [Linear(${sfc.hidden_dim}) + ReLU]`],
+                  role: "Shared dense conditioning trunk for Stage 11 residual CNN.",
+                },
+                28
+              );
+              gb.placeSequential(
+                {
+                  id: "s11_fg_head",
+                  parentId: c.parentId,
+                  title: "γ / β Heads",
+                  subtitle: "zero-init",
+                  tone: "film",
+                  y: 0,
+                  dx: 104,
+                  dy: 40,
+                  dz: 38,
+                  ops: ["γ = 1 + Linear(h), β = Linear(h)"],
+                  role: "Zero-initialized so initial pass is exact identity.",
+                },
+                16
+              );
+              gb.addEdge("s11_fg_pack", "s11_fg_mlp", "film");
+              gb.addEdge("s11_fg_mlp", "s11_fg_head", "film");
+              return { entryId: "s11_fg_pack", exitId: "s11_fg_head" };
+            },
+            0
+          );
+          const s11ShiftX = s11Film.container
+            ? r2Anchor.x - s11Film.container.x
+            : r2Anchor.x - s11Film.node.x;
+          if (s11Film.container) {
+            s11Film.container.x += s11ShiftX;
+            s11Film.container.z += s11RailZ;
+            gb.nodes.filter((n) => n.parentId === "s11_film_gen").forEach((n) => {
+              n.x += s11ShiftX;
+              n.z += s11RailZ;
+            });
+          } else {
+            s11Film.node.x += s11ShiftX;
+            s11Film.node.z += s11RailZ;
+          }
+          gb.setCursorX(savedS11CursorX);
+
+          const s11FilmSrc = s11Film.expanded ? "s11_fg_head" : "s11_film_gen";
+          if (r2.expanded) {
+            for (let i = 0; i < stc.num_layers - 1; i += 1) {
+              gb.addEdge(s11FilmSrc, `s11_l_${i}`, "film", "γ,β");
+            }
+          } else {
+            gb.addEdge(s11FilmSrc, "stage11_res", "film", "γ,β");
+          }
         }
         const add2 = gb.placeSequential(
           {
@@ -4656,10 +4755,32 @@
       addToggleRow(secS11, "second_stage.enabled", ss.enabled, (v) => { ss.enabled = v; });
       if (ss.enabled) {
         const stc = ss.train_config;
+        const sfc = ss.film;
         addStepperRow(secS11, "num_layers", stc.num_layers, { min: stc.use_film ? 2 : 1, max: 3, step: 1 }, (v) => { stc.num_layers = v; });
         addStepperRow(secS11, "resnet_channel", stc.resnet_channel, { min: 4, max: 64, step: 4 }, (v) => { stc.resnet_channel = v; });
         addStepperRow(secS11, "kernel_size", stc.kernel_size, { min: 3, max: 11, step: 2, odd: true }, (v) => { stc.kernel_size = v; });
-        addToggleRow(secS11, "use_film (wafer)", stc.use_film, (v) => { stc.use_film = v; });
+        addToggleRow(secS11, "use_film", stc.use_film, (v) => { stc.use_film = v; });
+        if (stc.use_film) {
+          addStepperRow(secS11, "hidden_dim", sfc.hidden_dim, { min: 4, max: 128, step: 4 }, (v) => { sfc.hidden_dim = v; });
+          addStepperRow(secS11, "num_hidden_layers", sfc.num_hidden_layers, { min: 1, max: 6, step: 1 }, (v) => { sfc.num_hidden_layers = v; });
+          const s11ToggleBtn = hEl("button", {
+            text: `${appState.secondStageFilmFlagsOpen ? "▾" : "▸"} encode_* flags (${countActiveFilmInputDim(sfc).length})`,
+            on: { click: () => { appState.secondStageFilmFlagsOpen = !appState.secondStageFilmFlagsOpen; renderSidebar(); } },
+          });
+          secS11.appendChild(s11ToggleBtn);
+          if (appState.secondStageFilmFlagsOpen) {
+            const s11Grid = hEl("div", { class: "film-flags" });
+            FILM_FLAG_LABELS.forEach(([k, lbl]) => {
+              const cb = hEl("input", {
+                type: "checkbox",
+                on: { change: (e) => { sfc[k] = e.target.checked; onConfigChanged(); } },
+              });
+              cb.checked = Boolean(sfc[k]);
+              s11Grid.appendChild(hEl("label", { class: "flag-item" }, [cb, lbl]));
+            });
+            secS11.appendChild(s11Grid);
+          }
+        }
       }
       side.appendChild(secS11);
     }
@@ -4938,6 +5059,14 @@
           `    dropout: ${formatYamlValue(ss.train_config.dropout)}`,
           `    use_film: ${formatYamlValue(ss.train_config.use_film)}`
         );
+        if (ss.train_config.use_film) {
+          lines.push(
+            "  film:",
+            `    hidden_dim: ${ss.film.hidden_dim}`,
+            `    num_hidden_layers: ${ss.film.num_hidden_layers}`
+          );
+          FILM_FLAG_LABELS.forEach(([k]) => lines.push(`    ${k}: ${formatYamlValue(Boolean(ss.film[k]))}`));
+        }
       }
       return lines.join("\n") + "\n";
     }
