@@ -252,6 +252,8 @@ def _inject_model_and_training_settings(
             )
             if isinstance(cost, dict) and "l2_weight" in cost:
                 train_cfg.setdefault("l2_weight", cost["l2_weight"])
+            if isinstance(cost, dict) and "film_l2_weight" in cost:
+                train_cfg.setdefault("film_l2_weight", cost["film_l2_weight"])
             _set_if_none(train_cfg, "seed", global_seed)
 
     prediction = resolved.setdefault("prediction", {})

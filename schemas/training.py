@@ -33,9 +33,25 @@ class CostConfig(BaseModel):
     w_shape: float = Field(0.0, ge=0.0)
     w_gradient: float = Field(0.0, ge=0.0)
     l2_weight: float = Field(1e-6, ge=0.0)
+    film_l2_weight: float = Field(1e-5, ge=0.0)
     normalized_by_target_max: bool = True
     balance_sliding_window_loss: bool = True
     model_config = ConfigDict(extra="allow")
+
+    @field_validator("film_l2_weight", mode="before")
+    @classmethod
+    def validate_film_l2_weight(cls, val: Any) -> float:
+        """Reject booleans, non-numeric, non-finite, and negative weights."""
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            raise ValueError(
+                f"cost.film_l2_weight must be a finite float >= 0, got {val!r}."
+            )
+        weight = float(val)
+        if not math.isfinite(weight) or weight < 0.0:
+            raise ValueError(
+                f"cost.film_l2_weight must be a finite float >= 0, got {val!r}."
+            )
+        return weight
 
 
 class FiLMConfig(BaseModel):
@@ -63,6 +79,8 @@ class FiLMConfig(BaseModel):
     temperature_scale_c: float = Field(1000.0, gt=0.0)
     t7_elapsed_time_scale_hours: float = Field(24.0, gt=0.0)
     energy_scale_ev: float = Field(1000.0, gt=0.0)
+    energy_span_scale_ev: float = Field(10.0, gt=0.0)
+    peak_shift_scale_ev: float = Field(1.0, gt=0.0)
     hidden_dim: int = Field(32, gt=0)
     num_hidden_layers: int = Field(2, ge=1)
     relative_learning_rate: float = Field(0.1, gt=0.0)
@@ -82,6 +100,8 @@ class FiLMConfig(BaseModel):
         "die_position_scale_mm",
         "die_z_scale_mm",
         "t7_elapsed_time_scale_hours",
+        "energy_span_scale_ev",
+        "peak_shift_scale_ev",
         mode="before",
     )
     @classmethod

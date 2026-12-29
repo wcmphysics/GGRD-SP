@@ -1017,6 +1017,12 @@
           "title": "L2 Weight",
           "type": "number"
         },
+        "film_l2_weight": {
+          "default": 1e-05,
+          "minimum": 0.0,
+          "title": "Film L2 Weight",
+          "type": "number"
+        },
         "normalized_by_target_max": {
           "default": true,
           "title": "Normalized By Target Max",
@@ -1905,6 +1911,18 @@
           "default": 1000.0,
           "exclusiveMinimum": 0.0,
           "title": "Energy Scale Ev",
+          "type": "number"
+        },
+        "energy_span_scale_ev": {
+          "default": 10.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Energy Span Scale Ev",
+          "type": "number"
+        },
+        "peak_shift_scale_ev": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Peak Shift Scale Ev",
           "type": "number"
         },
         "hidden_dim": {

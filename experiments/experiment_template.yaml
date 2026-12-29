@@ -389,6 +389,8 @@ cost:
   w_gradient: 0.0
   # L2 weight decay regularization coefficient (>= 0)
   l2_weight: 1.0e-06
+  # L2 weight decay regularization coefficient for FiLM linear weights (>= 0)
+  film_l2_weight: 1.0e-05
   # Normalize spectrum error by target peak intensity before averaging
   normalized_by_target_max: true
   # Weight SW patch points by M_mean / (N_region * overlap_count)
@@ -613,6 +615,10 @@ film:
   t7_elapsed_time_scale_hours: 24.0
   # Binding energy scaling divisor (eV) (> 0)
   energy_scale_ev: 1000.0
+  # Binding energy window span scaling divisor (eV) (> 0)
+  energy_span_scale_ev: 10.0
+  # Per-region centered peak shift scaling divisor (eV) (> 0)
+  peak_shift_scale_ev: 1.0
   # Hidden width of the FiLM conditioning MLP (> 0)
   hidden_dim: 32
   # Number of hidden layers in the FiLM MLP (>= 1)
@@ -1026,6 +1032,8 @@ second_stage:
     temperature_scale_c: 1000.0
     t7_elapsed_time_scale_hours: 24.0
     energy_scale_ev: 1000.0
+    energy_span_scale_ev: 10.0
+    peak_shift_scale_ev: 1.0
     hidden_dim: 16
     num_hidden_layers: 2
     relative_learning_rate: 0.1
@@ -1035,6 +1043,7 @@ second_stage:
     w_shape: 0.0
     w_gradient: 0.0
     l2_weight: 1.0e-05
+    film_l2_weight: 1.0e-05
     normalized_by_target_max: true
     balance_sliding_window_loss: true
   # Inference settings for Stage 11

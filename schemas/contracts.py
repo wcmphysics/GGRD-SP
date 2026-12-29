@@ -326,10 +326,11 @@ class DatasetEncodingSpec:
     tool_index_mapping: dict[str, int]
     region_index_mapping: dict[str, int]
     element_index_mapping: dict[str, int]
+    region_peak_reference_ev: tuple[float, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Return dictionary of encoding counts and index mappings."""
-        return {
+        out: dict[str, Any] = {
             "num_dies": self.num_dies,
             "num_tools": self.num_tools,
             "num_regions": self.num_regions,
@@ -339,6 +340,11 @@ class DatasetEncodingSpec:
             "region_index_mapping": dict(self.region_index_mapping),
             "element_index_mapping": dict(self.element_index_mapping),
         }
+        if self.region_peak_reference_ev:
+            out["region_peak_reference_ev"] = tuple(
+                self.region_peak_reference_ev
+            )
+        return out
 
     def merge_into(self, cfg: dict[str, Any] | None) -> dict[str, Any]:
         """Return a shallow copy of cfg enriched with encoding fields."""

@@ -9,6 +9,7 @@ bayesian_opt:
   output_directory: "output"
 cost:
   balance_sliding_window_loss: true
+  film_l2_weight: 1.0e-05
   l2_weight: 1.0e-06
   normalized_by_target_max: true
   w_gradient: 0.0
@@ -42,8 +43,10 @@ film:
   encode_time: true
   encode_tool: true
   energy_scale_ev: 1000.0
+  energy_span_scale_ev: 10.0
   hidden_dim: 32
   num_hidden_layers: 2
+  peak_shift_scale_ev: 1.0
   relative_learning_rate: 0.1
   t7_elapsed_time_scale_hours: 24.0
   temperature_offset_c: 400.0
@@ -121,6 +124,7 @@ quantification:
 second_stage:
   cost:
     balance_sliding_window_loss: true
+    film_l2_weight: 1.0e-05
     l2_weight: 1.0e-05
     normalized_by_target_max: true
     w_gradient: 0.0
@@ -146,8 +150,10 @@ second_stage:
     encode_time: false
     encode_tool: false
     energy_scale_ev: 1000.0
+    energy_span_scale_ev: 10.0
     hidden_dim: 16
     num_hidden_layers: 2
+    peak_shift_scale_ev: 1.0
     relative_learning_rate: 0.1
     t7_elapsed_time_scale_hours: 24.0
     temperature_offset_c: 400.0
