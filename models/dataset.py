@@ -1201,6 +1201,21 @@ def _make_bundle_pair_dataset(
     )
 
 
+def _ensure_pair_region_index(
+    df_active: pd.DataFrame, df_full: pd.DataFrame
+) -> tuple[pd.DataFrame, dict[str, int] | None]:
+    """Populate deterministic region_index on df_active when absent."""
+    if "region" not in df_full.columns:
+        return df_active, None
+    unique_regs = sorted(df_full["region"].dropna().astype(str).unique())
+    reg_map = {r: i for i, r in enumerate(unique_regs)}
+    if "region_index" in df_active.columns:
+        return df_active, reg_map
+    df_out = df_active.copy()
+    df_out["region_index"] = df_out["region"].astype(str).map(reg_map)
+    return df_out, reg_map
+
+
 def build_pair_datasets_for_split_column(
     bundle_x: SpectralDataBundle,
     bundle_y: SpectralDataBundle,
@@ -1224,6 +1239,7 @@ def build_pair_datasets_for_split_column(
             f"No paired rows found with {split_col!r} in "
             "['train', 'val', 'test']."
         )
+    df_active, reg_map = _ensure_pair_region_index(df_active, df_x)
 
     target_lookup = _build_target_row_lookup(bundle_y.df_meta)
     groups = (
@@ -1289,6 +1305,7 @@ def build_pair_datasets_for_split_column(
             sliding_stride_points=seq_len,
             full_spectrum_length=seq_len,
             regions=regions,
+            region_index_mapping=reg_map,
             spectrum_lengths=spectrum_lengths,
         )
     if not bundles:

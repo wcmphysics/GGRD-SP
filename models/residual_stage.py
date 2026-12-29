@@ -1,9 +1,10 @@
 """Stage 11 residual correction modeling module for GGRD-SP.
 
 Trains a low-capacity 1-3 layer CNN (ResNet1D with shortcut=False) on
-1st-model predictions I_pred_1 and wafer metadata (thickness, temperature)
-to predict the residual r = I_target - I_pred_1 using reconstructed-spectrum
-loss L(I_pred_1 + r_pred, I_target).
+1st-model predictions I_pred_1 and configurable FiLMConfig metadata encodings
+(all 14 encode_* options supported; wafer thickness and temperature enabled by
+default) to predict the residual r = I_target - I_pred_1 using
+reconstructed-spectrum loss L(I_pred_1 + r_pred, I_target).
 """
 
 import warnings
@@ -214,6 +215,79 @@ def _train_single_residual_model(
     return model, history, best_loss
 
 
+def _infer_dataset_num_regions(datasets: Mapping[str, DatasetBundle]) -> int:
+    """Infer standalone num_regions covering all mapped or trained indices."""
+    mapped_sizes = [
+        len(ds.region_index_mapping)
+        for ds in datasets.values()
+        if ds.region_index_mapping
+    ]
+    if mapped_sizes:
+        return max(mapped_sizes)
+    if "all" in datasets and datasets["all"].regions:
+        return len(datasets["all"].regions)
+    return len(datasets)
+
+
+def _extract_second_stage_film_cfg(
+    cfg: Mapping[str, Any],
+    datasets: Mapping[str, DatasetBundle] | None = None,
+    encoding_spec: DatasetEncodingSpec | None = None,
+) -> dict[str, Any]:
+    """Resolve Stage 11 FiLM config, preferring canonical 'film' over 'film_config'."""
+    raw_film_config = cfg.get("film_config")
+    film_cfg: dict[str, Any] = (
+        dict(raw_film_config) if isinstance(raw_film_config, Mapping) else {}
+    )
+    raw_film = cfg.get("film")
+    if isinstance(raw_film, Mapping):
+        prev_num_regions = film_cfg.get("num_regions")
+        film_cfg.update(dict(raw_film))
+        if film_cfg.get("num_regions") is None and prev_num_regions is not None:
+            film_cfg["num_regions"] = prev_num_regions
+    if encoding_spec is not None:
+        return encoding_spec.merge_into(film_cfg)
+    if datasets and film_cfg.get("num_regions") is None:
+        film_cfg["num_regions"] = _infer_dataset_num_regions(datasets)
+    return film_cfg
+
+
+def _prepare_second_stage_predict_cfg(
+    config: dict[str, Any] | None,
+    encoding_spec: DatasetEncodingSpec | None,
+) -> dict[str, Any]:
+    """Enrich Stage 11 prediction config with encoding_spec and resolved FiLM."""
+    cfg = (
+        encoding_spec.merge_into(config)
+        if encoding_spec is not None
+        else dict(config or {})
+    )
+    if cfg.get("film") is not None or cfg.get("film_config") is not None:
+        cfg["film_config"] = _extract_second_stage_film_cfg(
+            cfg, encoding_spec=encoding_spec
+        )
+    return cfg
+
+
+def _ensure_active_region_index(
+    df_active: pd.DataFrame,
+    df_full: pd.DataFrame,
+    cfg: Mapping[str, Any],
+) -> pd.DataFrame:
+    """Populate region_index on active slice only to preserve stage columns."""
+    if "region_index" in df_active.columns or "region" not in df_full.columns:
+        return df_active
+    raw_map = cfg.get("region_index_mapping")
+    if isinstance(raw_map, Mapping) and raw_map:
+        reg_map = {str(k): int(v) for k, v in raw_map.items()}
+    else:
+        unique_regs = sorted(df_full["region"].dropna().astype(str).unique())
+        reg_map = {r: i for i, r in enumerate(unique_regs)}
+    df_out = df_active.copy()
+    df_out["region_index"] = df_out["region"].astype(str).map(reg_map)
+    return df_out
+
+
 def train_second_stage_models(
     datasets: dict[str, DatasetBundle],
     criterion: SpectralLoss,
@@ -223,11 +297,8 @@ def train_second_stage_models(
     """Train Stage 11 residual correction models without Bayesian opt."""
     cfg = config or {}
     base_train_cfg = dict(cfg.get("train_config") or cfg)
-    raw_film_cfg = cfg.get("film_config")
-    film_cfg = (
-        encoding_spec.merge_into(raw_film_cfg)
-        if encoding_spec is not None
-        else dict(raw_film_cfg or {})
+    film_cfg = _extract_second_stage_film_cfg(
+        cfg, datasets=datasets, encoding_spec=encoding_spec
     )
     train_cfg = (
         encoding_spec.merge_into(base_train_cfg)
@@ -435,11 +506,7 @@ def predict_second_stage_spectra(
     Rows with ``split_2nd_model == "none"`` retain their 1st-model prediction
     with zero residual.
     """
-    cfg = (
-        encoding_spec.merge_into(config)
-        if encoding_spec is not None
-        else dict(config or {})
-    )
+    cfg = _prepare_second_stage_predict_cfg(config, encoding_spec)
     clamp_non_negative = bool(cfg.get("clamp_non_negative", True))
     df_meta = bundle_pred_1st.df_meta.copy()
     if "split_2nd_model" not in df_meta.columns:
@@ -453,7 +520,9 @@ def predict_second_stage_spectra(
     )
 
     active_mask = df_meta["split_2nd_model"].isin(["train", "val", "test"])
-    df_active = df_meta[active_mask]
+    df_active = _ensure_active_region_index(
+        df_meta[active_mask], df_meta, cfg
+    )
     behavior, is_unified, trained_regions = (
         _resolve_second_stage_unseen_config(models_2nd, df_active, cfg)
     )
@@ -645,8 +714,12 @@ def run_stage11_residual_correction(
         config=sec_cfg,
         encoding_spec=stage5.encoding_spec,
     )
+    resolved_film_cfg = _extract_second_stage_film_cfg(
+        sec_cfg, datasets=datasets_2nd, encoding_spec=stage5.encoding_spec
+    )
     pred_2nd_cfg = {
         **sec_cfg["prediction"],
+        "film_config": resolved_film_cfg,
         "trained_regions": results_2nd.trained_regions,
         "bundle_target": stage5.bundle_normalized,
     }

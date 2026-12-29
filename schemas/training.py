@@ -684,7 +684,7 @@ class SecondStageTrainConfig(BaseModel):
 
 
 def _default_second_stage_film() -> FiLMConfig:
-    """Build default FiLM config for Stage 9B (thickness/temp only)."""
+    """Build default Stage 11 FiLMConfig (all 14 encodings supported; thickness/temp active)."""
     return FiLMConfig(
         encode_die=False,
         encode_die_position=False,

@@ -992,7 +992,7 @@ second_stage:
     # LR scheduler type: "plateau" or "cosine"
     scheduler_type: "plateau"
     verbose: true
-  # Stage 11 FiLM conditioning (defaults to thickness & temperature only)
+  # Stage 11 FiLM conditioning (supports all 14 encode_* flags; defaults to thickness & temperature)
   film:
     encode_die: false
     encode_die_position: false
