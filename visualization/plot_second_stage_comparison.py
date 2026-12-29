@@ -6,6 +6,9 @@ from typing import Any
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.colors import to_rgb
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 
 from schemas.bundle import SpectralDataBundle
 from visualization.common import (
@@ -28,8 +31,27 @@ __all__ = [
 ]
 
 _SPLIT_ORDER: tuple[str, ...] = ("train", "val", "test")
+_SPLIT_SHORT_LABELS: dict[str, str] = {"train": "Tr", "val": "Val", "test": "Te"}
+_SPLIT_SHADE_LABELS: dict[str, str] = {
+    "train": "Train (Light)",
+    "val": "Val (Medium)",
+    "test": "Test (Dark)",
+}
+_CATEGORY_PALETTE: tuple[str, ...] = (
+    "#1F77B4",
+    "#E67E22",
+    "#8E44AD",
+    "#16A085",
+    "#D62728",
+    "#8C564B",
+    "#E377C2",
+    "#17BECF",
+)
+_OVERALL_BASE_COLOR = "#5A6577"
 _COLOR_FIRST = "#2B6CB0"
-_COLOR_SECOND = "#2F855A"
+_COLOR_SECOND_SPECTRUM = "#00D936"
+_COLOR_SECOND_ERROR = "#00C832"
+_COLOR_DELTA_IMPROVE = "#0E9F3E"
 _COLOR_SOURCE = "#1A202C"
 _COLOR_TARGET = "#C53030"
 _SPLIT_COLORS: dict[str, str] = {
@@ -103,6 +125,103 @@ def _compute_category_pair_stats(
     }
 
 
+def _shade_rgb_for_split(
+    base_hex: str, split_name: str
+) -> tuple[float, float, float]:
+    """Return light (train), medium (val), or dark (test) RGB shade."""
+    rgb = np.asarray(to_rgb(base_hex), dtype=np.float64)
+    key = split_name.lower()
+    if key == "train":
+        shaded = rgb * 0.52 + 0.48
+    elif key == "test":
+        shaded = rgb * 0.62
+    else:
+        shaded = rgb
+    return (float(shaded[0]), float(shaded[1]), float(shaded[2]))
+
+
+def _build_category_color_map(categories: list[str]) -> dict[str, str]:
+    """Assign distinct base hues to elements/regions and slate to Overall."""
+    color_map: dict[str, str] = {}
+    palette_idx = 0
+    for cat in categories:
+        if cat == "Overall":
+            color_map[cat] = _OVERALL_BASE_COLOR
+        elif cat not in color_map:
+            color_map[cat] = _CATEGORY_PALETTE[
+                palette_idx % len(_CATEGORY_PALETTE)
+            ]
+            palette_idx += 1
+    return color_map
+
+
+def _compute_cluster_positions(
+    summary_df: pd.DataFrame,
+) -> tuple[np.ndarray, list[float], list[tuple[str, float]]]:
+    """Compute bar x-positions grouped by category with inter-cluster gaps."""
+    cats = summary_df["category"].tolist()
+    positions: list[float] = []
+    dividers: list[float] = []
+    cursor = 0.0
+    for idx, cat in enumerate(cats):
+        if idx > 0 and cat != cats[idx - 1]:
+            dividers.append(cursor - 0.5 + 0.275)
+            cursor += 0.55
+        positions.append(cursor)
+        cursor += 1.0
+    pos_arr = np.asarray(positions, dtype=np.float64)
+    centers: list[tuple[str, float]] = []
+    for cat in dict.fromkeys(cats):
+        mask = np.asarray([c == cat for c in cats], dtype=bool)
+        centers.append((cat, float(np.mean(pos_arr[mask]))))
+    return pos_arr, dividers, centers
+
+
+def _build_grouped_bar_legend_handles(
+    present_splits: list[str], show_base: bool
+) -> list[Any]:
+    """Create legend handles for 1st/2nd fill style and split shading."""
+    handles: list[Any] = [
+        Patch(
+            facecolor=(0.70, 0.70, 0.70, 0.30),
+            edgecolor="#333333",
+            linewidth=1.2,
+            hatch="///",
+            label="1st Model (Hatched)",
+        ),
+        Patch(
+            facecolor="#666666",
+            edgecolor="#1A202C",
+            linewidth=0.8,
+            label="2nd Model (Solid)",
+        ),
+    ]
+    for split_name in _SPLIT_ORDER:
+        if split_name in present_splits:
+            handles.append(
+                Patch(
+                    facecolor=_shade_rgb_for_split("#718096", split_name),
+                    edgecolor="#2D3748",
+                    linewidth=0.6,
+                    label=_SPLIT_SHADE_LABELS[split_name],
+                )
+            )
+    if show_base:
+        handles.append(
+            Line2D(
+                [0],
+                [0],
+                color="#4A5568",
+                marker="_",
+                linestyle="None",
+                markersize=10,
+                markeredgewidth=2.0,
+                label="Source Baseline",
+            )
+        )
+    return handles
+
+
 def _build_grouped_metric_summary(
     df_first: pd.DataFrame,
     df_second: pd.DataFrame,
@@ -112,16 +231,16 @@ def _build_grouped_metric_summary(
     splits: list[str],
     base_value_col: str | None = None,
 ) -> pd.DataFrame:
-    """Compute per-(split, category) and Overall mean/std for 1st vs 2nd."""
+    """Compute per-(category, split) and Overall stats grouped by category."""
     categories = sorted(
         set(df_first[category_col].astype(str))
         & set(df_second[category_col].astype(str))
     )
     rows: list[dict[str, Any]] = []
-    for split_name in splits:
-        sub_first = df_first[df_first["split_lower"] == split_name]
-        sub_second = df_second[df_second["split_lower"] == split_name]
-        for cat in [*categories, "Overall"]:
+    for cat in [*categories, "Overall"]:
+        for split_name in splits:
+            sub_first = df_first[df_first["split_lower"] == split_name]
+            sub_second = df_second[df_second["split_lower"] == split_name]
             stat = _compute_category_pair_stats(
                 sub_first,
                 sub_second,
@@ -145,14 +264,14 @@ def _draw_delta_annotation(
     delta_unit: str,
 ) -> None:
     """Annotate 2nd-minus-1st delta with green improvement or red regression."""
-    color = _COLOR_SECOND if delta <= 0.0 else "#C53030"
+    color = _COLOR_DELTA_IMPROVE if delta <= 0.0 else "#C53030"
     ax.text(
         x_center,
         y_top + offset,
         f"{delta:+.2f}{delta_unit}",
         ha="center",
         va="bottom",
-        fontsize=6.5,
+        fontsize=6.4,
         fontweight="bold",
         color=color,
         rotation=90 if abs(delta) >= 0.01 else 0,
@@ -168,28 +287,44 @@ def _render_grouped_bar_panel(
     delta_unit: str = "%",
     show_base_ticks: bool = False,
 ) -> None:
-    """Render side-by-side 1st vs 2nd grouped bar chart with delta labels."""
-    positions = np.arange(len(summary_df), dtype=np.float64)
+    """Render element-grouped 1st vs 2nd bars shaded by train/val/test split."""
+    positions, dividers, cluster_centers = _compute_cluster_positions(summary_df)
+    color_map = _build_category_color_map(summary_df["category"].tolist())
     width = 0.36
     vals_first = summary_df["mean_first"].to_numpy(dtype=np.float64)
     vals_second = summary_df["mean_second"].to_numpy(dtype=np.float64)
-    ax.bar(
-        positions - width / 2,
-        vals_first,
-        width=width,
-        color=_COLOR_FIRST,
-        alpha=0.88,
-        label="1st Model",
-    )
-    ax.bar(
-        positions + width / 2,
-        vals_second,
-        width=width,
-        color=_COLOR_SECOND,
-        alpha=0.88,
-        label="2nd Model (Residual)",
-    )
-    if show_base_ticks and summary_df["base_mean"].notna().any():
+    has_base = show_base_ticks and bool(summary_df["base_mean"].notna().any())
+    max_height = float(max(np.max(vals_first), np.max(vals_second), 0.1))
+    if has_base:
+        max_height = max(max_height, float(np.nanmax(summary_df["base_mean"])))
+    offset = max_height * 0.025
+
+    for idx, row in enumerate(summary_df.itertuples()):
+        shade = _shade_rgb_for_split(color_map[row.category], row.split)
+        pos = float(positions[idx])
+        ax.bar(
+            pos - width / 2,
+            float(row.mean_first),
+            width=width,
+            color=(*shade, 0.28),
+            edgecolor=shade,
+            linewidth=1.3,
+            hatch="///",
+        )
+        ax.bar(
+            pos + width / 2,
+            float(row.mean_second),
+            width=width,
+            color=(*shade, 0.96),
+            edgecolor="#1A202C",
+            linewidth=0.8,
+        )
+        y_top = max(float(row.mean_first), float(row.mean_second))
+        if has_base and np.isfinite(row.base_mean):
+            y_top = max(y_top, float(row.base_mean))
+        _draw_delta_annotation(ax, pos, y_top, float(row.delta), offset, delta_unit)
+
+    if has_base:
         ax.scatter(
             positions,
             summary_df["base_mean"].to_numpy(dtype=np.float64),
@@ -198,25 +333,35 @@ def _render_grouped_bar_panel(
             color="#4A5568",
             linewidths=2.0,
             zorder=4,
-            label="Source Baseline",
         )
-    max_height = float(max(np.max(vals_first), np.max(vals_second), 0.1))
-    offset = max_height * 0.025
-    for idx, row in enumerate(summary_df.itertuples()):
-        y_top = max(float(row.mean_first), float(row.mean_second))
-        _draw_delta_annotation(
-            ax,
-            float(positions[idx]),
-            y_top,
-            float(row.delta),
-            offset,
-            delta_unit,
-        )
-    _add_split_dividers(ax, summary_df)
+    for div_x in dividers:
+        ax.axvline(div_x, color="#718096", ls="--", lw=0.9, alpha=0.55)
+    split_labels = [
+        _SPLIT_SHORT_LABELS.get(str(s).lower(), str(s))
+        for s in summary_df["split"]
+    ]
     ax.set_xticks(positions)
-    ax.set_xticklabels(summary_df["label"].tolist(), fontsize=7.5)
-    ax.set_ylim(0.0, max_height * 1.32)
-    ax.legend(loc="upper right", fontsize=8.0)
+    ax.set_xticklabels(split_labels, fontsize=7.5)
+    for cat, center_x in cluster_centers:
+        ax.text(
+            center_x,
+            -0.095,
+            cat,
+            ha="center",
+            va="top",
+            fontsize=8.5,
+            fontweight="bold",
+            color=color_map[cat],
+            transform=ax.get_xaxis_transform(),
+        )
+    ax.set_ylim(0.0, max_height * 1.34)
+    present_splits = list(dict.fromkeys(summary_df["split"].tolist()))
+    ax.legend(
+        handles=_build_grouped_bar_legend_handles(present_splits, has_base),
+        loc="upper left",
+        fontsize=7.2,
+        ncol=2,
+    )
     finalize_plot(
         ax,
         title=title,
@@ -225,14 +370,6 @@ def _render_grouped_bar_panel(
         invert_x=False,
         grid_alpha=0.4,
     )
-
-
-def _add_split_dividers(ax: plt.Axes, summary_df: pd.DataFrame) -> None:
-    """Draw subtle vertical separators where the split group changes."""
-    splits = summary_df["split"].tolist()
-    for idx in range(1, len(splits)):
-        if splits[idx] != splits[idx - 1]:
-            ax.axvline(idx - 0.5, color="#718096", ls="--", lw=0.9, alpha=0.6)
 
 
 def _render_stage_ecdf_panel(
@@ -507,7 +644,13 @@ def _render_region_spectrum_and_error(
         tgt_e, first_i, color=_COLOR_FIRST, ls="--", lw=1.6, label="1st Model"
     )
     ax_spec.plot(
-        tgt_e, second_i, color=_COLOR_SECOND, ls=":", lw=2.0, label="2nd Model"
+        tgt_e,
+        second_i,
+        color=_COLOR_SECOND_SPECTRUM,
+        ls=":",
+        lw=2.2,
+        zorder=4,
+        label="2nd Model",
     )
     ax_spec.legend(loc="best", fontsize=7.5, ncol=2)
     finalize_plot(
@@ -532,13 +675,13 @@ def _render_region_spectrum_and_error(
     ax_err.plot(
         tgt_e,
         err_second,
-        color=_COLOR_SECOND,
+        color=_COLOR_SECOND_ERROR,
         ls="-",
         lw=1.6,
         label=f"2nd Error (Cheb {cheb_second:.2f}%)",
     )
     ax_err.fill_between(
-        tgt_e, 0.0, err_second, color=_COLOR_SECOND, alpha=0.18
+        tgt_e, 0.0, err_second, color=_COLOR_SECOND_SPECTRUM, alpha=0.18
     )
     ax_err.set_ylim(bottom=0.0)
     ax_err.legend(loc="upper right", fontsize=7.5)

@@ -232,7 +232,49 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
         self.assertEqual(axes.shape, (1, 2))
         self.assertEqual(len(axes[0, 0].lines), 4)
         self.assertEqual(len(axes[0, 1].lines), 2)
+        self.assertEqual(axes[0, 0].lines[3].get_color(), "#00D936")
         self.assertGreater(float(np.max(axes[0, 0].lines[1].get_ydata())), 100.0)
+        plt.close(fig)
+
+    def test_bar_panels_group_splits_within_each_element(self) -> None:
+        """AT% bar panel clusters train/val/test side-by-side per element."""
+        rows_1st = []
+        rows_2nd = []
+        for elem in ("Si2p", "Ti2p"):
+            for split_name in ("train", "val", "test"):
+                rows_1st.append(
+                    {
+                        "split": split_name,
+                        "element": elem,
+                        "abs_diff_atomic_percentage": 1.2,
+                        "base_abs_diff_atomic_percentage": 1.0,
+                    }
+                )
+                rows_2nd.append(
+                    {
+                        "split": split_name,
+                        "element": elem,
+                        "abs_diff_atomic_percentage": 0.9,
+                        "base_abs_diff_atomic_percentage": 1.0,
+                    }
+                )
+        fig, (ax_bar, _) = plot_second_stage_atomic_comparison(
+            pd.DataFrame(rows_1st),
+            pd.DataFrame(rows_2nd),
+            plot_config={"show": False},
+        )
+        tick_labels = [t.get_text() for t in ax_bar.get_xticklabels()]
+        self.assertEqual(
+            tick_labels,
+            ["Tr", "Val", "Te", "Tr", "Val", "Te", "Tr", "Val", "Te"],
+        )
+        group_labels = [
+            t.get_text()
+            for t in ax_bar.texts
+            if t.get_rotation() == 0
+            and t.get_text() in ("Si2p", "Ti2p", "Overall")
+        ]
+        self.assertEqual(group_labels, ["Si2p", "Ti2p", "Overall"])
         plt.close(fig)
 
     def test_dispatcher_warns_when_second_stage_disabled(self) -> None:
