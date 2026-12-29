@@ -852,7 +852,7 @@ def plot_ranked_spectrum_comparison(
     fig, axes = plt.subplots(
         n_rows,
         3,
-        figsize=cfg.get("figsize", (18.5, 2.75 * n_rows + 2.6)),
+        figsize=cfg.get("figsize", (18.5, 2.75 * n_rows + 1.1)),
         squeeze=False,
     )
     try:
@@ -872,7 +872,7 @@ def plot_ranked_spectrum_comparison(
             f"Ranked by {major_element} Target AT% (Die {die})"
         )
         fig_h = max(float(fig.get_size_inches()[1]), 1.0)
-        top = max(0.55, 1.0 - 2.05 / fig_h)
+        top = max(0.55, 1.0 - 0.72 / fig_h)
         finish_cfg = {**cfg, "title": cfg.get("title", default_title)}
         finish_fig(fig, finish_cfg, tight_layout_rect=(0.0, 0.0, 1.0, top))
     except Exception:
