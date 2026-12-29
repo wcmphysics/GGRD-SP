@@ -497,7 +497,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
         res = train_second_stage_models(datasets, criterion, config=sec_cfg)
         self.assertEqual(res.models["all"].film_gen.num_hidden_layers, 3)
-        self.assertEqual(res.models["all"].film_gen.in_dim, 5)
+        self.assertEqual(res.models["all"].film_gen.in_dim, 6)
         bundle_pred_2nd, _ = predict_second_stage_spectra(
             res.models, bundle_pred_with_xy, config=sec_cfg["prediction"]
         )
@@ -722,7 +722,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
             + 2 * spec.num_tools
             + 3 * spec.num_regions
             + spec.num_elements
-            + 11
+            + 12
         )
         for unified_model in (True, False):
             with self.subTest(unified_model=unified_model):

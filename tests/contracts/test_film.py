@@ -76,7 +76,10 @@ class TestFiLMModulation(unittest.TestCase):
         self.assertEqual(cond["time_standardized"].shape, (2, 1))
         self.assertEqual(cond["relative_intensity_single_region"].shape, (2, 1))
         self.assertEqual(cond["energy_bounds"].shape, (2, 2))
-        self.assertAlmostEqual(cond["energy_bounds"][0, 0].item(), 0.1, places=4)
+        self.assertAlmostEqual(cond["energy_bounds"][0, 0].item(), 0.103, places=5)
+        self.assertAlmostEqual(cond["energy_bounds"][0, 1].item(), 0.6, places=5)
+        self.assertAlmostEqual(cond["energy_bounds"][1, 0].item(), 0.108, places=5)
+        self.assertAlmostEqual(cond["energy_bounds"][1, 1].item(), 0.6, places=5)
 
         # Test DataFrame format
         df_meta = pd.DataFrame(self.sample_meta)
@@ -257,20 +260,24 @@ class TestFiLMModulation(unittest.TestCase):
             {"die_x": 75.0, "die_y": -150.0, "die_z": 0.5},
             {"die_x": -30.0, "die_y": 0.0, "die_z": -1.25},
         ]
-        # Default scales: xy=150.0 mm, z_offset=0.0 mm, z_scale=1.0 mm
+        # Default scales: xy=150.0 mm, r^2 = x^2 + y^2, z_offset=0.0 mm, z_scale=1.0 mm
         cond_list = prepare_film_condition_tensor(records, config=pos_cfg)
-        self.assertEqual(cond_list["die_position_scaled"].shape, (2, 3))
+        self.assertEqual(cond_list["die_position_scaled"].shape, (2, 4))
         torch.testing.assert_close(
             cond_list["die_position_scaled"],
             torch.tensor(
-                [[0.5, -1.0, 0.5], [-0.2, 0.0, -1.25]], dtype=torch.float32
+                [
+                    [0.5, -1.0, 1.25, 0.5],
+                    [-0.2, 0.0, 0.04, -1.25],
+                ],
+                dtype=torch.float32,
             ),
         )
         # Single-sample dict, DataFrame, and batched dict (list & ndarray)
         cond_single = prepare_film_condition_tensor(records[0], config=pos_cfg)
         torch.testing.assert_close(
             cond_single["die_position_scaled"],
-            torch.tensor([[0.5, -1.0, 0.5]], dtype=torch.float32),
+            torch.tensor([[0.5, -1.0, 1.25, 0.5]], dtype=torch.float32),
         )
         cond_df = prepare_film_condition_tensor(
             pd.DataFrame(records), config=pos_cfg
@@ -296,7 +303,11 @@ class TestFiLMModulation(unittest.TestCase):
         torch.testing.assert_close(
             cond_batch["die_position_scaled"],
             torch.tensor(
-                [[0.75, -1.5, 0.5], [-0.3, 0.0, -1.5]], dtype=torch.float32
+                [
+                    [0.75, -1.5, 0.75**2 + 1.5**2, 0.5],
+                    [-0.3, 0.0, 0.09, -1.5],
+                ],
+                dtype=torch.float32,
             ),
         )
         fg_pos = FiLMGenerator(
@@ -318,7 +329,7 @@ class TestFiLMModulation(unittest.TestCase):
         """Verify die position dimension accounting, skipping, and errors."""
         both_cfg = {**self.base_cfg, "encode_die_position": True}
         fg_both = FiLMGenerator([8], config=both_cfg)
-        self.assertEqual(fg_both.in_dim, 22)
+        self.assertEqual(fg_both.in_dim, 23)
         self.assertTrue(fg_both.get_condition_config()["encode_die_position"])
 
         only_pos_cfg = {
@@ -334,7 +345,7 @@ class TestFiLMModulation(unittest.TestCase):
             "encode_elements": False,
         }
         fg_pos = FiLMGenerator([8], config=only_pos_cfg)
-        self.assertEqual(fg_pos.in_dim, 3)
+        self.assertEqual(fg_pos.in_dim, 4)
         with self.assertRaisesRegex(KeyError, "die_position_scaled"):
             fg_pos({})
 
@@ -401,7 +412,9 @@ class TestFiLMModulation(unittest.TestCase):
                     )
 
     def test_num_hidden_layers_structure_identity_and_grads(self) -> None:
-        """Verify configurable FiLM MLP depth, identity init, and gradients."""
+        """Verify Pre-LN SwiGLU FiLM depth, identity init, and gradients."""
+        from models.film import SwiGLUResidualBlock
+
         pos_meta = [
             {**self.sample_meta[0], "die_x": 30.0, "die_y": -45.0, "die_z": 0.0},
             {**self.sample_meta[1], "die_x": -60.0, "die_y": 90.0, "die_z": 0.2},
@@ -416,14 +429,16 @@ class TestFiLMModulation(unittest.TestCase):
                 }
                 fg = FiLMGenerator([8, 16], config=cfg)
                 self.assertEqual(fg.num_hidden_layers, n_layers)
-                self.assertEqual(len(fg.mlp), 2 * n_layers)
-                linear_layers = [m for m in fg.mlp if isinstance(m, nn.Linear)]
-                relu_layers = [m for m in fg.mlp if isinstance(m, nn.ReLU)]
-                self.assertEqual(len(linear_layers), n_layers)
-                self.assertEqual(len(relu_layers), n_layers)
-                self.assertEqual(linear_layers[0].in_features, 22)
-                for layer in linear_layers:
-                    self.assertEqual(layer.out_features, 32)
+                self.assertEqual(len(fg.mlp), n_layers + 2)
+                self.assertIsInstance(fg.mlp[0], nn.Linear)
+                self.assertEqual(fg.mlp[0].in_features, 23)
+                self.assertEqual(fg.mlp[0].out_features, 32)
+                swiglu_blocks = [
+                    m for m in fg.mlp if isinstance(m, SwiGLUResidualBlock)
+                ]
+                self.assertEqual(len(swiglu_blocks), n_layers)
+                self.assertIsInstance(fg.mlp[-1], nn.LayerNorm)
+                linear_layers = [m for m in fg.mlp.modules() if isinstance(m, nn.Linear)]
 
                 cond = fg.prepare_condition_tensor(pos_meta, energy_bounds=we)
                 mods = fg(cond)
@@ -431,7 +446,7 @@ class TestFiLMModulation(unittest.TestCase):
                     torch.testing.assert_close(gamma, torch.ones_like(gamma))
                     torch.testing.assert_close(beta, torch.zeros_like(beta))
 
-                # Perturb head weights to verify gradients reach every layer.
+                # Perturb head weights to verify gradients reach every linear layer.
                 for proj in (*fg.gamma_projs, *fg.beta_projs):
                     nn.init.normal_(proj.weight, std=0.1)
                 loss = sum(g.sum() + b.sum() for g, b in fg(cond))
@@ -515,6 +530,8 @@ class TestFiLMModulation(unittest.TestCase):
             "encode_peak_positions": True,
             "encode_chemical_composition": True,
             "energy_scale_ev": 1000.0,
+            "peak_shift_scale_ev": 2.0,
+            "region_peak_reference_ev": (100.0, 198.4, 397.0, 455.2),
         }
         rows = [
             {
@@ -536,7 +553,13 @@ class TestFiLMModulation(unittest.TestCase):
         self.assertEqual(cond_list["die_peak_positions_scaled"].shape, (2, 4))
         self.assertEqual(cond_list["die_chemical_composition"].shape, (2, 4))
         self.assertAlmostEqual(
-            cond_list["die_peak_positions_scaled"][0, 3].item(), 0.4552, places=5
+            cond_list["die_peak_positions_scaled"][0, 0].item(), -0.35, places=5
+        )
+        self.assertAlmostEqual(
+            cond_list["die_peak_positions_scaled"][0, 3].item(), 0.0, places=5
+        )
+        self.assertAlmostEqual(
+            cond_list["die_peak_positions_scaled"][1, 3].item(), 1.65, places=5
         )
         self.assertAlmostEqual(
             cond_list["die_chemical_composition"][1, 3].item(), 0.50, places=5
@@ -593,6 +616,7 @@ class TestFiLMModulation(unittest.TestCase):
             "encode_relative_intensity": False,
             "encode_elements": False,
             "encode_peak_positions": True,
+            "region_peak_reference_ev": (100.0, 198.4, 397.0, 455.2),
         }
         vec_gen = FiLMGenerator(channels_list=[8], config=vec_only_cfg)
         cond_vec = vec_gen.prepare_condition_tensor(
@@ -632,7 +656,11 @@ class TestFiLMModulation(unittest.TestCase):
             "encode_relative_intensity": False,
             "encode_elements": False,
         }
-        peak_cfg = {**disabled_cfg, "encode_peak_positions": True}
+        peak_cfg = {
+            **disabled_cfg,
+            "encode_peak_positions": True,
+            "region_peak_reference_ev": (100.0, 198.4, 397.0, 455.2),
+        }
         comp_cfg = {**disabled_cfg, "encode_chemical_composition": True}
 
         with self.assertRaises(KeyError):
@@ -640,10 +668,36 @@ class TestFiLMModulation(unittest.TestCase):
                 [8],
                 config={k: v for k, v in peak_cfg.items() if k != "num_regions"},
             )
+        with self.assertRaisesRegex(KeyError, "region_peak_reference_ev"):
+            prepare_film_condition_tensor(
+                [{"die_peak_positions": (1.0, 2.0, 3.0, 4.0)}],
+                config={
+                    k: v
+                    for k, v in peak_cfg.items()
+                    if k != "region_peak_reference_ev"
+                },
+            )
+        for bad_refs in (
+            (1.0, 2.0),
+            (1.0, 2.0, float("nan"), 4.0),
+            (True, 2.0, 3.0, 4.0),
+        ):
+            with self.subTest(bad_refs=bad_refs):
+                with self.assertRaises(ValueError):
+                    prepare_film_condition_tensor(
+                        [{"die_peak_positions": (1.0, 2.0, 3.0, 4.0)}],
+                        config={**peak_cfg, "region_peak_reference_ev": bad_refs},
+                    )
         with self.assertRaises(ValueError):
             prepare_film_condition_tensor(
                 [{"die_peak_positions": (1.0, 2.0, 3.0, 4.0)}],
-                config={**peak_cfg, "energy_scale_ev": 0.0},
+                config={**peak_cfg, "peak_shift_scale_ev": 0.0},
+            )
+        with self.assertRaises(ValueError):
+            prepare_film_condition_tensor(
+                [{"die_peak_positions": (1.0, 2.0, 3.0, 4.0)}],
+                config={**peak_cfg, "energy_span_scale_ev": 0.0, "encode_energy": True},
+                energy_bounds=np.array([[100.0, 110.0]]),
             )
         for bad_peaks in (
             None,
@@ -833,6 +887,270 @@ class TestFiLMModulation(unittest.TestCase):
             config={"source_tool": "K4", "target_tool": "J5"},
         )
         self.assertEqual(pred.df_meta["t7_elapsed_hours"].tolist(), [0.0, 6.0])
+
+    def test_energy_span_scaling_and_film_l2_regularization(self) -> None:
+        """Verify custom energy_span_scale_ev and deduplicated film L2 loss."""
+        from models.cost import SpectralLoss
+        from models.film import compute_film_l2_reg
+        from models.residual_stage import ResidualCorrectionWrapper
+
+        energy_cfg = {
+            **self.base_cfg,
+            "encode_die": False,
+            "encode_tool": False,
+            "encode_flux": False,
+            "encode_time": False,
+            "encode_region": False,
+            "encode_relative_intensity": False,
+            "encode_elements": False,
+            "encode_energy": True,
+            "energy_scale_ev": 500.0,
+            "energy_span_scale_ev": 5.0,
+        }
+        cond = prepare_film_condition_tensor(
+            metadata=self.sample_meta[:1],
+            energy_bounds=np.array([[470.0, 452.0]]),
+            config=energy_cfg,
+        )
+        # Center = 461 / 500 = 0.922; Span = |452 - 470| / 5 = 3.6.
+        torch.testing.assert_close(
+            cond["energy_bounds"],
+            torch.tensor([[0.922, 3.6]], dtype=torch.float32),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+
+        # FiLM L2 penalizes linear weights only (not biases or LayerNorm).
+        fg = FiLMGenerator([8], config=energy_cfg)
+        base_l2 = float(fg.get_l2_regularization().item())
+        with torch.no_grad():
+            for name, param in fg.named_parameters():
+                if "bias" in name or "norm" in name:
+                    param.add_(5.0)
+        self.assertAlmostEqual(
+            float(fg.get_l2_regularization().item()), base_l2, places=6
+        )
+
+        # Combined film_gen + shortcut_film_gen counted once each.
+        resnet_cfg = {
+            **self.base_cfg,
+            "resnet_channel": 8,
+            "num_layers": 2,
+            "kernel_size": 3,
+            "dropout": 0.0,
+            "use_batch_norm": False,
+            "padding_mode": "reflect",
+            "use_film": True,
+            "film_shortcut": True,
+        }
+        resnet = ResNet1D(16, resnet_cfg)
+        assert resnet.film_gen is not None and resnet.shortcut_film_gen is not None
+        expected_res_l2 = (
+            resnet.film_gen.get_l2_regularization()
+            + resnet.shortcut_film_gen.get_l2_regularization()
+        )
+        torch.testing.assert_close(
+            compute_film_l2_reg(resnet), expected_res_l2
+        )
+
+        # ResidualCorrectionWrapper aliases backbone.film_gen (no double count).
+        wrapper = ResidualCorrectionWrapper(
+            16, {**resnet_cfg, "film_shortcut": False}
+        )
+        assert wrapper.film_gen is not None
+        torch.testing.assert_close(
+            compute_film_l2_reg(wrapper),
+            wrapper.film_gen.get_l2_regularization(),
+        )
+
+        # SpectralLoss adds film_l2_weight * film_l2 only when model is passed.
+        x = torch.ones(1, 1, 16)
+        crit_no_l2 = SpectralLoss(
+            config={"l2_weight": 0.0, "film_l2_weight": 0.0}
+        )
+        crit_film_l2 = SpectralLoss(
+            config={"l2_weight": 0.0, "film_l2_weight": 0.5}
+        )
+        loss_no_l2 = crit_no_l2(x, x, model=resnet)
+        loss_with_l2 = crit_film_l2(x, x, model=resnet)
+        loss_val_mode = crit_film_l2(x, x, model=None)
+        torch.testing.assert_close(
+            loss_with_l2 - loss_no_l2, 0.5 * expected_res_l2
+        )
+        self.assertEqual(float(loss_val_mode.item()), 0.0)
+        loss_with_l2.backward()
+        first_lin = resnet.film_gen.mlp[0]
+        assert isinstance(first_lin, nn.Linear)
+        assert first_lin.weight.grad is not None
+        self.assertGreater(
+            float(first_lin.weight.grad.abs().sum().item()), 0.0
+        )
+
+        # No FiLM modules -> zero penalty.
+        no_film_model = ResNet1D(16, {**resnet_cfg, "use_film": False, "film_shortcut": False})
+        self.assertEqual(float(compute_film_l2_reg(no_film_model).item()), 0.0)
+
+    def test_sliding_window_energy_bounds_use_center_and_span(self) -> None:
+        """Sliding-window patch bounds use [E_center, E_span] scaling."""
+        from models.sliding_window_inference import _attach_patch_energy_bounds
+
+        cfg = {
+            **self.base_cfg,
+            "resnet_channel": 8,
+            "num_layers": 2,
+            "kernel_size": 3,
+            "dropout": 0.0,
+            "use_batch_norm": False,
+            "padding_mode": "reflect",
+            "use_film": True,
+            "energy_scale_ev": 1000.0,
+            "energy_span_scale_ev": 10.0,
+        }
+        model = ResNet1D(16, cfg)
+        energy_np = np.linspace(450.0, 466.0, 17, dtype=np.float32)
+        b_cond: dict[str, torch.Tensor] = {}
+        _attach_patch_energy_bounds(
+            b_cond, model, energy_np, [0, 8], 9, torch.device("cpu")
+        )
+        # Patch 0: [450, 458] -> center=0.454, span=0.8; Region: [450, 466] -> center=0.458, span=1.6.
+        torch.testing.assert_close(
+            b_cond["energy_bounds"][0],
+            torch.tensor([0.454, 0.8], dtype=torch.float32),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+        torch.testing.assert_close(
+            b_cond["region_energy_bounds"][0],
+            torch.tensor([0.458, 1.6], dtype=torch.float32),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+
+    def test_film_edge_cases_and_peak_reference_isolation(self) -> None:
+        """Cover empty batch, non-finite bounds, custom scale, SW, and peak refs."""
+        from models.cost import SpectralLoss
+        from models.sliding_window_inference import _expand_cond_for_patches
+        from models.trainer import _validate_training_hyperparameters
+        from utility.preprocessing import _compute_region_peak_references
+
+        # Empty batch preserves (0, 4) shape for encode_die_position.
+        empty_pos_cfg = {
+            **self.base_cfg,
+            "encode_die": False,
+            "encode_die_position": True,
+            "encode_tool": False,
+            "encode_flux": False,
+            "encode_time": False,
+            "encode_energy": False,
+            "encode_region": False,
+            "encode_relative_intensity": False,
+            "encode_elements": False,
+            "num_samples": 0,
+        }
+        cond_empty = prepare_film_condition_tensor([], config=empty_pos_cfg)
+        self.assertEqual(tuple(cond_empty["die_position_scaled"].shape), (0, 4))
+
+        # Non-finite energy bounds fail fast.
+        energy_cfg = {
+            **empty_pos_cfg,
+            "encode_die_position": False,
+            "encode_energy": True,
+            "energy_scale_ev": 500.0,
+            "energy_span_scale_ev": 5.0,
+            "num_samples": 1,
+        }
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            prepare_film_condition_tensor(
+                self.sample_meta[:1],
+                energy_bounds=np.array([[450.0, float("nan")]]),
+                config=energy_cfg,
+            )
+
+        # FiLMGenerator.prepare_condition_tensor preserves custom energy_scale_ev.
+        fg_custom = FiLMGenerator([8], config=energy_cfg)
+        cond_custom = fg_custom.prepare_condition_tensor(
+            self.sample_meta[:1], energy_bounds=np.array([[450.0, 460.0]])
+        )
+        torch.testing.assert_close(
+            cond_custom["energy_bounds"],
+            torch.tensor([[0.91, 2.0]], dtype=torch.float32),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+
+        # Strict film_l2_weight validation in SpectralLoss and trainer.
+        for bad_w in (-1e-4, float("nan"), float("inf"), True):
+            with self.subTest(bad_film_l2_weight=bad_w):
+                with self.assertRaises(ValueError):
+                    SpectralLoss(config={"film_l2_weight": bad_w})
+                with self.assertRaises(ValueError):
+                    _validate_training_hyperparameters(
+                        {"film_l2_weight": bad_w}, epochs=10
+                    )
+
+        # _expand_cond_for_patches scales patch & region bounds with custom span scale.
+        resnet_cfg = {
+            **self.base_cfg,
+            "resnet_channel": 8,
+            "num_layers": 2,
+            "kernel_size": 3,
+            "dropout": 0.0,
+            "use_batch_norm": False,
+            "padding_mode": "reflect",
+            "use_film": True,
+            "energy_scale_ev": 500.0,
+            "energy_span_scale_ev": 5.0,
+        }
+        model = ResNet1D(16, resnet_cfg)
+        e_dev = torch.linspace(450.0, 466.0, 17).view(1, 1, 17)
+        expanded = _expand_cond_for_patches(
+            model, {"die_one_hot": torch.ones(1, 3)}, e_dev, [0, 8], 9, torch.device("cpu")
+        )
+        assert expanded is not None
+        # Patch 0: [450, 458] -> center=454/500=0.908, span=8/5=1.6.
+        torch.testing.assert_close(
+            expanded["energy_bounds"][0],
+            torch.tensor([0.908, 1.6], dtype=torch.float32),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+        # Region: [450, 466] -> center=458/500=0.916, span=16/5=3.2.
+        torch.testing.assert_close(
+            expanded["region_energy_bounds"][0],
+            torch.tensor([0.916, 3.2], dtype=torch.float32),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+
+        # _compute_region_peak_references avoids target-tool & val/test leakage.
+        df_refs = pd.DataFrame(
+            {
+                "spectrum_index": [0, 1, 2, 3],
+                "region_index": [0, 0, 1, 2],
+                "split": ["train", "train", "train", "test"],
+                "tool": ["K4", "J5", "J5", "K4"],
+            }
+        )
+        peak_ev = np.array([100.0, 999.0, 888.0, 777.0])
+        ary_energy = np.array(
+            [
+                [95.0, 100.0, 105.0, np.nan],
+                [95.0, 100.0, 105.0, np.nan],
+                [210.0, 205.0, 200.0, np.nan],
+                [450.0, 460.0, 470.0, np.nan],
+            ],
+            dtype=np.float32,
+        )
+        refs = _compute_region_peak_references(
+            df_refs, peak_ev, ary_energy, num_regions=3, cfg={"source_tool": "K4"}
+        )
+        # Region 0 uses K4 train peak (100.0), Region 1 has only J5 -> midpoint (205.0),
+        # Region 2 is unseen in train -> midpoint (460.0), ignoring peak_ev=777.0.
+        self.assertEqual(refs, (100.0, 205.0, 460.0))
+        with self.assertRaisesRegex(ValueError, "no rows found"):
+            _compute_region_peak_references(
+                df_refs, peak_ev, ary_energy, num_regions=4, cfg={"source_tool": "K4"}
+            )
 
 
 if __name__ == "__main__":

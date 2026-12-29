@@ -44,10 +44,10 @@ _TWO_STAGE_BASELINE: dict[str, Any] = {
     "peak_error_percentage_mean": 8.458843115878585,
     "norm_mse_mean": 0.04998240556744724,
     "atomic_percentage_mae_mean": 1.7286666666666666,
-    "pred2_intensity_mean": 0.8942659497261047,
-    "s2_peak_error_percentage_mean": 12.249814118236795,
-    "s2_norm_mse_mean": 0.05120090101402992,
-    "s2_atomic_percentage_mae_mean": 1.3730666666666669,
+    "pred2_intensity_mean": 0.8853679299354553,
+    "s2_peak_error_percentage_mean": 11.872145146019768,
+    "s2_norm_mse_mean": 0.049206894705083694,
+    "s2_atomic_percentage_mae_mean": 1.3778666666666666,
 }
 
 
@@ -286,6 +286,10 @@ class TestScientificFitness(unittest.TestCase):
 
         prep_base = utility.preprocess(base_bundle, config=cfg)
         prep_pert = utility.preprocess(pert_bundle, config=cfg)
+        self.assertEqual(
+            prep_base.encoding_spec.region_peak_reference_ev,
+            prep_pert.encoding_spec.region_peak_reference_ev,
+        )
         train_mask = prep_base.bundle.df_meta["split"] == "train"
         for col in ("total_flux_single_die_standardized", "time_standardized"):
             np.testing.assert_array_equal(

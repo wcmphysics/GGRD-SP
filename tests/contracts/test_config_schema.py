@@ -500,6 +500,28 @@ class TestConfigSchema(unittest.TestCase):
         }
         PipelineConfig.model_validate(valid_1homo)
 
+    def test_film_energy_peak_scales_and_cost_film_l2_validation(self) -> None:
+        """Validate energy_span_scale_ev, peak_shift_scale_ev, and film_l2_weight."""
+        from schemas.training import CostConfig
+
+        film_def = FiLMConfig()
+        self.assertEqual(film_def.energy_span_scale_ev, 10.0)
+        self.assertEqual(film_def.peak_shift_scale_ev, 1.0)
+        self.assertEqual(SecondStageConfig().film.energy_span_scale_ev, 10.0)
+        self.assertEqual(SecondStageConfig().film.peak_shift_scale_ev, 1.0)
+        self.assertEqual(CostConfig().film_l2_weight, 1e-5)
+        self.assertEqual(SecondStageConfig().cost.film_l2_weight, 1e-5)
+
+        for field_name in ("energy_span_scale_ev", "peak_shift_scale_ev"):
+            for bad_val in (0.0, -1.0, True, float("nan"), float("inf"), "10"):
+                with self.subTest(field=field_name, value=bad_val):
+                    with self.assertRaises(ValidationError):
+                        FiLMConfig.model_validate({field_name: bad_val})
+        for bad_l2 in (-1e-5, True, False, float("nan"), float("inf"), "1e-5"):
+            with self.subTest(film_l2_weight=bad_l2):
+                with self.assertRaises(ValidationError):
+                    CostConfig.model_validate({"film_l2_weight": bad_l2})
+
 
 if __name__ == "__main__":
     unittest.main()
