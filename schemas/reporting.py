@@ -44,6 +44,7 @@ class PlotTogglesConfig(BaseModel):
     pairing_timeline: PlotMode = False
     prediction_comparison: PlotMode = True
     regional_spectrum_distribution: PlotMode = False
+    second_stage_comparison: PlotMode = False
     shirley_background: PlotMode = False
     sliding_window_slices: PlotMode = True
     spectral_noise_analysis: PlotMode = False

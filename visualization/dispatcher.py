@@ -1,5 +1,6 @@
 """Registry-driven visualization dispatcher with True/False/'save_only'."""
 
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -47,6 +48,11 @@ from visualization.plot_quantification import (
 )
 from visualization.plot_regional_distribution import (
     plot_regional_spectrum_distribution,
+)
+from visualization.plot_second_stage_comparison import (
+    plot_second_stage_atomic_comparison,
+    plot_second_stage_chebyshev_comparison,
+    plot_second_stage_spectrum_comparison,
 )
 from visualization.plot_spectral import (
     plot_sliding_window_slices,
@@ -620,6 +626,131 @@ def _render_atomic_percentage_mae(
     return rendered
 
 
+def _render_single_second_stage_spectrum_split(
+    inputs: VisualizationInputs,
+    ctx: DispatchContext,
+    split_name: str,
+    cmp_die: int,
+    use_raw: bool,
+) -> str | None:
+    """Render raw 1st-vs-2nd spectrum and error figure for one split."""
+    orig_2nd = inputs.data_original_2nd or inputs.data_original
+    splits_2nd = ctx.raw_config.get("session_splits_2nd")
+    if (
+        inputs.data_predicted is None
+        or inputs.data_predicted_2nd is None
+        or not has_paired_split_session(
+            orig_2nd.df_meta,
+            inputs.data_predicted_2nd.df_meta,
+            splits_2nd,
+            split_name,
+        )
+    ):
+        return None
+    plot_cfg: dict[str, Any] = {
+        "session_splits": splits_2nd,
+        "matched_indices_1st": inputs.matched_prediction_indices,
+        "matched_indices_2nd": inputs.matched_prediction_indices_2nd,
+        "die": cmp_die,
+        "split": split_name,
+        "use_original_intensity": use_raw,
+        "save_path": (
+            f"{ctx.output_dir}/second_stage_spectrum_comparison_"
+            f"{split_name}.png"
+        ),
+    }
+    plot_second_stage_spectrum_comparison(
+        orig_2nd,
+        inputs.data_predicted,
+        inputs.data_predicted_2nd,
+        config=plot_cfg,
+    )
+    return f"second_stage_spectrum_comparison_{split_name}"
+
+
+def _render_second_stage_spectrum_splits(
+    inputs: VisualizationInputs, ctx: DispatchContext
+) -> list[str]:
+    """Render raw 1st-vs-2nd spectrum and error comparisons across splits."""
+    if (
+        inputs.data_predicted is None
+        or inputs.data_predicted_2nd is None
+        or inputs.matched_prediction_indices is None
+        or inputs.matched_prediction_indices_2nd is None
+    ):
+        return []
+    pred_cmp_cfg = ctx.raw_config.get("prediction_comparison") or {}
+    cmp_die = int(pred_cmp_cfg.get("die", ctx.die))
+    use_raw = bool(pred_cmp_cfg.get("use_original_intensity", True))
+    rendered: list[str] = []
+    for split_name in ("train", "val", "test"):
+        name = _render_single_second_stage_spectrum_split(
+            inputs, ctx, split_name, cmp_die, use_raw
+        )
+        if name is not None:
+            rendered.append(name)
+    return rendered
+
+
+def _render_second_stage_comparison(
+    inputs: VisualizationInputs, ctx: DispatchContext
+) -> list[str]:
+    """Render Stage 14 1st-vs-2nd AT%, Chebyshev, and spectrum comparisons."""
+    if inputs.data_predicted_2nd is None:
+        warnings.warn(
+            "second_stage_comparison plot is enabled, but no 2nd-stage "
+            "predictions are available; skipping 1st-vs-2nd comparison plots.",
+            UserWarning,
+            stacklevel=2,
+        )
+        return []
+    rendered: list[str] = []
+    if (
+        inputs.df_atomic_percentage_samples_1st_on_2nd is not None
+        and inputs.df_atomic_percentage_samples_2nd is not None
+    ):
+        plot_second_stage_atomic_comparison(
+            inputs.df_atomic_percentage_samples_1st_on_2nd,
+            inputs.df_atomic_percentage_samples_2nd,
+            plot_config={
+                "save_path": (
+                    f"{ctx.output_dir}/second_stage_atomic_percentage_comparison.png"
+                )
+            },
+        )
+        rendered.append("second_stage_atomic_percentage_comparison")
+    else:
+        warnings.warn(
+            "second_stage_comparison skipped atomic percentage plot because "
+            "1st-on-2nd or 2nd atomic sample tables are missing.",
+            UserWarning,
+            stacklevel=2,
+        )
+    if (
+        inputs.df_metrics_1st_on_2nd is not None
+        and inputs.df_metrics_2nd is not None
+    ):
+        plot_second_stage_chebyshev_comparison(
+            inputs.df_metrics_1st_on_2nd,
+            inputs.df_metrics_2nd,
+            plot_config={
+                "save_path": (
+                    f"{ctx.output_dir}/second_stage_chebyshev_comparison.png"
+                )
+            },
+        )
+        rendered.append("second_stage_chebyshev_comparison")
+    else:
+        warnings.warn(
+            "second_stage_comparison skipped Chebyshev plot because "
+            "1st-on-2nd or 2nd metric tables are missing.",
+            UserWarning,
+            stacklevel=2,
+        )
+    rendered.extend(_render_second_stage_spectrum_splits(inputs, ctx))
+    return rendered
+
+
 def _register_builtin_plots() -> None:
     """Populate PLOT_REGISTRY with all core visualization PlotSpecs."""
     builtins = (
@@ -644,6 +775,7 @@ def _register_builtin_plots() -> None:
         ("split_spectrum_distribution", _render_split_spectrum_distribution, 230),
         ("atomic_percentage_distributions", _render_atomic_percentage_distributions, 240),
         ("atomic_percentage_mae", _render_atomic_percentage_mae, 250),
+        ("second_stage_comparison", _render_second_stage_comparison, 260),
     )
     for name, fn, order in builtins:
         register_plot(PlotSpec(name=name, render_fn=fn, order=order))

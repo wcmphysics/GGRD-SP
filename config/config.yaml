@@ -55,6 +55,7 @@ global:
   subject: all
   model_type: resnet
   output_directory: output
+  seed: null
   source_tool: K4
   target_tool: J5
   unified_model: true
@@ -77,6 +78,7 @@ noise_analysis:
     type: matern52
   method: gp
   noise_model: homoscedastic
+  seed: null
   splits: null
   training:
     learning_rate: 0.2
@@ -177,6 +179,7 @@ second_stage:
     patience: 20
     resnet_channel: 16
     scheduler_type: plateau
+    seed: null
     use_batch_norm: false
     use_energy_input_channels: false
     use_film: true
@@ -212,6 +215,7 @@ training:
     learning_rate_reduce_factor: 0.9
     learning_rate_scheduler_patience: 10
     early_stopping_patience: 20
+    seed: null
     verbose: true
     use_sliding_window_context_halo: true
   region_configs: {}
@@ -237,6 +241,7 @@ visualization:
     pairing_timeline: false
     prediction_comparison: true
     regional_spectrum_distribution: false
+    second_stage_comparison: false
     shirley_background: false
     sliding_window_slices: true
     spectral_noise_analysis: false

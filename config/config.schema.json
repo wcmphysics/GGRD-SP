@@ -72,6 +72,7 @@
         "seed": {
           "anyOf": [
             {
+              "minimum": 0,
               "type": "integer"
             },
             {
@@ -2012,6 +2013,19 @@
         },
         "plot": {
           "$ref": "#/$defs/GPFluxPlot"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
         }
       },
       "title": "GPFluxConfig",
@@ -2215,6 +2229,19 @@
           "default": "output",
           "title": "Output Directory",
           "type": "string"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
         }
       },
       "title": "GlobalConfig",
@@ -2343,6 +2370,19 @@
         },
         "training": {
           "$ref": "#/$defs/NoiseTrainingConfig"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
         }
       },
       "title": "NoiseAnalysisConfig",
@@ -2757,6 +2797,19 @@
           ],
           "default": false,
           "title": "Regional Spectrum Distribution"
+        },
+        "second_stage_comparison": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": false,
+          "title": "Second Stage Comparison"
         },
         "shirley_background": {
           "anyOf": [
@@ -3226,6 +3279,19 @@
           "default": true,
           "title": "Verbose",
           "type": "boolean"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
         }
       },
       "title": "SecondStageTrainConfig",
@@ -3289,6 +3355,7 @@
         "seed": {
           "anyOf": [
             {
+              "minimum": 0,
               "type": "integer"
             },
             {
@@ -3956,6 +4023,19 @@
           "default": true,
           "title": "Use Sliding Window Context Halo",
           "type": "boolean"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
         }
       },
       "title": "TrainConfig",

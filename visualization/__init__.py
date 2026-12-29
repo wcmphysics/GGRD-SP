@@ -53,6 +53,11 @@ from visualization.plot_quantification import (
 from visualization.plot_regional_distribution import (
     plot_regional_spectrum_distribution,
 )
+from visualization.plot_second_stage_comparison import (
+    plot_second_stage_atomic_comparison,
+    plot_second_stage_chebyshev_comparison,
+    plot_second_stage_spectrum_comparison,
+)
 from visualization.plot_spectral import (
     plot_regional_spectra,
     plot_sliding_window_slices,
@@ -123,6 +128,9 @@ __all__ = [
     "plot_ratio_vs_signed_time_diff",
     "plot_regional_spectra",
     "plot_regional_spectrum_distribution",
+    "plot_second_stage_atomic_comparison",
+    "plot_second_stage_chebyshev_comparison",
+    "plot_second_stage_spectrum_comparison",
     "plot_shirley_background",
     "plot_sliding_window_slices",
     "plot_spectral_noise_analysis",

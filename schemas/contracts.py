@@ -686,6 +686,7 @@ class Stage12EvaluationSummary:
 
     df_metrics_1st: pd.DataFrame
     df_summary_1st: pd.DataFrame
+    df_metrics_1st_on_2nd: pd.DataFrame | None = None
     df_metrics_2nd: pd.DataFrame | None = None
     df_summary_2nd: pd.DataFrame | None = None
     df_spectral_comparison_2nd: pd.DataFrame | None = None
@@ -701,6 +702,7 @@ class Stage13QuantificationSummary:
     df_atomic_summary_1st: pd.DataFrame
     df_peak_energy_shifts: pd.DataFrame
     saved_csv_paths: tuple[Path, ...]
+    df_atomic_samples_1st_on_2nd: pd.DataFrame | None = None
     df_atomic_samples_2nd: pd.DataFrame | None = None
     df_atomic_summary_2nd: pd.DataFrame | None = None
     df_atomic_comparison_2nd: pd.DataFrame | None = None
@@ -717,7 +719,12 @@ class VisualizationInputs:
     training_results: TrainingResult | None = None
     training_results_2nd: SecondStageResult | None = None
     df_atomic_percentage_samples: pd.DataFrame | None = None
+    df_atomic_percentage_samples_1st_on_2nd: pd.DataFrame | None = None
     df_atomic_percentage_samples_2nd: pd.DataFrame | None = None
+    df_atomic_comparison_2nd: pd.DataFrame | None = None
+    df_metrics_1st_on_2nd: pd.DataFrame | None = None
+    df_metrics_2nd: pd.DataFrame | None = None
+    df_spectral_comparison_2nd: pd.DataFrame | None = None
     gp_result: GPFluxResult | None = None
     noise_analysis: tuple[np.ndarray, np.ndarray] | None = None
     denoise_intensity_pair: tuple[np.ndarray, np.ndarray] | None = None

@@ -387,6 +387,7 @@ def _evaluate_second_stage_metrics(
     pd.DataFrame,
     pd.DataFrame,
     pd.DataFrame,
+    pd.DataFrame,
     SpectralDataBundle,
     SpectralDataBundle,
 ]:
@@ -401,7 +402,7 @@ def _evaluate_second_stage_metrics(
     eval_1st = rebind_bundle_split_column(bundle_pred_1st, "split_2nd_model")
     eval_2nd = rebind_bundle_split_column(bundle_pred_2nd, "split_2nd_model")
 
-    _, summary_1st = calculate_prediction_metrics(
+    df_metrics_1st_on_2nd, summary_1st = calculate_prediction_metrics(
         eval_target, eval_1st, config=report_cfg
     )
     df_metrics_2nd, summary_2nd = calculate_prediction_metrics(
@@ -426,7 +427,14 @@ def _evaluate_second_stage_metrics(
             "\nStage 11 Spectral Metrics (1st Model vs. 2-Layer Model):\n",
             df_cmp.to_string(index=False),
         )
-    return df_metrics_2nd, summary_2nd, df_cmp, eval_target, eval_2nd
+    return (
+        df_metrics_1st_on_2nd,
+        df_metrics_2nd,
+        summary_2nd,
+        df_cmp,
+        eval_target,
+        eval_2nd,
+    )
 
 
 def run_stage12_evaluation(
@@ -455,15 +463,18 @@ def run_stage12_evaluation(
             df_metrics_1st=df_metrics_1st,
             df_summary_1st=df_summary_1st,
         )
-    df_m2, df_s2, df_cmp, eval_tgt, eval_p2 = _evaluate_second_stage_metrics(
-        bundle_normalized,
-        bundle_pred_1st,
-        stage11.bundle_predicted_2nd,
-        second_cfg,
+    df_m1_2nd, df_m2, df_s2, df_cmp, eval_tgt, eval_p2 = (
+        _evaluate_second_stage_metrics(
+            bundle_normalized,
+            bundle_pred_1st,
+            stage11.bundle_predicted_2nd,
+            second_cfg,
+        )
     )
     return Stage12EvaluationSummary(
         df_metrics_1st=df_metrics_1st,
         df_summary_1st=df_summary_1st,
+        df_metrics_1st_on_2nd=df_m1_2nd,
         df_metrics_2nd=df_m2,
         df_summary_2nd=df_s2,
         df_spectral_comparison_2nd=df_cmp,
@@ -477,7 +488,7 @@ def _quantify_second_stage_atomic(
     bundle_pred_1st: SpectralDataBundle,
     stage12: Stage12EvaluationSummary,
     second_cfg: dict[str, Any],
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Compute Stage 11 atomic-% statistics and 1st-vs-2nd delta table."""
     report_cfg = {
         **dict(second_cfg["metrics_report"]),
@@ -488,7 +499,7 @@ def _quantify_second_stage_atomic(
         stage12.bundle_target_2nd_eval is not None
         and stage12.bundle_pred_2nd_eval is not None
     )
-    _, sum_1st = calculate_atomic_percentage_split_statistics(
+    df_samples_1st_on_2nd, sum_1st = calculate_atomic_percentage_split_statistics(
         stage12.bundle_target_2nd_eval, eval_1st, config=report_cfg
     )
     df_samples_2nd, df_sum_2nd = calculate_atomic_percentage_split_statistics(
@@ -520,7 +531,7 @@ def _quantify_second_stage_atomic(
             "\nStage 11 Atomic % MAE (1st Model vs. 2-Layer Model):\n",
             df_cmp.to_string(index=False),
         )
-    return df_samples_2nd, df_sum_2nd, df_cmp
+    return df_samples_1st_on_2nd, df_samples_2nd, df_sum_2nd, df_cmp
 
 
 def run_stage13_quantification(
@@ -559,6 +570,7 @@ def run_stage13_quantification(
         "atomic_percentage_samples": df_ap_samples,
         "atomic_percentage_summary": df_ap_summary,
     }
+    df_ap_samples_1st_on_2nd: pd.DataFrame | None = None
     df_ap_samples_2nd: pd.DataFrame | None = None
     df_ap_summary_2nd: pd.DataFrame | None = None
     df_ap_cmp_2nd: pd.DataFrame | None = None
@@ -567,10 +579,13 @@ def run_stage13_quantification(
         and stage12.bundle_target_2nd_eval is not None
         and stage12.bundle_pred_2nd_eval is not None
     ):
-        df_ap_samples_2nd, df_ap_summary_2nd, df_ap_cmp_2nd = (
-            _quantify_second_stage_atomic(
-                stage5, bundle_pred_1st, stage12, cfg["second_stage"]
-            )
+        (
+            df_ap_samples_1st_on_2nd,
+            df_ap_samples_2nd,
+            df_ap_summary_2nd,
+            df_ap_cmp_2nd,
+        ) = _quantify_second_stage_atomic(
+            stage5, bundle_pred_1st, stage12, cfg["second_stage"]
         )
         tables_to_save.update(
             {
@@ -596,10 +611,39 @@ def run_stage13_quantification(
         df_atomic_summary_1st=df_ap_summary,
         df_peak_energy_shifts=df_peak_energy_shifts,
         saved_csv_paths=written,
+        df_atomic_samples_1st_on_2nd=df_ap_samples_1st_on_2nd,
         df_atomic_samples_2nd=df_ap_samples_2nd,
         df_atomic_summary_2nd=df_ap_summary_2nd,
         df_atomic_comparison_2nd=df_ap_cmp_2nd,
     )
+
+
+def _populate_matched_prediction_indices(
+    viz_inputs: VisualizationInputs, plots_cfg: dict[str, PlotMode]
+) -> None:
+    """Populate 1st- and 2nd-stage matched source/target/predicted indices."""
+    wants_match = (
+        is_plot_active(plots_cfg["prediction_comparison"])
+        or is_plot_active(plots_cfg["regional_spectrum_distribution"])
+        or is_plot_active(plots_cfg["second_stage_comparison"])
+    )
+    if not wants_match:
+        return
+    if viz_inputs.data_predicted is not None:
+        viz_inputs.matched_prediction_indices = (
+            match_prediction_source_target_indices(
+                viz_inputs.data_original.df_meta,
+                viz_inputs.data_predicted.df_meta,
+            )
+        )
+    if viz_inputs.data_predicted_2nd is not None:
+        orig_2nd = viz_inputs.data_original_2nd or viz_inputs.data_original
+        viz_inputs.matched_prediction_indices_2nd = (
+            match_prediction_source_target_indices(
+                orig_2nd.df_meta,
+                viz_inputs.data_predicted_2nd.df_meta,
+            )
+        )
 
 
 def _populate_utility_plot_precomputes(
@@ -630,24 +674,7 @@ def _populate_utility_plot_precomputes(
                 region=cfg["global"]["example_region"],
             )
         )
-    if is_plot_active(plots_cfg["prediction_comparison"]) or is_plot_active(
-        plots_cfg["regional_spectrum_distribution"]
-    ):
-        if viz_inputs.data_predicted is not None:
-            viz_inputs.matched_prediction_indices = (
-                match_prediction_source_target_indices(
-                    viz_inputs.data_original.df_meta,
-                    viz_inputs.data_predicted.df_meta,
-                )
-            )
-        if viz_inputs.data_predicted_2nd is not None:
-            orig_2nd = viz_inputs.data_original_2nd or viz_inputs.data_original
-            viz_inputs.matched_prediction_indices_2nd = (
-                match_prediction_source_target_indices(
-                    orig_2nd.df_meta,
-                    viz_inputs.data_predicted_2nd.df_meta,
-                )
-            )
+    _populate_matched_prediction_indices(viz_inputs, plots_cfg)
 
 
 def prepare_stage14_utility_payloads(
@@ -696,7 +723,14 @@ def prepare_stage14_utility_payloads(
         training_results=stage9,
         training_results_2nd=stage11.training_results_2nd,
         df_atomic_percentage_samples=stage13.df_atomic_samples_1st,
+        df_atomic_percentage_samples_1st_on_2nd=(
+            stage13.df_atomic_samples_1st_on_2nd
+        ),
         df_atomic_percentage_samples_2nd=stage13.df_atomic_samples_2nd,
+        df_atomic_comparison_2nd=stage13.df_atomic_comparison_2nd,
+        df_metrics_1st_on_2nd=stage12.df_metrics_1st_on_2nd,
+        df_metrics_2nd=stage12.df_metrics_2nd,
+        df_spectral_comparison_2nd=stage12.df_spectral_comparison_2nd,
         gp_result=stage6,
         noise_analysis=(
             stage4.noise_res.ary_signal,

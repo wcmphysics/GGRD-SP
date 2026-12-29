@@ -53,3 +53,7 @@ denoise:
   denoise_comparison:
     spectrum:
       region: Si2p
+
+visualization:
+  plots:
+    second_stage_comparison: true

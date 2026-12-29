@@ -30,6 +30,8 @@ global:
   example_region: "Ti2p"
   # Root folder where timestamped run output directories are created
   output_directory: "output"
+  # Optional global RNG seed propagated to stages with seed=null (null = non-deterministic)
+  seed: null
 
 # ==============================================================================
 # Unified Subject Info Catalog (shared by production data and pseudo-data)
@@ -347,6 +349,8 @@ gp_flux:
   # Diagnostic timeline plot die index
   plot:
     plot_die: 0
+  # Optional GP flux RNG seed (null inherits global.seed)
+  seed: null
 
 # ==============================================================================
 # Stage 7: Dataset assembly & sliding window patch slicing
@@ -421,6 +425,8 @@ noise_analysis:
   training:
     num_iterations: 50
     learning_rate: 0.2
+  # Optional noise analysis RNG seed (null inherits global.seed)
+  seed: null
 
 denoise:
   # Master switch (normally synced from global.apply_denoise)
@@ -770,6 +776,8 @@ training:
     early_stopping_patience: 20
     # Print epoch progress logs
     verbose: true
+    # Optional training RNG seed (null inherits global.seed)
+    seed: null
     # Dropout probability in [0, 1]
     dropout: 0.0
     # BatchNorm toggle (must be false for *_1homo CNNs)
@@ -974,7 +982,7 @@ second_stage:
   # Training hyperparameters for the Stage 11 residual CNN
   train_config:
     resnet_channel: 16
-    # Number of conv layers in [1, 3] (must be >= 2 when use_film=true)
+    # Number of conv layers >= 1 (must be >= 2 when use_film=true)
     num_layers: 2
     # Odd conv kernel size (> 0)
     kernel_size: 5
@@ -992,6 +1000,8 @@ second_stage:
     # LR scheduler type: "plateau" or "cosine"
     scheduler_type: "plateau"
     verbose: true
+    # Optional Stage 11 RNG seed (null inherits global.seed)
+    seed: null
   # Stage 11 FiLM conditioning (supports all 14 encode_* flags; defaults to thickness & temperature)
   film:
     encode_die: false
@@ -1064,6 +1074,7 @@ visualization:
     pairing_timeline: false
     prediction_comparison: true
     regional_spectrum_distribution: false
+    second_stage_comparison: false
     shirley_background: false
     sliding_window_slices: true
     spectral_noise_analysis: false
