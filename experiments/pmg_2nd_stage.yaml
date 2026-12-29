@@ -43,11 +43,12 @@ second_stage:
     method: subject
     seed: 42
     subject_splits:
+      PMG_QC:
+        train: 1.0
       PMG_E1:
         train: 1.0
       PMG_E2:
-        val: 0.5
-        test: 0.5
+        test: 1.0
 
 denoise:
   denoise_comparison:

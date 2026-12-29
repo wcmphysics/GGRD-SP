@@ -44,10 +44,10 @@ _TWO_STAGE_BASELINE: dict[str, Any] = {
     "peak_error_percentage_mean": 8.458843115878585,
     "norm_mse_mean": 0.04998240556744724,
     "atomic_percentage_mae_mean": 1.7286666666666666,
-    "pred2_intensity_mean": 0.9917445778846741,
-    "s2_peak_error_percentage_mean": 12.785773776774873,
-    "s2_norm_mse_mean": 0.06644269236348258,
-    "s2_atomic_percentage_mae_mean": 1.0686666666666667,
+    "pred2_intensity_mean": 0.8942659497261047,
+    "s2_peak_error_percentage_mean": 12.249814118236795,
+    "s2_norm_mse_mean": 0.05120090101402992,
+    "s2_atomic_percentage_mae_mean": 1.3730666666666669,
 }
 
 
