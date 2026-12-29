@@ -1,6 +1,10 @@
 """Gaussian Process die flux modeling schemas (Stage 6)."""
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from schemas.common import validate_strict_optional_seed
 
 
 class GPFluxTimeContinuous(BaseModel):
@@ -69,4 +73,11 @@ class GPFluxConfig(BaseModel):
     kernel: GPFluxKernel = Field(default_factory=GPFluxKernel)
     training: GPFluxTraining = Field(default_factory=GPFluxTraining)
     plot: GPFluxPlot = Field(default_factory=GPFluxPlot)
+    seed: int | None = Field(None, ge=0)
     model_config = ConfigDict(extra="allow")
+
+    @field_validator("seed", mode="before")
+    @classmethod
+    def validate_strict_seed(cls, val: Any) -> int | None:
+        """Reject booleans and non-integers when seed is set."""
+        return validate_strict_optional_seed(val, "gp_flux.seed")

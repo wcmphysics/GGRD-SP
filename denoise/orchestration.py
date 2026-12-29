@@ -58,6 +58,7 @@ from utility.quantification import (
     compare_denoised_atomic_percentages,
     populate_bundle_quantification_columns,
 )
+from utility.seeding import seed_random_generators
 
 _BATCH_DENOISE_REGISTRY = {
     "savgol": denoise_batch_savgol,
@@ -560,6 +561,7 @@ def run_stage4_noise_and_denoise(
     den_cfg = thaw_config_copy(denoise_config)
     quant_cfg = thaw_config_copy(quantification_config)
 
+    seed_random_generators(noise_cfg.get("seed"))
     noise_res = perform_spectral_noise_analysis(bundle_in, noise_cfg)
     validate_stage_transition(
         "stage_4a_noise_analysis",

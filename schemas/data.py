@@ -11,6 +11,8 @@ from pydantic import (
     model_validator,
 )
 
+from schemas.common import validate_strict_optional_seed
+
 _VALID_SPLIT_NAMES: tuple[Literal["train", "val", "test"], ...] = (
     "train",
     "val",
@@ -1070,7 +1072,7 @@ class SplittingConfig(BaseModel):
     train_ratio: float = Field(0.5, ge=0.0, le=1.0)
     val_ratio: float = Field(0.2, ge=0.0, le=1.0)
     test_ratio: float = Field(0.3, ge=0.0, le=1.0)
-    seed: int | None = None
+    seed: int | None = Field(None, ge=0)
     source_tool: str | None = None
     target_tool: str | None = None
     allow_unassigned: bool = False
@@ -1082,6 +1084,12 @@ class SplittingConfig(BaseModel):
     _strict_ratios = field_validator(
         "train_ratio", "val_ratio", "test_ratio", mode="before"
     )(_reject_bool_number)
+
+    @field_validator("seed", mode="before")
+    @classmethod
+    def validate_strict_seed(cls, val: Any) -> int | None:
+        """Reject booleans and non-integers when seed is set."""
+        return validate_strict_optional_seed(val, "splitting.seed")
 
     def _validate_subject_splits(self) -> None:
         """Validate per-subject split ratios and train/eval coverage."""

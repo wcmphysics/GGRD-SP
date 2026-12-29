@@ -83,6 +83,7 @@ from utility.run_output import (
     save_resolved_config_snapshot,
     save_run_metric_tables,
 )
+from utility.seeding import make_torch_generator, seed_random_generators
 from utility.shirley import (
     calculate_shirley_background,
     calculate_shirley_backgrounds_batch,
@@ -174,6 +175,8 @@ __all__ = [
     "pair_source_target_spectra",
     "get_default_pairing_config",
     "split_measurement_sessions",
+    "make_torch_generator",
+    "seed_random_generators",
     "preprocess",
     "format_split_comparison_table",
     # Quantification

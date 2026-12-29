@@ -3,10 +3,21 @@
 from collections.abc import Mapping
 from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from schemas.model_specs import validate_model_capabilities
 from schemas.stage_contracts import thaw_config_copy
+
+
+def validate_strict_optional_seed(val: Any, field_label: str) -> int | None:
+    """Validate optional non-negative integer seed, rejecting booleans."""
+    if val is None:
+        return None
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(
+            f"{field_label} must be None or a non-negative integer, got {val!r}."
+        )
+    return val
 
 
 class GlobalConfig(BaseModel):
@@ -22,7 +33,14 @@ class GlobalConfig(BaseModel):
     target_tool: str = "J5"
     example_region: str = "Ti2p"
     output_directory: str = "output"
+    seed: int | None = Field(None, ge=0)
     model_config = ConfigDict(extra="allow")
+
+    @field_validator("seed", mode="before")
+    @classmethod
+    def validate_strict_seed(cls, val: Any) -> int | None:
+        """Reject booleans and non-integers when seed is set."""
+        return validate_strict_optional_seed(val, "global.seed")
 
     @model_validator(mode="after")
     def validate_model_and_capabilities(self) -> Self:

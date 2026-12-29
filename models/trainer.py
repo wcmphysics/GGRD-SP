@@ -44,6 +44,7 @@ from utility.patching import (
     resolve_sw_context_halo,
     resolve_window_weight_mode,
 )
+from utility.seeding import make_torch_generator, seed_random_generators
 
 
 def _validate_scheduler_bounds(
@@ -189,6 +190,7 @@ def _build_sliding_window_train_loader(
         batch_size=batch_size,
         shuffle=True,
         collate_fn=default_spectrum_collate,
+        generator=make_torch_generator(cfg.get("seed")),
     )
     return loader, w_size, s_step
 
@@ -228,7 +230,11 @@ def _setup_training_dataloaders(
         train_loader, val_loader = create_dataloaders(
             train_dataset,
             val_ds_eff,
-            config={"batch_size": batch_size, "shuffle_train": True},
+            config={
+                "batch_size": batch_size,
+                "shuffle_train": True,
+                "seed": cfg.get("seed"),
+            },
         )
         if not has_val:
             val_loader = None
@@ -400,6 +406,7 @@ def train_model_region(
     cfg, lr_params, device, has_val, use_sw = _init_training_config(
         train_dataset, val_dataset, config
     )
+    seed_random_generators(cfg.get("seed"))
     train_loader, val_loader, seq_len, w_size, s_step = (
         _setup_training_dataloaders(train_dataset, val_dataset, use_sw, cfg)
     )

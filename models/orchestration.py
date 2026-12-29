@@ -38,6 +38,7 @@ from schemas.stage_contracts import (
 )
 from utility.patching import resolve_sw_context_halo
 from utility.quantification import populate_bundle_quantification_columns
+from utility.seeding import seed_random_generators
 from utility.standardize import restore_prediction_standardization
 
 _CONTAINER_KEYS = {
@@ -571,6 +572,7 @@ def run_stage6_gp_flux(
     print("\n=== Stage 6: Die Flux Prediction ===")
     gp_cfg = thaw_config_copy(gp_flux_config)
     want_tl, want_kc = _active_gp_plot_flags(visualization_config, show_plots)
+    seed_random_generators(gp_cfg.get("seed"))
     gp_result = run_gp_flux_pipeline(
         bundle_normalized.df_meta,
         gp_cfg,

@@ -141,14 +141,19 @@ def _set_if_none(d: dict[str, Any], key: str, value: Any) -> None:
 
 
 DECLARATIVE_GLOBAL_INJECTIONS: list[tuple[str, str, str]] = [
+    ("data_generation", "seed", "seed"),
     ("pairing", "source_tool", "source_tool"),
     ("pairing", "target_tool", "target_tool"),
     ("pairing", "subject", "subject"),
     ("standardization", "source_tool", "source_tool"),
     ("splitting", "source_tool", "source_tool"),
     ("splitting", "target_tool", "target_tool"),
+    ("splitting", "seed", "seed"),
+    ("noise_analysis", "seed", "seed"),
     ("gp_flux", "source_tool", "source_tool"),
     ("gp_flux", "target_tool", "target_tool"),
+    ("gp_flux", "seed", "seed"),
+    ("bayesian_opt", "seed", "seed"),
     ("denoise", "source_tool", "source_tool"),
     ("denoise", "target_tool", "target_tool"),
     ("denoise", "subject", "subject"),
@@ -217,6 +222,7 @@ def _inject_model_and_training_settings(
     unified_model: bool,
     explicit_regions: list[str] | None,
     use_energy_input_channels: bool = False,
+    global_seed: int | None = None,
 ) -> None:
     """Inject FiLM, Bayesian optimization, and training defaults."""
     training = resolved.setdefault("training", {})
@@ -246,6 +252,7 @@ def _inject_model_and_training_settings(
             )
             if isinstance(cost, dict) and "l2_weight" in cost:
                 train_cfg.setdefault("l2_weight", cost["l2_weight"])
+            _set_if_none(train_cfg, "seed", global_seed)
 
     prediction = resolved.setdefault("prediction", {})
     if isinstance(prediction, dict):
@@ -419,6 +426,32 @@ def _extract_data_gen_subject_elements(
     return parsed
 
 
+def _inject_second_stage_film_settings(
+    resolved: dict[str, Any],
+    sec: dict[str, Any],
+    prediction: Any,
+    explicit_regions: list[str] | None,
+) -> None:
+    """Propagate FiLM flags, vocab, and num_regions into second_stage."""
+    train_cfg = sec.setdefault("train_config", {})
+    film_cfg = sec.setdefault("film", {})
+    if not (isinstance(film_cfg, dict) and isinstance(train_cfg, dict)):
+        return
+    if explicit_regions is not None:
+        film_cfg.setdefault("num_regions", len(explicit_regions))
+    use_film = bool(train_cfg.get("use_film", True))
+    film_cfg["use_film"] = use_film
+    sec["use_film"] = use_film
+    main_film = resolved.get("film", {})
+    if isinstance(main_film, dict):
+        for meta_key in ("subject_elements", "element_vocab"):
+            if meta_key in main_film:
+                film_cfg.setdefault(meta_key, copy.deepcopy(main_film[meta_key]))
+    sec.setdefault("film_config", copy.deepcopy(film_cfg))
+    if isinstance(prediction, dict):
+        prediction.setdefault("film_config", copy.deepcopy(film_cfg))
+
+
 def _inject_second_stage_settings(
     resolved: dict[str, Any], context: dict[str, Any]
 ) -> None:
@@ -432,6 +465,7 @@ def _inject_second_stage_settings(
     if isinstance(splitting, dict):
         _set_if_none(splitting, "source_tool", context["source_tool"])
         _set_if_none(splitting, "target_tool", context["target_tool"])
+        _set_if_none(splitting, "seed", context.get("seed"))
 
     prediction = sec.setdefault("prediction", {})
     if isinstance(prediction, dict):
@@ -439,23 +473,11 @@ def _inject_second_stage_settings(
         _set_if_none(prediction, "target_tool", context["target_tool"])
 
     train_cfg = sec.setdefault("train_config", {})
-    film_cfg = sec.setdefault("film", {})
-    if isinstance(film_cfg, dict) and isinstance(train_cfg, dict):
-        if context.get("explicit_regions") is not None:
-            film_cfg.setdefault("num_regions", len(context["explicit_regions"]))
-        use_film = bool(train_cfg.get("use_film", True))
-        film_cfg["use_film"] = use_film
-        sec["use_film"] = use_film
-        main_film = resolved.get("film", {})
-        if isinstance(main_film, dict):
-            for meta_key in ("subject_elements", "element_vocab"):
-                if meta_key in main_film:
-                    film_cfg.setdefault(
-                        meta_key, copy.deepcopy(main_film[meta_key])
-                    )
-        sec.setdefault("film_config", copy.deepcopy(film_cfg))
-        if isinstance(prediction, dict):
-            prediction.setdefault("film_config", copy.deepcopy(film_cfg))
+    if isinstance(train_cfg, dict):
+        _set_if_none(train_cfg, "seed", context.get("seed"))
+    _inject_second_stage_film_settings(
+        resolved, sec, prediction, context.get("explicit_regions")
+    )
 
 
 def _resolve_subjects_and_vocab(resolved: dict[str, Any]) -> None:
@@ -575,6 +597,7 @@ def resolve_pipeline_config(
     example_region = str(
         global_cfg.get("example_region", global_defaults.example_region)
     )
+    global_seed = global_cfg.get("seed", global_defaults.seed)
     context: dict[str, Any] = {
         "source_tool": source_tool,
         "target_tool": target_tool,
@@ -585,6 +608,7 @@ def resolve_pipeline_config(
         "unified_model": unified_model,
         "apply_denoise": apply_denoise,
         "example_region": example_region,
+        "seed": global_seed,
     }
     _inject_active_data_gen_subjects(resolved)
     _inject_declarative_defaults(resolved, context)
@@ -600,6 +624,7 @@ def resolve_pipeline_config(
         unified_model,
         explicit_regions,
         use_energy_input_channels,
+        global_seed=global_seed,
     )
     _inject_evaluation_settings(resolved, subject)
     _inject_second_stage_settings(resolved, context)

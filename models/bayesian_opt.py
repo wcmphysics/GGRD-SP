@@ -199,6 +199,7 @@ def _build_base_train_cfg(
         "experiment_name",
         "use_bayesian_opt",
         "output_directory",
+        "seed",
         "total_valid_combinations",
         "total_grid_combinations",
     }
@@ -635,6 +636,11 @@ def run_ax_search(
                 "epochs": state["epochs_per_trial"],
                 "early_stopping_patience": state["trial_patience"],
                 "verbose": False,
+                **(
+                    {"seed": state["seed"] + attempts - 1}
+                    if state["seed"] is not None
+                    else {}
+                ),
             }
             status, train_loss, val_loss, best_epoch, err_msg = _execute_trial(
                 train_fn,

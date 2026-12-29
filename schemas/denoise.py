@@ -4,6 +4,8 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from schemas.common import validate_strict_optional_seed
+
 _VALID_DENOISE_METHODS: tuple[str, ...] = ("savgol", "wavelet", "fourier", "gp")
 
 
@@ -39,7 +41,14 @@ class NoiseAnalysisConfig(BaseModel):
     noise_model: Literal["homoscedastic", "poisson_scaled"] = "homoscedastic"
     confidence_type: Literal["observation", "latent"] = "observation"
     training: NoiseTrainingConfig = Field(default_factory=NoiseTrainingConfig)
+    seed: int | None = Field(None, ge=0)
     model_config = ConfigDict(extra="allow")
+
+    @field_validator("seed", mode="before")
+    @classmethod
+    def validate_strict_seed(cls, val: Any) -> int | None:
+        """Reject booleans and non-integers when seed is set."""
+        return validate_strict_optional_seed(val, "noise_analysis.seed")
 
     @field_validator("splits", "dies", "regions")
     @classmethod

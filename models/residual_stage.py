@@ -48,6 +48,7 @@ from utility.quantification import (
     calculate_atomic_percentage_split_statistics,
     populate_bundle_quantification_columns,
 )
+from utility.seeding import seed_random_generators
 from utility.stage_runners import (
     SPECTRAL_COMPARISON_METRIC_COLS,
     merge_stage_comparison_tables,
@@ -128,7 +129,7 @@ def build_second_stage_datasets(
 
 
 def _prepare_second_stage_loaders(
-    ds_bundle: DatasetBundle, batch_size: int
+    ds_bundle: DatasetBundle, batch_size: int, seed: int | None = None
 ) -> tuple[Any, Any, bool]:
     """Create train/validation DataLoaders and return has_val flag."""
     ds_train = ds_bundle.dataset_train
@@ -136,11 +137,11 @@ def _prepare_second_stage_loaders(
     has_val = ds_val is not None and len(ds_val) > 0
     if has_val:
         train_loader, val_loader = create_dataloaders(
-            ds_train, ds_val, config={"batch_size": batch_size}
+            ds_train, ds_val, config={"batch_size": batch_size, "seed": seed}
         )
         return train_loader, val_loader, True
     train_loader, _ = create_dataloaders(
-        ds_train, ds_train, config={"batch_size": batch_size}
+        ds_train, ds_train, config={"batch_size": batch_size, "seed": seed}
     )
     return train_loader, None, False
 
@@ -177,8 +178,10 @@ def _train_single_residual_model(
     device = resolve_model_device(
         config=train_cfg, enforce_cpu=True, context_label="Stage 11 training"
     )
+    seed = train_cfg.get("seed")
+    seed_random_generators(seed)
     train_loader, val_loader, has_val = _prepare_second_stage_loaders(
-        ds_bundle, batch_size
+        ds_bundle, batch_size, seed=seed
     )
 
     if verbose:

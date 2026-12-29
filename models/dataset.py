@@ -17,6 +17,7 @@ from utility.patching import (
     calculate_window_points,
     compute_window_overlap_counts,
 )
+from utility.seeding import make_torch_generator
 
 
 def _compute_window_starts(n_points: int, window_size: int, stride: int) -> list[int]:
@@ -192,6 +193,7 @@ class LengthBucketBatchSampler(Sampler[list[int]]):
         bucket_ranges: Sequence[tuple[int, int]],
         batch_size: int,
         shuffle: bool = True,
+        generator: torch.Generator | None = None,
     ) -> None:
         if (
             isinstance(batch_size, bool)
@@ -204,18 +206,23 @@ class LengthBucketBatchSampler(Sampler[list[int]]):
         self.bucket_ranges = [(int(s), int(e)) for s, e in bucket_ranges if e > s]
         self.batch_size = int(batch_size)
         self.shuffle = bool(shuffle)
+        self.generator = generator
 
     def __iter__(self) -> Iterator[list[int]]:
         batches: list[list[int]] = []
         for start, stop in self.bucket_ranges:
             indices = list(range(start, stop))
             if self.shuffle:
-                perm = torch.randperm(len(indices)).tolist()
+                perm = torch.randperm(
+                    len(indices), generator=self.generator
+                ).tolist()
                 indices = [indices[p] for p in perm]
             for pos in range(0, len(indices), self.batch_size):
                 batches.append(indices[pos : pos + self.batch_size])
         if self.shuffle and len(batches) > 1:
-            order = torch.randperm(len(batches)).tolist()
+            order = torch.randperm(
+                len(batches), generator=self.generator
+            ).tolist()
             batches = [batches[i] for i in order]
         yield from batches
 
@@ -568,6 +575,7 @@ def _make_single_dataloader(
     shuffle: bool,
     num_workers: int,
     collate_fn: Any,
+    generator: torch.Generator | None = None,
 ) -> DataLoader:
     """Create a DataLoader using LengthBucketBatchSampler for multi-length."""
     if isinstance(dataset, MultiLengthSpectrumPairDataset):
@@ -575,6 +583,7 @@ def _make_single_dataloader(
             dataset.bucket_index_ranges(),
             batch_size=batch_size,
             shuffle=shuffle,
+            generator=generator,
         )
         return DataLoader(
             dataset,
@@ -588,6 +597,7 @@ def _make_single_dataloader(
         shuffle=shuffle,
         num_workers=num_workers,
         collate_fn=collate_fn,
+        generator=generator,
     )
 
 
@@ -620,12 +630,14 @@ def create_dataloaders(
     batch_size = int(cfg.get("batch_size", 16))
     num_workers = int(cfg.get("num_workers", 0))
     collate_fn = cfg.get("collate_fn", default_spectrum_collate)
+    generator = make_torch_generator(cfg.get("seed"))
     train_loader = _make_single_dataloader(
         train_dataset,
         batch_size=batch_size,
         shuffle=bool(cfg.get("shuffle_train", True)),
         num_workers=num_workers,
         collate_fn=collate_fn,
+        generator=generator,
     )
     val_loader = _make_single_dataloader(
         val_dataset,

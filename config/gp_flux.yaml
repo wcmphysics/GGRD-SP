@@ -1,5 +1,6 @@
 # Configuration for Gaussian Process die flux modeling over time
 gp_flux:
+  seed: null
   reference_date: "2026-01-01"
   unpaired_split: "train"
   target_column: "total_flux_single_die"

@@ -5,6 +5,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from schemas.common import validate_strict_optional_seed
 from schemas.data import SplittingConfig
 from schemas.reporting import MetricsReportConfig
 
@@ -472,13 +473,19 @@ class BayesianOptConfig(BaseModel):
     max_attempts: int | None = Field(None, gt=0)
     epochs_per_trial: int = Field(15, gt=0)
     early_stopping_patience: int | None = Field(None, ge=1)
-    seed: int | None = None
+    seed: int | None = Field(None, ge=0)
     verbose: bool = True
     output_directory: str = "output"
     search_space: BayesianSearchSpaceConfig = Field(
         default_factory=BayesianSearchSpaceConfig
     )
     model_config = ConfigDict(extra="allow")
+
+    @field_validator("seed", mode="before")
+    @classmethod
+    def validate_strict_seed(cls, val: Any) -> int | None:
+        """Reject booleans and non-integers when seed is set."""
+        return validate_strict_optional_seed(val, "bayesian_opt.seed")
 
 
 class TrainConfig(BaseModel):
@@ -558,7 +565,14 @@ class TrainConfig(BaseModel):
     basis_modes: int = Field(64, gt=0)
     window_weight_mode: Literal["uniform", "hann"] = "uniform"
     use_sliding_window_context_halo: bool = True
+    seed: int | None = Field(None, ge=0)
     model_config = ConfigDict(extra="allow")
+
+    @field_validator("seed", mode="before")
+    @classmethod
+    def validate_strict_seed(cls, val: Any) -> int | None:
+        """Reject booleans and non-integers when seed is set."""
+        return validate_strict_optional_seed(val, "training.train_config.seed")
 
     @field_validator(
         "rope_wavelength_bounds_ev",
@@ -660,7 +674,16 @@ class SecondStageTrainConfig(BaseModel):
     patience: int = Field(20, ge=0)
     scheduler_type: Literal["plateau", "cosine"] = "plateau"
     verbose: bool = True
+    seed: int | None = Field(None, ge=0)
     model_config = ConfigDict(extra="allow")
+
+    @field_validator("seed", mode="before")
+    @classmethod
+    def validate_strict_seed(cls, val: Any) -> int | None:
+        """Reject booleans and non-integers when seed is set."""
+        return validate_strict_optional_seed(
+            val, "second_stage.train_config.seed"
+        )
 
     @field_validator("kernel_size")
     @classmethod
