@@ -26,7 +26,10 @@ from schemas.contracts import (
 from schemas.data import DataGenerationConfig
 from schemas.reporting import PlotMode, is_plot_active
 from schemas.stage_contracts import thaw_config_copy, validate_stage_transition
-from utility.energy_shift import compute_paired_energy_shifts
+from utility.energy_shift import (
+    compute_paired_energy_shifts,
+    estimate_peak_energies_batch,
+)
 from utility.evaluation import (
     calculate_prediction_metrics,
     format_side_by_side_metrics,
@@ -676,6 +679,23 @@ def _populate_utility_plot_precomputes(
             )
         )
     _populate_matched_prediction_indices(viz_inputs, plots_cfg)
+    if (
+        is_plot_active(plots_cfg["exploded_spectrum_view"])
+        and viz_inputs.data_standardized is not None
+    ):
+        exp_sec = dict(dispatch_cfg.get("exploded_spectrum_view") or {})
+        meta_cols = set(viz_inputs.data_standardized.df_meta.columns)
+        has_precomputed_peaks = (
+            exp_sec.get("peak_energies_ev") is not None
+            or {"die_peak_positions", "region_index"}.issubset(meta_cols)
+            or "peak_energy_ev" in meta_cols
+        )
+        if not has_precomputed_peaks:
+            exp_sec["peak_energies_ev"] = estimate_peak_energies_batch(
+                viz_inputs.data_standardized.ary_intensity,
+                viz_inputs.data_standardized.ary_energy,
+            )
+            dispatch_cfg["exploded_spectrum_view"] = exp_sec
 
 
 def prepare_stage14_utility_payloads(
