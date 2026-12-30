@@ -1829,6 +1829,22 @@
           "title": "Die",
           "type": "integer"
         },
+        "mode": {
+          "default": "difference",
+          "enum": [
+            "spectrum",
+            "difference",
+            "both"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "difference_scale": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Difference Scale",
+          "type": "number"
+        },
         "offset_ratio": {
           "default": 0.45,
           "exclusiveMinimum": 0.0,

@@ -232,7 +232,9 @@ visualization:
     - test
   exploded_spectrum_view:
     die: 0
+    difference_scale: 1.0
     invert_x: true
+    mode: difference
     offset_ratio: 0.45
   plots:
     atomic_percentage_distributions: false

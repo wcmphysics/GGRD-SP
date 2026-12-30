@@ -1099,6 +1099,10 @@ visualization:
   # Chronological exploded standardized spectra view per (subject, recipe, split, tool)
   exploded_spectrum_view:
     die: 0
+    # "spectrum" (all raw curves), "difference" (first per t7_code + delta), or "both"
+    mode: "difference"
+    # Optional multiplier on (I - I_first) curves in difference mode (> 0.0)
+    difference_scale: 1.0
     offset_ratio: 0.45
     invert_x: true
   # Session and die selection for prediction_comparison plots

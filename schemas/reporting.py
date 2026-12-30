@@ -131,11 +131,16 @@ class AtomicPercentagePlotConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+ExplodedViewMode = Literal["spectrum", "difference", "both"]
+
+
 class ExplodedSpectrumViewPlotConfig(BaseModel):
     """Configuration for chronological exploded standardized spectra views."""
 
     die: int = Field(0, ge=0)
-    offset_ratio: float = Field(0.45, gt=0.0)
+    mode: ExplodedViewMode = "difference"
+    difference_scale: float = Field(1.0, gt=0.0, allow_inf_nan=False)
+    offset_ratio: float = Field(0.45, gt=0.0, allow_inf_nan=False)
     invert_x: StrictBool = True
     model_config = ConfigDict(extra="allow")
 
