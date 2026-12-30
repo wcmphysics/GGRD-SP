@@ -14,6 +14,7 @@ from visualization.plot_energy_shift import (
     plot_energy_shift_vs_time,
     plot_target_vs_source_peak_energy,
 )
+from visualization.plot_exploded_spectra import plot_exploded_spectra
 from visualization.plot_fourier_comparison import plot_fourier_comparison
 from visualization.plot_gp_flux import (
     plot_gp_die_flux_timeline,
@@ -107,6 +108,7 @@ __all__ = [
     "plot_energy_shift_vs_binding_energy",
     "plot_energy_shift_vs_die",
     "plot_energy_shift_vs_time",
+    "plot_exploded_spectra",
     "plot_flux_and_averaged_intensity_vs_time",
     "plot_fourier_comparison",
     "plot_gp_die_flux_timeline",

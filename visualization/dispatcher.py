@@ -21,6 +21,7 @@ from schemas.reporting import (
 from visualization.diagnostic_specs import get_diagnostic_plot_specs
 from visualization.plot_denoise_comparison import plot_denoise_comparison
 from visualization.plot_energy_shift import plot_energy_shift_diagnostics
+from visualization.plot_exploded_spectra import plot_exploded_spectra
 from visualization.plot_gp_flux import (
     plot_gp_die_flux_timeline,
     plot_gp_flux_kernel_contributions,
@@ -90,6 +91,7 @@ class _StageEvalView:
 
     data_original: SpectralDataBundle | None
     data_predicted: SpectralDataBundle | None
+    data_standardized: SpectralDataBundle | None
     training_results: Any
     df_atomic: pd.DataFrame | None
     session_splits: dict[str, Any] | None
@@ -170,6 +172,7 @@ def _stage_views(
         _StageEvalView(
             data_original=inputs.data_original,
             data_predicted=inputs.data_predicted,
+            data_standardized=inputs.data_standardized,
             training_results=inputs.training_results,
             df_atomic=inputs.df_atomic_percentage_samples,
             session_splits=ctx.raw_config.get("session_splits"),
@@ -179,6 +182,7 @@ def _stage_views(
     ]
     has_second = (
         inputs.data_predicted_2nd is not None
+        or inputs.data_standardized_2nd is not None
         or inputs.training_results_2nd is not None
         or inputs.df_atomic_percentage_samples_2nd is not None
     )
@@ -187,6 +191,7 @@ def _stage_views(
             _StageEvalView(
                 data_original=inputs.data_original_2nd or inputs.data_original,
                 data_predicted=inputs.data_predicted_2nd,
+                data_standardized=inputs.data_standardized_2nd,
                 training_results=inputs.training_results_2nd,
                 df_atomic=inputs.df_atomic_percentage_samples_2nd,
                 session_splits=ctx.raw_config.get("session_splits_2nd"),
@@ -833,6 +838,38 @@ def _render_ranked_spectrum_comparison(
     return ["ranked_spectrum_comparison"]
 
 
+def _render_exploded_spectrum_view(
+    inputs: VisualizationInputs, ctx: DispatchContext
+) -> list[str]:
+    """Render chronological exploded standardized spectra per group."""
+    exp_cfg = ctx.raw_config.get("exploded_spectrum_view") or {}
+    rendered: list[str] = []
+    for view in _stage_views(inputs, ctx):
+        if view.data_standardized is None:
+            warnings.warn(
+                "exploded_spectrum_view plot is enabled, but standardized "
+                f"spectra are missing for view '{view.suffix or 'primary'}'; "
+                "skipping.",
+                UserWarning,
+                stacklevel=2,
+            )
+            continue
+        figs = plot_exploded_spectra(
+            view.data_standardized,
+            plot_config={
+                "die": exp_cfg.get("die", ctx.die),
+                "offset_ratio": exp_cfg.get("offset_ratio", 0.45),
+                "invert_x": exp_cfg.get("invert_x", True),
+                "tools": (ctx.source_tool, ctx.target_tool),
+                "output_dir": ctx.output_dir,
+                "filename_suffix": view.suffix,
+            },
+        )
+        if figs:
+            rendered.append(f"exploded_spectrum_view{view.suffix}")
+    return rendered
+
+
 def _register_builtin_plots() -> None:
     """Populate PLOT_REGISTRY with all core visualization PlotSpecs."""
     builtins = (
@@ -843,6 +880,7 @@ def _register_builtin_plots() -> None:
         ("gp_die_flux_timeline", _render_gp_timeline, 50),
         ("gp_die_flux_kernel_contributions", _render_gp_kernel_contributions, 60),
         ("energy_shift_diagnostics", _render_energy_shift, 70),
+        ("exploded_spectrum_view", _render_exploded_spectrum_view, 95),
         ("tool_comparison", _render_tool_comparison, 100),
         ("shirley_background", _render_shirley_background, 110),
         ("spectral_noise_analysis", _render_spectral_noise_analysis, 120),
