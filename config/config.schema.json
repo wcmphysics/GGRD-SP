@@ -1819,6 +1819,31 @@
       "title": "DenoiseWaveletConfig",
       "type": "object"
     },
+    "ExplodedSpectrumViewPlotConfig": {
+      "additionalProperties": true,
+      "description": "Configuration for chronological exploded standardized spectra views.",
+      "properties": {
+        "die": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Die",
+          "type": "integer"
+        },
+        "offset_ratio": {
+          "default": 0.45,
+          "exclusiveMinimum": 0.0,
+          "title": "Offset Ratio",
+          "type": "number"
+        },
+        "invert_x": {
+          "default": true,
+          "title": "Invert X",
+          "type": "boolean"
+        }
+      },
+      "title": "ExplodedSpectrumViewPlotConfig",
+      "type": "object"
+    },
     "FiLMConfig": {
       "additionalProperties": true,
       "description": "Feature-wise Linear Modulation conditioning parameters.",
@@ -2685,6 +2710,19 @@
           ],
           "default": true,
           "title": "Energy Shift Diagnostics"
+        },
+        "exploded_spectrum_view": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "save_only",
+              "type": "string"
+            }
+          ],
+          "default": true,
+          "title": "Exploded Spectrum View"
         },
         "flux_and_averaged_intensity": {
           "anyOf": [
@@ -4188,6 +4226,9 @@
         },
         "atomic_percentage": {
           "$ref": "#/$defs/AtomicPercentagePlotConfig"
+        },
+        "exploded_spectrum_view": {
+          "$ref": "#/$defs/ExplodedSpectrumViewPlotConfig"
         },
         "prediction_comparison": {
           "$ref": "#/$defs/PredictionComparisonPlotConfig"

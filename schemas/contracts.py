@@ -722,6 +722,8 @@ class VisualizationInputs:
     data_predicted: SpectralDataBundle | None = None
     data_original_2nd: SpectralDataBundle | None = None
     data_predicted_2nd: SpectralDataBundle | None = None
+    data_standardized: SpectralDataBundle | None = None
+    data_standardized_2nd: SpectralDataBundle | None = None
     training_results: TrainingResult | None = None
     training_results_2nd: SecondStageResult | None = None
     df_atomic_percentage_samples: pd.DataFrame | None = None

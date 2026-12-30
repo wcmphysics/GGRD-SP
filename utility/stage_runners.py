@@ -721,6 +721,16 @@ def prepare_stage14_utility_payloads(
         data_predicted=stage10_pred,
         data_original_2nd=stage12.bundle_target_2nd_eval,
         data_predicted_2nd=stage12.bundle_pred_2nd_eval,
+        data_standardized=stage5.bundle_standardized,
+        data_standardized_2nd=(
+            rebind_bundle_split_column(
+                stage5.bundle_standardized, "split_2nd_model"
+            )
+            if plots_active
+            and is_plot_active(plots_cfg["exploded_spectrum_view"])
+            and stage11.enabled
+            else None
+        ),
         training_results=stage9,
         training_results_2nd=stage11.training_results_2nd,
         df_atomic_percentage_samples=stage13.df_atomic_samples_1st,

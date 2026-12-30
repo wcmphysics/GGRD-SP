@@ -230,6 +230,10 @@ visualization:
     splits:
     - train
     - test
+  exploded_spectrum_view:
+    die: 0
+    invert_x: true
+    offset_ratio: 0.45
   plots:
     atomic_percentage_distributions: false
     atomic_percentage_mae: true
@@ -237,6 +241,7 @@ visualization:
     denoise_comparison: false
     denoise_spectrum_comparison: false
     energy_shift_diagnostics: true
+    exploded_spectrum_view: true
     flux_and_averaged_intensity: false
     gp_die_flux_kernel_contributions: false
     gp_die_flux_timeline: false

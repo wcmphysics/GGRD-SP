@@ -1073,6 +1073,7 @@ visualization:
     denoise_comparison: false
     denoise_spectrum_comparison: false
     energy_shift_diagnostics: true
+    exploded_spectrum_view: true
     flux_and_averaged_intensity: false
     gp_die_flux_kernel_contributions: false
     gp_die_flux_timeline: false
@@ -1095,6 +1096,11 @@ visualization:
   # Split selection for atomic percentage diagnostic plots
   atomic_percentage:
     splits: ["train", "test"]
+  # Chronological exploded standardized spectra view per (subject, recipe, split, tool)
+  exploded_spectrum_view:
+    die: 0
+    offset_ratio: 0.45
+    invert_x: true
   # Session and die selection for prediction_comparison plots
   prediction_comparison:
     die: 0

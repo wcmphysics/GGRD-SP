@@ -34,6 +34,7 @@ class PlotTogglesConfig(BaseModel):
     denoise_comparison: PlotMode = False
     denoise_spectrum_comparison: PlotMode = False
     energy_shift_diagnostics: PlotMode = True
+    exploded_spectrum_view: PlotMode = True
     flux_and_averaged_intensity: PlotMode = False
     gp_die_flux_kernel_contributions: PlotMode = False
     gp_die_flux_timeline: PlotMode = False
@@ -130,6 +131,15 @@ class AtomicPercentagePlotConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+class ExplodedSpectrumViewPlotConfig(BaseModel):
+    """Configuration for chronological exploded standardized spectra views."""
+
+    die: int = Field(0, ge=0)
+    offset_ratio: float = Field(0.45, gt=0.0)
+    invert_x: StrictBool = True
+    model_config = ConfigDict(extra="allow")
+
+
 class VisualizationConfig(BaseModel):
     """Diagnostic plotting switches and global display options."""
 
@@ -137,6 +147,9 @@ class VisualizationConfig(BaseModel):
     plots: PlotTogglesConfig = Field(default_factory=PlotTogglesConfig)
     atomic_percentage: AtomicPercentagePlotConfig = Field(
         default_factory=AtomicPercentagePlotConfig
+    )
+    exploded_spectrum_view: ExplodedSpectrumViewPlotConfig = Field(
+        default_factory=ExplodedSpectrumViewPlotConfig
     )
     prediction_comparison: PredictionComparisonPlotConfig = Field(
         default_factory=PredictionComparisonPlotConfig
