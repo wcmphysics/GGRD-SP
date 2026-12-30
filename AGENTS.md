@@ -48,7 +48,7 @@ The repository is transitioning from functionality-based to purpose-based layout
 3. **Implement:** Once approved, implement, test, and commit without further confirmation rounds.
 4. **Review loop:** For new or significant code, launch a reviewer subagent to critique code, probe edge cases, check error handling, and run tests. Fix findings; repeat up to 3 iterations.
 5. **Quality gate:** Run `.\.venv\Scripts\python.exe skills/audit-all/scripts/audit_all.py` before declaring work complete. Do not add `# noqa`, `# type: ignore`, broadened exclusions, or modify pinned numerical baselines without explicit user approval.
-6. **Commit & push:** Use Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `refactor:`), split changes over 50 lines into logically grouped commits, and list every commit hash and message in the final summary.
+6. **Commit & push:** Use conventional commits (`feat:`, `fix:`, `test:`, `docs:`, `refactor:`) and always push to remote. Do not just commit to local.
 
 ### 3. Editing, Code Style, Naming & Errors
 - **Editing existing code (strict):** Make minimal diffs via targeted search-and-replace (never rewrite whole files or functions without permission); make no unsolicited changes to unrelated names, formatting, comments, docstrings, import order, defensive checks, or error handling; introduce no regressions and run relevant tests.
