@@ -858,6 +858,8 @@ def _render_exploded_spectrum_view(
             view.data_standardized,
             plot_config={
                 "die": exp_cfg.get("die", ctx.die),
+                "mode": exp_cfg.get("mode", "difference"),
+                "difference_scale": exp_cfg.get("difference_scale", 1.0),
                 "offset_ratio": exp_cfg.get("offset_ratio", 0.45),
                 "invert_x": exp_cfg.get("invert_x", True),
                 "tools": (ctx.source_tool, ctx.target_tool),

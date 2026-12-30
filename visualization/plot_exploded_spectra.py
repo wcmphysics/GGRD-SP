@@ -19,6 +19,7 @@ from visualization.common import build_category_color_map, check_meta, save_figu
 __all__ = ["plot_exploded_spectra"]
 
 _SPLIT_ORDER: tuple[str, ...] = ("train", "val", "test")
+_VALID_MODES: tuple[str, ...] = ("spectrum", "difference", "both")
 _REQUIRED_META_COLS: set[str] = {
     "spectrum_index",
     "measurement_id",
@@ -31,11 +32,12 @@ _REQUIRED_META_COLS: set[str] = {
     "region",
     "split",
 }
-_MIN_LABEL_GAP_PT: float = 11.5
-_LABEL_FONT_SIZE: float = 7.5
-_RIGHT_SPINE_FRAC: float = 0.72
-_LEFT_SPINE_FRAC: float = 0.075
-_FIG_WIDTH_IN: float = 12.5
+_GOLDEN_RATIO_CONJUGATE: float = 0.618033988749895
+_MAX_HEADER_LEGEND_CODES: int = 32
+# Leave ~17% headroom under Matplotlib Agg's 65536 px limit for tight bbox.
+_MAX_AGG_DIMENSION_PX: int = 56000
+_AXES_WIDTH_IN: float = 8.05
+_LEFT_MARGIN_IN: float = 0.94
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,8 @@ class _ExplodedPlotOptions:
     """Validated runtime options for plot_exploded_spectra."""
 
     die: int
+    mode: str
+    difference_scale: float
     offset_ratio: float
     invert_x: bool
     tools: tuple[str, ...] | None
@@ -55,12 +59,44 @@ class _ExplodedPlotOptions:
 
 @dataclass(frozen=True)
 class _RegionCurve:
-    """Single chronological regional spectrum entry to render."""
+    """Single chronological regional spectrum entry."""
 
     measurement_id: str
     t7_code: str
     energy: np.ndarray
     intensity: np.ndarray
+
+
+@dataclass(frozen=True)
+class _DisplayCurve:
+    """Transformed curve prepared for spectrum or difference rendering."""
+
+    measurement_id: str
+    t7_code: str
+    energy: np.ndarray
+    display_y: np.ndarray
+    is_reference: bool
+    label_text: str
+
+
+@dataclass(frozen=True)
+class _LayoutGeometry:
+    """Adaptive physical figure and multi-column label gutter geometry."""
+
+    n_label_cols: int
+    label_fontsize: float
+    min_gap_pt: float
+    panel_height_in: float
+    row_gap_in: float
+    title_in: float
+    legend_in: float
+    header_in: float
+    bottom_in: float
+    fig_width_in: float
+    fig_height_in: float
+    left_frac: float
+    right_frac: float
+    col_step_axes: float
 
 
 def _validate_int_option(val: Any, name: str, *, min_value: int) -> int:
@@ -100,6 +136,20 @@ def _validate_bool_option(val: Any, name: str) -> bool:
     return bool(val)
 
 
+def _validate_mode_option(val: Any) -> str:
+    """Validate exploded view mode ('spectrum', 'difference', or 'both')."""
+    if not isinstance(val, str):
+        raise ValueError(
+            f"mode must be one of {list(_VALID_MODES)}, got {val!r}."
+        )
+    mode = val.strip().lower()
+    if mode not in _VALID_MODES:
+        raise ValueError(
+            f"Invalid mode {val!r}; expected one of {list(_VALID_MODES)}."
+        )
+    return mode
+
+
 def _validate_str_seq_option(
     val: Any, name: str, *, lowercase: bool = False
 ) -> tuple[str, ...] | None:
@@ -124,6 +174,10 @@ def _resolve_options(plot_config: dict[str, Any] | None) -> _ExplodedPlotOptions
     """Validate and unpack plot configuration with explicit errors."""
     cfg = plot_config or {}
     die_val = _validate_int_option(cfg.get("die", 0), "die", min_value=0)
+    mode = _validate_mode_option(cfg.get("mode", "difference"))
+    difference_scale = _validate_positive_float_option(
+        cfg.get("difference_scale", 1.0), "difference_scale"
+    )
     offset_ratio = _validate_positive_float_option(
         cfg.get("offset_ratio", 0.45), "offset_ratio"
     )
@@ -139,6 +193,8 @@ def _resolve_options(plot_config: dict[str, Any] | None) -> _ExplodedPlotOptions
     output_dir = str(out_dir_raw) if out_dir_raw is not None else None
     return _ExplodedPlotOptions(
         die=die_val,
+        mode=mode,
+        difference_scale=difference_scale,
         offset_ratio=offset_ratio,
         invert_x=invert_x,
         tools=tools,
@@ -156,26 +212,34 @@ def _sanitize_filename_token(token: str) -> str:
 
 
 def _build_readable_t7_colors(t7_codes: Sequence[str]) -> dict[str, str]:
-    """Assign high-contrast deterministic hex colors per unique t7_code."""
+    """Assign distinct high-contrast colors for 1 to 100+ unique t7_codes."""
     unique = sorted({str(code) for code in t7_codes})
     if not unique:
         return {}
     if len(unique) <= 10:
-        cmap_name = "tab10"
-    elif len(unique) <= 20:
-        cmap_name = "tab20"
-    else:
-        cmap_name = "turbo"
-    base_map = build_category_color_map(unique, cmap_name=cmap_name)
-    colors: dict[str, str] = {}
-    for code, rgba in base_map.items():
-        hue, light, sat = colorsys.rgb_to_hls(*mcolors.to_rgb(rgba))
-        light_adj = min(light, 0.46)
-        sat_adj = max(sat, 0.55) if sat > 0.08 else sat
-        colors[code] = mcolors.to_hex(
-            colorsys.hls_to_rgb(hue, light_adj, sat_adj)
+        base_map = build_category_color_map(unique, cmap_name="tab10")
+        colors: dict[str, str] = {}
+        for code, rgba in base_map.items():
+            hue, light, sat = colorsys.rgb_to_hls(*mcolors.to_rgb(rgba))
+            light_adj = min(light, 0.46)
+            sat_adj = max(sat, 0.55) if sat > 0.08 else sat
+            colors[code] = mcolors.to_hex(
+                colorsys.hls_to_rgb(hue, light_adj, sat_adj)
+            )
+        return colors
+
+    # Golden-ratio hue + 3-tier lightness keeps 100+ adjacent codes distinct.
+    tiers = ((0.36, 0.82), (0.45, 0.68), (0.28, 0.88))
+    return {
+        code: mcolors.to_hex(
+            colorsys.hls_to_rgb(
+                (idx * _GOLDEN_RATIO_CONJUGATE) % 1.0,
+                tiers[idx % 3][0],
+                tiers[idx % 3][1],
+            )
         )
-    return colors
+        for idx, code in enumerate(unique)
+    }
 
 
 def _filter_exploded_df(
@@ -259,14 +323,123 @@ def _collect_region_curves(
     return curves
 
 
+def _prepare_spectrum_curves(curves: list[_RegionCurve]) -> list[_DisplayCurve]:
+    """Tag first scan of each t7_code inline for full-spectrum mode."""
+    seen_t7: set[str] = set()
+    output: list[_DisplayCurve] = []
+    for curve in curves:
+        if curve.t7_code not in seen_t7:
+            seen_t7.add(curve.t7_code)
+            label = f"{curve.measurement_id} [{curve.t7_code}]"
+        else:
+            label = curve.measurement_id
+        output.append(
+            _DisplayCurve(
+                measurement_id=curve.measurement_id,
+                t7_code=curve.t7_code,
+                energy=curve.energy,
+                display_y=curve.intensity,
+                is_reference=True,
+                label_text=label,
+            )
+        )
+    return output
+
+
+def _build_difference_entry(
+    curve: _RegionCurve,
+    ref: _RegionCurve,
+    region: str,
+    difference_scale: float,
+    scale_tag: str,
+) -> _DisplayCurve:
+    """Validate grid alignment and compute scaled difference vs reference."""
+    if len(curve.energy) != len(ref.energy) or not np.allclose(
+        curve.energy, ref.energy, rtol=0.0, atol=1e-6
+    ):
+        raise ValueError(
+            f"Energy grid mismatch in difference mode for region "
+            f"'{region}', t7_code='{curve.t7_code}' between reference "
+            f"'{ref.measurement_id}' and '{curve.measurement_id}'."
+        )
+    diff_y = (curve.intensity - ref.intensity) * difference_scale
+    if not bool(np.all(np.isfinite(diff_y))):
+        raise ValueError(
+            f"Non-finite difference spectrum produced for region '{region}', "
+            f"measurement_id='{curve.measurement_id}' with "
+            f"difference_scale={difference_scale!r}."
+        )
+    return _DisplayCurve(
+        measurement_id=curve.measurement_id,
+        t7_code=curve.t7_code,
+        energy=curve.energy,
+        display_y=diff_y,
+        is_reference=False,
+        label_text=f"{curve.measurement_id} ({scale_tag})",
+    )
+
+
+def _prepare_difference_curves(
+    curves: list[_RegionCurve],
+    region: str,
+    difference_scale: float,
+) -> list[_DisplayCurve]:
+    """Keep first scan per t7_code as reference and subtract it from the rest."""
+    scale_tag = (
+        "Δ"
+        if math.isclose(difference_scale, 1.0, rel_tol=1e-9, abs_tol=1e-12)
+        else f"Δ×{difference_scale:g}"
+    )
+    ref_by_t7: dict[str, _RegionCurve] = {}
+    output: list[_DisplayCurve] = []
+    for curve in curves:
+        if not bool(np.all(np.isfinite(curve.intensity))):
+            raise ValueError(
+                f"Non-finite intensity in region '{region}', "
+                f"measurement_id='{curve.measurement_id}'."
+            )
+        ref = ref_by_t7.get(curve.t7_code)
+        if ref is None:
+            ref_by_t7[curve.t7_code] = curve
+            output.append(
+                _DisplayCurve(
+                    measurement_id=curve.measurement_id,
+                    t7_code=curve.t7_code,
+                    energy=curve.energy,
+                    display_y=curve.intensity,
+                    is_reference=True,
+                    label_text=f"{curve.measurement_id} [{curve.t7_code}, ref]",
+                )
+            )
+        else:
+            output.append(
+                _build_difference_entry(
+                    curve, ref, region, difference_scale, scale_tag
+                )
+            )
+    return output
+
+
+def _prepare_display_curves(
+    curves: list[_RegionCurve],
+    region: str,
+    active_mode: str,
+    difference_scale: float,
+) -> list[_DisplayCurve]:
+    """Convert raw region curves into spectrum or per-t7_code difference curves."""
+    if active_mode == "spectrum":
+        return _prepare_spectrum_curves(curves)
+    return _prepare_difference_curves(curves, region, difference_scale)
+
+
 def _compute_panel_offset_step(
-    curves: list[_RegionCurve], offset_ratio: float
+    curves: list[_DisplayCurve], offset_ratio: float
 ) -> float:
-    """Compute vertical waterfall spacing from the panel intensity range."""
-    spans = [float(np.ptp(c.intensity)) for c in curves]
+    """Compute uniform vertical waterfall spacing from panel intensity range."""
+    spans = [float(np.ptp(c.display_y)) for c in curves]
     max_span = max(spans, default=0.0)
     fallback = max(
-        (float(np.max(np.abs(c.intensity))) for c in curves), default=1.0
+        (float(np.max(np.abs(c.display_y))) for c in curves), default=1.0
     )
     base_span = (
         max_span if max_span > 1e-9 else (fallback if fallback > 1e-9 else 1.0)
@@ -280,79 +453,328 @@ def _compute_panel_offset_step(
     return step_y
 
 
-def _compute_non_overlapping_label_positions(
+def _compute_pairwise_clearance(
+    prev_curve: _DisplayCurve, curr_curve: _DisplayCurve
+) -> float:
+    """Compute exact clearance on matched energy grids, conservative otherwise."""
+    same_grid = len(prev_curve.energy) == len(curr_curve.energy) and np.allclose(
+        prev_curve.energy, curr_curve.energy, rtol=0.0, atol=1e-6
+    )
+    if same_grid:
+        return max(0.0, float(np.max(prev_curve.display_y - curr_curve.display_y)))
+    return max(
+        0.0,
+        float(np.max(prev_curve.display_y) - np.min(curr_curve.display_y)),
+    )
+
+
+def _compute_difference_offsets(
+    curves: list[_DisplayCurve], opts: _ExplodedPlotOptions
+) -> tuple[list[float], str]:
+    """Compute 1:1 adaptive envelope-clearance offsets for difference mode."""
+    ref_spans = [float(np.ptp(c.display_y)) for c in curves if c.is_reference]
+    ref_abs = [
+        float(np.max(np.abs(c.display_y))) for c in curves if c.is_reference
+    ]
+    ref_span = max(ref_spans, default=0.0)
+    if ref_span <= 1e-9:
+        ref_span = max(ref_abs, default=1.0)
+    if ref_span <= 1e-9:
+        ref_span = 1.0
+    has_diffs = any(not c.is_reference for c in curves)
+    diff_span = max(
+        (float(np.ptp(c.display_y)) for c in curves if not c.is_reference),
+        default=0.0,
+    )
+    diff_gap = opts.offset_ratio * max(diff_span, 0.10 * ref_span)
+    ref_gap = opts.offset_ratio * max(diff_span, 0.18 * ref_span)
+    if not (math.isfinite(diff_gap) and math.isfinite(ref_gap)):
+        raise ValueError(
+            f"offset_ratio={opts.offset_ratio!r} overflowed adaptive spacing "
+            f"(ref_span={ref_span!r}, diff_span={diff_span!r})."
+        )
+
+    offsets = [0.0]
+    for idx in range(1, len(curves)):
+        clearance = _compute_pairwise_clearance(curves[idx - 1], curves[idx])
+        either_ref = curves[idx - 1].is_reference or curves[idx].is_reference
+        next_offset = offsets[-1] + clearance + (ref_gap if either_ref else diff_gap)
+        if not math.isfinite(next_offset):
+            raise ValueError(
+                f"Adaptive vertical offset overflowed at curve index {idx}."
+            )
+        offsets.append(next_offset)
+
+    if not has_diffs:
+        return offsets, f"adaptive 1:1, Δy_ref={ref_gap:.3g}"
+    scale_note = (
+        ""
+        if math.isclose(opts.difference_scale, 1.0, rel_tol=1e-9, abs_tol=1e-12)
+        else f", scale={opts.difference_scale:g}×"
+    )
+    return offsets, f"adaptive 1:1, Δy_diff={diff_gap:.3g}{scale_note}"
+
+
+def _compute_curve_offsets(
+    curves: list[_DisplayCurve],
+    active_mode: str,
+    opts: _ExplodedPlotOptions,
+) -> tuple[list[float], str]:
+    """Compute per-curve vertical offsets and descriptive title spacing tag."""
+    if not curves:
+        return [], ""
+    if active_mode == "spectrum":
+        step_y = _compute_panel_offset_step(curves, opts.offset_ratio)
+        return [idx * step_y for idx in range(len(curves))], f"Δy={step_y:.3g}"
+    return _compute_difference_offsets(curves, opts)
+
+
+def _solve_1d_min_gap(
+    anchors: np.ndarray,
+    y_low: float,
+    y_high: float,
+    min_gap: float,
+) -> tuple[np.ndarray, float]:
+    """Enforce non-crossing min_gap spacing along one sorted anchor column."""
+    n_items = len(anchors)
+    if n_items <= 1:
+        return anchors.copy(), y_high
+    pos = anchors.copy()
+    for idx in range(1, n_items):
+        pos[idx] = max(pos[idx], pos[idx - 1] + min_gap)
+    top_lim = y_high - 0.35 * min_gap
+    if pos[-1] > top_lim:
+        pos[-1] = top_lim
+        for idx in range(n_items - 2, -1, -1):
+            pos[idx] = min(pos[idx], pos[idx + 1] - min_gap)
+    bot_lim = y_low + 0.35 * min_gap
+    if pos[0] < bot_lim:
+        pos[0] = bot_lim
+        for idx in range(1, n_items):
+            pos[idx] = max(pos[idx], pos[idx - 1] + min_gap)
+        y_high = max(y_high, float(pos[-1]) + 0.45 * min_gap)
+    return pos, y_high
+
+
+def _compute_multicolumn_label_positions(
     y_anchors: list[float],
     y_min_data: float,
     y_max_data: float,
-    panel_height_in: float,
-) -> tuple[np.ndarray, tuple[float, float]]:
-    """Solve 1D minimum-gap non-crossing label positions sorted by y_anchor."""
+    geom: _LayoutGeometry,
+) -> tuple[np.ndarray, list[int], tuple[float, float]]:
+    """Assign curves to staggered gutter columns with non-overlapping y coords."""
     total_span = max(y_max_data - y_min_data, 1e-9)
     y_low = y_min_data - 0.06 * total_span
     y_high = y_max_data + 0.06 * total_span
     anchors = np.asarray(y_anchors, dtype=np.float64)
     n_labels = len(anchors)
+    col_assign = [0] * n_labels
     if n_labels <= 1:
-        return anchors.copy(), (y_low, y_high)
+        return anchors.copy(), col_assign, (y_low, y_high)
 
-    # Convert physical minimum text spacing into data units for this panel.
-    gap_frac = (_MIN_LABEL_GAP_PT / 72.0) / max(panel_height_in, 1.0)
-    if (n_labels - 1) * gap_frac > 0.88:
-        extra_span = ((n_labels - 1) * gap_frac / 0.88 - 1.0) * (y_high - y_low)
+    # Sort by (y_anchor, chronological_index) and distribute across columns.
+    order = np.argsort(anchors, kind="mergesort")
+    for rank, curve_idx in enumerate(order.tolist()):
+        col_assign[curve_idx] = rank % geom.n_label_cols
+
+    max_col_len = math.ceil(n_labels / geom.n_label_cols)
+    gap_frac = (geom.min_gap_pt / 72.0) / max(geom.panel_height_in, 1.0)
+    if (max_col_len - 1) * gap_frac > 0.88:
+        extra_span = ((max_col_len - 1) * gap_frac / 0.88 - 1.0) * (
+            y_high - y_low
+        )
         y_high += extra_span
     min_gap = gap_frac * (y_high - y_low)
 
-    # Sorting by (y_anchor, chronological_index) prevents leader crossings.
-    order = np.argsort(anchors, kind="mergesort")
-    sorted_y = anchors[order].copy()
-    for idx in range(1, n_labels):
-        sorted_y[idx] = max(sorted_y[idx], sorted_y[idx - 1] + min_gap)
+    y_labels = np.empty(n_labels, dtype=np.float64)
+    for col in range(geom.n_label_cols):
+        col_indices = order[col :: geom.n_label_cols]
+        if len(col_indices) == 0:
+            continue
+        solved, y_high = _solve_1d_min_gap(
+            anchors[col_indices], y_low, y_high, min_gap
+        )
+        y_labels[col_indices] = solved
+    return y_labels, col_assign, (y_low, y_high)
 
-    top_lim = y_high - 0.35 * min_gap
-    if sorted_y[-1] > top_lim:
-        sorted_y[-1] = top_lim
-        for idx in range(n_labels - 2, -1, -1):
-            sorted_y[idx] = min(sorted_y[idx], sorted_y[idx + 1] - min_gap)
 
-    bot_lim = y_low + 0.35 * min_gap
-    if sorted_y[0] < bot_lim:
-        sorted_y[0] = bot_lim
-        for idx in range(1, n_labels):
-            sorted_y[idx] = max(sorted_y[idx], sorted_y[idx - 1] + min_gap)
-        y_high = max(y_high, float(sorted_y[-1]) + 0.45 * min_gap)
+def _compute_layout_geometry(
+    n_regions: int,
+    n_sessions: int,
+    n_t7_codes: int,
+    max_label_chars: int,
+) -> _LayoutGeometry:
+    """Compute adaptive label columns, fonts, and physical figure dimensions."""
+    # Choose staggered label column count and font size from session density.
+    if n_sessions <= 30:
+        n_label_cols, label_fontsize = 1, 7.5
+    elif n_sessions <= 90:
+        n_label_cols, label_fontsize = 2, 6.5
+    elif n_sessions <= 180:
+        n_label_cols, label_fontsize = 3, 6.5
+    else:
+        n_label_cols, label_fontsize = 4, 5.8
 
-    y_labels = np.empty_like(sorted_y)
-    y_labels[order] = sorted_y
-    return y_labels, (y_low, y_high)
+    min_gap_pt = label_fontsize * 1.52
+    rows_per_col = max(1, math.ceil(n_sessions / n_label_cols))
+    per_row_in = (min_gap_pt / 72.0) * 1.32
+    panel_height_in = max(2.6, 1.05 + per_row_in * rows_per_col)
+    row_gap_in = 0.58
+
+    # Size header for swatch legend (<= 32 codes) or compact summary note (> 32).
+    title_in = 0.34
+    if n_t7_codes <= _MAX_HEADER_LEGEND_CODES:
+        legend_cols = max(1, min(8, n_t7_codes))
+        n_legend_rows = max(1, math.ceil(n_t7_codes / legend_cols))
+        legend_fs = 8.0 if n_t7_codes <= 16 else 7.0
+        legend_in = 0.14 + (0.24 if legend_fs >= 8.0 else 0.20) * n_legend_rows
+    else:
+        legend_in = 0.24
+    header_in = title_in + legend_in + 0.32
+    bottom_in = 0.56
+
+    # Keep plotting axes width constant while growing right gutter for columns.
+    col_width_in = max(1.8, (max_label_chars * 0.65 * label_fontsize / 72.0) + 0.34)
+    gutter_in = n_label_cols * col_width_in + 0.35
+    fig_width_in = _LEFT_MARGIN_IN + _AXES_WIDTH_IN + gutter_in
+    fig_height_in = (
+        header_in
+        + bottom_in
+        + n_regions * panel_height_in
+        + max(0, n_regions - 1) * row_gap_in
+    )
+    return _LayoutGeometry(
+        n_label_cols=n_label_cols,
+        label_fontsize=label_fontsize,
+        min_gap_pt=min_gap_pt,
+        panel_height_in=panel_height_in,
+        row_gap_in=row_gap_in,
+        title_in=title_in,
+        legend_in=legend_in,
+        header_in=header_in,
+        bottom_in=bottom_in,
+        fig_width_in=fig_width_in,
+        fig_height_in=fig_height_in,
+        left_frac=_LEFT_MARGIN_IN / fig_width_in,
+        right_frac=(_LEFT_MARGIN_IN + _AXES_WIDTH_IN) / fig_width_in,
+        col_step_axes=col_width_in / _AXES_WIDTH_IN,
+    )
+
+
+def _compute_safe_dpi(
+    requested_dpi: int, fig_width_in: float, fig_height_in: float
+) -> int:
+    """Clamp DPI so Agg output stays safely under Matplotlib's 2^16 px limit."""
+    max_dim_in = max(fig_width_in, fig_height_in, 1.0)
+    if max_dim_in * requested_dpi <= _MAX_AGG_DIMENSION_PX:
+        return requested_dpi
+    return max(50, int(_MAX_AGG_DIMENSION_PX // max_dim_in))
+
+
+def _draw_gutter_labels_and_leaders(
+    ax: plt.Axes,
+    curves: list[_DisplayCurve],
+    anchor_data: tuple[list[float], list[float], np.ndarray, list[int]],
+    energy_bounds: tuple[float, float],
+    t7_colors: dict[str, str],
+    active_mode: str,
+    opts: _ExplodedPlotOptions,
+    geom: _LayoutGeometry,
+) -> None:
+    """Draw dotted leader lines and halo-backed multi-column gutter labels."""
+    e_anchors, y_anchors, y_labels, col_assign = anchor_data
+    e_panel_min, e_panel_max = energy_bounds
+    e_span = max(e_panel_max - e_panel_min, 1e-12)
+    blended = ax.get_yaxis_transform()
+    leader_z = 2 * len(curves) + 3
+    text_z = 2 * len(curves) + 6
+    text_bbox = {"facecolor": "white", "edgecolor": "none", "pad": 0.55, "alpha": 0.90}
+
+    for curve, e_anc, y_anc, y_lbl, col_idx in zip(
+        curves, e_anchors, y_anchors, y_labels.tolist(), col_assign, strict=True
+    ):
+        color = t7_colors[curve.t7_code]
+        x_anc_axes = (
+            (e_panel_max - e_anc) / e_span
+            if opts.invert_x
+            else (e_anc - e_panel_min) / e_span
+        )
+        col_x = col_idx * geom.col_step_axes
+        ax.plot(
+            [x_anc_axes],
+            [y_anc],
+            marker="o",
+            markersize=2.2,
+            color=color,
+            transform=blended,
+            clip_on=False,
+            zorder=leader_z + 1,
+        )
+        ax.plot(
+            [x_anc_axes, 1.008 + col_x, 1.024 + col_x],
+            [y_anc, y_anc, y_lbl],
+            color=color,
+            lw=0.65,
+            ls=":",
+            alpha=0.75,
+            transform=blended,
+            clip_on=False,
+            zorder=leader_z,
+        )
+        is_bold_ref = active_mode == "difference" and curve.is_reference
+        ax.text(
+            1.030 + col_x,
+            y_lbl,
+            curve.label_text,
+            color=color,
+            fontsize=geom.label_fontsize,
+            fontweight="bold" if is_bold_ref else "normal",
+            ha="left",
+            va="center",
+            transform=blended,
+            clip_on=False,
+            bbox=text_bbox,
+            zorder=text_z,
+        )
 
 
 def _render_region_panel(
     ax: plt.Axes,
     region: str,
-    curves: list[_RegionCurve],
+    curves: list[_DisplayCurve],
     t7_colors: dict[str, str],
+    active_mode: str,
     opts: _ExplodedPlotOptions,
-    panel_height_in: float,
+    geom: _LayoutGeometry,
 ) -> None:
-    """Draw exploded curves, leader lines, and measurement_id labels on ax."""
-    step_y = _compute_panel_offset_step(curves, opts.offset_ratio)
+    """Draw exploded curves, zero guides, leaders, and gutter labels on ax."""
+    offsets, spacing_note = _compute_curve_offsets(curves, active_mode, opts)
     y_anchors: list[float] = []
     e_anchors: list[float] = []
-    y_min_data = float("inf")
-    y_max_data = float("-inf")
-    e_panel_min = float("inf")
-    e_panel_max = float("-inf")
+    y_min_data, y_max_data = float("inf"), float("-inf")
+    e_panel_min, e_panel_max = float("inf"), float("-inf")
     right_idx = 0 if opts.invert_x else -1
 
-    # Plot oldest curve at bottom (pos_idx=0) through newest at top.
-    for pos_idx, curve in enumerate(curves):
-        shifted_y = curve.intensity + pos_idx * step_y
+    # Plot oldest curve at bottom through newest at top.
+    for pos_idx, (curve, offset_y) in enumerate(
+        zip(curves, offsets, strict=True)
+    ):
+        shifted_y = curve.display_y + offset_y
         color = t7_colors[curve.t7_code]
+        if not curve.is_reference:
+            ax.axhline(
+                offset_y, color=color, ls="--", lw=0.6, alpha=0.38, zorder=1
+            )
+        line_w = (
+            1.65
+            if (active_mode == "difference" and curve.is_reference)
+            else (1.20 if not curve.is_reference else 1.35)
+        )
         ax.plot(
             curve.energy,
             shifted_y,
             color="white",
-            lw=2.5,
+            lw=line_w + 1.15,
             alpha=0.88,
             zorder=2 * pos_idx + 2,
         )
@@ -360,7 +782,7 @@ def _render_region_panel(
             curve.energy,
             shifted_y,
             color=color,
-            lw=1.35,
+            lw=line_w,
             alpha=0.95,
             zorder=2 * pos_idx + 3,
         )
@@ -371,72 +793,100 @@ def _render_region_panel(
         e_panel_min = min(e_panel_min, float(curve.energy[0]))
         e_panel_max = max(e_panel_max, float(curve.energy[-1]))
 
-    e_span = max(e_panel_max - e_panel_min, 1e-12)
-    if opts.invert_x:
-        ax.set_xlim(e_panel_max, e_panel_min)
-    else:
-        ax.set_xlim(e_panel_min, e_panel_max)
-
-    y_labels, (y_low, y_high) = _compute_non_overlapping_label_positions(
-        y_anchors, y_min_data, y_max_data, panel_height_in
+    ax.set_xlim(
+        (e_panel_max, e_panel_min)
+        if opts.invert_x
+        else (e_panel_min, e_panel_max)
+    )
+    y_labels, col_assign, (y_low, y_high) = _compute_multicolumn_label_positions(
+        y_anchors, y_min_data, y_max_data, geom
     )
     ax.set_ylim(y_low, y_high)
-
-    # Connect each curve's right-edge tip to its de-collided label in the gutter.
-    blended = ax.get_yaxis_transform()
-    for curve, e_anc, y_anc, y_lbl in zip(
-        curves, e_anchors, y_anchors, y_labels.tolist(), strict=True
-    ):
-        color = t7_colors[curve.t7_code]
-        x_anc_axes = (
-            (e_panel_max - e_anc) / e_span
-            if opts.invert_x
-            else (e_anc - e_panel_min) / e_span
-        )
-        ax.plot(
-            [x_anc_axes],
-            [y_anc],
-            marker="o",
-            markersize=2.4,
-            color=color,
-            transform=blended,
-            clip_on=False,
-            zorder=2 * len(curves) + 4,
-        )
-        ax.plot(
-            [x_anc_axes, 1.008, 1.028],
-            [y_anc, y_anc, y_lbl],
-            color=color,
-            lw=0.75,
-            ls=":",
-            alpha=0.80,
-            transform=blended,
-            clip_on=False,
-            zorder=2 * len(curves) + 3,
-        )
-        ax.text(
-            1.034,
-            y_lbl,
-            curve.measurement_id,
-            color=color,
-            fontsize=_LABEL_FONT_SIZE,
-            fontweight="normal",
-            ha="left",
-            va="center",
-            transform=blended,
-            clip_on=False,
-        )
+    _draw_gutter_labels_and_leaders(
+        ax,
+        curves,
+        (e_anchors, y_anchors, y_labels, col_assign),
+        (e_panel_min, e_panel_max),
+        t7_colors,
+        active_mode,
+        opts,
+        geom,
+    )
 
     ax.set_title(
-        f"Region: {region} (N={len(curves)} sessions, Δy={step_y:.3g})",
+        f"Region: {region} (N={len(curves)} sessions, {spacing_note})",
         fontsize=9.5,
         fontweight="bold",
         loc="left",
     )
-    ax.set_ylabel("Standardized Intensity + Offset", fontsize=8.5)
+    y_axis_label = (
+        "Standardized Intensity / Δ + Offset"
+        if active_mode == "difference"
+        else "Standardized Intensity + Offset"
+    )
+    ax.set_ylabel(y_axis_label, fontsize=8.5)
     ax.set_xlabel("Binding Energy (eV)", fontsize=8.5)
     ax.tick_params(axis="both", labelsize=8.0)
     ax.grid(True, linestyle="--", alpha=0.40)
+
+
+def _attach_figure_header(
+    fig: plt.Figure,
+    group_key: tuple[str, str, str, str],
+    active_mode: str,
+    fig_t7_codes: list[str],
+    t7_colors: dict[str, str],
+    opts: _ExplodedPlotOptions,
+    geom: _LayoutGeometry,
+) -> None:
+    """Attach suptitle and adaptive t7_code legend or compact summary note."""
+    subject, recipe, split_name, tool_name = group_key
+    mode_label = (
+        "Difference vs First per t7_code"
+        if active_mode == "difference"
+        else "Standardized Spectra"
+    )
+    fig.suptitle(
+        f"Exploded {mode_label} — {subject} | {recipe} | "
+        f"Split: {split_name.upper()} | Tool: {tool_name} | "
+        f"Die {opts.die} (Chronological: bottom → top)",
+        fontsize=10.5,
+        fontweight="bold",
+        y=1.0 - 0.10 / geom.fig_height_in,
+    )
+    if len(fig_t7_codes) <= _MAX_HEADER_LEGEND_CODES:
+        legend_cols = max(1, min(8, len(fig_t7_codes)))
+        legend_fs = 8.0 if len(fig_t7_codes) <= 16 else 7.0
+        handles = [
+            plt.Line2D([], [], color=t7_colors[code], lw=2.2, label=code)
+            for code in fig_t7_codes
+        ]
+        if handles:
+            legend_top_y = 1.0 - (geom.title_in + 0.04) / geom.fig_height_in
+            fig.legend(
+                handles=handles,
+                title="t7_code",
+                title_fontsize=8.0,
+                loc="upper center",
+                bbox_to_anchor=(0.5, legend_top_y),
+                ncol=legend_cols,
+                fontsize=legend_fs,
+                frameon=True,
+            )
+        return
+
+    tag_hint = "[t7_code, ref]" if active_mode == "difference" else "[t7_code]"
+    note_y = 1.0 - (geom.title_in + 0.12) / geom.fig_height_in
+    fig.text(
+        0.5,
+        note_y,
+        f"{len(fig_t7_codes)} unique t7_codes — colored distinctly by t7_code "
+        f"and tagged {tag_hint} inline on each code's first scan per region.",
+        ha="center",
+        va="center",
+        fontsize=8.0,
+        color="#333333",
+    )
 
 
 def _render_single_group_figure(
@@ -444,97 +894,123 @@ def _render_single_group_figure(
     df_group: pd.DataFrame,
     group_key: tuple[str, str, str, str],
     t7_colors: dict[str, str],
+    active_mode: str,
     opts: _ExplodedPlotOptions,
 ) -> plt.Figure:
     """Build, style, and optionally save one exploded-view figure."""
     subject, recipe, split_name, tool_name = group_key
     ordered_sessions = _order_sessions_chronologically(df_group)
     regions = sorted(df_group["region"].astype(str).unique())
-    n_regions = len(regions)
-    n_sessions = len(ordered_sessions)
     fig_t7_codes = sorted(df_group["t7_code"].astype(str).unique())
 
-    # Size figure dynamically from session count, region count, and legend rows.
-    legend_cols = max(1, min(6, len(fig_t7_codes)))
-    n_legend_rows = max(1, math.ceil(len(fig_t7_codes) / legend_cols))
-    panel_height_in = max(2.6, 1.10 + 0.21 * n_sessions)
-    row_gap_in = 0.58
-    title_in = 0.34
-    legend_in = 0.14 + 0.24 * n_legend_rows
-    header_gap_in = 0.32
-    header_in = title_in + legend_in + header_gap_in
-    bottom_in = 0.56
-    fig_height_in = (
-        header_in
-        + bottom_in
-        + n_regions * panel_height_in
-        + max(0, n_regions - 1) * row_gap_in
-    )
+    # Precompute display curves so gutter width adapts to actual label lengths.
+    display_by_region: dict[str, list[_DisplayCurve]] = {}
+    max_label_chars = 16
+    for region in regions:
+        raw_curves = _collect_region_curves(
+            data, df_group, ordered_sessions, region
+        )
+        disp_curves = _prepare_display_curves(
+            raw_curves, region, active_mode, opts.difference_scale
+        )
+        display_by_region[region] = disp_curves
+        for dc in disp_curves:
+            max_label_chars = max(max_label_chars, len(dc.label_text))
 
+    geom = _compute_layout_geometry(
+        n_regions=len(regions),
+        n_sessions=len(ordered_sessions),
+        n_t7_codes=len(fig_t7_codes),
+        max_label_chars=max_label_chars,
+    )
     fig, axes = plt.subplots(
-        n_regions,
+        len(regions),
         1,
-        figsize=(_FIG_WIDTH_IN, fig_height_in),
+        figsize=(geom.fig_width_in, geom.fig_height_in),
         squeeze=False,
     )
     for row_idx, region in enumerate(regions):
-        curves = _collect_region_curves(
-            data, df_group, ordered_sessions, region
-        )
         _render_region_panel(
-            axes[row_idx, 0], region, curves, t7_colors, opts, panel_height_in
+            axes[row_idx, 0],
+            region,
+            display_by_region[region],
+            t7_colors,
+            active_mode,
+            opts,
+            geom,
         )
 
-    handles = [
-        plt.Line2D([], [], color=t7_colors[code], lw=2.2, label=code)
-        for code in fig_t7_codes
-    ]
-    fig.suptitle(
-        f"Exploded Standardized Spectra — {subject} | {recipe} | "
-        f"Split: {split_name.upper()} | Tool: {tool_name} | "
-        f"Die {opts.die} (Chronological: bottom → top)",
-        fontsize=10.5,
-        fontweight="bold",
-        y=1.0 - 0.10 / fig_height_in,
+    _attach_figure_header(
+        fig, group_key, active_mode, fig_t7_codes, t7_colors, opts, geom
     )
-    if handles:
-        legend_top_y = 1.0 - (title_in + 0.04) / fig_height_in
-        fig.legend(
-            handles=handles,
-            title="t7_code",
-            title_fontsize=8.0,
-            loc="upper center",
-            bbox_to_anchor=(0.5, legend_top_y),
-            ncol=legend_cols,
-            fontsize=8.0,
-            frameon=True,
-        )
-
     fig.subplots_adjust(
-        left=_LEFT_SPINE_FRAC,
-        right=_RIGHT_SPINE_FRAC,
-        top=1.0 - header_in / fig_height_in,
-        bottom=bottom_in / fig_height_in,
-        hspace=row_gap_in / max(panel_height_in, 1e-6),
+        left=geom.left_frac,
+        right=geom.right_frac,
+        top=1.0 - geom.header_in / geom.fig_height_in,
+        bottom=geom.bottom_in / geom.fig_height_in,
+        hspace=geom.row_gap_in / max(geom.panel_height_in, 1e-6),
     )
 
     if opts.output_dir is not None:
         safe_subj = _sanitize_filename_token(subject)
         safe_rcp = _sanitize_filename_token(recipe)
+        safe_split = _sanitize_filename_token(split_name)
         safe_tool = _sanitize_filename_token(tool_name)
+        prefix = (
+            "exploded_spectra_difference"
+            if active_mode == "difference"
+            else "exploded_spectra"
+        )
         save_path = (
-            f"{opts.output_dir}/exploded_spectra_{safe_subj}_{safe_rcp}_"
-            f"{split_name}_{safe_tool}{opts.filename_suffix}.png"
+            f"{opts.output_dir}/{prefix}_{safe_subj}_{safe_rcp}_"
+            f"{safe_split}_{safe_tool}{opts.filename_suffix}.png"
+        )
+        safe_dpi = _compute_safe_dpi(
+            opts.dpi, geom.fig_width_in, geom.fig_height_in
         )
         save_figure(
             fig,
-            {"save_path": save_path, "dpi": opts.dpi},
-            default_dpi=opts.dpi,
+            {"save_path": save_path, "dpi": safe_dpi},
+            default_dpi=safe_dpi,
             bbox_inches="tight",
         )
     if opts.show:
         plt.show()
     return fig
+
+
+def _render_pair_figures(
+    data: SpectralDataBundle,
+    df_pair: pd.DataFrame,
+    pair_key: tuple[str, str],
+    tool_order: tuple[str, ...],
+    active_modes: tuple[str, ...],
+    opts: _ExplodedPlotOptions,
+) -> list[plt.Figure]:
+    """Render all split, tool, and mode figures for one (subject, recipe)."""
+    subject, recipe = pair_key
+    # Share t7_code colors across all modes, splits, and tools in the pair.
+    t7_colors = _build_readable_t7_colors(
+        df_pair["t7_code"].astype(str).tolist()
+    )
+    figures: list[plt.Figure] = []
+    for split_name in opts.splits:
+        df_split = df_pair[df_pair["split_norm"] == split_name]
+        for tool_name in tool_order:
+            df_group = df_split[df_split["tool"].astype(str) == tool_name]
+            if df_group.empty:
+                continue
+            for active_mode in active_modes:
+                fig = _render_single_group_figure(
+                    data,
+                    df_group,
+                    (subject, recipe, split_name, tool_name),
+                    t7_colors,
+                    active_mode,
+                    opts,
+                )
+                figures.append(fig)
+    return figures
 
 
 def plot_exploded_spectra(
@@ -543,10 +1019,10 @@ def plot_exploded_spectra(
 ) -> list[plt.Figure]:
     """Render chronological exploded standardized spectra per (subject, recipe, split, tool).
 
-    Each figure displays one column with one panel per spectral region. Curves
-    are ordered chronologically from bottom (oldest) to top (newest), colored
-    by ``t7_code``, and labeled with non-overlapping ``measurement_id`` text in
-    a dedicated right-hand gutter.
+    Supports ``mode='spectrum'``, ``mode='difference'`` (default: first scan per
+    ``t7_code`` as reference, subsequent scans as ``(I - I_first) * scale`` with
+    adaptive 1:1 spacing and zero-baseline guides), and ``mode='both'``. Adapts
+    colors, header legends, gutter columns, and DPI for up to 100+ ``t7_code``s.
     """
     opts = _resolve_options(plot_config)
     df = _filter_exploded_df(data.df_meta, opts)
@@ -561,6 +1037,9 @@ def plot_exploded_spectra(
         )
         return []
 
+    active_modes: tuple[str, ...] = (
+        ("spectrum", "difference") if opts.mode == "both" else (opts.mode,)
+    )
     pair_keys = sorted(
         {
             (str(row.subject), str(row.recipe))
@@ -580,24 +1059,9 @@ def plot_exploded_spectra(
             (df["subject"].astype(str) == subject)
             & (df["recipe"].astype(str) == recipe)
         ]
-        # Share t7_code colors across all splits and tools within the pair.
-        t7_colors = _build_readable_t7_colors(
-            df_pair["t7_code"].astype(str).tolist()
+        figures.extend(
+            _render_pair_figures(
+                data, df_pair, (subject, recipe), tool_order, active_modes, opts
+            )
         )
-        for split_name in opts.splits:
-            df_split = df_pair[df_pair["split_norm"] == split_name]
-            if df_split.empty:
-                continue
-            for tool_name in tool_order:
-                df_group = df_split[df_split["tool"].astype(str) == tool_name]
-                if df_group.empty:
-                    continue
-                fig = _render_single_group_figure(
-                    data,
-                    df_group,
-                    (subject, recipe, split_name, tool_name),
-                    t7_colors,
-                    opts,
-                )
-                figures.append(fig)
     return figures
