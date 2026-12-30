@@ -865,6 +865,7 @@ def _render_exploded_spectrum_view(
                 "tools": (ctx.source_tool, ctx.target_tool),
                 "output_dir": ctx.output_dir,
                 "filename_suffix": view.suffix,
+                "peak_energies_ev": exp_cfg.get("peak_energies_ev"),
             },
         )
         if figs:

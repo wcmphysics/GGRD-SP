@@ -4,7 +4,7 @@ import colorsys
 import math
 import re
 import warnings
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -55,6 +55,7 @@ class _ExplodedPlotOptions:
     filename_suffix: str
     dpi: int
     show: bool
+    peak_energies_ev: Mapping[int, float] | Sequence[float] | np.ndarray | None
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,7 @@ class _RegionCurve:
     t7_code: str
     energy: np.ndarray
     intensity: np.ndarray
+    peak_energy_ev: float
 
 
 @dataclass(frozen=True)
@@ -170,6 +172,30 @@ def _validate_str_seq_option(
     return tuple(dict.fromkeys(items))
 
 
+def _validate_peak_energies_option(
+    val: Any,
+) -> Mapping[int, float] | Sequence[float] | np.ndarray | None:
+    """Validate optional precomputed peak_energies_ev mapping or 1D sequence."""
+    if val is None:
+        return None
+    if isinstance(val, Mapping):
+        return val
+    if isinstance(val, np.ndarray):
+        if val.ndim != 1:
+            raise ValueError(
+                f"peak_energies_ev array must be 1D, got shape {val.shape}."
+            )
+        return val
+    if isinstance(val, (str, bytes, bytearray, memoryview)) or not isinstance(
+        val, Sequence
+    ):
+        raise ValueError(
+            "peak_energies_ev must be a mapping, 1D array/sequence, or None, "
+            f"got {type(val).__name__}."
+        )
+    return val
+
+
 def _resolve_options(plot_config: dict[str, Any] | None) -> _ExplodedPlotOptions:
     """Validate and unpack plot configuration with explicit errors."""
     cfg = plot_config or {}
@@ -191,6 +217,7 @@ def _resolve_options(plot_config: dict[str, Any] | None) -> _ExplodedPlotOptions
     )
     out_dir_raw = cfg.get("output_dir")
     output_dir = str(out_dir_raw) if out_dir_raw is not None else None
+    peak_energies = _validate_peak_energies_option(cfg.get("peak_energies_ev"))
     return _ExplodedPlotOptions(
         die=die_val,
         mode=mode,
@@ -203,6 +230,7 @@ def _resolve_options(plot_config: dict[str, Any] | None) -> _ExplodedPlotOptions
         filename_suffix=str(cfg.get("filename_suffix", "")),
         dpi=dpi_val,
         show=show,
+        peak_energies_ev=peak_energies,
     )
 
 
@@ -279,11 +307,96 @@ def _order_sessions_chronologically(df_group: pd.DataFrame) -> list[str]:
     return [mid for _, mid in ordered]
 
 
+def _extract_from_peak_source(
+    peak_source: Mapping[int, float] | Sequence[float] | np.ndarray,
+    spec_idx: int,
+    region: str,
+    meas_id: str,
+) -> Any:
+    """Look up precomputed peak energy by spectrum_index."""
+    if isinstance(peak_source, Mapping):
+        if spec_idx not in peak_source:
+            raise KeyError(
+                f"peak_energies_ev missing spectrum_index={spec_idx} "
+                f"(region='{region}', measurement_id='{meas_id}')."
+            )
+        return peak_source[spec_idx]
+    if spec_idx < 0 or spec_idx >= len(peak_source):
+        raise IndexError(
+            f"spectrum_index={spec_idx} out of bounds for peak_energies_ev "
+            f"of length {len(peak_source)} (region='{region}', "
+            f"measurement_id='{meas_id}')."
+        )
+    return peak_source[spec_idx]
+
+
+def _resolve_row_peak_energy_ev(
+    row: Any,
+    spec_idx: int,
+    region: str,
+    meas_id: str,
+    sources: tuple[bool, bool],
+    peak_override: Mapping[int, float] | Sequence[float] | np.ndarray | None,
+) -> float:
+    """Resolve and validate finite precomputed sub-grid peak energy in eV."""
+    has_die_peaks, has_peak_col = sources
+    raw_val: Any
+    if peak_override is not None:
+        raw_val = _extract_from_peak_source(
+            peak_override, spec_idx, region, meas_id
+        )
+    elif has_die_peaks:
+        die_peaks = row.die_peak_positions
+        reg_idx = _validate_int_option(
+            row.region_index,
+            f"df_meta['region_index'] (region='{region}', measurement_id='{meas_id}')",
+            min_value=0,
+        )
+        is_1d_seq = (
+            isinstance(die_peaks, np.ndarray) and die_peaks.ndim == 1
+        ) or (
+            isinstance(die_peaks, Sequence)
+            and not isinstance(die_peaks, (str, bytes, bytearray, memoryview))
+        )
+        if not is_1d_seq or reg_idx >= len(die_peaks):
+            raise ValueError(
+                f"Invalid die_peak_positions={die_peaks!r} for "
+                f"region_index={reg_idx} (region='{region}', "
+                f"measurement_id='{meas_id}'); expected a 1D sequence with "
+                f"length > {reg_idx}."
+            )
+        raw_val = die_peaks[reg_idx]
+    elif has_peak_col:
+        raw_val = row.peak_energy_ev
+    else:
+        raise ValueError(
+            "plot_exploded_spectra requires precomputed sub-grid peak energies "
+            "via Stage 5 df_meta['die_peak_positions'] + df_meta['region_index'], "
+            "df_meta['peak_energy_ev'], or plot_config['peak_energies_ev']."
+        )
+    if isinstance(raw_val, bool) or not isinstance(
+        raw_val, (int, float, np.integer, np.floating)
+    ):
+        raise ValueError(
+            f"Peak energy must be a finite real number for region='{region}', "
+            f"measurement_id='{meas_id}', spectrum_index={spec_idx}; "
+            f"got {raw_val!r}."
+        )
+    parsed = float(raw_val)
+    if not math.isfinite(parsed):
+        raise ValueError(
+            f"Non-finite peak energy {raw_val!r} for region='{region}', "
+            f"measurement_id='{meas_id}', spectrum_index={spec_idx}."
+        )
+    return parsed
+
+
 def _collect_region_curves(
     data: SpectralDataBundle,
     df_group: pd.DataFrame,
     ordered_sessions: list[str],
     region: str,
+    peak_override: Mapping[int, float] | Sequence[float] | np.ndarray | None,
 ) -> list[_RegionCurve]:
     """Collect valid 1D curves for one region in chronological session order."""
     df_reg = df_group[df_group["region"].astype(str) == region]
@@ -303,6 +416,10 @@ def _collect_region_curves(
             f"die for measurement_id(s): {dup_ids}. Expected at most one "
             "spectrum per (measurement_id, die, region)."
         )
+    has_die_peaks = {"die_peak_positions", "region_index"}.issubset(
+        df_reg.columns
+    )
+    has_peak_col = "peak_energy_ev" in df_reg.columns
     row_by_id = {
         str(row.measurement_id): row for row in df_reg.itertuples(index=False)
     }
@@ -311,28 +428,71 @@ def _collect_region_curves(
         row = row_by_id.get(meas_id)
         if row is None:
             continue
-        inten, energy = data.valid_row(int(row.spectrum_index))
+        spec_idx = _validate_int_option(
+            row.spectrum_index,
+            f"df_meta['spectrum_index'] (region='{region}', measurement_id='{meas_id}')",
+            min_value=0,
+        )
+        inten, energy = data.valid_row(spec_idx)
+        peak_ev = _resolve_row_peak_energy_ev(
+            row,
+            spec_idx,
+            region,
+            meas_id,
+            (has_die_peaks, has_peak_col),
+            peak_override,
+        )
         curves.append(
             _RegionCurve(
                 measurement_id=meas_id,
                 t7_code=str(row.t7_code),
                 energy=energy,
                 intensity=inten,
+                peak_energy_ev=peak_ev,
             )
         )
     return curves
 
 
-def _prepare_spectrum_curves(curves: list[_RegionCurve]) -> list[_DisplayCurve]:
-    """Tag first scan of each t7_code inline for full-spectrum mode."""
-    seen_t7: set[str] = set()
+def _format_relative_peak_metrics(
+    curve: _RegionCurve, ref: _RegionCurve
+) -> str:
+    """Format peak energy shift (eV) and max-intensity ratio vs reference."""
+    delta_e = curve.peak_energy_ev - ref.peak_energy_ev
+    if not math.isfinite(delta_e):
+        raise ValueError(
+            f"Non-finite peak energy shift between '{ref.measurement_id}' "
+            f"({ref.peak_energy_ev!r}) and '{curve.measurement_id}' "
+            f"({curve.peak_energy_ev!r})."
+        )
+    if abs(delta_e) < 0.005:
+        delta_e = 0.0
+    ref_peak = float(np.max(ref.intensity))
+    cur_peak = float(np.max(curve.intensity))
+    ratio = cur_peak / ref_peak if ref_peak > 1e-12 else float("nan")
+    ratio_str = f"{ratio:.2f}x" if math.isfinite(ratio) else "N/A"
+    return f"{delta_e:+.2f}eV, {ratio_str}"
+
+
+def _prepare_spectrum_curves(
+    curves: list[_RegionCurve], region: str
+) -> list[_DisplayCurve]:
+    """Tag first scan of each t7_code and append peak shift/ratio on the rest."""
+    ref_by_t7: dict[str, _RegionCurve] = {}
     output: list[_DisplayCurve] = []
     for curve in curves:
-        if curve.t7_code not in seen_t7:
-            seen_t7.add(curve.t7_code)
+        if not bool(np.all(np.isfinite(curve.intensity))):
+            raise ValueError(
+                f"Non-finite intensity in region '{region}', "
+                f"measurement_id='{curve.measurement_id}'; expected finite values."
+            )
+        ref = ref_by_t7.get(curve.t7_code)
+        if ref is None:
+            ref_by_t7[curve.t7_code] = curve
             label = f"{curve.measurement_id} [{curve.t7_code}]"
         else:
-            label = curve.measurement_id
+            metrics = _format_relative_peak_metrics(curve, ref)
+            label = f"{curve.measurement_id} ({metrics})"
         output.append(
             _DisplayCurve(
                 measurement_id=curve.measurement_id,
@@ -369,13 +529,14 @@ def _build_difference_entry(
             f"measurement_id='{curve.measurement_id}' with "
             f"difference_scale={difference_scale!r}."
         )
+    metrics = _format_relative_peak_metrics(curve, ref)
     return _DisplayCurve(
         measurement_id=curve.measurement_id,
         t7_code=curve.t7_code,
         energy=curve.energy,
         display_y=diff_y,
         is_reference=False,
-        label_text=f"{curve.measurement_id} ({scale_tag})",
+        label_text=f"{curve.measurement_id} ({scale_tag} | {metrics})",
     )
 
 
@@ -428,7 +589,7 @@ def _prepare_display_curves(
 ) -> list[_DisplayCurve]:
     """Convert raw region curves into spectrum or per-t7_code difference curves."""
     if active_mode == "spectrum":
-        return _prepare_spectrum_curves(curves)
+        return _prepare_spectrum_curves(curves, region)
     return _prepare_difference_curves(curves, region, difference_scale)
 
 
@@ -908,7 +1069,7 @@ def _render_single_group_figure(
     max_label_chars = 16
     for region in regions:
         raw_curves = _collect_region_curves(
-            data, df_group, ordered_sessions, region
+            data, df_group, ordered_sessions, region, opts.peak_energies_ev
         )
         disp_curves = _prepare_display_curves(
             raw_curves, region, active_mode, opts.difference_scale
