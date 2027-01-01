@@ -1,6 +1,5 @@
 """Shared plotting helpers for intensity-ratio and spot-overlap suites."""
 
-
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -20,9 +19,7 @@ def resolve_metric_cols(metric: str) -> dict[str, str]:
     """Return ratio DataFrame column names for 'peak' or 'area'."""
     norm = str(metric).lower()
     if norm not in ("peak", "area"):
-        raise ValueError(
-            f"metric must be 'peak' or 'area', got {metric!r}."
-        )
+        raise ValueError(f"metric must be 'peak' or 'area', got {metric!r}.")
     label = "Peak" if norm == "peak" else "Area"
     prefix = "peak" if norm == "peak" else "area"
     return {
@@ -93,9 +90,7 @@ def draw_median_iqr_band(
         ax.fill_between(bx, q25_l, q75_l, color=color, alpha=0.16)
 
 
-def render_spatial_placeholder(
-    ax: plt.Axes, title: str, message: str
-) -> None:
+def render_spatial_placeholder(ax: plt.Axes, title: str, message: str) -> None:
     """Render clean placeholder message inside a spatial subplot."""
     ax.text(
         0.5,
@@ -161,11 +156,7 @@ def draw_spectral_overlay_column(
 
     # Overlay anchor-normalized means, aligned diff, and peak-scaled shape.
     if y_lo.size > 0 and y_hi.size > 0:
-        y_hi_aligned = (
-            y_hi
-            if e_hi.shape == e_lo.shape and np.allclose(e_hi, e_lo)
-            else np.interp(e_lo, e_hi, y_hi)
-        )
+        y_hi_aligned = y_hi if e_hi.shape == e_lo.shape and np.allclose(e_hi, e_lo) else np.interp(e_lo, e_hi, y_hi)
         ax_top.plot(e_lo, y_lo, color="#1f77b4", linewidth=1.6, label=lbl_lo)
         ax_top.plot(e_hi, y_hi, color="#d62728", linewidth=1.6, label=lbl_hi)
         ax_top.plot(
@@ -192,9 +183,7 @@ def draw_spectral_overlay_column(
         )
 
     # Format axis labels, inverted BE axis, and legends.
-    ax_top.set_title(
-        f"{tool_title}: {ratio_label}", fontsize=10, fontweight="bold"
-    )
+    ax_top.set_title(f"{tool_title}: {ratio_label}", fontsize=10, fontweight="bold")
     ax_top.set_ylabel("Anchor-Normalized Intensity")
     ax_bot.set_ylabel("Peak-Normalized Shape")
     ax_bot.set_xlabel("Binding Energy (eV)")

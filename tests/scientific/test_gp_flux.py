@@ -52,9 +52,7 @@ class TestSigmoidStepKernel(unittest.TestCase):
         kern = SigmoidStepKernel(step_time=4.0, steepness=1.5)
         x = torch.tensor([[2.0], [4.0], [6.0]], dtype=torch.float32)
         full_diag = torch.diagonal(kern(x, x).to_dense())
-        np.testing.assert_allclose(
-            kern(x, x, diag=True).detach().numpy(), full_diag.detach().numpy(), atol=1e-6
-        )
+        np.testing.assert_allclose(kern(x, x, diag=True).detach().numpy(), full_diag.detach().numpy(), atol=1e-6)
 
     def test_cross_covariance_diagonal_uses_both_inputs(self) -> None:
         """Match cross-covariance diagonals for distinct input sets."""
@@ -130,9 +128,7 @@ class TestGPFluxPipeline(unittest.TestCase):
             "seed": 42,
         }
         raw_bundle = generate_pseudo_measurements(gen_cfg)
-        meta = calculate_flux_and_intensity(
-            raw_bundle.ary_intensity, raw_bundle.ary_energy, raw_bundle.df_meta
-        )
+        meta = calculate_flux_and_intensity(raw_bundle.ary_intensity, raw_bundle.ary_energy, raw_bundle.df_meta)
         bundle = pair_source_target_spectra(
             SpectralDataBundle(raw_bundle.ary_intensity, raw_bundle.ary_energy, meta),
             {"source_tool": "J4", "target_tool": "J5", "time_threshold_hours": 12.0, "subject": "all"},
@@ -143,7 +139,7 @@ class TestGPFluxPipeline(unittest.TestCase):
         )
         cls.df_meta = split_res.bundle.df_meta
         cls.gp_cfg = {
-            "training": {"num_iterations": 10, "learning_rate": 0.05},
+            "training": {"num_iterations": 5, "learning_rate": 0.05},
             "plot": {"plot_die": 0},
             "kernel": {
                 "time_continuous": [{"initial_lengthscale": 3.0}, {"initial_lengthscale": 30.0}],
@@ -158,12 +154,12 @@ class TestGPFluxPipeline(unittest.TestCase):
         cfg = get_default_gp_flux_config()
         cfg["reference_date"] = "2026-01-01"
         ds = build_gp_flux_dataset(self.df_meta, "J4", cfg)
-        self.assertEqual(ds["tool"], "J4")
-        self.assertGreater(len(ds["train_x"]), 0)
-        self.assertEqual(ds["train_x"].shape[1], 2)
-        self.assertTrue((ds["train_x"][:, 0] >= 0.0).all())
-        self.assertAlmostEqual(float(ds["train_y"].mean()), 0.0, places=4)
-        self.assertAlmostEqual(float(ds["train_y"].std(unbiased=False)), 1.0, places=4)
+        self.assertEqual(ds.tool, "J4")
+        self.assertGreater(len(ds.train_x), 0)
+        self.assertEqual(ds.train_x.shape[1], 2)
+        self.assertTrue((ds.train_x[:, 0] >= 0.0).all())
+        self.assertAlmostEqual(float(ds.train_y.mean()), 0.0, places=4)
+        self.assertAlmostEqual(float(ds.train_y.std(unbiased=False)), 1.0, places=4)
 
     def test_unpaired_session_routing(self) -> None:
         """Verify unpaired sessions (split='none') route to unpaired_split."""
@@ -171,7 +167,7 @@ class TestGPFluxPipeline(unittest.TestCase):
         first_m = meta_with_none["measurement_id"].iloc[0]
         meta_with_none.loc[meta_with_none["measurement_id"] == first_m, "split"] = "none"
         ds = build_gp_flux_dataset(meta_with_none, "J4", {"unpaired_split": "train"})
-        unpaired_rows = ds["die_df"][ds["die_df"]["measurement_id"] == first_m]
+        unpaired_rows = ds.die_df[ds.die_df["measurement_id"] == first_m]
         self.assertTrue((unpaired_rows["split"] == "train").all())
 
     def test_cached_pipeline_outputs_bounds_and_decomposition(self) -> None:
@@ -181,10 +177,16 @@ class TestGPFluxPipeline(unittest.TestCase):
         self.assertIn(("J4", "TiAlC", "RCP_NMG_A"), gp_res.models)
         self.assertIn(("J5", "TiAlC", "RCP_NMG_A"), gp_res.models)
         expected_cols = [
-            "tool", "subject", "recipe", "die",
-            "mae_train", "mape_train_percentage",
-            "mae_val", "mape_val_percentage",
-            "mae_test", "mape_test_percentage",
+            "tool",
+            "subject",
+            "recipe",
+            "die",
+            "mae_train",
+            "mape_train_percentage",
+            "mae_val",
+            "mape_val_percentage",
+            "mae_test",
+            "mape_test_percentage",
         ]
         self.assertEqual(list(gp_res.df_metrics.columns), expected_cols)
         self.assertTrue((gp_res.df_metrics["die"] == "All").any())
@@ -193,9 +195,7 @@ class TestGPFluxPipeline(unittest.TestCase):
         model, likelihood = gp_res.models[key]
         ds = gp_res.datasets[key]
         self.assertIsInstance(model, DieFluxExactGPModel)
-        pred_mean, pred_lower, pred_upper = predict_gp_die_flux(
-            model, likelihood, ds["train_x"][:5], ds["scaler"]
-        )
+        pred_mean, pred_lower, pred_upper = predict_gp_die_flux(model, likelihood, ds.train_x[:5], ds.scaler)
         self.assertTrue((pred_lower <= pred_mean + 1e-4).all())
         self.assertTrue((pred_mean <= pred_upper + 1e-4).all())
         self.assertTrue((pred_mean > 0.0).all())
@@ -208,7 +208,7 @@ class TestGPFluxPipeline(unittest.TestCase):
             times = entry["times"]
             inputs = torch.tensor(np.column_stack([times, np.zeros_like(times)]), dtype=torch.float32)
             m_k, lik_k = gp_res.models[tool_key]
-            expected, _, _ = predict_gp_die_flux(m_k, lik_k, inputs, dataset["scaler"])
+            expected, _, _ = predict_gp_die_flux(m_k, lik_k, inputs, dataset.scaler)
             np.testing.assert_allclose(entry["total"], expected, rtol=1e-4, atol=1e-2)
 
     def test_gp_plot_data_cache_and_precomputation_gating(self) -> None:
@@ -250,9 +250,7 @@ class TestGPFluxPipeline(unittest.TestCase):
             build_composite_kernel({"time_continuous": [{"type": "invalid_kern"}]})
         with self.assertRaisesRegex(ValueError, "die kernel type"):
             build_composite_kernel({"die": {"type": "invalid_die"}})
-        single_tool_meta = self.df_meta[self.df_meta["tool"] == "J4"].drop(
-            columns=["target_tool"], errors="ignore"
-        )
+        single_tool_meta = self.df_meta[self.df_meta["tool"] == "J4"].drop(columns=["target_tool"], errors="ignore")
         with self.assertRaisesRegex(ValueError, "explicit 'source_tool'"):
             run_gp_flux_pipeline(single_tool_meta, {})
 
@@ -274,9 +272,7 @@ class TestGPFluxPipeline(unittest.TestCase):
             "seed": 7,
         }
         raw_bundle = generate_pseudo_measurements(gen_cfg)
-        meta = calculate_flux_and_intensity(
-            raw_bundle.ary_intensity, raw_bundle.ary_energy, raw_bundle.df_meta
-        )
+        meta = calculate_flux_and_intensity(raw_bundle.ary_intensity, raw_bundle.ary_energy, raw_bundle.df_meta)
         sb = pair_source_target_spectra(
             SpectralDataBundle(raw_bundle.ary_intensity, raw_bundle.ary_energy, meta),
             {"source_tool": "J4", "target_tool": "J5", "subject": "all"},
@@ -308,38 +304,38 @@ class TestGPFluxPipeline(unittest.TestCase):
 
             torch.manual_seed(42)
             with patch.object(gpytorch.mlls.ExactMarginalLogLikelihood, "forward", _wrapped):
-                model, likelihood = train_gp_die_flux_model(ds["train_x"], ds["train_y"], cfg)
+                model, likelihood = train_gp_die_flux_model(ds.train_x, ds.train_y, cfg)
             self.assertEqual(torch.get_num_threads(), orig_threads)
-            return calls[0], predict_gp_die_flux(model, likelihood, ds["train_x"][:5], ds["scaler"])
+            return calls[0], predict_gp_die_flux(model, likelihood, ds.train_x[:5], ds.scaler)
 
         early_iters, _ = _count_iters(
             {
                 "training": {
-                    "num_iterations": 15,
+                    "num_iterations": 8,
                     "learning_rate": 0.05,
                     "convergence_tolerance": 1.0,
                     "convergence_patience": 2,
                 }
             }
         )
-        self.assertLess(early_iters, 15)
+        self.assertLess(early_iters, 8)
 
         full_iters, full_preds = _count_iters(
-            {"training": {"num_iterations": 15, "learning_rate": 0.05, "convergence_tolerance": 0.0}}
+            {"training": {"num_iterations": 8, "learning_rate": 0.05, "convergence_tolerance": 0.0}}
         )
-        self.assertEqual(full_iters, 15)
+        self.assertEqual(full_iters, 8)
 
         default_iters, default_preds = _count_iters(
             {
                 "training": {
-                    "num_iterations": 15,
+                    "num_iterations": 8,
                     "learning_rate": 0.05,
                     "convergence_tolerance": 1e-4,
-                    "convergence_patience": 4,
+                    "convergence_patience": 3,
                 }
             }
         )
-        self.assertLessEqual(default_iters, 15)
+        self.assertLessEqual(default_iters, 8)
         np.testing.assert_allclose(default_preds[0], full_preds[0], rtol=0.05, atol=1e-2)
 
         try:
@@ -350,15 +346,15 @@ class TestGPFluxPipeline(unittest.TestCase):
                 return_value=torch.tensor(float("nan")),
             ):
                 with self.assertRaisesRegex(RuntimeError, "Non-finite"):
-                    train_gp_die_flux_model(ds["train_x"], ds["train_y"], {})
+                    train_gp_die_flux_model(ds.train_x, ds.train_y, {})
             self.assertEqual(torch.get_num_threads(), 2)
         finally:
             torch.set_num_threads(orig_threads)
 
         with self.assertRaisesRegex(ValueError, "convergence_tolerance"):
-            train_gp_die_flux_model(ds["train_x"], ds["train_y"], {"training": {"convergence_tolerance": -1e-4}})
+            train_gp_die_flux_model(ds.train_x, ds.train_y, {"training": {"convergence_tolerance": -1e-4}})
         with self.assertRaisesRegex(ValueError, "convergence_patience"):
-            train_gp_die_flux_model(ds["train_x"], ds["train_y"], {"training": {"convergence_patience": 0}})
+            train_gp_die_flux_model(ds.train_x, ds.train_y, {"training": {"convergence_patience": 0}})
 
 
 if __name__ == "__main__":

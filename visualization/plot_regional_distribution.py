@@ -20,9 +20,7 @@ def _filter_distribution_metadata(
     """Filter prediction metadata by dataset split and die index."""
     p_df = meta_pred.copy()
     if split and str(split).lower() != "all" and "split" in p_df.columns:
-        p_df = p_df[
-            p_df["split"].astype(str).str.lower() == str(split).lower()
-        ]
+        p_df = p_df[p_df["split"].astype(str).str.lower() == str(split).lower()]
     if die_filter is not None:
         p_df = p_df[p_df["die"].astype(str) == str(die_filter)]
     if p_df.empty:
@@ -49,9 +47,7 @@ def _resolve_distribution_regions(
     if not regions_to_plot:
         raise ValueError(
             f"No paired source, target, and predicted spectra found for "
-            f"split='{split}'"
-            + (f", die={die_filter}" if die_filter is not None else "")
-            + "."
+            f"split='{split}'" + (f", die={die_filter}" if die_filter is not None else "") + "."
         )
     return regions_to_plot
 
@@ -64,11 +60,9 @@ def _compute_regional_distribution_statistics(
     region: str = "",
 ) -> dict[str, Any]:
     """Compute target-max-normalized intensity stats and absolute errors."""
-    lengths = {
-        int(np.sum(np.isfinite(ary_e_orig[idx])))
-        for s, t, _ in triplets
-        for idx in (s, t)
-    } | {int(np.sum(np.isfinite(ary_i_pred[p]))) for _, _, p in triplets}
+    lengths = {int(np.sum(np.isfinite(ary_e_orig[idx]))) for s, t, _ in triplets for idx in (s, t)} | {
+        int(np.sum(np.isfinite(ary_i_pred[p]))) for _, _, p in triplets
+    }
     if len(lengths) != 1:
         reg_label = f" for region '{region}'" if region else ""
         raise ValueError(
@@ -76,21 +70,13 @@ def _compute_regional_distribution_statistics(
             f"{reg_label}, got conflicting lengths {sorted(lengths)}."
         )
     n_pts = next(iter(lengths))
-    src_raw = np.array(
-        [ary_i_orig[s, :n_pts] for s, _, _ in triplets], dtype=np.float64
-    )
-    tgt_raw = np.array(
-        [ary_i_orig[t, :n_pts] for _, t, _ in triplets], dtype=np.float64
-    )
-    pred_raw = np.array(
-        [ary_i_pred[p, :n_pts] for _, _, p in triplets], dtype=np.float64
-    )
+    src_raw = np.array([ary_i_orig[s, :n_pts] for s, _, _ in triplets], dtype=np.float64)
+    tgt_raw = np.array([ary_i_orig[t, :n_pts] for _, t, _ in triplets], dtype=np.float64)
+    pred_raw = np.array([ary_i_pred[p, :n_pts] for _, _, p in triplets], dtype=np.float64)
 
     # Normalize by target maximum intensity expressed as percentage.
     tgt_max = np.max(tgt_raw, axis=1, keepdims=True)
-    tgt_max = np.where(
-        (tgt_max <= 0.0) | (~np.isfinite(tgt_max)), 1e-12, tgt_max
-    )
+    tgt_max = np.where((tgt_max <= 0.0) | (~np.isfinite(tgt_max)), 1e-12, tgt_max)
     src_stack = (src_raw / tgt_max) * 100.0
     tgt_stack = (tgt_raw / tgt_max) * 100.0
     pred_stack = (pred_raw / tgt_max) * 100.0
@@ -260,12 +246,8 @@ def _finish_distribution_figure(
 ) -> None:
     """Configure legend, supertitle, spacing, and save distribution figure."""
     legend_handles = [
-        plt.Line2D(
-            [], [], color="black", ls="-", lw=1.6, label="Source (Mean ± 1σ)"
-        ),
-        plt.Line2D(
-            [], [], color="red", ls="-", lw=1.6, label="Target (Mean ± 1σ)"
-        ),
+        plt.Line2D([], [], color="black", ls="-", lw=1.6, label="Source (Mean ± 1σ)"),
+        plt.Line2D([], [], color="red", ls="-", lw=1.6, label="Target (Mean ± 1σ)"),
         plt.Line2D(
             [],
             [],
@@ -315,16 +297,12 @@ def _finish_distribution_figure(
         frameon=True,
     )
     if fig_title:
-        fig.suptitle(
-            fig_title, fontsize=10, fontweight="bold", y=1.0 - 0.05 / fig_h
-        )
+        fig.suptitle(fig_title, fontsize=10, fontweight="bold", y=1.0 - 0.05 / fig_h)
 
     # Adjust subplot spacing and delegate saving via common.save_figure.
     fig_w = float(fig.get_size_inches()[0])
     bottom_in, side_in, row_gap_in = 0.55, 0.85, 0.80
-    axes_h_in = (
-        fig_h - header_in - bottom_in - row_gap_in * (n_rows - 1)
-    ) / n_rows
+    axes_h_in = (fig_h - header_in - bottom_in - row_gap_in * (n_rows - 1)) / n_rows
     fig.subplots_adjust(
         left=side_in / fig_w,
         right=1.0 - side_in / fig_w,
@@ -340,20 +318,14 @@ def _finish_distribution_figure(
         plt.show()
 
 
-def _create_distribution_canvas(
-    regions: list[str], cfg: dict[str, Any]
-) -> tuple[plt.Figure, np.ndarray, int]:
+def _create_distribution_canvas(regions: list[str], cfg: dict[str, Any]) -> tuple[plt.Figure, np.ndarray, int]:
     """Create figure canvas and axes array for distribution rows."""
     n_rows = len(regions)
-    figsize = cfg.get(
-        "figsize", (10.0, 1.5 + 2.4 * n_rows + 0.8 * (n_rows - 1))
-    )
+    figsize = cfg.get("figsize", (10.0, 1.5 + 2.4 * n_rows + 0.8 * (n_rows - 1)))
     dpi = int(cfg.get("dpi", 300))
     if dpi <= 0:
         raise ValueError(f"dpi must be a positive integer, got {dpi}")
-    fig, axes = plt.subplots(
-        n_rows, 1, figsize=figsize, dpi=dpi, squeeze=False
-    )
+    fig, axes = plt.subplots(n_rows, 1, figsize=figsize, dpi=dpi, squeeze=False)
     return fig, axes[:, 0], n_rows
 
 
@@ -389,9 +361,7 @@ def _build_distribution_row_entries(
     for reg in regions:
         sub_groups: dict[str, list[tuple[int, int, int]]] = {}
         for triplet in matched_by_region[reg]:
-            lbl = _format_distribution_row_label(
-                orig_lookup.get(triplet[0]), reg
-            )
+            lbl = _format_distribution_row_label(orig_lookup.get(triplet[0]), reg)
             sub_groups.setdefault(lbl, []).append(triplet)
         for lbl in sorted(sub_groups):
             row_entries.append((lbl, sub_groups[lbl]))
@@ -449,15 +419,9 @@ def plot_regional_spectrum_distribution(
 
     # Filter metadata and resolve matched regional triplets.
     p_df = _filter_distribution_metadata(meta_pred, split, die_filter)
-    matched_by_region = _filter_matched_indices(
-        cfg.get("matched_indices"), p_df, cfg.get("regions")
-    )
-    regions = _resolve_distribution_regions(
-        matched_by_region, cfg.get("regions"), split, die_filter
-    )
-    row_entries = _build_distribution_row_entries(
-        meta_orig, regions, matched_by_region
-    )
+    matched_by_region = _filter_matched_indices(cfg.get("matched_indices"), p_df, cfg.get("regions"))
+    regions = _resolve_distribution_regions(matched_by_region, cfg.get("regions"), split, die_filter)
+    row_entries = _build_distribution_row_entries(meta_orig, regions, matched_by_region)
 
     # Allocate row axes and render per-region distributions.
     pred_modes_by_idx: dict[int, str] = (
@@ -472,9 +436,7 @@ def plot_regional_spectrum_distribution(
         if "prediction_mode" in meta_pred.columns
         else {}
     )
-    fig, axes_col, n_rows = _create_distribution_canvas(
-        [lbl for lbl, _ in row_entries], cfg
-    )
+    fig, axes_col, n_rows = _create_distribution_canvas([lbl for lbl, _ in row_entries], cfg)
     err_col = str(cfg.get("error_color", "#EFC934"))
     inv_x = bool(cfg.get("invert_x", True))
     has_unseen_fallback = False
@@ -485,9 +447,7 @@ def plot_regional_spectrum_distribution(
             "use_target_for_prediction",
         ):
             has_unseen_fallback = True
-        stats = _compute_regional_distribution_statistics(
-            triplets, ary_i_orig, ary_e_orig, ary_i_pred, region=row_lbl
-        )
+        stats = _compute_regional_distribution_statistics(triplets, ary_i_orig, ary_e_orig, ary_i_pred, region=row_lbl)
         _render_regional_distribution_row(
             axes_col[row_idx],
             row_lbl,

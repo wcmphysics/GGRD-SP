@@ -22,9 +22,7 @@ __all__ = [
 ]
 
 
-def _filter_regional_spectra_df(
-    df_meta: pd.DataFrame, cfg: dict[str, Any]
-) -> pd.DataFrame:
+def _filter_regional_spectra_df(df_meta: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
     """Filter df_meta by plot_config['filters'] or first measurement session."""
     if df_meta.empty:
         raise ValueError("df_meta cannot be empty")
@@ -32,9 +30,7 @@ def _filter_regional_spectra_df(
     filters = cfg.get("filters") or {}
     for key, val in filters.items():
         if key not in df.columns:
-            raise KeyError(
-                f"Filter key '{key}' not found in df_meta columns: {list(df.columns)}"
-            )
+            raise KeyError(f"Filter key '{key}' not found in df_meta columns: {list(df.columns)}")
         df = df[df[key] == val]
     if not filters:
         df = df[df["measurement_id"] == df["measurement_id"].iloc[0]]
@@ -85,9 +81,7 @@ def plot_regional_spectra(
         If df_meta is empty or no spectra match specified filters.
     """
     cfg = plot_config or {}
-    df = _filter_regional_spectra_df(df_meta, cfg).iloc[
-        : cfg.get("max_spectra", 10)
-    ]
+    df = _filter_regional_spectra_df(df_meta, cfg).iloc[: cfg.get("max_spectra", 10)]
     fig, ax = prepare_canvas(cfg.get("ax"), figsize=(8, 5))
     for _, row in df.iterrows():
         lbl = (
@@ -165,9 +159,7 @@ def plot_tool_comparison(
         )
     )
     if len(tools) < 2:
-        raise ValueError(
-            f"At least 2 tools required for comparison, got {len(tools)}: {tools}"
-        )
+        raise ValueError(f"At least 2 tools required for comparison, got {len(tools)}: {tools}")
     sub = df_meta[(df_meta["region"] == region) & (df_meta["die"] == die)]
     fig, ax = prepare_canvas(cfg.get("ax"), figsize=(8, 5))
     plotted = 0
@@ -182,9 +174,7 @@ def plot_tool_comparison(
             )
             plotted += 1
     if plotted == 0:
-        raise ValueError(
-            f"No spectra found for tools {tools} at region='{region}', die={die}"
-        )
+        raise ValueError(f"No spectra found for tools {tools} at region='{region}', die={die}")
     ax.legend(loc="best", fontsize="small")
     finalize_plot(
         ax,
@@ -304,10 +294,7 @@ def plot_sliding_window_slices(
 ) -> tuple[plt.Figure, tuple[plt.Axes, plt.Axes]]:
     """Render precomputed 1D spectrum alongside sliding window slices."""
     if not isinstance(data, SlidingWindowPlotData):
-        raise TypeError(
-            "plot_sliding_window_slices requires a SlidingWindowPlotData, "
-            f"got {type(data).__name__}."
-        )
+        raise TypeError(f"plot_sliding_window_slices requires a SlidingWindowPlotData, got {type(data).__name__}.")
     cfg = plot_config or {}
     s1d = data.spectrum
     e1d = data.energy
@@ -328,17 +315,9 @@ def plot_sliding_window_slices(
         sharex=True,
         gridspec_kw={"height_ratios": [1, 1.2]},
     )
-    ax_top.plot(
-        x_vals, s1d, color="#1a252f", lw=2.2, label="Original Spectrum", zorder=3
-    )
-    offset = (
-        (float(np.ptp(s1d) or 1.0) * 0.15)
-        if cfg.get("offset_patches", False)
-        else 0.0
-    )
-    _draw_sliding_window_patches(
-        ax_top, ax_bot, x_vals, windows, starts, w_size, has_anch, offset
-    )
+    ax_top.plot(x_vals, s1d, color="#1a252f", lw=2.2, label="Original Spectrum", zorder=3)
+    offset = (float(np.ptp(s1d) or 1.0) * 0.15) if cfg.get("offset_patches", False) else 0.0
+    _draw_sliding_window_patches(ax_top, ax_bot, x_vals, windows, starts, w_size, has_anch, offset)
     reg = data.region
     _finalize_sliding_window_axes(
         ax_top,

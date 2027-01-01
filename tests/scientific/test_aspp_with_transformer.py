@@ -50,9 +50,7 @@ def _make_film_config_and_cond(
         "source_tool_one_hot": torch.tensor([[1.0, 0.0]] * batch_size),
         "target_tool_one_hot": torch.tensor([[0.0, 1.0]] * batch_size),
         "time_standardized": torch.linspace(-0.5, 0.5, batch_size).unsqueeze(-1),
-        "total_flux_single_die_standardized": torch.linspace(
-            0.1, 0.9, batch_size
-        ).unsqueeze(-1),
+        "total_flux_single_die_standardized": torch.linspace(0.1, 0.9, batch_size).unsqueeze(-1),
         "region_one_hot": torch.eye(4)[:batch_size],
         "relative_intensity_single_region": torch.full((batch_size, 1), 0.75),
         "energy_bounds": torch.tensor([[0.45, 0.47]] * batch_size),
@@ -101,9 +99,7 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
             optimizer.step()
 
         _, weights_after = fusion._encode_fov_tokens(branch_feats)
-        self.assertFalse(
-            torch.allclose(weights_after, expected_uniform, atol=1e-4)
-        )
+        self.assertFalse(torch.allclose(weights_after, expected_uniform, atol=1e-4))
 
     def test_sinusoidal_positional_encoding_handles_arbitrary_length(self) -> None:
         """Verify continuous sinusoidal PE handles odd/even dims and lengths."""
@@ -185,14 +181,10 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
         self.assertEqual(stem.shape, (2, 3, 5))
         self.assertTrue(torch.allclose(stem[:, 0], x[:, 0]))
         self.assertTrue(torch.allclose(stem[:, 1], e / 1000.0, atol=1e-6))
-        self.assertTrue(
-            torch.allclose(stem[:, 2], torch.full((2, 5), 0.1), atol=1e-5)
-        )
+        self.assertTrue(torch.allclose(stem[:, 2], torch.full((2, 5), 0.1), atol=1e-5))
 
         # Single-point sequence must produce zero step size without error.
-        stem_1 = build_energy_stem_input(
-            torch.ones(2, 1, 1), torch.full((2, 1), 458.0), 1000.0
-        )
+        stem_1 = build_energy_stem_input(torch.ones(2, 1, 1), torch.full((2, 1), 458.0), 1000.0)
         self.assertEqual(stem_1.shape, (2, 3, 1))
         self.assertTrue(torch.allclose(stem_1[:, 2], torch.zeros(2, 1)))
 
@@ -251,23 +243,15 @@ class TestASPPWithTransformerArchitecture(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "even head_dim"):
             RotaryPositionEmbedding1D(head_dim=3)
         with self.assertRaises(ValueError):
-            ASPPWithTransformer1D(
-                16, config={"energy_pos_encoding_mode": "invalid_mode"}
-            )
+            ASPPWithTransformer1D(16, config={"energy_pos_encoding_mode": "invalid_mode"})
         with self.assertRaises(ValueError):
-            ASPPWithTransformer1D(
-                16, config={"rope_wavelength_bounds_ev": [50.0, 0.2]}
-            )
+            ASPPWithTransformer1D(16, config={"rope_wavelength_bounds_ev": [50.0, 0.2]})
         with self.assertRaises(ValueError):
-            ASPPWithTransformer1D(
-                16, config={"macro_wavelength_bounds_ev": [-1.0, 100.0]}
-            )
+            ASPPWithTransformer1D(16, config={"macro_wavelength_bounds_ev": [-1.0, 100.0]})
         for bad_scale in (0.0, -10.0, float("nan"), True):
             with self.subTest(energy_scale_ev=bad_scale):
                 with self.assertRaisesRegex(ValueError, "energy_scale_ev"):
-                    ASPPWithTransformer1D(
-                        16, config={"energy_scale_ev": bad_scale}
-                    )
+                    ASPPWithTransformer1D(16, config={"energy_scale_ev": bad_scale})
 
     def test_validation_guards(self) -> None:
         """Verify divisibility, dropout, and type guards."""

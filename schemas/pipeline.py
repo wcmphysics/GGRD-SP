@@ -23,6 +23,7 @@ from schemas.gp_flux import GPFluxConfig
 from schemas.model_specs import (
     CNN_1HOMO_MODEL_TYPES,
     FIXED_LENGTH_MODEL_TYPES,
+    INTENSITY_COUPLED_FILM_KEYS,
     ONE_HOMO_MODEL_TYPES,
     any_region_flag_enabled,
     validate_effective_pipeline_capabilities,
@@ -44,14 +45,11 @@ from schemas.training import (
 )
 
 
-def _validate_cnn_1homo_batch_norm(
-    model_type: str, training: TrainingSectionConfig
-) -> None:
+def _validate_cnn_1homo_batch_norm(model_type: str, training: TrainingSectionConfig) -> None:
     """Reject BatchNorm in train_config or region_configs on *_1homo CNNs."""
     if training.train_config.use_batch_norm:
         raise ValueError(
-            f"use_batch_norm=True is forbidden for model_type={model_type!r}; "
-            "expected use_batch_norm=False."
+            f"use_batch_norm=True is forbidden for model_type={model_type!r}; expected use_batch_norm=False."
         )
     for reg_name, reg_cfg in training.region_configs.items():
         if isinstance(reg_cfg, dict) and reg_cfg.get("use_batch_norm") is True:
@@ -68,25 +66,13 @@ def _validate_one_homo_film(
     bayesian_opt: BayesianOptConfig,
 ) -> None:
     """Reject stoichiometry-coupled FiLM features on 1-homogeneous models."""
-    bo_uses_film = bayesian_opt.use_bayesian_opt and (
-        True in (bayesian_opt.search_space.use_film or [])
-    )
+    bo_uses_film = bayesian_opt.use_bayesian_opt and (True in (bayesian_opt.search_space.use_film or []))
     any_film = (
-        training.train_config.use_film
-        or any_region_flag_enabled(training.region_configs, "use_film")
-        or bo_uses_film
+        training.train_config.use_film or any_region_flag_enabled(training.region_configs, "use_film") or bo_uses_film
     )
     if not any_film:
         return
-    forbidden = [
-        k
-        for k in (
-            "encode_flux",
-            "encode_relative_intensity",
-            "encode_chemical_composition",
-        )
-        if getattr(film, k)
-    ]
+    forbidden = [k for k in sorted(INTENSITY_COUPLED_FILM_KEYS) if getattr(film, k)]
     if forbidden:
         raise ValueError(
             f"model_type={model_type!r} with use_film=True forbids "
@@ -115,16 +101,8 @@ def _validate_unseen_region_behavior(
                 f"is incompatible with sequence-length-sensitive "
                 f"model_type={model_type!r} when use_sliding_window=False."
             )
-    if (
-        second_stage.enabled
-        and second_stage.prediction.unseen_region_prediction_behavior
-        == "just_predict"
-    ):
-        sec_unified = (
-            second_stage.unified_model
-            if second_stage.unified_model is not None
-            else effective_unified
-        )
+    if second_stage.enabled and second_stage.prediction.unseen_region_prediction_behavior == "just_predict":
+        sec_unified = second_stage.unified_model if second_stage.unified_model is not None else effective_unified
         if not sec_unified:
             raise ValueError(
                 "second_stage.prediction.unseen_region_prediction_behavior="
@@ -139,35 +117,23 @@ class PipelineConfig(BaseModel):
     subjects: dict[str, SubjectInfoSpec] = Field(..., min_length=1)
     data_generation: DataGenerationConfig
     pairing: PairingConfig = Field(default_factory=PairingConfig)
-    normalization: NormalizationConfig = Field(
-        default_factory=NormalizationConfig
-    )
-    standardization: StandardizationConfig = Field(
-        default_factory=StandardizationConfig
-    )
+    normalization: NormalizationConfig = Field(default_factory=NormalizationConfig)
+    standardization: StandardizationConfig = Field(default_factory=StandardizationConfig)
     splitting: SplittingConfig = Field(default_factory=SplittingConfig)
     gp_flux: GPFluxConfig = Field(default_factory=GPFluxConfig)
     dataset: DatasetConfig = Field(default_factory=DatasetConfig)
     cost: CostConfig = Field(default_factory=CostConfig)
-    noise_analysis: NoiseAnalysisConfig = Field(
-        default_factory=NoiseAnalysisConfig
-    )
+    noise_analysis: NoiseAnalysisConfig = Field(default_factory=NoiseAnalysisConfig)
     denoise: DenoiseConfig = Field(default_factory=DenoiseConfig)
     noise_plot: NoisePlotConfig = Field(default_factory=NoisePlotConfig)
     film: FiLMConfig = Field(default_factory=FiLMConfig)
     bayesian_opt: BayesianOptConfig = Field(default_factory=BayesianOptConfig)
-    training: TrainingSectionConfig = Field(
-        default_factory=TrainingSectionConfig
-    )
+    training: TrainingSectionConfig = Field(default_factory=TrainingSectionConfig)
     prediction: PredictionConfig = Field(default_factory=PredictionConfig)
-    metrics_report: MetricsReportConfig = Field(
-        default_factory=MetricsReportConfig
-    )
+    metrics_report: MetricsReportConfig = Field(default_factory=MetricsReportConfig)
     quantification: QuantificationConfig
     second_stage: SecondStageConfig = Field(default_factory=SecondStageConfig)
-    visualization: VisualizationConfig = Field(
-        default_factory=VisualizationConfig
-    )
+    visualization: VisualizationConfig = Field(default_factory=VisualizationConfig)
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     @model_validator(mode="after")
@@ -186,26 +152,18 @@ class PipelineConfig(BaseModel):
         validate_effective_pipeline_capabilities(
             self.global_.model_type,
             global_use_sliding_window=self.global_.use_sliding_window,
-            global_use_energy_input_channels=(
-                self.global_.use_energy_input_channels
-            ),
+            global_use_energy_input_channels=(self.global_.use_energy_input_channels),
             dataset_sec=dataset_sec,
             training_sec=training_sec,
         )
         effective_unified = (
-            self.dataset.unified_model
-            if self.dataset.unified_model is not None
-            else self.global_.unified_model
+            self.dataset.unified_model if self.dataset.unified_model is not None else self.global_.unified_model
         )
         effective_sw = bool(
             self.global_.use_sliding_window
             or dataset_sec.get("use_sliding_window")
-            or any_region_flag_enabled(
-                self.dataset.region_configs, "use_sliding_window"
-            )
-            or any_region_flag_enabled(
-                self.training.region_configs, "use_sliding_window"
-            )
+            or any_region_flag_enabled(self.dataset.region_configs, "use_sliding_window")
+            or any_region_flag_enabled(self.training.region_configs, "use_sliding_window")
         )
         _validate_unseen_region_behavior(
             model_type,
@@ -237,15 +195,11 @@ class PipelineConfig(BaseModel):
             self.data_generation.recipes,
             self.data_generation.subject_recipes,
         )
-        _validate_configured_profile_peaks_in_windows(
-            self.data_generation, active_gen_subjects
-        )
+        _validate_configured_profile_peaks_in_windows(self.data_generation, active_gen_subjects)
         if model_type in CNN_1HOMO_MODEL_TYPES:
             _validate_cnn_1homo_batch_norm(model_type, self.training)
         if model_type in ONE_HOMO_MODEL_TYPES:
-            _validate_one_homo_film(
-                model_type, self.training, self.film, self.bayesian_opt
-            )
+            _validate_one_homo_film(model_type, self.training, self.film, self.bayesian_opt)
         return self
 
     def to_dict(self) -> dict[str, Any]:
@@ -253,25 +207,29 @@ class PipelineConfig(BaseModel):
         return self.model_dump(by_alias=True)
 
     @classmethod
-    def export_json_schema(
-        cls, output_path: str | Path = "config/config.schema.json"
-    ) -> Path:
+    def build_json_schema_dict(cls) -> dict[str, Any]:
+        """Return pure Pydantic JSON Schema dict without disk I/O."""
+        return cls.model_json_schema()
+
+    @classmethod
+    def build_experiment_json_schema_dict(cls) -> dict[str, Any]:
+        """Return pure partial-overlay JSON Schema dict (no required keys)."""
+        return strip_required_recursive(cls.model_json_schema())
+
+    @classmethod
+    def export_json_schema(cls, output_path: str | Path = "config/config.schema.json") -> Path:
         """Export the Pydantic model JSON Schema for editor autocomplete."""
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        schema_dict = cls.model_json_schema()
         with open(path, "w", encoding="utf-8") as f:
-            json.dump(schema_dict, f, indent=2)
+            json.dump(cls.build_json_schema_dict(), f, indent=2)
         return path
 
     @classmethod
-    def export_experiment_json_schema(
-        cls, output_path: str | Path = "config/experiment.schema.json"
-    ) -> Path:
+    def export_experiment_json_schema(cls, output_path: str | Path = "config/experiment.schema.json") -> Path:
         """Export partial-overlay JSON Schema (no required keys) for editor."""
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        schema_dict = strip_required_recursive(cls.model_json_schema())
         with open(path, "w", encoding="utf-8") as f:
-            json.dump(schema_dict, f, indent=2)
+            json.dump(cls.build_experiment_json_schema_dict(), f, indent=2)
         return path

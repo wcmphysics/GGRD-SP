@@ -17,22 +17,10 @@ def _build_pairing_events(
     tgt_df: pd.DataFrame,
 ) -> tuple[list[dict[str, Any]], int]:
     """Build chronologically sorted paired and unpaired session events."""
-    has_tgt_cols = {"target_measurement_id", "target_time"}.issubset(
-        src_df.columns
-    )
-    paired_rows = (
-        src_df.dropna(subset=["target_measurement_id", "target_time"])
-        if has_tgt_cols
-        else pd.DataFrame()
-    )
-    paired_src = set(
-        paired_rows.get("measurement_id", pd.Series(dtype=str)).astype(str)
-    )
-    paired_tgt = set(
-        paired_rows.get("target_measurement_id", pd.Series(dtype=str)).astype(
-            str
-        )
-    )
+    has_tgt_cols = {"target_measurement_id", "target_time"}.issubset(src_df.columns)
+    paired_rows = src_df.dropna(subset=["target_measurement_id", "target_time"]) if has_tgt_cols else pd.DataFrame()
+    paired_src = set(paired_rows.get("measurement_id", pd.Series(dtype=str)).astype(str))
+    paired_tgt = set(paired_rows.get("target_measurement_id", pd.Series(dtype=str)).astype(str))
 
     events: list[dict[str, Any]] = []
     for _, row in paired_rows.iterrows():
@@ -176,43 +164,21 @@ def _group_sessions_by_subject(
 ) -> list[tuple[str, pd.DataFrame, pd.DataFrame]]:
     """Group deduplicated source and target sessions by subject."""
     if "subject" not in df.columns or df["subject"].dropna().empty:
-        src_df = (
-            df[df["tool"] == src_tool]
-            .drop_duplicates("measurement_id")
-            .sort_values("time")
-        )
-        tgt_df = (
-            df[df["tool"] == tgt_tool]
-            .drop_duplicates("measurement_id")
-            .sort_values("time")
-        )
-        return (
-            [("All Subjects", src_df, tgt_df)]
-            if not (src_df.empty and tgt_df.empty)
-            else []
-        )
+        src_df = df[df["tool"] == src_tool].drop_duplicates("measurement_id").sort_values("time")
+        tgt_df = df[df["tool"] == tgt_tool].drop_duplicates("measurement_id").sort_values("time")
+        return [("All Subjects", src_df, tgt_df)] if not (src_df.empty and tgt_df.empty) else []
 
     groups: list[tuple[str, pd.DataFrame, pd.DataFrame]] = []
     for subj in sorted(df["subject"].dropna().astype(str).unique()):
         subj_df = df[df["subject"].astype(str) == subj]
-        src_df = (
-            subj_df[subj_df["tool"] == src_tool]
-            .drop_duplicates("measurement_id")
-            .sort_values("time")
-        )
-        tgt_df = (
-            subj_df[subj_df["tool"] == tgt_tool]
-            .drop_duplicates("measurement_id")
-            .sort_values("time")
-        )
+        src_df = subj_df[subj_df["tool"] == src_tool].drop_duplicates("measurement_id").sort_values("time")
+        tgt_df = subj_df[subj_df["tool"] == tgt_tool].drop_duplicates("measurement_id").sort_values("time")
         if not src_df.empty or not tgt_df.empty:
             groups.append((subj, src_df, tgt_df))
     return groups
 
 
-def _create_pairing_canvas(
-    cfg: dict[str, Any], event_counts: list[int]
-) -> tuple[plt.Figure, list[plt.Axes]]:
+def _create_pairing_canvas(cfg: dict[str, Any], event_counts: list[int]) -> tuple[plt.Figure, list[plt.Axes]]:
     """Create or reuse figure and axes list for pairing timeline panels."""
     n_panels = len(event_counts)
     if cfg.get("ax") is not None and n_panels == 1:
@@ -247,25 +213,17 @@ def plot_pairing_timeline(
     # Group paired and unpaired measurement sessions per subject.
     groups = _group_sessions_by_subject(df, src_tool, tgt_tool)
     if not groups:
-        raise ValueError(
-            f"No measurements found for tools '{src_tool}' or '{tgt_tool}'."
-        )
+        raise ValueError(f"No measurements found for tools '{src_tool}' or '{tgt_tool}'.")
 
     # Render one chronological dumbbell panel per subject group.
     label_fontsize = int(cfg.get("label_fontsize", 8))
-    event_counts = [
-        max(len(_build_pairing_events(s, t)[0]), 1) for _, s, t in groups
-    ]
+    event_counts = [max(len(_build_pairing_events(s, t)[0]), 1) for _, s, t in groups]
     fig, axes = _create_pairing_canvas(cfg, event_counts)
     for ax, (mat_name, src_df, tgt_df) in zip(axes, groups, strict=True):
-        _render_pairing_panel(
-            ax, mat_name, src_df, tgt_df, (src_tool, tgt_tool), label_fontsize
-        )
+        _render_pairing_panel(ax, mat_name, src_df, tgt_df, (src_tool, tgt_tool), label_fontsize)
 
     axes[-1].set_xlabel("Measurement Time", fontsize=9)
-    fig_title = cfg.get("title") or (
-        f"1-to-1 Measurement Pairing Timeline ({src_tool} -> {tgt_tool})"
-    )
+    fig_title = cfg.get("title") or (f"1-to-1 Measurement Pairing Timeline ({src_tool} -> {tgt_tool})")
     fig.suptitle(fig_title, fontsize=11, fontweight="bold")
     fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.96))
     save_figure(fig, cfg, default_dpi=300, bbox_inches="tight")

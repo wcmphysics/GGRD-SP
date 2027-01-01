@@ -68,17 +68,14 @@ class SpectralLoss(nn.Module):
         self.w_shape = float(cfg.get("w_shape", defaults.w_shape))
         self.w_gradient = float(cfg.get("w_gradient", defaults.w_gradient))
         self.l2_weight = float(cfg.get("l2_weight", defaults.l2_weight))
+        self._folded_l2_weight: float = 0.0
         self.film_l2_weight = validate_non_negative_finite_float(
             cfg.get("film_l2_weight", defaults.film_l2_weight),
             "film_l2_weight",
         )
         self.eps = float(cfg.get("eps", 1e-4))
         self.region_weights = dict(cfg.get("region_weights") or {})
-        self.normalized_by_target_max = bool(
-            cfg.get(
-                "normalized_by_target_max", defaults.normalized_by_target_max
-            )
-        )
+        self.normalized_by_target_max = bool(cfg.get("normalized_by_target_max", defaults.normalized_by_target_max))
         self.balance_sliding_window_loss = bool(
             cfg.get(
                 "balance_sliding_window_loss",
@@ -129,9 +126,7 @@ class SpectralLoss(nn.Module):
         wt = norm_true * sqrt_w
         p_norm = torch.linalg.vector_norm(wp, dim=-1).clamp(min=self.eps)
         t_norm = torch.linalg.vector_norm(wt, dim=-1).clamp(min=self.eps)
-        cos_sim = (torch.sum(wp * wt, dim=-1) / (p_norm * t_norm)).clamp(
-            -1.0, 1.0
-        )
+        cos_sim = (torch.sum(wp * wt, dim=-1) / (p_norm * t_norm)).clamp(-1.0, 1.0)
         patch_mass = torch.sum(pw, dim=-1)
         return self.w_shape * torch.mean(patch_mass * (1.0 - cos_sim))
 
@@ -142,46 +137,26 @@ class SpectralLoss(nn.Module):
         point_weights: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Sum weighted MSE, cosine shape, and central-difference gradient."""
-        pw = (
-            point_weights.to(device=norm_pred.device, dtype=norm_pred.dtype)
-            if point_weights is not None
-            else None
-        )
+        pw = point_weights.to(device=norm_pred.device, dtype=norm_pred.dtype) if point_weights is not None else None
         total: torch.Tensor | None = None
         if self.w_mse > 0.0:
             sq_err = (norm_pred - norm_true) ** 2
-            mse_val = (
-                torch.mean(sq_err)
-                if pw is None
-                else torch.mean(torch.sum(pw * sq_err, dim=-1))
-            )
+            mse_val = torch.mean(sq_err) if pw is None else torch.mean(torch.sum(pw * sq_err, dim=-1))
             total = self.w_mse * mse_val
         if self.w_shape > 0.0:
             if pw is not None:
-                term = self._compute_weighted_shape_loss(
-                    norm_pred, norm_true, pw
-                )
+                term = self._compute_weighted_shape_loss(norm_pred, norm_true, pw)
             else:
-                p_norm = torch.linalg.vector_norm(
-                    norm_pred, dim=-1, keepdim=True
-                ).clamp(min=self.eps)
-                t_norm = torch.linalg.vector_norm(
-                    norm_true, dim=-1, keepdim=True
-                ).clamp(min=self.eps)
-                cos_sim = torch.sum(
-                    (norm_pred / p_norm) * (norm_true / t_norm), dim=-1
-                ).clamp(-1.0, 1.0)
+                p_norm = torch.linalg.vector_norm(norm_pred, dim=-1, keepdim=True).clamp(min=self.eps)
+                t_norm = torch.linalg.vector_norm(norm_true, dim=-1, keepdim=True).clamp(min=self.eps)
+                cos_sim = torch.sum((norm_pred / p_norm) * (norm_true / t_norm), dim=-1).clamp(-1.0, 1.0)
                 term = self.w_shape * torch.mean(1.0 - cos_sim)
             total = term if total is None else total + term
         if self.w_gradient > 0.0 and norm_pred.shape[-1] >= 2:
             g_pred = torch.gradient(norm_pred, dim=-1)[0]
             g_true = torch.gradient(norm_true, dim=-1)[0]
             g_sq = (g_pred - g_true) ** 2
-            grad_val = (
-                torch.mean(g_sq)
-                if pw is None
-                else torch.mean(torch.sum(pw * g_sq, dim=-1))
-            )
+            grad_val = torch.mean(g_sq) if pw is None else torch.mean(torch.sum(pw * g_sq, dim=-1))
             term = self.w_gradient * grad_val
             total = term if total is None else total + term
         return total if total is not None else 0.0 * torch.sum(norm_pred)
@@ -211,20 +186,14 @@ class SpectralLoss(nn.Module):
             return res
         return compute_film_l2_reg(model)
 
-    def _apply_regularization_penalties(
-        self, total_loss: torch.Tensor, model: nn.Module | None
-    ) -> torch.Tensor:
+    def _apply_regularization_penalties(self, total_loss: torch.Tensor, model: nn.Module | None) -> torch.Tensor:
         """Add backbone and FiLM L2 penalties when model is supplied."""
         if model is None:
             return total_loss
         if self.l2_weight > 0.0:
-            total_loss = (
-                total_loss + self.l2_weight * self._compute_model_l2(model)
-            )
-        if self.film_l2_weight > 0.0:
-            total_loss = (
-                total_loss + self.film_l2_weight * self._compute_film_l2(model)
-            )
+            total_loss = total_loss + self.l2_weight * self._compute_model_l2(model)
+        if self.film_l2_weight > 0.0 and bool(getattr(model, "use_film", False)):
+            total_loss = total_loss + self.film_l2_weight * self._compute_film_l2(model)
         return total_loss
 
     def forward(
@@ -239,38 +208,16 @@ class SpectralLoss(nn.Module):
         validate_3d_spectrum_tensor(y_true, "y_true")
         if y_pred.shape != y_true.shape:
             raise ValueError(
-                f"Shape mismatch in SpectralLoss: y_pred {tuple(y_pred.shape)} "
-                f"!= y_true {tuple(y_true.shape)}."
+                f"Shape mismatch in SpectralLoss: y_pred {tuple(y_pred.shape)} != y_true {tuple(y_true.shape)}."
             )
 
-        max_val = (
-            loss_context.get("max_val")
-            if isinstance(loss_context, dict)
-            else loss_context
-        )
-        region = (
-            loss_context.get("region")
-            if isinstance(loss_context, dict)
-            else None
-        )
-        raw_pw = (
-            loss_context.get("point_weights")
-            if isinstance(loss_context, dict)
-            else None
-        )
-        point_weights = (
-            raw_pw
-            if (
-                self.balance_sliding_window_loss
-                and isinstance(raw_pw, torch.Tensor)
-            )
-            else None
-        )
+        max_val = loss_context.get("max_val") if isinstance(loss_context, dict) else loss_context
+        region = loss_context.get("region") if isinstance(loss_context, dict) else None
+        raw_pw = loss_context.get("point_weights") if isinstance(loss_context, dict) else None
+        point_weights = raw_pw if (self.balance_sliding_window_loss and isinstance(raw_pw, torch.Tensor)) else None
 
         norm_pred, norm_true = self._normalize_pair(y_pred, y_true, max_val)
-        total_loss = self._compute_data_loss(
-            norm_pred, norm_true, point_weights=point_weights
-        )
+        total_loss = self._compute_data_loss(norm_pred, norm_true, point_weights=point_weights)
         if region is not None and region in self.region_weights:
             total_loss = total_loss * float(self.region_weights[region])
         return self._apply_regularization_penalties(total_loss, model)

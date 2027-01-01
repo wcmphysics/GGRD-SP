@@ -6,19 +6,14 @@ import numpy as np
 import pandas as pd
 
 
-def _validate_strict_int_array(
-    raw_vals: pd.Series, col_name: str
-) -> np.ndarray:
+def _validate_strict_int_array(raw_vals: pd.Series, col_name: str) -> np.ndarray:
     """Validate a metadata Series contains strict non-bool integer values."""
     if raw_vals.isna().any():
         raise ValueError(f"df_meta['{col_name}'] contains NaN values")
     out = np.empty(len(raw_vals), dtype=np.int64)
     for pos, val in enumerate(raw_vals.tolist()):
         if isinstance(val, bool) or not isinstance(val, (int, np.integer)):
-            raise ValueError(
-                f"df_meta['{col_name}'] must contain integers, got {val!r} "
-                f"at row {pos}."
-            )
+            raise ValueError(f"df_meta['{col_name}'] must contain integers, got {val!r} at row {pos}.")
         out[pos] = int(val)
     return out
 
@@ -53,41 +48,28 @@ def infer_valid_lengths(
         and "spectrum_index" in df_meta.columns
         and not df_meta.empty
     ):
-        idx_arr = _validate_strict_int_array(
-            df_meta["spectrum_index"], "spectrum_index"
-        )
+        idx_arr = _validate_strict_int_array(df_meta["spectrum_index"], "spectrum_index")
         n_pts_arr = _validate_n_points_column(df_meta, n_cols)
         assigned: dict[int, int] = {}
         for row_idx, n_pt in zip(idx_arr.tolist(), n_pts_arr.tolist(), strict=True):
             if row_idx < 0 or row_idx >= n_rows:
-                raise ValueError(
-                    f"df_meta['spectrum_index'] value {row_idx} out of bounds "
-                    f"[0, {n_rows})."
-                )
+                raise ValueError(f"df_meta['spectrum_index'] value {row_idx} out of bounds [0, {n_rows}).")
             prev = assigned.get(row_idx)
             if prev is not None and prev != n_pt:
-                raise ValueError(
-                    f"Conflicting n_points ({prev} vs {n_pt}) for duplicate "
-                    f"spectrum_index={row_idx}."
-                )
+                raise ValueError(f"Conflicting n_points ({prev} vs {n_pt}) for duplicate spectrum_index={row_idx}.")
             assigned[row_idx] = n_pt
             lengths[row_idx] = n_pt
     return lengths
 
 
-def _validate_n_points_column(
-    df_meta: pd.DataFrame, n_cols: int
-) -> np.ndarray:
+def _validate_n_points_column(df_meta: pd.DataFrame, n_cols: int) -> np.ndarray:
     """Validate df_meta['n_points'] as strict integer counts within bounds."""
     out = _validate_strict_int_array(df_meta["n_points"], "n_points")
     min_pts = 2 if n_cols >= 2 else 1
     bad_pos = np.flatnonzero((out < min_pts) | (out > n_cols))
     if bad_pos.size > 0:
         pos = int(bad_pos[0])
-        raise ValueError(
-            f"df_meta['n_points'] value {int(out[pos])} out of bounds "
-            f"[{min_pts}, {n_cols}] at row {pos}."
-        )
+        raise ValueError(f"df_meta['n_points'] value {int(out[pos])} out of bounds [{min_pts}, {n_cols}] at row {pos}.")
     return out
 
 
@@ -134,13 +116,8 @@ class SpectralDataBundle(NamedTuple):
         """Return 1D finite (intensity, energy) views for spectrum_index."""
         e_row = self.ary_energy[spectrum_index]
         i_row = self.ary_intensity[spectrum_index]
-        if (
-            "n_points" in self.df_meta.columns
-            and "spectrum_index" in self.df_meta.columns
-        ):
-            matches = self.df_meta.loc[
-                self.df_meta["spectrum_index"] == spectrum_index, "n_points"
-            ]
+        if "n_points" in self.df_meta.columns and "spectrum_index" in self.df_meta.columns:
+            matches = self.df_meta.loc[self.df_meta["spectrum_index"] == spectrum_index, "n_points"]
             if not matches.empty and pd.notna(matches.iloc[0]):
                 n_pts = int(matches.iloc[0])
                 return i_row[:n_pts], e_row[:n_pts]
@@ -156,17 +133,12 @@ class SpectralDataBundle(NamedTuple):
     def _validate_array_shapes(self) -> None:
         """Validate 2D shapes and matching dimensions of spectral arrays."""
         if self.ary_intensity.ndim != 2:
-            raise ValueError(
-                f"ary_intensity must be 2D, got shape {self.ary_intensity.shape}"
-            )
+            raise ValueError(f"ary_intensity must be 2D, got shape {self.ary_intensity.shape}")
         if self.ary_energy.ndim != 2:
-            raise ValueError(
-                f"ary_energy must be 2D, got shape {self.ary_energy.shape}"
-            )
+            raise ValueError(f"ary_energy must be 2D, got shape {self.ary_energy.shape}")
         if self.ary_intensity.shape != self.ary_energy.shape:
             raise ValueError(
-                f"Shape mismatch: ary_intensity {self.ary_intensity.shape} "
-                f"vs ary_energy {self.ary_energy.shape}"
+                f"Shape mismatch: ary_intensity {self.ary_intensity.shape} vs ary_energy {self.ary_energy.shape}"
             )
 
     def _is_uniform_length(self) -> bool:
@@ -180,27 +152,20 @@ class SpectralDataBundle(NamedTuple):
     def _validate_uniform_arrays(self) -> None:
         """Validate finiteness and ascending energy on full rectangular grids."""
         if not np.all(np.isfinite(self.ary_intensity)):
-            raise ValueError(
-                "ary_intensity contains non-finite (NaN/Inf) values"
-            )
+            raise ValueError("ary_intensity contains non-finite (NaN/Inf) values")
         if not np.all(np.isfinite(self.ary_energy)):
             raise ValueError("ary_energy contains non-finite (NaN/Inf) values")
-        if self.ary_energy.shape[1] >= 2 and not np.all(
-            np.diff(self.ary_energy, axis=1) > 0
-        ):
+        if self.ary_energy.shape[1] >= 2 and not np.all(np.diff(self.ary_energy, axis=1) > 0):
             raise ValueError("ary_energy must be strictly ascending along axis 1")
 
     def _validate_ragged_arrays(self) -> None:
         """Validate finite prefixes, NaN suffixes, and ascending energy."""
         n_rows, n_cols = self.ary_intensity.shape
         n_pts = _validate_n_points_column(self.df_meta, n_cols)
-        idx_vals = _validate_strict_int_array(
-            self.df_meta["spectrum_index"], "spectrum_index"
-        )
+        idx_vals = _validate_strict_int_array(self.df_meta["spectrum_index"], "spectrum_index")
         if len(np.unique(idx_vals)) != n_rows:
             raise ValueError(
-                "Ragged SpectralDataBundle requires unique 'spectrum_index' "
-                f"values covering all {n_rows} array rows."
+                f"Ragged SpectralDataBundle requires unique 'spectrum_index' values covering all {n_rows} array rows."
             )
 
         # Reorder rows to align with df_meta['n_points'] and build validity mask.
@@ -259,29 +224,20 @@ class SpectralDataBundle(NamedTuple):
         """Validate metadata row count, required columns, and index bounds."""
         n_rows = self.ary_intensity.shape[0]
         if len(self.df_meta) > n_rows:
-            raise ValueError(
-                f"Metadata rows {len(self.df_meta)} exceed intensity rows {n_rows}"
-            )
+            raise ValueError(f"Metadata rows {len(self.df_meta)} exceed intensity rows {n_rows}")
         if len(self.df_meta) < n_rows:
-            raise ValueError(
-                f"Metadata rows {len(self.df_meta)} fewer than intensity rows "
-                f"{n_rows}"
-            )
+            raise ValueError(f"Metadata rows {len(self.df_meta)} fewer than intensity rows {n_rows}")
         required_cols = {"measurement_id", "die", "region", "spectrum_index"}
         missing_cols = required_cols - set(self.df_meta.columns)
         if missing_cols:
-            raise ValueError(
-                f"df_meta missing required columns: {sorted(missing_cols)}"
-            )
+            raise ValueError(f"df_meta missing required columns: {sorted(missing_cols)}")
         if len(self.df_meta) > 0:
             idx = self.df_meta["spectrum_index"]
             if idx.isna().any():
                 raise ValueError("df_meta['spectrum_index'] contains NaN values")
             idx_vals = idx.to_numpy()
             if (idx_vals < 0).any() or (idx_vals >= n_rows).any():
-                raise ValueError(
-                    "df_meta['spectrum_index'] contains out-of-range indices"
-                )
+                raise ValueError("df_meta['spectrum_index'] contains out-of-range indices")
 
     def validate(self) -> Self:
         """Validate shapes, finiteness, energy order, metadata; freeze arrays."""

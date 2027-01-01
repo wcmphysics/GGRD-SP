@@ -58,19 +58,23 @@ class TestFluxAndStandardization(unittest.TestCase):
         """Prepare minimal deterministic multi-die spectrum dataset."""
         self.x = np.linspace(0.0, 10.0, 11)
         self.ary_energy = np.array([self.x, self.x, self.x, self.x])
-        self.ary_intensity = np.array([
-            np.full_like(self.x, 2.0),
-            np.full_like(self.x, 3.0),
-            np.full_like(self.x, 4.0),
-            np.full_like(self.x, 6.0),
-        ])
-        self.df_meta = pd.DataFrame({
-            "spectrum_index": [0, 1, 2, 3],
-            "measurement_id": ["m1", "m1", "m1", "m1"],
-            "die": [1, 1, 2, 2],
-            "region": ["C1s", "O1s", "C1s", "O1s"],
-            "split": ["train", "train", "train", "train"],
-        })
+        self.ary_intensity = np.array(
+            [
+                np.full_like(self.x, 2.0),
+                np.full_like(self.x, 3.0),
+                np.full_like(self.x, 4.0),
+                np.full_like(self.x, 6.0),
+            ]
+        )
+        self.df_meta = pd.DataFrame(
+            {
+                "spectrum_index": [0, 1, 2, 3],
+                "measurement_id": ["m1", "m1", "m1", "m1"],
+                "die": [1, 1, 2, 2],
+                "region": ["C1s", "O1s", "C1s", "O1s"],
+                "split": ["train", "train", "train", "train"],
+            }
+        )
 
     def test_calculate_flux_and_intensity_hierarchy(self) -> None:
         """Verify hierarchical regional, die, and measurement flux calculations."""
@@ -91,20 +95,22 @@ class TestFluxAndStandardization(unittest.TestCase):
 
     def test_metadata_standardization_and_leak_prevention(self) -> None:
         """Verify metadata standardization fits strictly on train split without data leakage."""
-        df_meta = pd.DataFrame({
-            "measurement_id": ["m1", "m1", "m2", "m2", "m3", "m3"],
-            "die": [0, 1, 0, 1, 0, 1],
-            "split": ["train", "train", "val", "val", "test", "test"],
-            "time": [
-                "2026-01-01 00:00:00",
-                "2026-01-01 00:00:00",
-                "2026-01-02 00:00:00",
-                "2026-01-02 00:00:00",
-                "2026-01-03 00:00:00",
-                "2026-01-03 00:00:00",
-            ],
-            "total_flux_single_die": [10.0, 20.0, 30.0, 40.0, 50.0, 60.0],
-        })
+        df_meta = pd.DataFrame(
+            {
+                "measurement_id": ["m1", "m1", "m2", "m2", "m3", "m3"],
+                "die": [0, 1, 0, 1, 0, 1],
+                "split": ["train", "train", "val", "val", "test", "test"],
+                "time": [
+                    "2026-01-01 00:00:00",
+                    "2026-01-01 00:00:00",
+                    "2026-01-02 00:00:00",
+                    "2026-01-02 00:00:00",
+                    "2026-01-03 00:00:00",
+                    "2026-01-03 00:00:00",
+                ],
+                "total_flux_single_die": [10.0, 20.0, 30.0, 40.0, 50.0, 60.0],
+            }
+        )
         res = standardize_metadata_features(df_meta, config={"fit_split": "train"})
         train_flux = res[res["split"] == "train"]["total_flux_single_die_standardized"].to_numpy()
         val_flux = res[res["split"] == "val"]["total_flux_single_die_standardized"].to_numpy()
@@ -116,20 +122,24 @@ class TestFluxAndStandardization(unittest.TestCase):
 
     def test_standardized_time_and_zero_variance_warning(self) -> None:
         """Verify time standardization and warning when sessions share identical timestamps."""
-        meta = pd.DataFrame({
-            "measurement_id": ["m1", "m1", "m2"],
-            "split": ["train", "train", "train"],
-            "time": ["2026-01-01 00:00:00", "2026-01-01 00:00:00", "2026-01-01 02:00:00"],
-        })
+        meta = pd.DataFrame(
+            {
+                "measurement_id": ["m1", "m1", "m2"],
+                "split": ["train", "train", "train"],
+                "time": ["2026-01-01 00:00:00", "2026-01-01 00:00:00", "2026-01-01 02:00:00"],
+            }
+        )
         res = calculate_standardized_time(meta)
         np.testing.assert_allclose(res["time_standardized"].to_numpy(), [-1.0, -1.0, 1.0], rtol=1e-5)
 
         # Zero std emits warning and falls back to 0.0
-        meta_zero = pd.DataFrame({
-            "measurement_id": ["m1", "m2"],
-            "split": ["train", "train"],
-            "time": ["2026-01-01 00:00:00", "2026-01-01 00:00:00"],
-        })
+        meta_zero = pd.DataFrame(
+            {
+                "measurement_id": ["m1", "m2"],
+                "split": ["train", "train"],
+                "time": ["2026-01-01 00:00:00", "2026-01-01 00:00:00"],
+            }
+        )
         with self.assertWarns(UserWarning):
             res_zero = calculate_standardized_time(meta_zero)
         np.testing.assert_allclose(res_zero["time_standardized"].to_numpy(), [0.0, 0.0], atol=1e-6)
@@ -142,10 +152,12 @@ class TestFluxAndStandardization(unittest.TestCase):
             calculate_flux_and_intensity(
                 self.ary_intensity, self.ary_energy, meta_no_split, config={"fit_split": "train"}
             )
-        meta_time_no_split = pd.DataFrame({
-            "measurement_id": ["m1", "m2"],
-            "time": ["2026-01-01 00:00:00", "2026-01-02 00:00:00"],
-        })
+        meta_time_no_split = pd.DataFrame(
+            {
+                "measurement_id": ["m1", "m2"],
+                "time": ["2026-01-01 00:00:00", "2026-01-02 00:00:00"],
+            }
+        )
         with self.assertRaises(KeyError):
             calculate_standardized_time(meta_time_no_split)
 
@@ -170,34 +182,38 @@ class TestFluxAndStandardization(unittest.TestCase):
         f_map = compute_die_total_flux(self.df_meta, self.ary_intensity, self.ary_energy)
         self.assertAlmostEqual(f_map[("m1", 1)], 50.0, places=2)
 
-        nan_meta = pd.DataFrame({
-            "measurement_id": ["m1", "m1"],
-            "die": [0, 1],
-            "spectrum_index": [0, 1],
-            "total_flux_single_die": [100.0, np.nan],
-        })
+        nan_meta = pd.DataFrame(
+            {
+                "measurement_id": ["m1", "m1"],
+                "die": [0, 1],
+                "spectrum_index": [0, 1],
+                "total_flux_single_die": [100.0, np.nan],
+            }
+        )
         with self.assertRaises(ValueError):
             compute_die_total_flux(nan_meta, self.ary_intensity)
 
     def test_per_tool_standardization_isolation(self) -> None:
         """Verify standardization statistics are fitted per tool without leakage."""
-        meta = pd.DataFrame({
-            "measurement_id": ["m1", "m2", "m3", "m4", "m5", "m6"],
-            "tool": ["J4", "J4", "J4", "J5", "J5", "J5"],
-            "split": ["train", "train", "test", "train", "train", "test"],
-            "die": [0, 0, 0, 0, 0, 0],
-            "spectrum_index": [0, 1, 2, 3, 4, 5],
-            "region": ["Al2p"] * 6,
-            "time": [
-                "2026-01-01 00:00:00",
-                "2026-01-01 02:00:00",
-                "2026-01-01 03:00:00",
-                "2026-01-01 00:00:00",
-                "2026-01-01 04:00:00",
-                "2026-01-01 06:00:00",
-            ],
-            "total_flux_single_die": [100.0, 200.0, 250.0, 1000.0, 3000.0, 4000.0],
-        })
+        meta = pd.DataFrame(
+            {
+                "measurement_id": ["m1", "m2", "m3", "m4", "m5", "m6"],
+                "tool": ["J4", "J4", "J4", "J5", "J5", "J5"],
+                "split": ["train", "train", "test", "train", "train", "test"],
+                "die": [0, 0, 0, 0, 0, 0],
+                "spectrum_index": [0, 1, 2, 3, 4, 5],
+                "region": ["Al2p"] * 6,
+                "time": [
+                    "2026-01-01 00:00:00",
+                    "2026-01-01 02:00:00",
+                    "2026-01-01 03:00:00",
+                    "2026-01-01 00:00:00",
+                    "2026-01-01 04:00:00",
+                    "2026-01-01 06:00:00",
+                ],
+                "total_flux_single_die": [100.0, 200.0, 250.0, 1000.0, 3000.0, 4000.0],
+            }
+        )
         res = standardize_metadata_features(meta)
         self.assertIn("time_standardized", res.columns)
         self.assertIn("total_flux_single_die_standardized", res.columns)

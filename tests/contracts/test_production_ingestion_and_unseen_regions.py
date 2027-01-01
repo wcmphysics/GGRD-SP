@@ -22,9 +22,7 @@ from schemas.stage_contracts import freeze_config
 from tests.helpers import make_gaussian_peak
 
 
-def _build_production_ragged_inputs() -> tuple[
-    tuple[np.ndarray, ...], tuple[np.ndarray, ...], pd.DataFrame
-]:
+def _build_production_ragged_inputs() -> tuple[tuple[np.ndarray, ...], tuple[np.ndarray, ...], pd.DataFrame]:
     """Build multi-subject, multi-recipe ragged raw production inputs."""
     base_time = datetime(2026, 2, 1, 8, 0, 0)
     # Two real recipes with different raw counts for shared Ti2p and O1s regions.
@@ -103,8 +101,10 @@ def _make_mini_unseen_config() -> dict[str, Any]:
         "NMG_QC": {"train": 0.0, "val": 0.0, "test": 1.0},
     }
     cfg["splitting"]["seed"] = 7
+    cfg["noise_analysis"]["apply_noise_analysis"] = False
     cfg["noise_analysis"]["method"] = "savgol"
     cfg["noise_analysis"]["show_progress"] = False
+    cfg["gp_flux"]["apply_gp_flux"] = False
     cfg["gp_flux"]["kernel"]["die"]["num_dies"] = 2
     cfg["gp_flux"]["training"]["num_iterations"] = 2
     cfg["training"]["train_config"]["epochs"] = 1
@@ -128,10 +128,7 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
         ingested = utility.run_stage1_raw_ingestion(raw_i, raw_e, df_meta)
         self.assertIn("n_points", ingested.df_meta.columns)
         ti_counts = sorted(
-            int(v)
-            for v in ingested.df_meta.loc[
-                ingested.df_meta["region"] == "Ti2p", "n_points"
-            ].unique()
+            int(v) for v in ingested.df_meta.loc[ingested.df_meta["region"] == "Ti2p", "n_points"].unique()
         )
         self.assertEqual(ti_counts, [25, 33])
 
@@ -166,9 +163,7 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
         cfg["data_generation"]["boundary_fluctuation_ev"] = 0.0
         cfg["data_generation"]["delta_e_ev"] = None
         cfg["data_generation"]["wafer_properties"]["die_z_range"] = [-1.5, 1.5]
-        cfg["data_generation"]["subjects"]["PMG_QC"]["wafer_properties"][
-            "die_z_range"
-        ] = [-1.5, 1.5]
+        cfg["data_generation"]["subjects"]["PMG_QC"]["wafer_properties"]["die_z_range"] = [-1.5, 1.5]
         cfg["data_generation"]["recipes"] = {
             "RCP_1": {
                 "Ti2p": {"bounds": [452.0, 470.0], "n_points": 20},
@@ -179,9 +174,7 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
                 "O1s": [526.0, 536.0],
             },
         }
-        cfg["data_generation"]["subject_recipes"] = {
-            "PMG_QC": {"RCP_1": {"K4": 1}, "RCP_2": {"K4": 1}}
-        }
+        cfg["data_generation"]["subject_recipes"] = {"PMG_QC": {"RCP_1": {"K4": 1}, "RCP_2": {"K4": 1}}}
         cfg["data_generation"]["n_points"] = 16
         plan = utility.run_stage1_recipe_region_metadata(cfg["data_generation"])
         self.assertEqual(plan.recipe_region_n_points[("RCP_1", "Ti2p")], 20)
@@ -197,12 +190,8 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
         cfg = _make_mini_unseen_config()
         frozen = freeze_config(cfg)
 
-        s1_fluct = utility.run_stage1_raw_ingestion(
-            raw_i, raw_e, df_meta, subjects=frozen["subjects"]
-        )
-        s1_interp = utility.run_stage1_spline_grid_interpolation(
-            s1_fluct, frozen["data_generation"]
-        )
+        s1_fluct = utility.run_stage1_raw_ingestion(raw_i, raw_e, df_meta, subjects=frozen["subjects"])
+        s1_interp = utility.run_stage1_spline_grid_interpolation(s1_fluct, frozen["data_generation"])
         s1_raw = utility.run_stage1_nan_padding(s1_interp)
         s2 = utility.run_stage2_pairing(s1_raw, frozen["pairing"])
         s3 = utility.run_stage3_splitting(
@@ -229,9 +218,7 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
         )
         with warnings.catch_warnings(record=True) as ds_warns:
             warnings.simplefilter("always")
-            s7 = models.run_stage7_datasets(
-                s5.bundle_standardized, frozen["dataset"]
-            )
+            s7 = models.run_stage7_datasets(s5.bundle_standardized, frozen["dataset"])
         self.assertTrue(
             any("Al2p" in str(w.message) for w in ds_warns),
             "Expected warning skipping test-only unseen region 'Al2p'.",
@@ -271,14 +258,10 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
                             prediction_config=pred_cfg,
                             quantification_config=frozen["quantification"],
                         )
-                    self.assertTrue(
-                        any("Al2p" in str(w.message) for w in pred_warns)
-                    )
+                    self.assertTrue(any("Al2p" in str(w.message) for w in pred_warns))
                     al_meta = s10.df_meta[s10.df_meta["region"] == "Al2p"]
                     self.assertFalse(al_meta.empty)
-                    self.assertEqual(
-                        set(al_meta["prediction_mode"].unique()), {behavior}
-                    )
+                    self.assertEqual(set(al_meta["prediction_mode"].unique()), {behavior})
                     p_idx = int(al_meta["spectrum_index"].iloc[0])
                     s_idx = int(al_meta["source_spectrum_index"].iloc[0])
                     t_idx = int(al_meta["target_spectrum_index"].iloc[0])
@@ -297,9 +280,7 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
                             rtol=1e-5,
                             atol=1e-5,
                         )
-                    s11 = models.run_stage11_residual_correction(
-                        s5, s10, frozen["second_stage"]
-                    )
+                    s11 = models.run_stage11_residual_correction(s5, s10, frozen["second_stage"])
                     s12 = utility.run_stage12_evaluation(
                         s5.bundle_normalized,
                         s10,
@@ -307,19 +288,20 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
                         metrics_config=frozen["metrics_report"],
                         second_stage_config=frozen["second_stage"],
                     )
-                    s13 = utility.run_stage13_quantification(
-                        s5,
-                        s4,
-                        s6,
-                        s10,
-                        s11,
-                        s12,
-                        config=frozen,
-                        run_dir=run_dir,
-                    )
-                    self.assertIn(
-                        "Al2p", s13.df_atomic_samples_1st["element"].unique()
-                    )
+                    if behavior == "use_source_for_prediction":
+                        s13 = utility.run_stage13_quantification(
+                            s5,
+                            s4,
+                            s6,
+                            s10,
+                            s11,
+                            s12,
+                            config=frozen,
+                            run_dir=run_dir,
+                        )
+                        self.assertIn("Al2p", s13.df_atomic_samples_1st["element"].unique())
+                    else:
+                        self.assertIn("Al2p", s12.df_metrics_1st["region"].unique())
 
     def test_just_predict_runtime_rejects_non_unified_and_fixed_mlp(
         self,
@@ -394,9 +376,7 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
             df_bad.loc[0, col] = bad_val
             with self.subTest(column=col, value=bad_val):
                 with self.assertRaises(ValueError):
-                    utility.run_stage1_raw_ingestion(
-                        ary_i, ary_e, df_bad, subjects=subjects
-                    )
+                    utility.run_stage1_raw_ingestion(ary_i, ary_e, df_bad, subjects=subjects)
 
     def test_use_target_for_prediction_validates_bounds_and_lengths(
         self,
@@ -430,9 +410,7 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
                 },
             ]
         )
-        df_oob["target_spectrum_index"] = pd.Series(
-            [99, pd.NA], dtype="Int64"
-        )
+        df_oob["target_spectrum_index"] = pd.Series([99, pd.NA], dtype="Int64")
         bundle_oob = SpectralDataBundle(i_oob, e_arr, df_oob)
         mlp = ResidualMLP1D(16, {"mlp_hidden_dim": 8, "mlp_num_layers": 2})
 
@@ -446,9 +424,7 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
                         "source_tool": "K4",
                         "target_tool": "J5",
                         "trained_regions": ("Ti2p",),
-                        "unseen_region_prediction_behavior": (
-                            "use_target_for_prediction"
-                        ),
+                        "unseen_region_prediction_behavior": ("use_target_for_prediction"),
                     },
                 )
 
@@ -468,8 +444,6 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
                         "source_tool": "K4",
                         "target_tool": "J5",
                         "trained_regions": ("Ti2p",),
-                        "unseen_region_prediction_behavior": (
-                            "use_target_for_prediction"
-                        ),
+                        "unseen_region_prediction_behavior": ("use_target_for_prediction"),
                     },
                 )

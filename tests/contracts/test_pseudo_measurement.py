@@ -123,32 +123,16 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         ary_i, ary_e, meta = generate_pseudo_measurements(cfg)
 
         # Ti2p: TiAlC has Ti-Al/Ti-C near 453.8-454.8 eV; TiN peaks at ~455.2 eV
-        idx_tialc_ti = int(
-            meta[(meta["subject"] == "TiAlC") & (meta["region"] == "Ti2p")][
-                "spectrum_index"
-            ].iloc[0]
-        )
-        idx_tin_ti = int(
-            meta[(meta["subject"] == "TiN") & (meta["region"] == "Ti2p")][
-                "spectrum_index"
-            ].iloc[0]
-        )
+        idx_tialc_ti = int(meta[(meta["subject"] == "TiAlC") & (meta["region"] == "Ti2p")]["spectrum_index"].iloc[0])
+        idx_tin_ti = int(meta[(meta["subject"] == "TiN") & (meta["region"] == "Ti2p")]["spectrum_index"].iloc[0])
         be_ti = ary_e[idx_tialc_ti]
         peak_e_tialc = float(be_ti[np.argmax(ary_i[idx_tialc_ti])])
         peak_e_tin = float(be_ti[np.argmax(ary_i[idx_tin_ti])])
         self.assertLess(peak_e_tialc, peak_e_tin)
 
         # C1s: TiAlC has Ti-C carbide peak near 281.8 eV; TiN and HfO2 do not
-        idx_tialc_c = int(
-            meta[(meta["subject"] == "TiAlC") & (meta["region"] == "C1s")][
-                "spectrum_index"
-            ].iloc[0]
-        )
-        idx_tin_c = int(
-            meta[(meta["subject"] == "TiN") & (meta["region"] == "C1s")][
-                "spectrum_index"
-            ].iloc[0]
-        )
+        idx_tialc_c = int(meta[(meta["subject"] == "TiAlC") & (meta["region"] == "C1s")]["spectrum_index"].iloc[0])
+        idx_tin_c = int(meta[(meta["subject"] == "TiN") & (meta["region"] == "C1s")]["spectrum_index"].iloc[0])
         be_c = ary_e[idx_tialc_c]
         carbide_idx = int(np.argmin(np.abs(be_c - 281.8)))
         self.assertGreater(
@@ -157,11 +141,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         )
 
         # Hf4f: HfO2 has strong doublet peaks near 17.0 and 18.7 eV
-        idx_hf = int(
-            meta[(meta["subject"] == "HfO2") & (meta["region"] == "Hf4f")][
-                "spectrum_index"
-            ].iloc[0]
-        )
+        idx_hf = int(meta[(meta["subject"] == "HfO2") & (meta["region"] == "Hf4f")]["spectrum_index"].iloc[0])
         be_hf = ary_e[idx_hf]
         self.assertAlmostEqual(float(be_hf[np.argmax(ary_i[idx_hf])]), 17.0, delta=0.3)
 
@@ -190,16 +170,8 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             seed=42,
         )
         ary_i, _, meta = generate_pseudo_measurements(cfg)
-        j4_bg_idx = int(
-            meta[(meta["tool"] == "J4") & (meta["region"] == "Ti2p")][
-                "spectrum_index"
-            ].iloc[0]
-        )
-        j5_bg_idx = int(
-            meta[(meta["tool"] == "J5") & (meta["region"] == "Ti2p")][
-                "spectrum_index"
-            ].iloc[0]
-        )
+        j4_bg_idx = int(meta[(meta["tool"] == "J4") & (meta["region"] == "Ti2p")]["spectrum_index"].iloc[0])
+        j5_bg_idx = int(meta[(meta["tool"] == "J5") & (meta["region"] == "Ti2p")]["spectrum_index"].iloc[0])
         # With zero noise, absent region is flat at 0.5 * total_scale (no Shirley step)
         j4_scale = float(meta.loc[j4_bg_idx, "scale_total"])
         j5_scale = float(meta.loc[j5_bg_idx, "scale_total"])
@@ -229,11 +201,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         self.assertEqual(len(meta), 12)
         self.assertEqual(ary_i.shape, (12, 80))
 
-        ids_a_j4 = sorted(
-            meta[(meta["recipe"] == "RCP_NMG_A") & (meta["tool"] == "J4")][
-                "measurement_id"
-            ].unique()
-        )
+        ids_a_j4 = sorted(meta[(meta["recipe"] == "RCP_NMG_A") & (meta["tool"] == "J4")]["measurement_id"].unique())
         self.assertEqual(
             ids_a_j4,
             [
@@ -243,20 +211,10 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             ],
         )
         # Recipe B has 0 J5 sessions
-        self.assertTrue(
-            meta[(meta["recipe"] == "RCP_NMG_B") & (meta["tool"] == "J5")].empty
-        )
+        self.assertTrue(meta[(meta["recipe"] == "RCP_NMG_B") & (meta["tool"] == "J5")].empty)
         # Same region Ti2p has different energy bounds per recipe
-        idx_a = int(
-            meta[(meta["recipe"] == "RCP_NMG_A") & (meta["region"] == "Ti2p")][
-                "spectrum_index"
-            ].iloc[0]
-        )
-        idx_b = int(
-            meta[(meta["recipe"] == "RCP_NMG_B") & (meta["region"] == "Ti2p")][
-                "spectrum_index"
-            ].iloc[0]
-        )
+        idx_a = int(meta[(meta["recipe"] == "RCP_NMG_A") & (meta["region"] == "Ti2p")]["spectrum_index"].iloc[0])
+        idx_b = int(meta[(meta["recipe"] == "RCP_NMG_B") & (meta["region"] == "Ti2p")]["spectrum_index"].iloc[0])
         self.assertAlmostEqual(float(ary_e[idx_a, 0]), 452.0)
         self.assertAlmostEqual(float(ary_e[idx_a, -1]), 470.0)
         self.assertAlmostEqual(float(ary_e[idx_b, 0]), 450.0)
@@ -277,11 +235,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         computed = meta_df["scale_tool"] * meta_df["scale_time"] * meta_df["scale_die"]
         np.testing.assert_allclose(meta_df["scale_total"], computed, rtol=1e-5)
 
-        j4_dies = (
-            meta_df[meta_df["tool"] == "J4"]
-            .drop_duplicates(subset=["die"])
-            .set_index("die")
-        )
+        j4_dies = meta_df[meta_df["tool"] == "J4"].drop_duplicates(subset=["die"]).set_index("die")
         center_s = j4_dies.loc[0, "scale_die"]
         mid_s = [j4_dies.loc[d, "scale_die"] for d in (5, 6, 7, 8)]
         edge_s = [j4_dies.loc[d, "scale_die"] for d in (1, 2, 3, 4)]
@@ -304,22 +258,12 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         cfg["subjects"]["TiAlC"]["relative_strengths"] = strengths
         ary_i, _, meta_df = generate_pseudo_measurements(cfg)
 
-        die0 = meta_df[
-            (meta_df["measurement_id"] == "TiAlC-RCP_NMG_A-M-J4-00000")
-            & (meta_df["die"] == 0)
-        ]
-        max_vals = {
-            row["region"]: float(np.max(ary_i[int(row["spectrum_index"])]))
-            for _, row in die0.iterrows()
-        }
+        die0 = meta_df[(meta_df["measurement_id"] == "TiAlC-RCP_NMG_A-M-J4-00000") & (meta_df["die"] == 0)]
+        max_vals = {row["region"]: float(np.max(ary_i[int(row["spectrum_index"])])) for _, row in die0.iterrows()}
         self.assertAlmostEqual(max_vals["Ti2p"] / max_vals["Cl2p"], 7.0, delta=0.05)
         self.assertAlmostEqual(max_vals["O1s"] / max_vals["Cl2p"], 10.0, delta=0.05)
 
-        j4_t7 = (
-            meta_df[meta_df["tool"] == "J4"]
-            .drop_duplicates(subset=["measurement_id"])["t7_code"]
-            .tolist()
-        )
+        j4_t7 = meta_df[meta_df["tool"] == "J4"].drop_duplicates(subset=["measurement_id"])["t7_code"].tolist()
         self.assertEqual(j4_t7, ["T7_001"] * 3 + ["T7_002"] * 3)
 
     def test_shirley_background_invariants_and_overrides(self) -> None:
@@ -355,9 +299,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         ary_ov, _, meta_ov = generate_pseudo_measurements(
             {**custom_cfg, "shirley_background": {"enabled": True, "step_ratio": 0.10}}
         )
-        ary_ov_dis, _, _ = generate_pseudo_measurements(
-            {**custom_cfg, "shirley_background": {"enabled": False}}
-        )
+        ary_ov_dis, _, _ = generate_pseudo_measurements({**custom_cfg, "shirley_background": {"enabled": False}})
         ti_ov = int(meta_ov[meta_ov["region"] == "Ti2p"]["spectrum_index"].iloc[0])
         cl_ov = int(meta_ov[meta_ov["region"] == "Cl2p"]["spectrum_index"].iloc[0])
         np.testing.assert_allclose(ary_ov[ti_ov], ary_ov_dis[ti_ov], atol=1e-12)
@@ -377,19 +319,11 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             "noise_relative_std": 0.0,
             "shirley_background": {"enabled": True, "step_ratio": 0.10},
         }
-        spec_asc = _synthesize_regional_spectrum(
-            e_asc, profile, params, np.random.default_rng(42)
-        )
-        spec_desc = _synthesize_regional_spectrum(
-            e_desc, profile, params, np.random.default_rng(42)
-        )
+        spec_asc = _synthesize_regional_spectrum(e_asc, profile, params, np.random.default_rng(42))
+        spec_desc = _synthesize_regional_spectrum(e_desc, profile, params, np.random.default_rng(42))
         np.testing.assert_allclose(spec_desc, spec_asc[::-1], atol=1e-12)
-        np.testing.assert_allclose(
-            _calculate_shirley_step(e_asc, np.zeros_like(e_asc), 0.10), 0.0
-        )
-        np.testing.assert_allclose(
-            _calculate_shirley_step(np.array([50.0]), np.array([10.0]), 0.10), 0.0
-        )
+        np.testing.assert_allclose(_calculate_shirley_step(e_asc, np.zeros_like(e_asc), 0.10), 0.0)
+        np.testing.assert_allclose(_calculate_shirley_step(np.array([50.0]), np.array([10.0]), 0.10), 0.0)
 
     def test_defensive_error_handling(self) -> None:
         """Table-driven test for invalid generator configuration parameters."""
@@ -555,9 +489,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             self.assertGreater(len(set(ends)), 1)
             self.assertTrue(all(nom_lo - 0.5 <= s <= nom_lo + 0.5 for s in starts))
             self.assertTrue(all(nom_hi - 0.5 <= e <= nom_hi + 0.5 for e in ends))
-            self.assertTrue(
-                all(len(fluct.energies[i]) == raw_counts[(str(rcp), str(reg))] for i in idxs)
-            )
+            self.assertTrue(all(len(fluct.energies[i]) == raw_counts[(str(rcp), str(reg))] for i in idxs))
 
         # Step 3 (fixed delta_e_ev): overlap [max(starts), min(ends)] + cubic spline.
         interp_de = interpolate_ragged_spectra_to_common_grids(fluct, cfg)
@@ -586,9 +518,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             resolve_material_region_strength,
         )
 
-        reg_factor = resolve_material_region_strength(
-            "TiN", "Ti2p"
-        ) / compute_intrinsic_profile_max(ti_profile)
+        reg_factor = resolve_material_region_strength("TiN", "Ti2p") / compute_intrinsic_profile_max(ti_profile)
         exact_ti = _synthesize_regional_spectrum(
             ti_grid,
             ti_profile,
@@ -600,9 +530,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             },
             np.random.default_rng(0),
         )
-        np.testing.assert_allclose(
-            interp_de.intensities[ti_idx], exact_ti, rtol=2e-3, atol=1e-2
-        )
+        np.testing.assert_allclose(interp_de.intensities[ti_idx], exact_ti, rtol=2e-3, atol=1e-2)
 
         # Step 4: NaN right-padding matches generate_pseudo_measurements exactly.
         bundle = pad_ragged_spectra_to_bundle(interp_de)
@@ -668,9 +596,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
                 index=[0, 0],
             ),
         ).validate()
-        aligned_dup = interpolate_ragged_spectra_to_common_grids(
-            dup_idx_ragged, {"delta_e_ev": 5.0}
-        )
+        aligned_dup = interpolate_ragged_spectra_to_common_grids(dup_idx_ragged, {"delta_e_ev": 5.0})
         self.assertEqual(aligned_dup.df_meta["n_points"].tolist(), [5, 7])
         for bad_interp_cfg in (
             {"n_points": 10.5},
@@ -679,9 +605,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             {"delta_e_ev": False},
         ):
             with self.assertRaises(ValueError):
-                interpolate_ragged_spectra_to_common_grids(
-                    dup_idx_ragged, bad_interp_cfg
-                )
+                interpolate_ragged_spectra_to_common_grids(dup_idx_ragged, bad_interp_cfg)
 
         # Disjoint raw energy grids fail fast during Step 3 overlap computation.
         disjoint = RaggedSpectralData(
@@ -736,23 +660,17 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
                 for grid in (energy_asc, energy_desc):
                     warped = evaluate_tool_energy_calibration(grid, coeffs)
                     recovered = invert_tool_energy_calibration(warped, coeffs)
-                    np.testing.assert_allclose(
-                        recovered, grid, rtol=1e-12, atol=1e-12
-                    )
+                    np.testing.assert_allclose(recovered, grid, rtol=1e-12, atol=1e-12)
         # High-degree and tight-vertex monotonic polynomials must invert cleanly.
         coeffs_quartic = (0.0, 0.0, 0.0, 0.0, 10000.0)
         warped_q = evaluate_tool_energy_calibration(energy_asc, coeffs_quartic)
         recovered_q = invert_tool_energy_calibration(warped_q, coeffs_quartic)
-        np.testing.assert_allclose(
-            recovered_q, energy_asc, rtol=1e-12, atol=1e-12
-        )
+        np.testing.assert_allclose(recovered_q, energy_asc, rtol=1e-12, atol=1e-12)
         energy_tight = np.linspace(0.0, 1500.0, 301)
         coeffs_tight = (0.0, 0.0, -316.0)
         warped_t = evaluate_tool_energy_calibration(energy_tight, coeffs_tight)
         recovered_t = invert_tool_energy_calibration(warped_t, coeffs_tight)
-        np.testing.assert_allclose(
-            recovered_t, energy_tight, rtol=1e-10, atol=1e-10
-        )
+        np.testing.assert_allclose(recovered_t, energy_tight, rtol=1e-10, atol=1e-10)
         # Non-monotonic polynomial and non-finite inputs must fail fast.
         with self.assertRaisesRegex(ValueError, "derivative"):
             invert_tool_energy_calibration(np.array([500.0]), (0.0, -1200.0))
@@ -787,18 +705,14 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
                 "shirley_background": {"enabled": False},
             },
         )
-        expected_center = float(
-            evaluate_tool_energy_calibration(np.array([true_center]), coeffs_lin)[0]
-        )
+        expected_center = float(evaluate_tool_energy_calibration(np.array([true_center]), coeffs_lin)[0])
         observed_center = float(e_dense[np.argmax(warped_spec)])
         self.assertAlmostEqual(observed_center, expected_center, delta=0.02)
         half_max = 0.5 * float(np.max(warped_spec))
         above_half = e_dense[warped_spec >= half_max]
         observed_fwhm = float(above_half[-1] - above_half[0])
         expected_slope = 1.0 + coeffs_lin[1] / 1000.0
-        self.assertAlmostEqual(
-            observed_fwhm, true_fwhm * expected_slope, delta=0.03
-        )
+        self.assertAlmostEqual(observed_fwhm, true_fwhm * expected_slope, delta=0.03)
 
     def test_cross_region_shift_and_static_tool_sampling_determinism(self) -> None:
         """Verify inter-tool shift grows with binding energy and is deterministic."""
@@ -851,30 +765,21 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         shifts_by_region: list[tuple[float, float]] = []
         for region in ("Al2p", "Cl2p", "Ti2p", "O1s"):
             k4_idx = int(
-                bundle.df_meta[
-                    (bundle.df_meta["tool"] == "K4")
-                    & (bundle.df_meta["region"] == region)
-                ]["spectrum_index"].iloc[0]
+                bundle.df_meta[(bundle.df_meta["tool"] == "K4") & (bundle.df_meta["region"] == region)][
+                    "spectrum_index"
+                ].iloc[0]
             )
             j5_idx = int(
-                bundle.df_meta[
-                    (bundle.df_meta["tool"] == "J5")
-                    & (bundle.df_meta["region"] == region)
-                ]["spectrum_index"].iloc[0]
+                bundle.df_meta[(bundle.df_meta["tool"] == "J5") & (bundle.df_meta["region"] == region)][
+                    "spectrum_index"
+                ].iloc[0]
             )
             e_k4 = bundle.ary_energy[k4_idx]
             e_j5 = bundle.ary_energy[j5_idx]
             peak_k4 = float(e_k4[np.argmax(bundle.ary_intensity[k4_idx])])
             peak_j5 = float(e_j5[np.argmax(bundle.ary_intensity[j5_idx])])
             shifts_by_region.append((peak_k4, peak_j5 - peak_k4))
-            expected_delta = (
-                float(
-                    evaluate_tool_energy_calibration(
-                        np.array([peak_k4]), (0.1, 1.5, 0.5)
-                    )[0]
-                )
-                - peak_k4
-            )
+            expected_delta = float(evaluate_tool_energy_calibration(np.array([peak_k4]), (0.1, 1.5, 0.5))[0]) - peak_k4
             self.assertAlmostEqual(peak_j5 - peak_k4, expected_delta, delta=0.08)
 
         deltas = [d for _, d in shifts_by_region]
@@ -900,9 +805,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
             build_pseudo_measurement_metadata(bad_builtin)
 
         # Missing tool entry in Stage1RecipeRegionMetadata.tool_shift_coefficients.
-        good_plan = build_pseudo_measurement_metadata(
-            _single_material_cfg(tool_counts={"K4": 1, "J5": 1}, n_die=1)
-        )
+        good_plan = build_pseudo_measurement_metadata(_single_material_cfg(tool_counts={"K4": 1, "J5": 1}, n_die=1))
         from dataclasses import replace
 
         with self.assertRaisesRegex(ValueError, "missing entries for tools"):

@@ -1,5 +1,4 @@
 # yaml-language-server: $schema=../config/experiment.schema.json
-# Paired PMG_QC (1st train/val) -> PMG_E1 (2nd train) -> PMG_E2 (2nd val/test)
 global:
   model_type: resnet
 
@@ -43,10 +42,9 @@ second_stage:
     method: subject
     seed: 42
     subject_splits:
-      PMG_QC:
-        train: 1.0
       PMG_E1:
-        train: 1.0
+        train: 0.7
+        val: 0.3
       PMG_E2:
         test: 1.0
 

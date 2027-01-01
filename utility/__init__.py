@@ -1,5 +1,4 @@
-"""Utility module for GGRD-SP spectral processing and synthetic data.
-"""
+"""Utility module for GGRD-SP spectral processing and synthetic data."""
 
 from typing import Any
 
@@ -91,6 +90,8 @@ from utility.shirley import (
 )
 from utility.splitting import split_measurement_sessions
 from utility.stage_runners import (
+    build_stage14_plan,
+    compute_stage13_quantification,
     prepare_stage14_utility_payloads,
     run_stage1_fluctuated_raw_spectra,
     run_stage1_nan_padding,
@@ -102,6 +103,7 @@ from utility.stage_runners import (
     run_stage5_preprocessing,
     run_stage12_evaluation,
     run_stage13_quantification,
+    save_stage13_metric_tables,
 )
 from utility.standardize import (
     fit_intensity_standardization,
@@ -134,6 +136,8 @@ __all__ = [
     "save_resolved_config_snapshot",
     "save_run_metric_tables",
     # Pipeline stage runners
+    "build_stage14_plan",
+    "compute_stage13_quantification",
     "prepare_stage14_utility_payloads",
     "run_stage1_fluctuated_raw_spectra",
     "run_stage1_nan_padding",
@@ -145,6 +149,7 @@ __all__ = [
     "run_stage5_preprocessing",
     "run_stage12_evaluation",
     "run_stage13_quantification",
+    "save_stage13_metric_tables",
     # Data generation
     "BUILTIN_MATERIAL_PROFILES",
     "BUILTIN_MATERIAL_STRENGTHS",
@@ -206,9 +211,7 @@ __all__ = [
     "match_prediction_source_target_indices",
 ]
 
-_CONFIG_CLI_EXPORTS = frozenset(
-    {"list_experiments", "show_config", "diff_configs", "validate_experiments"}
-)
+_CONFIG_CLI_EXPORTS = frozenset({"list_experiments", "show_config", "diff_configs", "validate_experiments"})
 
 
 def __getattr__(name: str) -> Any:

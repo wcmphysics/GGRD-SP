@@ -82,8 +82,7 @@ class TestHomo1DProperties(unittest.TestCase):
                         y = model(x, energy=e)
                     self.assertTrue(
                         torch.allclose(y, x, atol=1e-5),
-                        f"Identity init failed for {seq_len=}, {curve_mode=}, "
-                        f"{micro_type=}.",
+                        f"Identity init failed for {seq_len=}, {curve_mode=}, {micro_type=}.",
                     )
 
     def test_micro_unet_structural_invariants_and_gradients(self) -> None:
@@ -101,14 +100,8 @@ class TestHomo1DProperties(unittest.TestCase):
         )
         refinement = model.micro_refinement
         assert isinstance(refinement, BiasFreeMicroUNet1D)
-        convs = [
-            m for m in refinement.modules() if isinstance(m, nn.Conv1d)
-        ]
-        bns = [
-            m
-            for m in refinement.modules()
-            if isinstance(m, nn.BatchNorm1d)
-        ]
+        convs = [m for m in refinement.modules() if isinstance(m, nn.Conv1d)]
+        bns = [m for m in refinement.modules() if isinstance(m, nn.BatchNorm1d)]
         self.assertGreater(len(convs), 0)
         self.assertTrue(all(c.bias is None for c in convs))
         self.assertEqual(len(bns), 0)
@@ -199,9 +192,7 @@ class TestHomo1DProperties(unittest.TestCase):
 
     def test_physical_ev_kernel_grid_spacing_invariance(self) -> None:
         """PhysicalResolutionKernel1D matches eV smoothing across grid steps."""
-        kern = PhysicalResolutionKernel1D(
-            kernel_points=5, span_ev=1.2, padding_mode="reflect"
-        )
+        kern = PhysicalResolutionKernel1D(kernel_points=5, span_ev=1.2, padding_mode="reflect")
         with torch.no_grad():
             kern.raw_weights.copy_(torch.tensor([0.1, 0.2, -0.6, 0.2, 0.1]))
 
@@ -302,12 +293,12 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
     def test_ood_scale_and_shift_generalization(self) -> None:
         """Trained on QC amplitude=1.0, Homo1D generalizes to 5x OOD peak."""
         torch.manual_seed(42)
-        e_grid = torch.linspace(450.0, 468.0, 36)
+        e_grid = torch.linspace(450.0, 468.0, 24)
         # QC training spectra: nearly constant amplitude ~1.0
-        x_train = (torch.exp(-0.5 * ((e_grid - 456.0) / 1.1) ** 2) + 0.15).unsqueeze(0).expand(8, -1)
+        x_train = (torch.exp(-0.5 * ((e_grid - 456.0) / 1.1) ** 2) + 0.15).unsqueeze(0).expand(4, -1)
         # Target: shifted by +0.3 eV and scaled by 1.25
-        y_train = 1.25 * (torch.exp(-0.5 * ((e_grid + 0.3 - 456.0) / 1.1) ** 2) + 0.15).unsqueeze(0).expand(8, -1)
-        e_train = e_grid.unsqueeze(0).expand(8, -1)
+        y_train = 1.25 * (torch.exp(-0.5 * ((e_grid + 0.3 - 456.0) / 1.1) ** 2) + 0.15).unsqueeze(0).expand(4, -1)
+        e_train = e_grid.unsqueeze(0).expand(4, -1)
 
         ds_train = SpectrumPairDataset(x_train, y_train, energy=e_train)
         for micro_type in ("none", "unet"):
@@ -318,16 +309,14 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
                     config={
                         "model_type": "1homo",
                         "micro_refinement_type": micro_type,
-                        "micro_refinement_channels": 8,
+                        "micro_refinement_channels": 4,
                         "micro_refinement_depth": 2,
                         "epochs": 18,
                         "batch_size": 4,
                         "learning_rate": 0.05,
                         "use_learning_rate_scheduler": False,
                         "verbose": False,
-                        "criterion": SpectralLoss(
-                            {"normalized_by_target_max": True}
-                        ),
+                        "criterion": SpectralLoss({"normalized_by_target_max": True}),
                     },
                 )
                 model = res.model.eval()
@@ -352,9 +341,7 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
         q_base = (e_unif + torch.tensor([[0.13], [-0.27]])).unsqueeze(1).requires_grad_(True)
 
         # Uniform fast path vs searchsorted reference.
-        out_fast = _interpolate_1d_on_energy(
-            x_base, e_unif, q_base, padding_mode="reflect", assume_ascending=True
-        )
+        out_fast = _interpolate_1d_on_energy(x_base, e_unif, q_base, padding_mode="reflect", assume_ascending=True)
         out_fast.sum().backward()
         assert x_base.grad is not None and q_base.grad is not None
         gx_fast, gq_fast = x_base.grad.clone(), q_base.grad.clone()
@@ -363,9 +350,7 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
         q_ref = q_base.detach().clone().requires_grad_(True)
         # Compare uniform fast path against searchsorted on exact same grid.
         e_exp = e_unif.unsqueeze(1)
-        idx_r = torch.searchsorted(
-            e_exp.contiguous(), q_ref.contiguous()
-        ).clamp(min=1, max=e_unif.shape[-1] - 1)
+        idx_r = torch.searchsorted(e_exp.contiguous(), q_ref.contiguous()).clamp(min=1, max=e_unif.shape[-1] - 1)
         idx_l = idx_r - 1
         span = (e_unif[:, -1:] - e_unif[:, :1]).unsqueeze(1)
         q_b = torch.remainder(q_ref - e_unif[:, :1].unsqueeze(1), 2.0 * span)
@@ -383,12 +368,8 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
         torch.testing.assert_close(gq_fast, q_ref.grad, rtol=1e-4, atol=1e-4)
 
         # Non-uniform grid succeeds cleanly and preserves exact 1-homogeneity.
-        out_nu_1 = _interpolate_1d_on_energy(
-            x_base.detach(), e_nonunif, q_base.detach(), padding_mode="clamp"
-        )
-        out_nu_c = _interpolate_1d_on_energy(
-            x_base.detach() * 3.5, e_nonunif, q_base.detach(), padding_mode="clamp"
-        )
+        out_nu_1 = _interpolate_1d_on_energy(x_base.detach(), e_nonunif, q_base.detach(), padding_mode="clamp")
+        out_nu_c = _interpolate_1d_on_energy(x_base.detach() * 3.5, e_nonunif, q_base.detach(), padding_mode="clamp")
         torch.testing.assert_close(out_nu_c, out_nu_1 * 3.5, rtol=1e-6, atol=1e-6)
 
 

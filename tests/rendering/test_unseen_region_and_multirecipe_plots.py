@@ -159,14 +159,8 @@ class TestUnseenRegionAndMultirecipePlots(unittest.TestCase):
             },
         )
         try:
-            ti_lines = {
-                line.get_label(): (line.get_color(), line.get_linestyle())
-                for line in axes[0].get_lines()
-            }
-            al_lines = {
-                line.get_label(): (line.get_color(), line.get_linestyle())
-                for line in axes[1].get_lines()
-            }
+            ti_lines = {line.get_label(): (line.get_color(), line.get_linestyle()) for line in axes[0].get_lines()}
+            al_lines = {line.get_label(): (line.get_color(), line.get_linestyle()) for line in axes[1].get_lines()}
             self.assertEqual(ti_lines["Transformed (K4->J5)"], ("blue", ":"))
             self.assertEqual(
                 al_lines["Transformed (K4->J5) [unseen: source]"],
@@ -191,17 +185,9 @@ class TestUnseenRegionAndMultirecipePlots(unittest.TestCase):
             },
         )
         try:
-            al_lines = {
-                line.get_label(): (line.get_color(), line.get_linestyle())
-                for line in axes[0].get_lines()
-            }
-            ti_lines = {
-                line.get_label(): (line.get_color(), line.get_linestyle())
-                for line in axes[1].get_lines()
-            }
-            self.assertEqual(
-                al_lines["Predicted [unseen: source]"], ("green", ":")
-            )
+            al_lines = {line.get_label(): (line.get_color(), line.get_linestyle()) for line in axes[0].get_lines()}
+            ti_lines = {line.get_label(): (line.get_color(), line.get_linestyle()) for line in axes[1].get_lines()}
+            self.assertEqual(al_lines["Predicted [unseen: source]"], ("green", ":"))
             self.assertEqual(ti_lines["Predicted"], ("blue", ":"))
         finally:
             plt.close(fig)

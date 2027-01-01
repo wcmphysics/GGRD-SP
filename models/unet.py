@@ -13,7 +13,7 @@ import torch.nn.functional as F
 from models.film import FiLMGenerator
 from models.halo import (
     HaloBounds,
-    apply_length_preserving_halo_conv1d,
+    apply_halo_conv1d,
     crop_center_halo,
 )
 from models.layers import (
@@ -45,7 +45,7 @@ class UNetConvBlock1D(nn.Module):
         dropout = float(cfg.get("dropout", 0.0))
         use_batch_norm = bool(cfg.get("use_batch_norm", True))
         activation = str(cfg.get("activation", "relu"))
-        padding_mode = str(cfg.get("padding_mode", "zeros"))
+        padding_mode = str(cfg.get("padding_mode", "reflect"))
         conv_bias = bool(cfg.get("conv_bias", True))
         padding = kernel_size // 2
 
@@ -90,15 +90,56 @@ class UNetConvBlock1D(nn.Module):
         """Run double conv block, enforcing true-boundary padding if given."""
         if halo_bounds is None:
             return self.block(x)
+        out, _ = self.forward_halo_unpadded(x, halo_bounds)
+        return out
+
+    def forward_halo_unpadded(
+        self,
+        x: torch.Tensor,
+        halo_bounds: HaloBounds,
+    ) -> tuple[torch.Tensor, HaloBounds]:
+        """Run double conv block with unpadded F.conv1d, shrinking by 2*r0."""
         out = x
+        cur_bounds = halo_bounds
         for layer in self.block:
             if isinstance(layer, (nn.Conv1d, nn.Sequential)):
-                out = apply_length_preserving_halo_conv1d(
-                    out, layer, halo_bounds, self.padding_mode
-                )
+                out, cur_bounds = apply_halo_conv1d(out, layer, cur_bounds, self.padding_mode)
             else:
                 out = layer(out)
-        return out
+        return out, cur_bounds
+
+
+def _clamp_halo_oob(feat: torch.Tensor, bounds: HaloBounds) -> torch.Tensor:
+    """Replicate true-boundary edge values outside bounds before interpolation."""
+    seq_len = feat.shape[-1]
+    left_active = (bounds[0] > 0) & (bounds[0] < seq_len)
+    right_active = (bounds[1] >= 0) & (bounds[1] < seq_len - 1)
+    if not bool((left_active | right_active).any()):
+        return feat
+    idx = torch.arange(seq_len, device=feat.device).unsqueeze(0)
+    b_left = bounds[0].clamp(0, seq_len - 1).unsqueeze(1)
+    b_right = bounds[1].clamp(0, seq_len - 1).unsqueeze(1)
+    gather_idx = torch.clamp(idx, min=b_left, max=b_right).unsqueeze(1).expand_as(feat)
+    return torch.gather(feat, 2, gather_idx)
+
+
+def _align_halo_batch(
+    feat: torch.Tensor,
+    bounds: HaloBounds,
+    step: int,
+) -> tuple[torch.Tensor, HaloBounds, torch.Tensor | None]:
+    """Shift and pad halo batch so pooling phases align with 2**depth."""
+    b_left, b_right = bounds
+    batch_size, n_channels, seq_len = feat.shape
+    pad_left = (-b_left) % step
+    if not bool((pad_left != 0).any()) and seq_len % step == 0:
+        return feat, bounds, None
+    min_len = seq_len + int(pad_left.max().item())
+    out_len = ((min_len + step - 1) // step) * step
+    pos = torch.arange(out_len, device=feat.device).unsqueeze(0)
+    src_idx = (pos - pad_left.unsqueeze(1)).clamp(0, seq_len - 1)
+    aligned_feat = torch.gather(feat, 2, src_idx.unsqueeze(1).expand(batch_size, n_channels, out_len))
+    return aligned_feat, (b_left + pad_left, b_right + pad_left), pad_left
 
 
 class UNet1D(BaseSpectralModel1D):
@@ -116,6 +157,10 @@ class UNet1D(BaseSpectralModel1D):
       bottleneck.
     - Explicit L2 penalty computation on convolutional weights for
       SpectralLoss compatibility.
+    - Sliding-window phase note: ``MaxPool1d(2)`` produces a ``2**depth``
+      stride phase grid across patches; ``get_context_halo_radius`` aligns
+      the progressive halo radius to ``2**depth`` so encoder pooling grids
+      match full-spectrum phase modulo the window start offset.
 
     Parameters
     ----------
@@ -147,11 +192,8 @@ class UNet1D(BaseSpectralModel1D):
         self.n_points = int(n_points)
         max_allowed_k = validate_common_model_config(cfg, self.n_points)
 
-
         self.shortcut = bool(cfg.get("shortcut", True))
-        self.base_channels = validate_positive_int(
-            cfg.get("unet_channel", 16), "unet_channel"
-        )
+        self.base_channels = validate_positive_int(cfg.get("unet_channel", 16), "unet_channel")
         self.depth = validate_positive_int(cfg.get("depth", 3), "depth")
 
         min_points = 2**self.depth
@@ -161,20 +203,14 @@ class UNet1D(BaseSpectralModel1D):
                 f"Requires at least {min_points} points (2**depth)."
             )
 
-        self.kernel_size = validate_odd_kernel_size(
-            cfg.get("kernel_size", 5), max_allowed=max_allowed_k
-        )
+        self.kernel_size = validate_odd_kernel_size(cfg.get("kernel_size", 5), max_allowed=max_allowed_k)
         self.dropout = float(cfg.get("dropout", 0.0))
         self.use_batch_norm = bool(cfg.get("use_batch_norm", True))
         self.activation = str(cfg.get("activation", "relu"))
-        self.padding_mode = str(cfg.get("padding_mode", "zeros"))
+        self.padding_mode = str(cfg.get("padding_mode", "reflect"))
         self.use_film = bool(cfg.get("use_film", False))
-        self.use_energy_input_channels = resolve_optional_bool(
-            cfg, "use_energy_input_channels", False
-        )
-        self.energy_scale_ev = validate_positive_finite_float(
-            cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev"
-        )
+        self.use_energy_input_channels = resolve_optional_bool(cfg, "use_energy_input_channels", False)
+        self.energy_scale_ev = validate_positive_finite_float(cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev")
         self.accepts_energy = True
         self.requires_energy = self.use_energy_input_channels
 
@@ -195,22 +231,20 @@ class UNet1D(BaseSpectralModel1D):
 
         for i in range(self.depth):
             out_ch = self.base_channels * (2**i)
-            self.encoders.append(
-                UNetConvBlock1D(
-                    in_channels=current_ch, out_channels=out_ch, config=block_cfg
-                )
-            )
+            self.encoders.append(UNetConvBlock1D(in_channels=current_ch, out_channels=out_ch, config=block_cfg))
             self.pools.append(nn.MaxPool1d(kernel_size=2, stride=2))
             ch_list.append(out_ch)
             current_ch = out_ch
 
         # Bottleneck stage
         bottleneck_ch = self.base_channels * (2**self.depth)
-        self.bottleneck = UNetConvBlock1D(
-            in_channels=current_ch, out_channels=bottleneck_ch, config=block_cfg
-        )
+        self.bottleneck = UNetConvBlock1D(in_channels=current_ch, out_channels=bottleneck_ch, config=block_cfg)
         self.film_gen = (
-            FiLMGenerator(channels_list=[bottleneck_ch], config=cfg)
+            FiLMGenerator(
+                channels_list=[bottleneck_ch],
+                config=cfg,
+                scale_only=self._film_scale_only,
+            )
             if self.use_film
             else None
         )
@@ -222,19 +256,11 @@ class UNet1D(BaseSpectralModel1D):
         dec_current = bottleneck_ch
 
         for skip_ch in reversed(ch_list):
-            self.up_convs.append(
-                nn.Conv1d(dec_current, skip_ch, kernel_size=1, bias=self._conv_bias)
-            )
-            self.decoders.append(
-                UNetConvBlock1D(
-                    in_channels=skip_ch * 2, out_channels=skip_ch, config=block_cfg
-                )
-            )
+            self.up_convs.append(nn.Conv1d(dec_current, skip_ch, kernel_size=1, bias=self._conv_bias))
+            self.decoders.append(UNetConvBlock1D(in_channels=skip_ch * 2, out_channels=skip_ch, config=block_cfg))
             dec_current = skip_ch
 
-        self.final_conv = nn.Conv1d(
-            dec_current, 1, kernel_size=1, bias=self._conv_bias
-        )
+        self.final_conv = nn.Conv1d(dec_current, 1, kernel_size=1, bias=self._conv_bias)
 
     def get_context_halo_radius(self) -> int:
         """Return 2**depth-aligned receptive-field halo radius per side."""
@@ -242,10 +268,26 @@ class UNet1D(BaseSpectralModel1D):
         if r0 == 0:
             return 0
         step_max = 2**self.depth
-        raw_rf = 2 * r0 * step_max + sum(
-            (4 * r0 + 1) * (2**i) for i in range(self.depth)
-        )
+        _, enc_pool = self._compute_progressive_halo_plan(r0)
+        raw_rf = enc_pool[0] + 2 * r0
         return ((raw_rf + step_max - 1) // step_max) * step_max
+
+    def _compute_progressive_halo_plan(self, r0: int) -> tuple[list[int], list[int]]:
+        """Compute minimal per-level (skip_halo, enc_pool_halo) for UNet1D."""
+        dec_out = [0] * (self.depth + 1)
+        dec_in = [0] * self.depth
+        for i in range(self.depth):
+            dec_in[i] = dec_out[i] + 2 * r0
+            dec_out[i + 1] = (dec_in[i] + 2) // 2
+        enc_pool = [0] * self.depth
+        bn_in = dec_out[self.depth] + 2 * r0
+        for i in range(self.depth - 1, -1, -1):
+            needed = 2 * bn_in if i == self.depth - 1 else 2 * (enc_pool[i + 1] + 2 * r0)
+            target = max(needed, dec_in[i])
+            if target % 2 != 0:
+                target += 1
+            enc_pool[i] = target
+        return dec_in, enc_pool
 
     def _forward_halo(
         self,
@@ -255,40 +297,78 @@ class UNet1D(BaseSpectralModel1D):
         cond: dict[str, torch.Tensor] | torch.Tensor | None,
         shortcut_cond: dict[str, torch.Tensor] | None,
     ) -> torch.Tensor:
-        """Execute U-Net forward pass tracking true bounds at each scale."""
-        halo = self.get_context_halo_radius()
-        skips: list[tuple[torch.Tensor, HaloBounds]] = []
-        feat = stem_in
-        cur_bounds = halo_bounds
-        for encoder, pool in zip(self.encoders, self.pools, strict=True):
-            feat = encoder(feat, halo_bounds=cur_bounds)
-            skips.append((feat, cur_bounds))
+        """Execute progressive-crop unpadded U-Net halo forward pass."""
+        r0 = (self.kernel_size - 1) // 2
+        halo_init = self.get_context_halo_radius()
+        dec_in_halos, enc_pool_halos = self._compute_progressive_halo_plan(r0)
+        window_len = x.shape[-1] - 2 * halo_init
+        feat, cur_bounds, pad_left = _align_halo_batch(stem_in, halo_bounds, 2**self.depth)
+
+        skips: list[tuple[torch.Tensor, HaloBounds, int]] = []
+        cur_halo = halo_init
+        for i, (encoder, pool) in enumerate(zip(self.encoders, self.pools, strict=True)):
+            assert isinstance(encoder, UNetConvBlock1D)
+            # Run double conv unpadded: valid halo shrinks by 2 * r0.
+            feat, cur_bounds = encoder.forward_halo_unpadded(feat, cur_bounds)
+            cur_halo -= 2 * r0
+            # Slice minimal skip halo for the matching decoder stage.
+            skip_crop = cur_halo - dec_in_halos[i]
+            skip_feat = crop_center_halo(feat, skip_crop)
+            skip_bounds = (
+                cur_bounds[0] - skip_crop,
+                cur_bounds[1] - skip_crop,
+            )
+            skips.append((skip_feat, skip_bounds, dec_in_halos[i]))
+            # Crop encoder output to even pool halo before MaxPool1d(2).
+            pool_crop = cur_halo - enc_pool_halos[i]
+            feat = crop_center_halo(feat, pool_crop)
+            cur_bounds = (
+                cur_bounds[0] - pool_crop,
+                cur_bounds[1] - pool_crop,
+            )
+            cur_halo = enc_pool_halos[i]
             feat = pool(feat)
+            cur_halo = cur_halo // 2
             max_idx = feat.shape[-1] - 1
             cur_bounds = (
                 cur_bounds[0] // 2,
                 torch.clamp(cur_bounds[1] // 2, max=max_idx),
             )
-        feat = self.bottleneck(feat, halo_bounds=cur_bounds)
+
+        assert isinstance(self.bottleneck, UNetConvBlock1D)
+        feat, cur_bounds = self.bottleneck.forward_halo_unpadded(feat, cur_bounds)
+        cur_halo -= 2 * r0
         if self.use_film and cond is not None and self.film_gen is not None:
             gamma, beta = self.film_gen(cond)[0]
             if self._film_scale_only:
                 feat = gamma.unsqueeze(-1) * feat
             else:
                 feat = gamma.unsqueeze(-1) * feat + beta.unsqueeze(-1)
-        for (skip, skip_bounds), up_conv, decoder in zip(
+
+        for (skip, skip_bounds, skip_halo), up_conv, decoder in zip(
             reversed(skips), self.up_convs, self.decoders, strict=True
         ):
+            assert isinstance(decoder, UNetConvBlock1D)
+            feat = _clamp_halo_oob(feat, cur_bounds)
+            up_halo = cur_halo * 2
             feat = F.interpolate(
-                feat, size=skip.shape[-1], mode="linear", align_corners=False
+                feat,
+                size=skip.shape[-1] + 2 * (up_halo - skip_halo),
+                mode="linear",
+                align_corners=False,
             )
+            if up_halo > skip_halo:
+                feat = crop_center_halo(feat, up_halo - skip_halo)
             feat = up_conv(feat)
-            feat = decoder(
-                torch.cat([feat, skip], dim=1), halo_bounds=skip_bounds
-            )
-        delta = crop_center_halo(self.final_conv(feat), halo)
+            feat, cur_bounds = decoder.forward_halo_unpadded(torch.cat([feat, skip], dim=1), skip_bounds)
+            cur_halo = skip_halo - 2 * r0
+
+        delta = crop_center_halo(self.final_conv(feat), cur_halo)
+        if pad_left is not None:
+            w_idx = pad_left.unsqueeze(1) + torch.arange(window_len, device=delta.device).unsqueeze(0)
+            delta = torch.gather(delta, 2, w_idx.unsqueeze(1).expand(delta.shape[0], delta.shape[1], window_len))
         return self._apply_shortcut(
-            crop_center_halo(x, halo),
+            crop_center_halo(x, halo_init),
             delta,
             cond=cond,
             shortcut_cond=shortcut_cond,
@@ -329,16 +409,10 @@ class UNet1D(BaseSpectralModel1D):
             else:
                 feat = gamma.unsqueeze(-1) * feat + beta.unsqueeze(-1)
 
-        for skip, up_conv, decoder in zip(
-            reversed(skips), self.up_convs, self.decoders
-        , strict=True):
-            feat = F.interpolate(
-                feat, size=skip.shape[-1], mode="linear", align_corners=False
-            )
+        for skip, up_conv, decoder in zip(reversed(skips), self.up_convs, self.decoders, strict=True):
+            feat = F.interpolate(feat, size=skip.shape[-1], mode="linear", align_corners=False)
             feat = up_conv(feat)
             feat = decoder(torch.cat([feat, skip], dim=1))
 
         delta = self.final_conv(feat)
-        return self._apply_shortcut(
-            x, delta, cond=cond, shortcut_cond=shortcut_cond
-        )
+        return self._apply_shortcut(x, delta, cond=cond, shortcut_cond=shortcut_cond)

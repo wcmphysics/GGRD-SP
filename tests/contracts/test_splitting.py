@@ -8,9 +8,7 @@ from tests.helpers import wrap_meta_as_bundle
 from utility.splitting import split_measurement_sessions as _split_bundle
 
 
-def split_measurement_sessions(
-    df_meta: pd.DataFrame, config: dict | None = None
-) -> tuple[pd.DataFrame, dict, dict]:
+def split_measurement_sessions(df_meta: pd.DataFrame, config: dict | None = None) -> tuple[pd.DataFrame, dict, dict]:
     """Wrap DataFrame into SpectralDataBundle for splitting unit tests."""
     df = df_meta.copy()
     if "die" not in df.columns:
@@ -210,9 +208,7 @@ class TestMaterialSplitting(unittest.TestCase):
         self.assertEqual(len(splits["test"]), 3)
 
         # Verify material isolation across train/val vs test.
-        src_paired = df_split[
-            (df_split["tool"] == "K1") & (df_split["target_measurement_id"].notna())
-        ]
+        src_paired = df_split[(df_split["tool"] == "K1") & (df_split["target_measurement_id"].notna())]
         self.assertEqual(
             set(src_paired.loc[src_paired["split"] == "train", "subject"]),
             {"PMG_QC"},
@@ -261,9 +257,7 @@ class TestMaterialSplitting(unittest.TestCase):
         tin_counts = src[src["subject"] == "TiN"].groupby("split")["measurement_id"].nunique()
         self.assertEqual(tin_counts.to_dict(), {"train": 4, "val": 2, "test": 2})
 
-        self.assertEqual(
-            set(src.loc[src["subject"] == "PMG_E", "split"]), {"test"}
-        )
+        self.assertEqual(set(src.loc[src["subject"] == "PMG_E", "split"]), {"test"})
 
     def test_material_error_cases(self) -> None:
         """Verify ValueError on missing column, bad values, or bad configs."""
@@ -369,6 +363,63 @@ class TestMaterialSplitting(unittest.TestCase):
                     },
                 },
             )
+
+    def test_chronological_splitting_orders_by_min_pair_time(self) -> None:
+        """Chronological mode assigns oldest pairs to train, middle to val, newest to test."""
+        df = pd.DataFrame(
+            {
+                "measurement_id": [
+                    "S-R-M-K4-00002",
+                    "S-R-M-K4-00000",
+                    "S-R-M-K4-00003",
+                    "S-R-M-K4-00001",
+                    "S-R-M-J5-00002",
+                    "S-R-M-J5-00000",
+                    "S-R-M-J5-00003",
+                    "S-R-M-J5-00001",
+                ],
+                "subject": ["S"] * 8,
+                "recipe": ["R"] * 8,
+                "tool": ["K4"] * 4 + ["J5"] * 4,
+                "target_tool": ["J5"] * 4 + [None] * 4,
+                "time": pd.to_datetime(
+                    [
+                        "2026-01-01 02:00",
+                        "2026-01-01 01:00",
+                        "2026-01-01 03:00",
+                        "2026-01-01 01:30",
+                        "2026-01-01 02:10",
+                        "2026-01-01 00:10",
+                        "2026-01-01 03:10",
+                        "2026-01-01 01:20",
+                    ]
+                ),
+                "target_measurement_id": [
+                    "S-R-M-J5-00002",
+                    "S-R-M-J5-00000",
+                    "S-R-M-J5-00003",
+                    "S-R-M-J5-00001",
+                ]
+                + [None] * 4,
+                "paired": [True] * 4 + [False] * 4,
+                "pair_id": [2, 0, 3, 1, 2, 0, 3, 1],
+                "die": [0] * 8,
+                "region": ["Ti2p"] * 8,
+                "spectrum_index": list(range(8)),
+            }
+        )
+        _, _, splits = split_measurement_sessions(
+            df,
+            {
+                "method": "chronological",
+                "split_ratio": {"train": 0.5, "val": 0.25, "test": 0.25},
+                "source_tool": "K4",
+                "target_tool": "J5",
+            },
+        )
+        self.assertEqual(splits["train"], {"S-R-M-K4-00000", "S-R-M-K4-00001"})
+        self.assertEqual(splits["val"], {"S-R-M-K4-00002"})
+        self.assertEqual(splits["test"], {"S-R-M-K4-00003"})
 
 
 if __name__ == "__main__":

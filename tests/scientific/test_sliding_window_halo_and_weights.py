@@ -52,9 +52,7 @@ def _make_resnet_cfg(
     }
 
 
-def _make_gaussian_batch(
-    n_samples: int, seq_len: int, seed: int = 7
-) -> tuple[torch.Tensor, torch.Tensor]:
+def _make_gaussian_batch(n_samples: int, seq_len: int, seed: int = 7) -> tuple[torch.Tensor, torch.Tensor]:
     """Build smooth synthetic peaked spectra with matching energy grids."""
     gen = torch.Generator().manual_seed(seed)
     grid = torch.linspace(450.0, 450.0 + 0.1 * (seq_len - 1), seq_len)
@@ -99,19 +97,13 @@ class TestSlidingWindowContextHalo(unittest.TestCase):
                         "window_weight_mode": "uniform",
                         "use_sliding_window_context_halo": True,
                     }
-                    sw_tensor = predict_sliding_window_tensor(
-                        model, x, config=sw_cfg, energy=energy if use_e else None
-                    )
+                    sw_tensor = predict_sliding_window_tensor(model, x, config=sw_cfg, energy=energy if use_e else None)
                     diff_tensor = float((sw_tensor - full_out).abs().max().item())
                     self.assertLess(diff_tensor, 1e-5)
 
-                    pre = prepare_sw_precomputed_patches(
-                        model, x, sw_cfg, energy=energy if use_e else None
-                    )
+                    pre = prepare_sw_precomputed_patches(model, x, sw_cfg, energy=energy if use_e else None)
                     sw_pre = predict_sw_from_precomputed(model, pre, sw_cfg)
-                    self.assertLess(
-                        float((sw_pre - full_out).abs().max().item()), 1e-5
-                    )
+                    self.assertLess(float((sw_pre - full_out).abs().max().item()), 1e-5)
 
                     sw_1d = predict_sliding_window_spectrum(
                         model,
@@ -119,9 +111,7 @@ class TestSlidingWindowContextHalo(unittest.TestCase):
                         config=sw_cfg,
                         energy=energy[0, 0].numpy() if use_e else None,
                     )
-                    diff_1d = float(
-                        np.max(np.abs(sw_1d - full_out[0, 0].numpy()))
-                    )
+                    diff_1d = float(np.max(np.abs(sw_1d - full_out[0, 0].numpy())))
                     self.assertLess(diff_1d, 1e-5)
 
     def test_resnet_legacy_no_halo_diverges_from_full_spectrum(self) -> None:
@@ -293,6 +283,97 @@ class TestSlidingWindowContextHalo(unittest.TestCase):
                 )
                 self.assertTrue(torch.equal(out_on, out_off))
 
+    def test_unet_halo_float64_exact_parity_and_plan_invariants(self) -> None:
+        """UNet1D progressive halo keeps crops >= 0 and matches full-spectrum < 1e-13."""
+        from models.halo import extract_batched_halo_patches
+        from models.unet import UNet1D
+
+        for depth in range(1, 5):
+            for kernel_size in (1, 3, 5, 7):
+                model = UNet1D(
+                    4096,
+                    {
+                        "depth": depth,
+                        "kernel_size": kernel_size,
+                        "unet_channel": 2,
+                        "use_batch_norm": False,
+                        "use_film": False,
+                    },
+                )
+                radius = (kernel_size - 1) // 2
+                halo = model.get_context_halo_radius()
+                if radius == 0:
+                    self.assertEqual(halo, 0)
+                    continue
+                dec_in, enc_pool = model._compute_progressive_halo_plan(radius)
+                cur = halo
+                for level in range(depth):
+                    cur -= 2 * radius
+                    self.assertGreaterEqual(cur - dec_in[level], 0)
+                    self.assertGreaterEqual(cur - enc_pool[level], 0)
+                    self.assertEqual(enc_pool[level] % 2, 0)
+                    cur = enc_pool[level] // 2
+
+        cases = (
+            (2, 3, 256, 16, [0, 9, 128, 240]),
+            (3, 5, 256, 16, [0, 9, 128, 240]),
+        )
+        for depth, kernel_size, seq_len, window_size, starts in cases:
+            with self.subTest(depth=depth, kernel_size=kernel_size):
+                torch.manual_seed(0)
+                model = (
+                    UNet1D(
+                        seq_len,
+                        {
+                            "depth": depth,
+                            "kernel_size": kernel_size,
+                            "unet_channel": 4,
+                            "use_batch_norm": False,
+                            "use_film": False,
+                            "padding_mode": "reflect",
+                        },
+                    )
+                    .double()
+                    .eval()
+                )
+                x = torch.randn(1, 1, seq_len, dtype=torch.float64, requires_grad=True)
+                halo = model.get_context_halo_radius()
+                y_full = model(x)
+                sum(y_full[0, :, start : start + window_size].sum() for start in starts).backward()
+                assert x.grad is not None
+                grad_full = x.grad.clone()
+                x.grad.zero_()
+                patches, bounds = extract_batched_halo_patches(x, starts, window_size, halo)
+                y_halo = model(patches, halo_bounds=bounds)
+                y_halo.sum().backward()
+                for idx, start in enumerate(starts):
+                    max_diff = float((y_full[0, :, start : start + window_size] - y_halo[idx]).abs().max().item())
+                    self.assertLess(max_diff, 1e-13)
+                grad_diff = float((grad_full - x.grad).abs().max().item())
+                self.assertLess(grad_diff, 1e-13)
+
+    def test_resnet_single_pass_sw_halo_with_non_none_energy(self) -> None:
+        """ResNet1D without energy encoding uses single-pass SW halo even when energy is passed."""
+        torch.manual_seed(41)
+        x, energy = _make_gaussian_batch(3, 101, seed=19)
+        model = ResNet1D(101, config=_make_resnet_cfg(use_energy_input_channels=False))
+        model.eval()
+        sw_cfg = {
+            "window_size": 25,
+            "stride": 7,
+            "clamp_non_negative": False,
+            "window_weight_mode": "uniform",
+            "use_sliding_window_context_halo": True,
+        }
+        pre = prepare_sw_precomputed_patches(model, x, sw_cfg, energy=energy)
+        self.assertTrue(pre.get("single_pass_full", False))
+        with torch.no_grad():
+            full_out = model(x, energy=energy)
+        sw_out = predict_sliding_window_tensor(model, x, config=sw_cfg, energy=energy)
+        self.assertLess(float((sw_out - full_out).abs().max().item()), 1e-6)
+        sw_pre = predict_sw_from_precomputed(model, pre, sw_cfg)
+        self.assertLess(float((sw_pre - full_out).abs().max().item()), 1e-6)
+
 
 class TestBalancedSlidingWindowLoss(unittest.TestCase):
     """Verify full-spectrum-equivalent overlap and region loss weighting."""
@@ -326,21 +407,12 @@ class TestBalancedSlidingWindowLoss(unittest.TestCase):
         )
         zero_model = nn.Identity()
 
-        expected = 0.5 * (
-            float(crit(x_short, y_short).item())
-            + float(crit(x_long, y_long).item())
-        )
-        loader = DataLoader(
-            merged, batch_size=8, collate_fn=default_spectrum_collate
-        )
-        loss_loader = run_dataloader_epoch(
-            zero_model, loader, crit, {"device": torch.device("cpu")}
-        )
+        expected = 0.5 * (float(crit(x_short, y_short).item()) + float(crit(x_long, y_long).item()))
+        loader = DataLoader(merged, batch_size=8, collate_fn=default_spectrum_collate)
+        loss_loader = run_dataloader_epoch(zero_model, loader, crit, {"device": torch.device("cpu")})
         self.assertAlmostEqual(loss_loader, expected, places=6)
 
-        cache_mat = prepare_tensor_epoch_cache(
-            merged, zero_model, crit, torch.device("cpu")
-        )
+        cache_mat = prepare_tensor_epoch_cache(merged, zero_model, crit, torch.device("cpu"))
         assert cache_mat is not None
         self.assertEqual(cache_mat["kind"], "patch_materialized")
         loss_mat = run_cached_epoch(
@@ -405,9 +477,7 @@ class TestBalancedSlidingWindowLoss(unittest.TestCase):
         val_off = crit_off(batch["x"], batch["y"], loss_context=loss_ctx)
         self.assertTrue(bool(torch.isfinite(val_on)))
         self.assertTrue(bool(torch.isfinite(val_off)))
-        self.assertNotAlmostEqual(
-            float(val_on.item()), float(val_off.item()), places=6
-        )
+        self.assertNotAlmostEqual(float(val_on.item()), float(val_off.item()), places=6)
 
 
 if __name__ == "__main__":

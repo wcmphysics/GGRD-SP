@@ -285,9 +285,7 @@ def extract_model_specs(root: Path) -> dict[str, dict[str, Any]]:
     """Extract MODEL_SPECS dictionary entries from schemas/model_specs.py."""
     specs_path = root / "schemas" / "model_specs.py"
     if not specs_path.is_file():
-        raise FileNotFoundError(
-            f"Missing model specs file {specs_path}; expected schemas/model_specs.py under {root}."
-        )
+        raise FileNotFoundError(f"Missing model specs file {specs_path}; expected schemas/model_specs.py under {root}.")
     tree = ast.parse(specs_path.read_text(encoding="utf-8"), filename=str(specs_path))
     env = _collect_set_constants(tree)
     specs_expr: ast.expr | None = None
@@ -335,23 +333,43 @@ def _extract_class_defaults(class_node: ast.ClassDef) -> dict[str, Any]:
     return defaults
 
 
+def _collect_class_defaults_with_bases(
+    class_node: ast.ClassDef,
+    classes: dict[str, ast.ClassDef],
+) -> dict[str, Any]:
+    """Extract Pydantic field defaults including inherited mixin base classes."""
+    defaults: dict[str, Any] = {}
+    for base in reversed(class_node.bases):
+        if isinstance(base, ast.Name) and base.id in classes:
+            defaults.update(_collect_class_defaults_with_bases(classes[base.id], classes))
+    defaults.update(_extract_class_defaults(class_node))
+    return defaults
+
+
 def extract_schema_defaults(root: Path) -> dict[str, dict[str, Any]]:
-    """Extract Pydantic field defaults from schemas/training.py via AST."""
+    """Extract Pydantic field defaults from schemas/training.py and arch_configs.py via AST."""
     training_path = root / "schemas" / "training.py"
     if not training_path.is_file():
         raise FileNotFoundError(
             f"Missing training schema file {training_path}; expected schemas/training.py under {root}."
         )
+    classes: dict[str, ast.ClassDef] = {}
+    arch_path = root / "schemas" / "arch_configs.py"
+    if arch_path.is_file():
+        arch_tree = ast.parse(arch_path.read_text(encoding="utf-8"), filename=str(arch_path))
+        for stmt in arch_tree.body:
+            if isinstance(stmt, ast.ClassDef):
+                classes[stmt.name] = stmt
     tree = ast.parse(training_path.read_text(encoding="utf-8"), filename=str(training_path))
-    classes = {
-        stmt.name: stmt for stmt in tree.body if isinstance(stmt, ast.ClassDef)
-    }
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ClassDef):
+            classes[stmt.name] = stmt
     extracted: dict[str, dict[str, Any]] = {}
     for section_key, class_name in _SCHEMA_CLASS_MAP:
         class_node = classes.get(class_name)
         if class_node is None:
             raise ValueError(f"Expected class {class_name!r} in {training_path}, but it was not found.")
-        extracted[section_key] = _extract_class_defaults(class_node)
+        extracted[section_key] = _collect_class_defaults_with_bases(class_node, classes)
     return extracted
 
 
@@ -419,9 +437,7 @@ def _extract_second_stage_film_defaults(root: Path, base_film: dict[str, Any]) -
             for inner in stmt.body:
                 if isinstance(inner, ast.Return) and isinstance(inner.value, ast.Call):
                     overrides = {
-                        kw.arg: _eval_simple_ast(kw.value, {})
-                        for kw in inner.value.keywords
-                        if kw.arg is not None
+                        kw.arg: _eval_simple_ast(kw.value, {}) for kw in inner.value.keywords if kw.arg is not None
                     }
                     return _deep_merge(base_film, overrides)
     return copy.deepcopy(base_film)
@@ -519,9 +535,7 @@ def _apply_model_override_layer(
     out["dataset"]["window_size"] = _first_search_space_value(
         override_cfg, "window_size", int(out["dataset"]["window_size"])
     )
-    out["dataset"]["stride"] = _first_search_space_value(
-        override_cfg, "stride", int(out["dataset"]["stride"])
-    )
+    out["dataset"]["stride"] = _first_search_space_value(override_cfg, "stride", int(out["dataset"]["stride"]))
     return out
 
 
@@ -648,9 +662,7 @@ def _load_html_template(template_path: Path) -> str:
         raise FileNotFoundError(f"HTML template not found: {template_path}.")
     template = template_path.read_text(encoding="utf-8")
     if _JSON_PLACEHOLDER not in template:
-        raise ValueError(
-            f"HTML template {template_path} is missing required placeholder {_JSON_PLACEHOLDER!r}."
-        )
+        raise ValueError(f"HTML template {template_path} is missing required placeholder {_JSON_PLACEHOLDER!r}.")
     return template
 
 

@@ -48,9 +48,7 @@ def _build_minimal_overlap_bundle() -> SpectralDataBundle:
         for reg, e_lo, e_hi, center, amp in regions:
             e_grid = np.linspace(e_lo, e_hi, 11)
             tgt_amp = amp * (1.8 if (reg == "C1s" and sess == 2) else 1.0)
-            spectra.extend(
-                [make_gaussian_peak(e_grid, center, amp), make_gaussian_peak(e_grid, center, tgt_amp)]
-            )
+            spectra.extend([make_gaussian_peak(e_grid, center, amp), make_gaussian_peak(e_grid, center, tgt_amp)])
             energies.extend([e_grid, e_grid])
             rows.append(
                 {
@@ -96,13 +94,18 @@ def _build_minimal_overlap_bundle() -> SpectralDataBundle:
 
 def _build_synthetic_gp_result() -> GPFluxResult:
     """Build a minimal precomputed GPFluxResult without GPyTorch training."""
+    from schemas.contracts import GPFluxGroupDataset, StandardScalerStats
+
     keys = (("J4", "TiAlC", "RCP_A"), ("J5", "TiAlC", "RCP_A"))
-    datasets: dict[Any, dict[str, Any]] = {}
+    datasets: dict[Any, GPFluxGroupDataset] = {}
     timeline_cache: dict[Any, dict[str, Any] | None] = {}
     contrib_cache: dict[Any, dict[str, Any] | None] = {}
     for key in keys:
-        datasets[key] = {
-            "die_df": pd.DataFrame(
+        datasets[key] = GPFluxGroupDataset(
+            tool=key[0],
+            subject=key[1],
+            recipe=key[2],
+            die_df=pd.DataFrame(
                 {
                     "die_idx": [0, 0],
                     "time_days": [0.0, 1.0],
@@ -110,8 +113,15 @@ def _build_synthetic_gp_result() -> GPFluxResult:
                     "split": ["train", "val"],
                 }
             ),
-            "target_column": "total_flux_single_die",
-        }
+            train_x=None,
+            train_y=None,
+            val_x=None,
+            val_y=None,
+            test_x=None,
+            test_y=None,
+            scaler=StandardScalerStats(mean=97.5, std=2.5),
+            target_column="total_flux_single_die",
+        )
         timeline_cache[key] = {
             "grid_t": np.array([0.0, 1.0]),
             "pred_mean": np.array([100.0, 95.0]),
@@ -197,10 +207,7 @@ class TestDiagnosticAndPlotContracts(unittest.TestCase):
     def test_dispatcher_shares_df_ratios_across_both_suites(self) -> None:
         """Orchestrator shares one compute call across ratio and overlap specs."""
         bundle = _build_minimal_overlap_bundle()
-        toggles = {
-            k: k in ("intensity_ratio_diagnostics", "spot_overlap_diagnostics")
-            for k in DEFAULT_PLOT_TOGGLES
-        }
+        toggles = {k: k in ("intensity_ratio_diagnostics", "spot_overlap_diagnostics") for k in DEFAULT_PLOT_TOGGLES}
         with tempfile.TemporaryDirectory() as tmpdir_off:
             with patch(
                 "diagnostics.orchestration.compute_paired_intensity_ratios",
@@ -270,9 +277,7 @@ class TestDiagnosticAndPlotContracts(unittest.TestCase):
         self.assertIn("Die 0", ax_s.get_title())
         with self.assertRaisesRegex(ValueError, "plot_die=1"):
             plot_gp_die_flux_timeline(gp_res, {"plot": {"plot_die": 1}})
-        empty_res = GPFluxResult(
-            models={}, datasets={}, config=gp_res.config, plot_data={}, df_metrics=pd.DataFrame()
-        )
+        empty_res = GPFluxResult(models={}, datasets={}, config=gp_res.config, plot_data={}, df_metrics=pd.DataFrame())
         _, axes_empty = plot_gp_flux_kernel_contributions(empty_res, cfg)
         self.assertEqual(axes_empty, ())
 
@@ -283,8 +288,7 @@ class TestDiagnosticAndPlotContracts(unittest.TestCase):
         df_with_meta["path"] = [f"/data/spec_{i}.vms" for i in range(len(df_with_meta))]
         df_with_meta["measurement_id"] = [f"M_{i // 2}" for i in range(len(df_with_meta))]
         df_with_meta["target_measurement_id"] = [
-            f"M_{i // 2}_T" if pd.notna(v) else None
-            for i, v in enumerate(df_with_meta["target_spectrum_index"])
+            f"M_{i // 2}_T" if pd.notna(v) else None for i, v in enumerate(df_with_meta["target_spectrum_index"])
         ]
         df_with_meta["split"] = "train"
         df_shifts = compute_paired_energy_shifts(

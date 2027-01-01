@@ -28,12 +28,8 @@ from schemas.model_specs import (
 )
 
 TrialValidatorFn = Callable[[dict[str, Any], int], str | None]
-ParamCanonicalizerFn = Callable[
-    [dict[str, Any], frozenset[str] | set[str], dict[str, Any] | None], None
-]
-CanonicalDefaultsFn = Callable[
-    [dict[str, Any], dict[str, Any], dict[str, list[Any]]], dict[str, Any]
-]
+ParamCanonicalizerFn = Callable[[dict[str, Any], frozenset[str] | set[str], dict[str, Any] | None], None]
+CanonicalDefaultsFn = Callable[[dict[str, Any], dict[str, Any], dict[str, list[Any]]], dict[str, Any]]
 
 _MICRO_REFINEMENT_DEFAULTS: dict[str, Any] = {
     "micro_refinement_channels": 16,
@@ -48,47 +44,31 @@ _MICRO_REFINEMENT_INACTIVE_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _validate_aspp_transformer_trial(
-    trial_cfg: dict[str, Any], seq_len: int
-) -> str | None:
+def _validate_aspp_transformer_trial(trial_cfg: dict[str, Any], seq_len: int) -> str | None:
     """Check ASPPWithTransformer head divisibility and RoPE constraints."""
     del seq_len
     aspp_ch = int(trial_cfg.get("aspp_channel", 32))
     heads = int(trial_cfg.get("transformer_heads", 4))
     if heads < 1 or aspp_ch % heads != 0:
-        return (
-            f"aspp_channel ({aspp_ch}) is not divisible by "
-            f"transformer_heads ({heads})."
-        )
+        return f"aspp_channel ({aspp_ch}) is not divisible by transformer_heads ({heads})."
     pos_mode = str(trial_cfg.get("energy_pos_encoding_mode", "rope_and_macro"))
     if pos_mode == "rope_and_macro" and ((aspp_ch // heads) % 2 != 0):
-        return (
-            f"RoPE requires even (aspp_channel // transformer_heads), got "
-            f"{aspp_ch} // {heads} = {aspp_ch // heads}."
-        )
+        return f"RoPE requires even (aspp_channel // transformer_heads), got {aspp_ch} // {heads} = {aspp_ch // heads}."
     return None
 
 
-def _validate_homo1d_micro_trial(
-    trial_cfg: dict[str, Any], seq_len: int
-) -> str | None:
+def _validate_homo1d_micro_trial(trial_cfg: dict[str, Any], seq_len: int) -> str | None:
     """Check micro_refinement_kernel_size and depth against sequence length."""
     micro_type = str(trial_cfg.get("micro_refinement_type", "none")).lower()
     if micro_type == "none":
         return None
     mk = int(trial_cfg.get("micro_refinement_kernel_size", 5))
     if mk > seq_len:
-        return (
-            f"micro_refinement_kernel_size ({mk}) exceeds "
-            f"sequence length ({seq_len})."
-        )
+        return f"micro_refinement_kernel_size ({mk}) exceeds sequence length ({seq_len})."
     if micro_type == "unet":
         depth = int(trial_cfg.get("micro_refinement_depth", 2))
         if (2**depth) > seq_len:
-            return (
-                f"2**micro_refinement_depth ({2**depth}) exceeds "
-                f"sequence length ({seq_len})."
-            )
+            return f"2**micro_refinement_depth ({2**depth}) exceeds sequence length ({seq_len})."
     return None
 
 
@@ -209,28 +189,19 @@ MODEL_REGISTRATIONS: dict[str, ModelRegistration] = {
     )
     for name, cls in _BUILTIN_MODEL_CLASSES.items()
 }
-MODEL_REGISTRY: dict[str, type[nn.Module]] = {
-    name: reg.model_class for name, reg in MODEL_REGISTRATIONS.items()
-}
+MODEL_REGISTRY: dict[str, type[nn.Module]] = {name: reg.model_class for name, reg in MODEL_REGISTRATIONS.items()}
 
 # Validate built-in MODEL_SPECS and MODEL_REGISTRATIONS stay in lockstep.
 if set(MODEL_SPECS) != set(MODEL_REGISTRATIONS):
     missing_reg = sorted(set(MODEL_SPECS) - set(MODEL_REGISTRATIONS))
     extra_reg = sorted(set(MODEL_REGISTRATIONS) - set(MODEL_SPECS))
-    raise RuntimeError(
-        f"MODEL_SPECS and MODEL_REGISTRATIONS mismatch: "
-        f"missing={missing_reg}, extra={extra_reg}."
-    )
+    raise RuntimeError(f"MODEL_SPECS and MODEL_REGISTRATIONS mismatch: missing={missing_reg}, extra={extra_reg}.")
 
 NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
-    name
-    for name, reg in MODEL_REGISTRATIONS.items()
-    if not reg.spec.supports_sliding_window
+    name for name, reg in MODEL_REGISTRATIONS.items() if not reg.spec.supports_sliding_window
 )
 NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
-    name
-    for name, reg in MODEL_REGISTRATIONS.items()
-    if not reg.spec.supports_energy_input_channels
+    name for name, reg in MODEL_REGISTRATIONS.items() if not reg.spec.supports_energy_input_channels
 )
 
 __all__ = [
@@ -252,9 +223,7 @@ def get_model_registration(model_type: str) -> ModelRegistration:
     registration = MODEL_REGISTRATIONS.get(norm_type)
     if registration is None:
         valid = ", ".join(repr(k) for k in MODEL_REGISTRATIONS)
-        raise ValueError(
-            f"Unknown model_type {model_type!r}. Expected one of: {valid}."
-        )
+        raise ValueError(f"Unknown model_type {model_type!r}. Expected one of: {valid}.")
     return registration
 
 
@@ -274,12 +243,8 @@ def register_model(
         if spec is not None
         else ModelSpec(
             config_file=f"{norm_name}.yaml",
-            supports_sliding_window=bool(
-                getattr(model_class, "supports_sliding_window", True)
-            ),
-            supports_energy_input_channels=bool(
-                getattr(model_class, "supports_energy_input_channels", True)
-            ),
+            supports_sliding_window=bool(getattr(model_class, "supports_sliding_window", True)),
+            supports_energy_input_channels=bool(getattr(model_class, "supports_energy_input_channels", True)),
             bo_search_keys=SHARED_BO_SEARCH_KEYS | {"shortcut"},
         )
     )
@@ -328,8 +293,6 @@ def instantiate_model(
     cfg = config or {}
     model_class = validate_registered_model_capabilities(
         model_type,
-        use_energy_input_channels=bool(
-            cfg.get("use_energy_input_channels", False)
-        ),
+        use_energy_input_channels=bool(cfg.get("use_energy_input_channels", False)),
     )
     return model_class(seq_len, config=cfg)

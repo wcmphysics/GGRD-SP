@@ -115,35 +115,20 @@ class _ColumnPayload:
     region_data: dict[str, _RegionCellEntry]
 
 
-def _resolve_major_element(
-    df_split_die: pd.DataFrame, configured_major: str | None
-) -> str:
+def _resolve_major_element(df_split_die: pd.DataFrame, configured_major: str | None) -> str:
     """Resolve configured major element or highest mean Target AT% element."""
     available = sorted(df_split_die["element"].dropna().astype(str).unique())
     if not available:
-        raise ValueError(
-            "No elements found on the requested split and die for "
-            "ranked_spectrum_comparison."
-        )
+        raise ValueError("No elements found on the requested split and die for ranked_spectrum_comparison.")
     if configured_major is not None and str(configured_major).strip():
         chosen = str(configured_major).strip()
         if chosen not in available:
-            raise ValueError(
-                f"Configured major_element '{chosen}' not found in available "
-                f"elements: {available}."
-            )
+            raise ValueError(f"Configured major_element '{chosen}' not found in available elements: {available}.")
         return chosen
-    means = (
-        df_split_die.groupby(df_split_die["element"].astype(str))[
-            "target_atomic_percentage"
-        ]
-        .mean()
-        .dropna()
-    )
+    means = df_split_die.groupby(df_split_die["element"].astype(str))["target_atomic_percentage"].mean().dropna()
     if means.empty:
         raise ValueError(
-            "All target_atomic_percentage values are NaN on the requested "
-            "split die; cannot auto-select major_element."
+            "All target_atomic_percentage values are NaN on the requested split die; cannot auto-select major_element."
         )
     max_val = float(means.max())
     top_candidates = sorted(means[means == max_val].index.tolist())
@@ -155,8 +140,7 @@ def _validate_override_keys(overrides: dict[str, Any]) -> None:
     unknown = set(overrides) - _VALID_SLOT_KEYS
     if unknown:
         raise ValueError(
-            f"Unknown measurement_ids key(s): {sorted(unknown)}. "
-            f"Expected keys in {sorted(_VALID_SLOT_KEYS)}."
+            f"Unknown measurement_ids key(s): {sorted(unknown)}. Expected keys in {sorted(_VALID_SLOT_KEYS)}."
         )
 
 
@@ -179,8 +163,7 @@ def _lookup_override_session(
     ]
     if sub.empty:
         raise ValueError(
-            f"Override measurement_ids['{slot}']='{requested}' not found for "
-            f"element='{major_element}', die={die!r}."
+            f"Override measurement_ids['{slot}']='{requested}' not found for element='{major_element}', die={die!r}."
         )
     row = sub.iloc[0]
     return _SelectedSession(
@@ -200,22 +183,15 @@ def _select_ranked_sessions(
 ) -> list[_SelectedSession]:
     """Select Bottom, Middle, and Top sessions ranked by major Target AT%."""
     _validate_override_keys(overrides)
-    major_rows = df_split_die[
-        df_split_die["element"].astype(str) == major_element
-    ].copy()
-    major_rows["target_atomic_percentage"] = pd.to_numeric(
-        major_rows["target_atomic_percentage"], errors="coerce"
-    )
+    major_rows = df_split_die[df_split_die["element"].astype(str) == major_element].copy()
+    major_rows["target_atomic_percentage"] = pd.to_numeric(major_rows["target_atomic_percentage"], errors="coerce")
     major_rows = major_rows.dropna(subset=["target_atomic_percentage"])
     if major_rows.empty:
-        raise ValueError(
-            f"No finite target_atomic_percentage rows for "
-            f"major_element='{major_element}' on die={die!r}."
-        )
+        raise ValueError(f"No finite target_atomic_percentage rows for major_element='{major_element}' on die={die!r}.")
     ranked = (
-        major_rows.groupby(
-            ["source_measurement_id", "target_measurement_id"], as_index=False
-        )["target_atomic_percentage"]
+        major_rows.groupby(["source_measurement_id", "target_measurement_id"], as_index=False)[
+            "target_atomic_percentage"
+        ]
         .mean()
         .sort_values(
             ["target_atomic_percentage", "source_measurement_id"],
@@ -233,11 +209,7 @@ def _select_ranked_sessions(
     for slot, rank_label in _RANK_SLOTS:
         override_id = overrides.get(slot)
         if override_id is not None and str(override_id).strip():
-            selected.append(
-                _lookup_override_session(
-                    df_die, slot, rank_label, str(override_id), major_element, die
-                )
-            )
+            selected.append(_lookup_override_session(df_die, slot, rank_label, str(override_id), major_element, die))
             continue
         row = ranked.iloc[default_indices[slot]]
         selected.append(
@@ -251,28 +223,18 @@ def _select_ranked_sessions(
     return selected
 
 
-def _filter_session_atomic_rows(
-    df_atomic: pd.DataFrame, session: _SelectedSession, die: int | str
-) -> pd.DataFrame:
+def _filter_session_atomic_rows(df_atomic: pd.DataFrame, session: _SelectedSession, die: int | str) -> pd.DataFrame:
     """Filter atomic percentage table to exact (source, target, die) session."""
     return df_atomic[
         (df_atomic["die"].astype(str) == str(die))
-        & (
-            df_atomic["source_measurement_id"].astype(str)
-            == session.source_measurement_id
-        )
-        & (
-            df_atomic["target_measurement_id"].astype(str)
-            == session.target_measurement_id
-        )
+        & (df_atomic["source_measurement_id"].astype(str) == session.source_measurement_id)
+        & (df_atomic["target_measurement_id"].astype(str) == session.target_measurement_id)
     ]
 
 
 def _mean_abs_diff(lhs: pd.Series, rhs: pd.Series) -> float:
     """Return finite mean absolute difference, or NaN if no finite pairs."""
-    diffs = np.abs(
-        lhs.to_numpy(dtype=np.float64) - rhs.to_numpy(dtype=np.float64)
-    )
+    diffs = np.abs(lhs.to_numpy(dtype=np.float64) - rhs.to_numpy(dtype=np.float64))
     finite = diffs[np.isfinite(diffs)]
     return float(np.mean(finite)) if finite.size else np.nan
 
@@ -310,9 +272,7 @@ def _compute_session_atomic_stats(
     second_die_mae: float | None = None
     if df_second is not None:
         sub_second = _filter_session_atomic_rows(df_second, session, die)
-        maj_second = sub_second[
-            sub_second["element"].astype(str) == major_element
-        ]
+        maj_second = sub_second[sub_second["element"].astype(str) == major_element]
         if maj_second.empty:
             raise ValueError(
                 f"Missing 2nd-stage atomic percentage row for "
@@ -341,20 +301,13 @@ def _compute_session_atomic_stats(
     )
 
 
-def _compute_peak_normalized_chebyshev(
-    target_arr: np.ndarray, predicted_arr: np.ndarray
-) -> float:
+def _compute_peak_normalized_chebyshev(target_arr: np.ndarray, predicted_arr: np.ndarray) -> float:
     """Compute Chebyshev error (%) normalized by max(abs(target)) (Stage 12)."""
     if target_arr.size == 0 or not np.all(np.isfinite(target_arr)):
-        raise ValueError(
-            "Target spectrum must be non-empty and finite to compute "
-            "Chebyshev error."
-        )
+        raise ValueError("Target spectrum must be non-empty and finite to compute Chebyshev error.")
     denom = float(np.max(np.abs(target_arr)))
     if denom <= 0.0:
-        raise ValueError(
-            f"Target spectrum peak magnitude must be > 0, got {denom}."
-        )
+        raise ValueError(f"Target spectrum peak magnitude must be > 0, got {denom}.")
     return float(np.max(np.abs(predicted_arr - target_arr)) / denom * 100.0)
 
 
@@ -385,10 +338,7 @@ def _lookup_metric_chebyshev(
         & (df_metrics["die"].astype(str) == str(die))
     )
     if "target_measurement_id" in df_metrics.columns:
-        mask = mask & (
-            df_metrics["target_measurement_id"].astype(str)
-            == session.target_measurement_id
-        )
+        mask = mask & (df_metrics["target_measurement_id"].astype(str) == session.target_measurement_id)
     sub = df_metrics[mask]
     if sub.empty:
         return None
@@ -412,16 +362,9 @@ def _extract_second_stage_curve(
     idx_p2 = trip_2nd[2]
     n_p2 = int(np.sum(np.isfinite(data_pred_2nd.ary_energy[idx_p2])))
     if target_norm.size != n_p2:
-        raise ValueError(
-            f"Target and 2nd-prediction length mismatch for {region}: "
-            f"{target_norm.size} vs {n_p2}."
-        )
-    p2_norm = np.asarray(
-        data_pred_2nd.ary_intensity[idx_p2, :n_p2], dtype=np.float64
-    )
-    cheb_2nd = _lookup_metric_chebyshev(
-        df_metrics_2nd, session, region, die, "df_metrics_2nd"
-    )
+        raise ValueError(f"Target and 2nd-prediction length mismatch for {region}: {target_norm.size} vs {n_p2}.")
+    p2_norm = np.asarray(data_pred_2nd.ary_intensity[idx_p2, :n_p2], dtype=np.float64)
+    cheb_2nd = _lookup_metric_chebyshev(df_metrics_2nd, session, region, die, "df_metrics_2nd")
     if cheb_2nd is None:
         cheb_2nd = _compute_peak_normalized_chebyshev(target_norm, p2_norm)
     return p2_norm * target_scale, cheb_2nd
@@ -448,26 +391,15 @@ def _extract_region_arrays_and_chebyshev(
     n_t = int(np.sum(np.isfinite(data_original.ary_energy[idx_t])))
     n_p1 = int(np.sum(np.isfinite(data_pred_1st.ary_energy[idx_p1])))
     if n_t != n_p1:
-        raise ValueError(
-            f"Target and 1st-prediction length mismatch for {region}: "
-            f"{n_t} vs {n_p1}."
-        )
+        raise ValueError(f"Target and 1st-prediction length mismatch for {region}: {n_t} vs {n_p1}.")
     src_e = np.asarray(data_original.ary_energy[idx_s, :n_s], dtype=np.float64)
     tgt_e = np.asarray(data_original.ary_energy[idx_t, :n_t], dtype=np.float64)
-    src_norm = np.asarray(
-        data_original.ary_intensity[idx_s, :n_s], dtype=np.float64
-    )
-    tgt_norm = np.asarray(
-        data_original.ary_intensity[idx_t, :n_t], dtype=np.float64
-    )
-    p1_norm = np.asarray(
-        data_pred_1st.ary_intensity[idx_p1, :n_p1], dtype=np.float64
-    )
+    src_norm = np.asarray(data_original.ary_intensity[idx_s, :n_s], dtype=np.float64)
+    tgt_norm = np.asarray(data_original.ary_intensity[idx_t, :n_t], dtype=np.float64)
+    p1_norm = np.asarray(data_pred_1st.ary_intensity[idx_p1, :n_p1], dtype=np.float64)
     src_on_tgt = _interpolate_to_target_grid(src_e, src_norm, tgt_e)
     src_cheb = _compute_peak_normalized_chebyshev(tgt_norm, src_on_tgt)
-    cheb_1st = _lookup_metric_chebyshev(
-        df_metrics_1st, session, region, die, "df_metrics_1st"
-    )
+    cheb_1st = _lookup_metric_chebyshev(df_metrics_1st, session, region, die, "df_metrics_1st")
     if cheb_1st is None:
         cheb_1st = _compute_peak_normalized_chebyshev(tgt_norm, p1_norm)
     src_scale = _row_norm_scale(orig_by_idx.get(idx_s)) if use_raw else 1.0
@@ -493,9 +425,7 @@ def _extract_region_arrays_and_chebyshev(
     )
 
 
-def _order_regions_with_major_first(
-    regions: list[str], major_element: str
-) -> tuple[list[str], str]:
+def _order_regions_with_major_first(regions: list[str], major_element: str) -> tuple[list[str], str]:
     """Place major_element's matching region at Row 0 using boundary match."""
     exact = [r for r in regions if r == major_element]
     boundary = re.compile(rf"^{re.escape(major_element)}(?=[0-9]|$)")
@@ -505,9 +435,7 @@ def _order_regions_with_major_first(
     return ordered, major_region
 
 
-def _build_column_card_text(
-    col: _ColumnPayload, major_element: str, die: int | str, major_region: str
-) -> str:
+def _build_column_card_text(col: _ColumnPayload, major_element: str, die: int | str, major_region: str) -> str:
     """Format multi-line summary callout card for one ranked column panel."""
     sess = col.session
     at = col.atomic_stats
@@ -517,26 +445,20 @@ def _build_column_card_text(
         f"{sess.rank_label} ({major_element} Target AT%) — Die {die}\n"
         f"{sess.source_measurement_id} -> {sess.target_measurement_id}"
     )
-    line2 = (
-        f"{major_element} AT%: Src {at.source_at:.2f}% | "
-        f"Tgt {at.target_at:.2f}% | 1st {at.first_at:.2f}%"
-    )
+    line2 = f"{major_element} AT%: Src {at.source_at:.2f}% | Tgt {at.target_at:.2f}% | 1st {at.first_at:.2f}%"
     line3 = (
         f"|ΔAT%| (Die MAE): Src {at.source_abs_delta:.2f}% "
         f"({at.source_die_mae:.2f}%) | 1st {at.first_abs_delta:.2f}% "
         f"({at.first_die_mae:.2f}%)"
     )
     line4 = (
-        f"{major_element} Cheb Err: Src {maj_entry[6].source:.2f}% | "
-        f"1st {maj_entry[6].first:.2f}%"
+        f"{major_element} Cheb Err: Src {maj_entry[6].source:.2f}% | 1st {maj_entry[6].first:.2f}%"
         if maj_entry is not None
         else f"{major_element} Cheb Err: N/A"
     )
     if has_2nd:
         line2 += f" | 2nd {at.second_at:.2f}%"
-        line3 += (
-            f" | 2nd {at.second_abs_delta:.2f}% ({at.second_die_mae:.2f}%)"
-        )
+        line3 += f" | 2nd {at.second_abs_delta:.2f}% ({at.second_die_mae:.2f}%)"
         if maj_entry is not None and maj_entry[6].second is not None:
             line4 += f" | 2nd {maj_entry[6].second:.2f}%"
     return f"{line1}\n{line2}\n{line3}\n{line4}"
@@ -572,15 +494,10 @@ def _build_all_column_payloads(
     use_raw: bool,
 ) -> list[_ColumnPayload]:
     """Precompute atomic stats, display curves, and Chebyshev per column."""
-    orig_by_idx = {
-        int(row.spectrum_index): row
-        for row in data_original.df_meta.itertuples()
-    }
+    orig_by_idx = {int(row.spectrum_index): row for row in data_original.df_meta.itertuples()}
     columns: list[_ColumnPayload] = []
     for session in sessions:
-        at_stats = _compute_session_atomic_stats(
-            df_atomic_1st, df_atomic_2nd, session, major_element, die
-        )
+        at_stats = _compute_session_atomic_stats(df_atomic_1st, df_atomic_2nd, session, major_element, die)
         m1 = _match_comparison_indices(
             matched_1st_all,
             data_pred_1st.df_meta,
@@ -605,9 +522,7 @@ def _build_all_column_payloads(
             if not trips_1:
                 continue
             trip_1 = trips_1[0]
-            trip_2 = _find_aligned_second_triplet(
-                trip_1, m2.get(region, []) if m2 is not None else []
-            )
+            trip_2 = _find_aligned_second_triplet(trip_1, m2.get(region, []) if m2 is not None else [])
             reg_map[region] = _extract_region_arrays_and_chebyshev(
                 data_original,
                 data_pred_1st,
@@ -622,11 +537,7 @@ def _build_all_column_payloads(
                 df_metrics_1st=df_metrics_1st,
                 df_metrics_2nd=df_metrics_2nd,
             )
-        columns.append(
-            _ColumnPayload(
-                session=session, atomic_stats=at_stats, region_data=reg_map
-            )
-        )
+        columns.append(_ColumnPayload(session=session, atomic_stats=at_stats, region_data=reg_map))
     return columns
 
 
@@ -643,9 +554,7 @@ def _render_single_cell(
     src_e, src_i, tgt_e, tgt_i, first_i, second_i, cheb = entry
     ax.plot(src_e, src_i, color=_COLOR_SOURCE, lw=1.3, label="Source")
     ax.plot(tgt_e, tgt_i, color=_COLOR_TARGET, lw=1.7, label="Target")
-    ax.plot(
-        tgt_e, first_i, color=_COLOR_FIRST, ls="--", lw=1.6, label="1st Model"
-    )
+    ax.plot(tgt_e, first_i, color=_COLOR_FIRST, ls="--", lw=1.6, label="1st Model")
     cheb_txt = f"Src {cheb.source:.2f}%, 1st {cheb.first:.2f}%"
     if second_i is not None and cheb.second is not None:
         ax.plot(
@@ -732,24 +641,16 @@ def _validate_ranked_inputs(
     check_meta(df_atomic_1st, _ATOMIC_REQUIRED_COLS, "df_atomic_1st")
     matched_1st = cfg.get("matched_indices_1st")
     if not isinstance(matched_1st, dict):
-        raise ValueError(
-            "plot_ranked_spectrum_comparison requires "
-            "config['matched_indices_1st']."
-        )
+        raise ValueError("plot_ranked_spectrum_comparison requires config['matched_indices_1st'].")
     if data_pred_2nd is None:
         return matched_1st, None
     check_meta(data_pred_2nd.df_meta, _PRED_REQUIRED_COLS, "data_predicted_2nd.df_meta")
     if df_atomic_2nd is None:
-        raise ValueError(
-            "df_atomic_2nd is required when data_predicted_2nd is provided."
-        )
+        raise ValueError("df_atomic_2nd is required when data_predicted_2nd is provided.")
     check_meta(df_atomic_2nd, _ATOMIC_REQUIRED_COLS, "df_atomic_2nd")
     matched_2nd = cfg.get("matched_indices_2nd")
     if not isinstance(matched_2nd, dict):
-        raise ValueError(
-            "config['matched_indices_2nd'] is required when "
-            "data_predicted_2nd is provided."
-        )
+        raise ValueError("config['matched_indices_2nd'] is required when data_predicted_2nd is provided.")
     return matched_1st, matched_2nd
 
 
@@ -762,18 +663,12 @@ def _resolve_available_regions(
     source_ids = {s.source_measurement_id for s in sessions}
     meta = data_original.df_meta
     regions = list(
-        meta[
-            meta["measurement_id"].astype(str).isin(source_ids)
-            & (meta["die"].astype(str) == str(die))
-        ]["region"]
+        meta[meta["measurement_id"].astype(str).isin(source_ids) & (meta["die"].astype(str) == str(die))]["region"]
         .astype(str)
         .unique()
     )
     if not regions:
-        raise ValueError(
-            f"No spectral regions found on die={die!r} for selected sessions: "
-            f"{sorted(source_ids)}."
-        )
+        raise ValueError(f"No spectral regions found on die={die!r} for selected sessions: {sorted(source_ids)}.")
     return regions
 
 
@@ -801,11 +696,7 @@ def plot_ranked_spectrum_comparison(
     die: int | str = cfg.get("die", 0)
     split_name = str(cfg.get("split", "test")).lower()
     has_second = data_predicted_2nd is not None
-    df_active = (
-        df_atomic_2nd
-        if has_second and df_atomic_2nd is not None
-        else df_atomic_1st
-    )
+    df_active = df_atomic_2nd if has_second and df_atomic_2nd is not None else df_atomic_1st
     df_die = df_active[df_active["die"].astype(str) == str(die)]
     df_split_die = df_die[df_die["split"].astype(str).str.lower() == split_name]
     if df_split_die.empty:
@@ -814,9 +705,7 @@ def plot_ranked_spectrum_comparison(
             f"die={die!r} in active "
             f"{'2nd-stage' if has_second else '1st-stage'} table."
         )
-    major_element = _resolve_major_element(
-        df_split_die, cfg.get("major_element")
-    )
+    major_element = _resolve_major_element(df_split_die, cfg.get("major_element"))
     sessions = _select_ranked_sessions(
         df_die,
         df_split_die,
@@ -868,8 +757,7 @@ def plot_ranked_spectrum_comparison(
         )
         stage_lbl = "2nd-Stage" if has_second else "1st-Stage"
         default_title = (
-            f"Ranked {split_name.capitalize()} Spectra ({stage_lbl}) — "
-            f"Ranked by {major_element} Target AT% (Die {die})"
+            f"Ranked {split_name.capitalize()} Spectra ({stage_lbl}) — Ranked by {major_element} Target AT% (Die {die})"
         )
         fig_h = max(float(fig.get_size_inches()[1]), 1.0)
         top = max(0.55, 1.0 - 0.72 / fig_h)

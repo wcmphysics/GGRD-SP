@@ -71,7 +71,8 @@ def import_targets(
 
 
 def collect_dependencies(
-    modules: dict[str, Module], root: Path,
+    modules: dict[str, Module],
+    root: Path,
 ) -> tuple[list[Dependency], list[str]]:
     """Collect project imports and report unresolved local imports."""
     roots = {name.split(".")[0] for name in modules}
@@ -88,9 +89,9 @@ def collect_dependencies(
                     if target.split(".")[0] in roots or isinstance(node, ast.ImportFrom) and node.level:
                         errors.append(f"{source.path} ({node.lineno}) -> {target} (unresolved local import)")
                     continue
-                dependencies.append(Dependency(
-                    source.name, target, node.lineno, definition_line(modules[target], symbol)
-                ))
+                dependencies.append(
+                    Dependency(source.name, target, node.lineno, definition_line(modules[target], symbol))
+                )
     ordered = sorted(set(dependencies), key=lambda edge: (edge.source, edge.source_line, edge.target, edge.target_line))
     return ordered, sorted(set(errors))
 
@@ -114,7 +115,7 @@ def cycle_paths(adjacency: dict[str, set[str]]) -> list[list[str]]:
                 del active[path.pop()]
                 stack.pop()
             elif child in active:
-                cycles.append([*path[active[child]:], child])
+                cycles.append([*path[active[child] :], child])
             elif child not in finished:
                 active[child] = len(path)
                 path.append(child)
@@ -127,9 +128,7 @@ def package(name: str) -> str:
     return name.split(".")[0]
 
 
-def _check_forbidden_dependencies(
-    dependencies: list[Dependency], rules: dict[str, Any]
-) -> list[Dependency]:
+def _check_forbidden_dependencies(dependencies: list[Dependency], rules: dict[str, Any]) -> list[Dependency]:
     """Return dependencies matching any configured forbidden_dependencies rule."""
     forbidden_rules = rules.get("forbidden_dependencies", [])
     violations: list[Dependency] = []
@@ -196,9 +195,13 @@ def check_architecture(
 ) -> dict[str, list]:
     """Check tier ordering, schema isolation, forbidden deps, purity, and cycles."""
     findings: dict[str, list] = {
-        "Tier violations": [], "Module cycles": [], "Package cycles": [],
-        "Schema violations": [], "Unclassified dependencies": [],
-        "Forbidden dependencies": [], "Orchestration purity violations": [],
+        "Tier violations": [],
+        "Module cycles": [],
+        "Package cycles": [],
+        "Schema violations": [],
+        "Unclassified dependencies": [],
+        "Forbidden dependencies": [],
+        "Orchestration purity violations": [],
     }
     module_graph: dict[str, set[str]] = {}
     package_graph: dict[str, set[str]] = {}

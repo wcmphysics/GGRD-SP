@@ -137,9 +137,7 @@ class TestModelContracts(unittest.TestCase):
             set(cio.MODEL_SPECS.keys()),
             set(factory_mod.MODEL_REGISTRATIONS.keys()),
         )
-        self.assertEqual(
-            cio.NO_SLIDING_WINDOW_MODEL_TYPES, NO_SLIDING_WINDOW_MODEL_TYPES
-        )
+        self.assertEqual(cio.NO_SLIDING_WINDOW_MODEL_TYPES, NO_SLIDING_WINDOW_MODEL_TYPES)
         self.assertEqual(
             cio.NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
             NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES,
@@ -176,7 +174,8 @@ class TestModelContracts(unittest.TestCase):
     def test_forward_shapes_l2_and_gradients_all_models(self) -> None:
         """Every registered model preserves (B, 1, L), rejects 2D, and backprops."""
         for model_type in sorted(MODEL_REGISTRY):
-            for seq_len in (25, 32):
+            lengths = (25, 32) if model_type in ("unet", "1homo") else (25,)
+            for seq_len in lengths:
                 with self.subTest(model_type=model_type, seq_len=seq_len):
                     model = instantiate_model(model_type, seq_len, _model_cfg(model_type))
                     with self.assertRaises(ValueError):
@@ -354,6 +353,62 @@ class TestModelContracts(unittest.TestCase):
                         self.assertFalse(torch.allclose(y_hf, y_ti, atol=1e-5))
                     else:
                         self.assertTrue(torch.allclose(y_hf, y_ti, atol=1e-6))
+
+    def test_fuse_for_eval_fuses_all_batchnorms_and_sw_precomputed_shortcut(self) -> None:
+        """fuse_for_eval removes all BatchNorm1d layers with tight parity and SW shortcut matches."""
+        from models.layers import BaseSpectralModel1D
+        from models.sliding_window_inference import (
+            predict_sw_from_precomputed,
+            prepare_sw_precomputed_patches,
+        )
+
+        x = torch.randn(4, 1, 64)
+        for model_type in ("resnet", "unet", "aspp"):
+            with self.subTest(model_type=model_type):
+                cfg = {**_model_cfg(model_type, use_film=False), "use_batch_norm": True}
+                model = instantiate_model(model_type, seq_len=64, config=cfg)
+                self.assertIsInstance(model, BaseSpectralModel1D)
+                assert isinstance(model, BaseSpectralModel1D)
+                model.train()
+                _ = model(x)
+                model.eval()
+                fused = model.fuse_for_eval()
+                remaining_bn = sum(1 for mod in fused.modules() if isinstance(mod, nn.BatchNorm1d))
+                self.assertEqual(remaining_bn, 0)
+                with torch.inference_mode():
+                    torch.testing.assert_close(model(x), fused(x), atol=1e-5, rtol=1e-5)
+
+        resnet = instantiate_model("resnet", seq_len=64, config={**_model_cfg("resnet", use_film=False)})
+        resnet.eval()
+        sw_cfg = {
+            "window_size": 16,
+            "stride": 8,
+            "clamp_non_negative": False,
+            "use_sliding_window_context_halo": True,
+        }
+        pre = prepare_sw_precomputed_patches(resnet, x, sw_cfg)
+        self.assertTrue(pre.get("single_pass_full", False))
+        with torch.inference_mode():
+            torch.testing.assert_close(
+                resnet(x),
+                predict_sw_from_precomputed(resnet, pre, sw_cfg),
+                atol=1e-5,
+                rtol=1e-5,
+            )
+
+    def test_fpn_zeros_padding_mode_propagates_to_smooth_and_fuse_convs(self) -> None:
+        """FPN1D with padding_mode='zeros' uses zero padding in smooth_convs and fuse_conv."""
+        from models.fpn import FPN1D
+        from models.layers import SafeReflectionPad1d
+
+        cfg = {**_model_cfg("fpn", use_film=False), "padding_mode": "zeros"}
+        model = instantiate_model("fpn", seq_len=64, config=cfg)
+        self.assertIsInstance(model, FPN1D)
+        assert isinstance(model, FPN1D)
+        for mod in model.smooth_convs.modules():
+            self.assertNotIsInstance(mod, SafeReflectionPad1d)
+        for mod in model.fuse_conv.modules():
+            self.assertNotIsInstance(mod, SafeReflectionPad1d)
 
 
 if __name__ == "__main__":

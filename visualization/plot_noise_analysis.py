@@ -29,14 +29,20 @@ AVAILABLE_NOISE_PLOTS: tuple[str, ...] = (
 def _analysed_rows(df_meta: pd.DataFrame) -> pd.DataFrame:
     """Return the rows that carry noise analysis results."""
     required = {
-        "noise_analysis_index", "gp_noise_sigma", "gp_snr", "tool", "time",
-        "die", "region", "measurement_id", "spectrum_index",
+        "noise_analysis_index",
+        "gp_noise_sigma",
+        "gp_snr",
+        "tool",
+        "time",
+        "die",
+        "region",
+        "measurement_id",
+        "spectrum_index",
     }
     missing = required - set(df_meta.columns)
     if missing:
         raise ValueError(
-            f"df_meta is missing noise analysis columns {sorted(missing)}; run "
-            "perform_spectral_noise_analysis first."
+            f"df_meta is missing noise analysis columns {sorted(missing)}; run perform_spectral_noise_analysis first."
         )
     df = df_meta[df_meta["noise_analysis_index"].notna()]
     if df.empty:
@@ -105,7 +111,13 @@ def _plot_noise_heatmap(df: pd.DataFrame) -> Figure:
     return fig
 
 
-def _plot_example_spectrum(data: tuple[Any, ...], example: dict[str, Any]) -> Figure:
+def _plot_example_spectrum(
+    data: tuple[Any, ...],
+    example: dict[str, Any],
+    *,
+    seed: int | None = None,
+    rng: np.random.Generator | None = None,
+) -> Figure:
     """Plot one spectrum with its GP mean and confidence band."""
     ary_intensity, ary_energy, df, ary_signal, ary_noise = data
     row = df
@@ -117,7 +129,8 @@ def _plot_example_spectrum(data: tuple[Any, ...], example: dict[str, Any]) -> Fi
     if row.empty:
         raise ValueError(f"No analysed spectrum matches example selection {example}.")
     if example.get("measurement_id") is None and len(row) > 1:
-        chosen_idx = int(np.random.default_rng().integers(0, len(row)))
+        rng_eff = rng if rng is not None else np.random.default_rng(seed)
+        chosen_idx = int(rng_eff.integers(0, len(row)))
         row = row.iloc[chosen_idx]
     else:
         row = row.iloc[0]
@@ -165,7 +178,9 @@ def plot_spectral_noise_analysis(
         (default all four); ``time_metric``: ``gp_noise_sigma`` (default) or
         ``gp_snr`` for the time plot; ``example``: dict with optional
         ``measurement_id``, ``die``, ``region`` for the example spectrum
-        (default first analysed spectrum); ``save_dir``: directory where
+        (default first analysed spectrum); ``seed``: optional RNG seed for
+        reproducible example selection; ``rng``: optional NumPy Generator;
+        ``save_dir``: directory where
         ``<plot>.png`` files are written (default None, not saved).
 
     Returns
@@ -173,20 +188,29 @@ def plot_spectral_noise_analysis(
     dict[str, Figure]
         The created figures keyed by plot name.
     """
-    cfg = {"plots": list(AVAILABLE_NOISE_PLOTS), "time_metric": "gp_noise_sigma",
-           "example": {}, "save_dir": None, **(config or {})}
+    cfg = {
+        "plots": list(AVAILABLE_NOISE_PLOTS),
+        "time_metric": "gp_noise_sigma",
+        "example": {},
+        "seed": None,
+        "rng": None,
+        "save_dir": None,
+        **(config or {}),
+    }
     unknown = [p for p in cfg["plots"] if p not in AVAILABLE_NOISE_PLOTS]
     if unknown:
         raise ValueError(f"Unknown plots {unknown}; available: {AVAILABLE_NOISE_PLOTS}.")
     if cfg["time_metric"] not in ("gp_noise_sigma", "gp_snr"):
         raise ValueError(f"time_metric must be gp_noise_sigma or gp_snr, got {cfg['time_metric']!r}.")
+    raw_seed = cfg["seed"]
+    seed_eff = int(raw_seed) if raw_seed is not None and not isinstance(raw_seed, bool) else None
     df = _analysed_rows(data[2])
     data = (data[0], data[1], df, data[3], data[4])
     builders = {
         "noise_vs_time": lambda: _plot_noise_vs_time(df, cfg["time_metric"]),
         "snr_by_region": lambda: _plot_snr_by_region(df),
         "noise_heatmap": lambda: _plot_noise_heatmap(df),
-        "example_spectrum": lambda: _plot_example_spectrum(data, cfg["example"]),
+        "example_spectrum": lambda: _plot_example_spectrum(data, cfg["example"], seed=seed_eff, rng=cfg["rng"]),
     }
     figures = {name: builders[name]() for name in cfg["plots"]}
     if cfg["save_dir"] is not None:
@@ -230,9 +254,7 @@ def _render_relative_sigma_error_panel(
     for reg, hist in history_data.items():
         final_s = hist["noise_sigma"][-1]
         denom = final_s if abs(final_s) > 1e-12 else 1.0
-        rel_err = np.array(
-            [abs(s - final_s) / denom * 100.0 for s in hist["noise_sigma"]]
-        )
+        rel_err = np.array([abs(s - final_s) / denom * 100.0 for s in hist["noise_sigma"]])
         ax.plot(iters, rel_err, label=reg, color=colors[reg], lw=2)
     ax.axhline(5.0, color="gray", linestyle="--", label="5% Error Threshold")
     ax.axhline(1.0, color="black", linestyle=":", label="1% Error Threshold")
@@ -260,15 +282,9 @@ def _validate_convergence_result(
 ) -> None:
     """Validate regions, trace keys, and metric lengths on convergence data."""
     if not data.regions or not data.traces:
-        raise ValueError(
-            "GPHyperparameterConvergenceResult requires non-empty regions and "
-            "traces."
-        )
+        raise ValueError("GPHyperparameterConvergenceResult requires non-empty regions and traces.")
     if data.num_iterations < 1:
-        raise ValueError(
-            "GPHyperparameterConvergenceResult.num_iterations must be >= 1, "
-            f"got {data.num_iterations}."
-        )
+        raise ValueError(f"GPHyperparameterConvergenceResult.num_iterations must be >= 1, got {data.num_iterations}.")
     region_set = set(data.regions)
     trace_set = set(data.traces)
     if region_set != trace_set:
@@ -280,14 +296,10 @@ def _validate_convergence_result(
         hist = data.traces[reg]
         for key in _CONVERGENCE_METRIC_KEYS:
             if key not in hist:
-                raise ValueError(
-                    f"Trace for region '{reg}' is missing required metric "
-                    f"'{key}'."
-                )
+                raise ValueError(f"Trace for region '{reg}' is missing required metric '{key}'.")
             if len(hist[key]) != data.num_iterations:
                 raise ValueError(
-                    f"Trace '{key}' for region '{reg}' has length "
-                    f"{len(hist[key])}, expected {data.num_iterations}."
+                    f"Trace '{key}' for region '{reg}' has length {len(hist[key])}, expected {data.num_iterations}."
                 )
 
 
@@ -337,12 +349,8 @@ def plot_gp_hyperparameter_convergence(
         ),
     )
     for ax, metric_key, title, ylabel in panels:
-        _render_convergence_metric_panel(
-            ax, iters, history_data, colors, metric_key, title, ylabel
-        )
-    _render_relative_sigma_error_panel(
-        axes[1, 1], iters, history_data, colors, num_iterations
-    )
+        _render_convergence_metric_panel(ax, iters, history_data, colors, metric_key, title, ylabel)
+    _render_relative_sigma_error_panel(axes[1, 1], iters, history_data, colors, num_iterations)
     fig.tight_layout()
     save_figure(fig, cfg, default_dpi=300)
     if bool(cfg.get("show", False)):
@@ -350,9 +358,7 @@ def plot_gp_hyperparameter_convergence(
     return fig
 
 
-def _select_denoise_comparison_rows(
-    df_meta: pd.DataFrame, cfg: dict[str, Any]
-) -> tuple[pd.DataFrame, str, int]:
+def _select_denoise_comparison_rows(df_meta: pd.DataFrame, cfg: dict[str, Any]) -> tuple[pd.DataFrame, str, int]:
     """Select metadata rows for one session and die in denoise comparison."""
     if df_meta.empty:
         raise ValueError("df_meta is empty.")
@@ -369,9 +375,7 @@ def _select_denoise_comparison_rows(
         meas_id = str(subset_die["measurement_id"].iloc[0])
     session_rows = subset_die[subset_die["measurement_id"] == str(meas_id)]
     if session_rows.empty:
-        raise ValueError(
-            f"No spectra found for measurement_id={meas_id!r}, die={die}."
-        )
+        raise ValueError(f"No spectra found for measurement_id={meas_id!r}, die={die}.")
     return session_rows, str(meas_id), die
 
 
@@ -412,26 +416,17 @@ def plot_denoise_spectrum_comparison(
         Tuple of (Figure, Axes array).
     """
     if not (isinstance(intensity_pair, tuple) and len(intensity_pair) == 2):
-        raise ValueError(
-            "intensity_pair must be a 2-tuple of "
-            "(ary_intensity_non_denoised, ary_intensity_denoised)."
-        )
+        raise ValueError("intensity_pair must be a 2-tuple of (ary_intensity_non_denoised, ary_intensity_denoised).")
     ary_non_denoised, ary_denoised = intensity_pair
     cfg = plot_config or {}
     session_rows, meas_id, die = _select_denoise_comparison_rows(df_meta, cfg)
     regions = list(session_rows["region"].unique())
-    fig, axes, axes_flat = setup_subplot_grid(
-        len(regions), max_cols=3, col_w=5.0, row_h=3.8
-    )
+    fig, axes, axes_flat = setup_subplot_grid(len(regions), max_cols=3, col_w=5.0, row_h=3.8)
 
     # Plot non-denoised (solid black) vs denoised (dashed pink) per region.
     for idx, region_name in enumerate(regions):
         ax = axes_flat[idx]
-        spec_idx = int(
-            session_rows[session_rows["region"] == region_name].iloc[0][
-                "spectrum_index"
-            ]
-        )
+        spec_idx = int(session_rows[session_rows["region"] == region_name].iloc[0]["spectrum_index"])
         n_pts = int(np.sum(np.isfinite(ary_energy[spec_idx])))
         energy_grid = ary_energy[spec_idx, :n_pts]
         ax.plot(
@@ -502,17 +497,12 @@ def plot_denoise_atomic_percentage_mae(
     required_cols = {"region", "abs_diff_atomic_percentage"}
     missing = required_cols - set(df_denoise_atomic_samples.columns)
     if missing:
-        raise KeyError(
-            f"df_denoise_atomic_samples missing required columns: "
-            f"{sorted(missing)}."
-        )
+        raise KeyError(f"df_denoise_atomic_samples missing required columns: {sorted(missing)}.")
 
     cfg = plot_config or {}
     df = df_denoise_atomic_samples.copy()
     regions = list(df["region"].unique())
-    fig, ax = prepare_canvas(
-        cfg.get("ax"), cfg.get("figsize", (9.0, 5.5)), 1, 1
-    )
+    fig, ax = prepare_canvas(cfg.get("ax"), cfg.get("figsize", (9.0, 5.5)), 1, 1)
 
     sns.boxplot(
         data=df,
@@ -540,9 +530,7 @@ def plot_denoise_atomic_percentage_mae(
     max_y = float(df["abs_diff_atomic_percentage"].max())
     # Overlay mean ± std error bars and numeric MAE annotations per region.
     for idx, region_name in enumerate(regions):
-        vals = df.loc[
-            df["region"] == region_name, "abs_diff_atomic_percentage"
-        ].to_numpy(dtype=float)
+        vals = df.loc[df["region"] == region_name, "abs_diff_atomic_percentage"].to_numpy(dtype=float)
         if vals.size == 0:
             continue
         mean_val = float(np.mean(vals))

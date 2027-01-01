@@ -41,16 +41,12 @@ def resolve_active_search_keys(model_type: str, use_sw: bool) -> frozenset[str]:
     return frozenset(keys)
 
 
-def validate_model_mode_compatibility(
-    model_type: str, cfg: dict[str, Any], use_sw: bool
-) -> None:
+def validate_model_mode_compatibility(model_type: str, cfg: dict[str, Any], use_sw: bool) -> None:
     """Reject sliding window or energy channels for unsupported models."""
     validate_registered_model_capabilities(
         model_type,
         use_sliding_window=use_sw,
-        use_energy_input_channels=bool(
-            cfg.get("use_energy_input_channels", False)
-        ),
+        use_energy_input_channels=bool(cfg.get("use_energy_input_channels", False)),
     )
 
 
@@ -60,9 +56,7 @@ def partition_search_space(
     use_sw: bool,
 ) -> tuple[dict[str, Any], dict[str, list[Any]]]:
     """Validate search_space and split into 1-value fixed and >1 searched."""
-    validated = BayesianSearchSpaceConfig.model_validate(
-        raw_search_space
-    ).model_dump(exclude_none=True)
+    validated = BayesianSearchSpaceConfig.model_validate(raw_search_space).model_dump(exclude_none=True)
     active_keys = resolve_active_search_keys(model_type, use_sw)
 
     fixed_overrides: dict[str, Any] = {}
@@ -113,9 +107,7 @@ def canonicalize_hierarchy_params(
     use_film_on = bool(out.get("use_film", False))
     if "film_shortcut" not in locked and not (shortcut_on and use_film_on):
         out["film_shortcut"] = False
-    if "film_internal_layers" not in locked and not bool(
-        out.get("film_shortcut", False)
-    ):
+    if "film_internal_layers" not in locked and not bool(out.get("film_shortcut", False)):
         out["film_internal_layers"] = True
     if model_type is not None:
         canon_fn = get_model_registration(model_type).param_canonicalizer
@@ -131,9 +123,7 @@ def _freeze_param_value(val: Any) -> Any:
     if isinstance(val, list):
         return tuple(_freeze_param_value(v) for v in val)
     if isinstance(val, dict):
-        return tuple(
-            sorted((k, _freeze_param_value(v)) for k, v in val.items())
-        )
+        return tuple(sorted((k, _freeze_param_value(v)) for k, v in val.items()))
     return val
 
 
@@ -160,27 +150,18 @@ def canonical_param_key(
     return tuple((k, _freeze_param_value(canon.get(k))) for k in tracked_keys)
 
 
-def _check_sw_bounds(
-    trial_cfg: dict[str, Any], full_len: int
-) -> tuple[int, str | None]:
+def _check_sw_bounds(trial_cfg: dict[str, Any], full_len: int) -> tuple[int, str | None]:
     """Validate sliding window size and stride against full spectrum length."""
     seq_len = int(trial_cfg.get("window_size", 15))
     if seq_len < 3 or seq_len > full_len:
-        return seq_len, (
-            f"window_size ({seq_len}) must be between 3 and "
-            f"full_spectrum_length ({full_len})."
-        )
+        return seq_len, (f"window_size ({seq_len}) must be between 3 and full_spectrum_length ({full_len}).")
     stride = int(trial_cfg.get("stride", max(1, seq_len // 2)))
     if stride < 1 or stride > seq_len:
-        return seq_len, (
-            f"stride ({stride}) must be between 1 and window_size ({seq_len})."
-        )
+        return seq_len, (f"stride ({stride}) must be between 1 and window_size ({seq_len}).")
     return seq_len, None
 
 
-def _check_seq_len_constraints(
-    trial_cfg: dict[str, Any], full_len: int, use_sw: bool
-) -> tuple[int, str | None]:
+def _check_seq_len_constraints(trial_cfg: dict[str, Any], full_len: int, use_sw: bool) -> tuple[int, str | None]:
     """Check window, stride, kernel, and depth consistency."""
     if use_sw:
         seq_len, sw_err = _check_sw_bounds(trial_cfg, full_len)
@@ -190,22 +171,13 @@ def _check_seq_len_constraints(
         seq_len = full_len
 
     if "kernel_size" in trial_cfg and int(trial_cfg["kernel_size"]) > seq_len:
-        return seq_len, (
-            f"kernel_size ({trial_cfg['kernel_size']}) exceeds "
-            f"sequence length ({seq_len})."
-        )
+        return seq_len, (f"kernel_size ({trial_cfg['kernel_size']}) exceeds sequence length ({seq_len}).")
     if "kernel_sizes" in trial_cfg:
         max_k = max(int(k) for k in trial_cfg["kernel_sizes"])
         if max_k > seq_len:
-            return seq_len, (
-                f"max(kernel_sizes) ({max_k}) exceeds "
-                f"sequence length ({seq_len})."
-            )
+            return seq_len, (f"max(kernel_sizes) ({max_k}) exceeds sequence length ({seq_len}).")
     if "depth" in trial_cfg and (2 ** int(trial_cfg["depth"])) > seq_len:
-        return seq_len, (
-            f"2**depth ({2 ** int(trial_cfg['depth'])}) exceeds "
-            f"sequence length ({seq_len})."
-        )
+        return seq_len, (f"2**depth ({2 ** int(trial_cfg['depth'])}) exceeds sequence length ({seq_len}).")
     return seq_len, None
 
 
@@ -217,25 +189,19 @@ def _check_lr_constraints(trial_cfg: dict[str, Any]) -> str | None:
     min_lr = float(trial_cfg["min_learning_rate"])
     if lr < min_lr:
         return f"learning_rate ({lr}) < min_learning_rate ({min_lr})."
-    if bool(trial_cfg.get("film_shortcut", False)):
+    if bool(trial_cfg.get("use_film", False)) or bool(trial_cfg.get("film_shortcut", False)):
         rel_lr = float(trial_cfg.get("relative_learning_rate", 0.1))
         if lr * rel_lr < min_lr:
-            return (
-                f"shortcut_lr ({lr * rel_lr}) < min_learning_rate ({min_lr})."
-            )
+            return f"film_lr ({lr * rel_lr}) < min_learning_rate ({min_lr})."
     return None
 
 
-def _check_1homo_constraints(
-    trial_cfg: dict[str, Any], model_type: str
-) -> str | None:
+def _check_1homo_constraints(trial_cfg: dict[str, Any], model_type: str) -> str | None:
     """Validate 1-homogeneity batch-norm and stoichiometry FiLM guards."""
     spec = get_model_registration(model_type).spec
     if not spec.is_1homo:
         return None
-    if spec.uses_conv_batch_norm_flag and bool(
-        trial_cfg.get("use_batch_norm", False)
-    ):
+    if spec.uses_conv_batch_norm_flag and bool(trial_cfg.get("use_batch_norm", False)):
         return f"{model_type} forbids use_batch_norm=True."
     if bool(trial_cfg.get("use_film", False)) and (
         bool(trial_cfg.get("encode_relative_intensity", False))
@@ -250,9 +216,7 @@ def _check_1homo_constraints(
     return None
 
 
-def _check_shortcut_and_1homo_constraints(
-    trial_cfg: dict[str, Any], model_type: str
-) -> str | None:
+def _check_shortcut_and_1homo_constraints(trial_cfg: dict[str, Any], model_type: str) -> str | None:
     """Check film_shortcut prerequisites and 1-homogeneity trial guards."""
     if bool(trial_cfg.get("film_shortcut", False)):
         if not bool(trial_cfg.get("shortcut", True)):
@@ -377,9 +341,7 @@ def encode_choice_parameter(
     return _encode_float_choice(name, values)
 
 
-def _bool_spec(
-    name: str, values: list[bool], dependents: dict[Any, list[str]] | None = None
-) -> dict[str, Any]:
+def _bool_spec(name: str, values: list[bool], dependents: dict[Any, list[str]] | None = None) -> dict[str, Any]:
     """Build a boolean Ax ChoiceParameter with optional dependents."""
     spec: dict[str, Any] = {
         "name": name,
@@ -417,9 +379,7 @@ def _resolve_hierarchy_values(
     return resolved
 
 
-def _build_paired_root_spec(
-    sc_vals: list[bool], uf_vals: list[bool], child: str
-) -> dict[str, Any]:
+def _build_paired_root_spec(sc_vals: list[bool], uf_vals: list[bool], child: str) -> dict[str, Any]:
     """Construct combined (shortcut, use_film) root ChoiceParameter spec."""
     pair_vals = [_PAIR_LABELS[(s, u)] for s in sc_vals for u in uf_vals]
     spec: dict[str, Any] = {
@@ -435,9 +395,7 @@ def _build_paired_root_spec(
     return spec
 
 
-def _single_root_deps(
-    other_searched: bool, other_vals: list[bool], child: str | None
-) -> dict[bool, list[str]] | None:
+def _single_root_deps(other_searched: bool, other_vals: list[bool], child: str | None) -> dict[bool, list[str]] | None:
     """Return dependent child mapping for an independent boolean root node."""
     if not other_searched and other_vals == [True] and child is not None:
         return {True: [child]}
@@ -464,9 +422,7 @@ def _attach_pair_or_independent_roots(
     return False
 
 
-def _resolve_root_child_name(
-    fs_active: bool, fi_active: bool, fs_vals: list[bool]
-) -> str | None:
+def _resolve_root_child_name(fs_active: bool, fi_active: bool, fs_vals: list[bool]) -> str | None:
     """Determine first dependent child attached beneath root FiLM flags."""
     if fs_active:
         return "film_shortcut"
@@ -545,9 +501,7 @@ def _make_hierarchy_codecs(
             canon_defaults=canon_defaults,
             model_type=model_type,
         )
-        encoded: dict[str, Any] = {
-            k: enc_fn(canon[k]) for k, enc_fn in encoders.items()
-        }
+        encoded: dict[str, Any] = {k: enc_fn(canon[k]) for k, enc_fn in encoders.items()}
         sc_val = bool(canon.get("shortcut", h_meta["sc_default"]))
         uf_val = bool(canon.get("use_film", h_meta["uf_default"]))
         if h_meta["use_pair"]:
@@ -583,17 +537,11 @@ def _populate_hierarchy_encoded(
     _attach_independent_root_values(encoded, sc_val, uf_val, h_meta)
     if not (sc_val and uf_val):
         return encoded
-    fs_val = (
-        bool(canon.get("film_shortcut", False))
-        if h_meta["fs_active"]
-        else (h_meta["fs_vals"] == [True])
-    )
+    fs_val = bool(canon.get("film_shortcut", False)) if h_meta["fs_active"] else (h_meta["fs_vals"] == [True])
     if h_meta["fs_active"]:
         encoded["film_shortcut"] = fs_val
     if h_meta["fi_active"] and fs_val:
-        encoded["film_internal_layers"] = bool(
-            canon.get("film_internal_layers", True)
-        )
+        encoded["film_internal_layers"] = bool(canon.get("film_internal_layers", True))
     return encoded
 
 
@@ -621,13 +569,9 @@ def build_ax_search_space(
         decoders[name] = dec_fn
         encoders[name] = enc_fn
 
-    h_info = _resolve_hierarchy_values(
-        base_cfg, fixed_overrides, searched_candidates
-    )
+    h_info = _resolve_hierarchy_values(base_cfg, fixed_overrides, searched_candidates)
     h_meta = _attach_hierarchy_nodes(parameters, h_info)
-    canon_defaults = build_canonical_defaults(
-        base_cfg, fixed_overrides, searched_candidates, model_type=model_type
-    )
+    canon_defaults = build_canonical_defaults(base_cfg, fixed_overrides, searched_candidates, model_type=model_type)
     decode_fn, encode_fn = _make_hierarchy_codecs(
         h_meta,
         decoders,
@@ -649,9 +593,7 @@ def enumerate_valid_combinations(
 ) -> tuple[list[dict[str, Any]], int, int]:
     """Enumerate distinct canonical valid combinations and return counts."""
     fixed_keys = frozenset(fixed_overrides.keys())
-    canon_defaults = build_canonical_defaults(
-        base_cfg, fixed_overrides, searched_candidates, model_type=model_type
-    )
+    canon_defaults = build_canonical_defaults(base_cfg, fixed_overrides, searched_candidates, model_type=model_type)
     if not searched_candidates:
         merged = canonicalize_hierarchy_params(
             {**base_cfg, **fixed_overrides},
@@ -679,9 +621,7 @@ def enumerate_valid_combinations(
             canon_defaults=canon_defaults,
             model_type=model_type,
         )
-        key = canonical_param_key(
-            canon_params, tracked_keys, already_canonical=True
-        )
+        key = canonical_param_key(canon_params, tracked_keys, already_canonical=True)
         if key in seen_canon:
             continue
         seen_canon.add(key)
@@ -711,11 +651,7 @@ def pick_unseen_valid_combo(
 ) -> dict[str, Any] | None:
     """Select a random unseen valid parameter dict, or None if exhausted."""
     if space_ctx.pool_keys is not None:
-        unseen = [
-            p
-            for p, k in zip(valid_pool, space_ctx.pool_keys, strict=True)
-            if k not in seen_keys
-        ]
+        unseen = [p for p, k in zip(valid_pool, space_ctx.pool_keys, strict=True) if k not in seen_keys]
     else:
         unseen = [
             p

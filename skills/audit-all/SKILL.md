@@ -32,6 +32,7 @@ Run the bundled deterministic orchestrator [audit_all.py](./scripts/audit_all.py
 | `skill-tests:audit-package-dependency` | `unittest discover -s skills/audit-package-dependency/tests` | Self-tests for dependency checker and analyzer |
 | `skill-tests:audit-test-suite` | `unittest discover -s skills/audit-test-suite/tests` | Self-tests for test-suite audit |
 | `skill-tests:audit-all` | `unittest discover -s skills/audit-all/tests` | Self-tests for this gate runner |
+| `skill-tests:visualize-model-architecture` | `unittest discover -s skills/visualize-model-architecture/tests` | Self-tests for model schematic generator |
 | `fitness-tests` (default) | `unittest tests/contracts/test_pipeline_contracts.py tests/scientific/test_scientific_fitness.py` | Stage immutability, plot independence, and pinned scientific baselines |
 | `full-tests` (`--full`) | `unittest discover -s tests -t .` | Full repository unit test suite |
 

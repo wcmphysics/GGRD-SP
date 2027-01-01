@@ -32,18 +32,14 @@ def resolve_wavelet_config(config: dict[str, Any] | None) -> dict[str, Any]:
     try:
         pywt.Wavelet(str(cfg["wavelet_name"]))
     except ValueError as exc:
-        raise ValueError(
-            f"Invalid wavelet_name={cfg['wavelet_name']!r}: {exc}"
-        ) from exc
+        raise ValueError(f"Invalid wavelet_name={cfg['wavelet_name']!r}: {exc}") from exc
     return cfg
 
 
 def estimate_mad_noise_sigma(finest_detail_coeffs: np.ndarray) -> float:
     """Estimate noise std from finest wavelet detail coefficients via MAD."""
     median_val = float(np.median(finest_detail_coeffs))
-    median_abs_deviation = float(
-        np.median(np.abs(finest_detail_coeffs - median_val))
-    )
+    median_abs_deviation = float(np.median(np.abs(finest_detail_coeffs - median_val)))
     return median_abs_deviation / 0.6745
 
 
@@ -58,18 +54,14 @@ def compute_level_threshold(
     if estimated_noise_sigma <= 0.0:
         return 0.0
     if threshold_rule == "universal":
-        base_threshold = estimated_noise_sigma * math.sqrt(
-            2.0 * math.log(max(num_points, 2))
-        )
+        base_threshold = estimated_noise_sigma * math.sqrt(2.0 * math.log(max(num_points, 2)))
     else:
         detail_variance = float(np.mean(detail_coeffs**2))
         signal_variance = max(detail_variance - estimated_noise_sigma**2, 0.0)
         if signal_variance <= 1e-16:
             base_threshold = float(np.max(np.abs(detail_coeffs)))
         else:
-            base_threshold = (estimated_noise_sigma**2) / math.sqrt(
-                signal_variance
-            )
+            base_threshold = (estimated_noise_sigma**2) / math.sqrt(signal_variance)
     return float(threshold_scale * base_threshold)
 
 
@@ -88,15 +80,11 @@ def _denoise_stationary_wavelet(
         pad_total += divisor
     pad_left = pad_total // 2
     pad_right = pad_total - pad_left
-    padded_intensity = np.pad(
-        intensity_arr, (pad_left, pad_right), mode="symmetric"
-    )
+    padded_intensity = np.pad(intensity_arr, (pad_left, pad_right), mode="symmetric")
     max_swt_level = pywt.swt_max_level(padded_intensity.size)
     effective_level = min(requested_level, max(1, max_swt_level))
 
-    swt_coeffs = pywt.swt(
-        padded_intensity, wavelet_object, level=effective_level
-    )
+    swt_coeffs = pywt.swt(padded_intensity, wavelet_object, level=effective_level)
     finest_detail_coeffs = swt_coeffs[-1][1]
     estimated_noise_sigma = estimate_mad_noise_sigma(finest_detail_coeffs)
 
@@ -117,9 +105,7 @@ def _denoise_stationary_wavelet(
         thresholded_coeffs.append((approx_coeffs, shrunk_detail))
 
     reconstructed = pywt.iswt(thresholded_coeffs, wavelet_object)
-    denoised_signal = np.asarray(
-        reconstructed[pad_left : pad_left + num_points], dtype=np.float64
-    )
+    denoised_signal = np.asarray(reconstructed[pad_left : pad_left + num_points], dtype=np.float64)
     return denoised_signal, effective_level
 
 
@@ -159,9 +145,7 @@ def _denoise_discrete_wavelet(
         )
         thresholded_coeffs.append(shrunk_detail)
 
-    reconstructed = pywt.waverec(
-        thresholded_coeffs, wavelet_object, mode=cfg["boundary_mode"]
-    )
+    reconstructed = pywt.waverec(thresholded_coeffs, wavelet_object, mode=cfg["boundary_mode"])
     denoised_signal = np.asarray(reconstructed[:num_points], dtype=np.float64)
     return denoised_signal, effective_level
 
@@ -199,17 +183,11 @@ def denoise_spectrum_wavelet(
     wavelet_object = pywt.Wavelet(str(cfg["wavelet_name"]))
 
     if cfg["transform_type"] == "stationary":
-        denoised_signal, effective_level = _denoise_stationary_wavelet(
-            intensity_arr, wavelet_object, cfg
-        )
+        denoised_signal, effective_level = _denoise_stationary_wavelet(intensity_arr, wavelet_object, cfg)
     else:
-        denoised_signal, effective_level = _denoise_discrete_wavelet(
-            intensity_arr, wavelet_object, cfg
-        )
+        denoised_signal, effective_level = _denoise_discrete_wavelet(intensity_arr, wavelet_object, cfg)
 
-    confidence_curve, noise_sigma, snr = summarize_denoised_spectrum(
-        intensity_arr, denoised_signal, cfg
-    )
+    confidence_curve, noise_sigma, snr = summarize_denoised_spectrum(intensity_arr, denoised_signal, cfg)
     coarse_scale_ev = float((2**effective_level) * point_spacing)
     return (
         denoised_signal,
@@ -244,6 +222,4 @@ def denoise_batch_wavelet(
         summary_metrics (B, 3)).
     """
     cfg = resolve_wavelet_config(config)
-    return run_batch_denoise(
-        denoise_spectrum_wavelet, intensities, energies, metas, cfg
-    )
+    return run_batch_denoise(denoise_spectrum_wavelet, intensities, energies, metas, cfg)

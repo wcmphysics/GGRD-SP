@@ -55,28 +55,24 @@ class TestSlidingWindowPipeline(unittest.TestCase):
         }
         for model_type, fixed in configs.items():
             with self.subTest(model_type=model_type):
-                _, valid, _ = enumerate_valid_combinations(
-                    {}, fixed, {}, model_type, 100, False
-                )
+                _, valid, _ = enumerate_valid_combinations({}, fixed, {}, model_type, 100, False)
                 self.assertEqual(valid, 1)
                 with self.assertRaises(ValueError):
-                    enumerate_valid_combinations(
-                        {}, fixed, {}, model_type, 100, True
-                    )
+                    enumerate_valid_combinations({}, fixed, {}, model_type, 100, True)
 
     def test_numpy_spectra_with_different_lengths_use_validation_fallback(self) -> None:
         """Reconstruct heterogeneous NumPy spectra through identity inference."""
         spectra = [np.arange(1, length + 1, dtype=np.float32) for length in (8, 9)]
         dataset = [{"x": spectrum[None, :], "y": spectrum[None, :]} for spectrum in spectra]
         loss = evaluate_sliding_window(
-            torch.nn.Identity(), dataset,
+            torch.nn.Identity(),
+            dataset,
             config={"window_size": 3, "stride": 2},
         )
         self.assertAlmostEqual(loss, 0.0)
 
     def test_spectrum_patch_dataset_and_reconstruction(self) -> None:
-        """Verify patch dataset slicing, window prediction, and reconstruction.
-        """
+        """Verify patch dataset slicing, window prediction, and reconstruction."""
         patch_ds = SpectrumPatchDataset(self.train_ds, window_size=15, stride=5)
         self.assertGreater(len(patch_ds), len(self.train_ds))
         self.assertEqual(patch_ds[0]["x"].shape, (1, 15))
@@ -135,9 +131,7 @@ class TestSlidingWindowPipeline(unittest.TestCase):
 
         # 1. Numerical parity against sample-by-sample
         eval_cfg = {"window_size": 15, "stride": 5, "batch_size": 4}
-        loss_vec = evaluate_sliding_window(
-            model=model, full_val_dataset=self.val_ds, criterion=crit, config=eval_cfg
-        )
+        loss_vec = evaluate_sliding_window(model=model, full_val_dataset=self.val_ds, criterion=crit, config=eval_cfg)
 
         # Compute sample-by-sample manually
         total_sample = 0.0
@@ -244,9 +238,7 @@ class TestSlidingWindowPipeline(unittest.TestCase):
 
         # 1. Vectorized spectra prediction parity
         vec_pred = predict_sliding_window_spectra(model, rx, config=cfg)
-        seq_pred = np.vstack(
-            [predict_sliding_window_spectrum(model, x, config=cfg) for x in rx]
-        )
+        seq_pred = np.vstack([predict_sliding_window_spectrum(model, x, config=cfg) for x in rx])
         np.testing.assert_allclose(vec_pred, seq_pred, rtol=1e-5, atol=1e-6)
 
         # 2. Public predict_spectra parity with TrainedModelEntry
@@ -277,9 +269,7 @@ class TestSlidingWindowPipeline(unittest.TestCase):
                 "clamp_non_negative": True,
             },
         )
-        np.testing.assert_allclose(
-            pred_bundle.ary_intensity, seq_pred, rtol=1e-5, atol=1e-6
-        )
+        np.testing.assert_allclose(pred_bundle.ary_intensity, seq_pred, rtol=1e-5, atol=1e-6)
 
     def test_sliding_window_vectorized_parity_with_energy(self) -> None:
         """Verify vectorized SW prediction/eval parity with energy input."""
@@ -312,12 +302,7 @@ class TestSlidingWindowPipeline(unittest.TestCase):
         sw_cfg = {"window_size": 12, "stride": 4, "clamp_non_negative": True}
         vec = predict_sliding_window_spectra(model, x, config=sw_cfg, energy=e)
         seq = np.vstack(
-            [
-                predict_sliding_window_spectrum(
-                    model, x[i], config=sw_cfg, energy=e[i]
-                )
-                for i in range(len(x))
-            ]
+            [predict_sliding_window_spectrum(model, x[i], config=sw_cfg, energy=e[i]) for i in range(len(x))]
         )
         np.testing.assert_allclose(vec, seq, rtol=1e-5, atol=1e-6)
         df_meta = pd.DataFrame(
@@ -342,14 +327,10 @@ class TestSlidingWindowPipeline(unittest.TestCase):
                 "clamp_non_negative": True,
             },
         )
-        np.testing.assert_allclose(
-            pred_bundle.ary_intensity, seq, rtol=1e-5, atol=1e-6
-        )
+        np.testing.assert_allclose(pred_bundle.ary_intensity, seq, rtol=1e-5, atol=1e-6)
         crit = SpectralLoss({"l2_weight": 0.0})
         loss_full = evaluate_sliding_window(model, ds, crit, sw_cfg)
-        loss_sub = evaluate_sliding_window(
-            model, Subset(ds, list(range(len(ds)))), crit, sw_cfg
-        )
+        loss_sub = evaluate_sliding_window(model, Subset(ds, list(range(len(ds)))), crit, sw_cfg)
         self.assertAlmostEqual(loss_full, loss_sub, places=6)
 
     def test_vectorized_film_sw_eval_parity(self) -> None:
@@ -412,19 +393,13 @@ class TestSlidingWindowPipeline(unittest.TestCase):
         crit = SpectralLoss({"w_mse": 1.0, "l2_weight": 0.0})
         eval_cfg = {"window_size": 12, "stride": 5, "batch_size": 4}
         loss_vec = evaluate_sliding_window(model, ds, crit, config=eval_cfg)
-        loss_seq = evaluate_sliding_window_sample_by_sample(
-            model, ds, crit, eval_cfg
-        )
+        loss_seq = evaluate_sliding_window_sample_by_sample(model, ds, crit, eval_cfg)
         self.assertAlmostEqual(loss_vec, loss_seq, places=5)
 
         # Energy-conditioned SW inference must fail early when energy is None.
-        energy_model = ResNet1D(
-            12, config={**film_cfg, "film_shortcut": False}
-        )
+        energy_model = ResNet1D(12, config={**film_cfg, "film_shortcut": False})
         with self.assertRaisesRegex(ValueError, "energy"):
-            predict_sliding_window_spectra(
-                energy_model, x_arr, config=eval_cfg, energy=None
-            )
+            predict_sliding_window_spectra(energy_model, x_arr, config=eval_cfg, energy=None)
 
     def test_spectrum_pair_energy_bounds_caching(self) -> None:
         """Verify cached energy_bounds matches endpoints, single-pt, empty."""
@@ -439,9 +414,7 @@ class TestSlidingWindowPipeline(unittest.TestCase):
         )
         ds = SpectrumPairDataset(x, x, energy=e)
         self.assertIsNotNone(ds.energy_bounds)
-        np.testing.assert_allclose(
-            ds[1]["energy_bounds"].numpy(), np.array([20.0, 28.0], dtype=np.float32)
-        )
+        np.testing.assert_allclose(ds[1]["energy_bounds"].numpy(), np.array([20.0, 28.0], dtype=np.float32))
 
         ds_single = SpectrumPairDataset(
             np.ones((2, 1), dtype=np.float32),
@@ -494,11 +467,8 @@ class TestSlidingWindowPipeline(unittest.TestCase):
             },
         )
         with self.assertRaises(ValueError):
-            evaluate_sliding_window(
-                model, ds_no_e, SpectralLoss(), {"window_size": 8, "stride": 4}
-            )
+            evaluate_sliding_window(model, ds_no_e, SpectralLoss(), {"window_size": 8, "stride": 4})
 
 
 if __name__ == "__main__":
     unittest.main()
-

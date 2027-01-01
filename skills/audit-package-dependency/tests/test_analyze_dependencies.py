@@ -25,11 +25,13 @@ class DependencyScannerTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.rules = {"tiers": [
-            {"pattern": "^main$", "tier": 0, "label": "Entry"},
-            {"pattern": "^domain($|\\.)", "tier": 1, "label": "Domain"},
-            {"pattern": "^shared($|\\.)", "tier": 3, "label": "Shared"},
-        ]}
+        self.rules = {
+            "tiers": [
+                {"pattern": "^main$", "tier": 0, "label": "Entry"},
+                {"pattern": "^domain($|\\.)", "tier": 1, "label": "Domain"},
+                {"pattern": "^shared($|\\.)", "tier": 3, "label": "Shared"},
+            ]
+        }
 
     def write(self, path: str, content: str) -> None:
         """Write a fixture source file."""
@@ -52,8 +54,11 @@ class DependencyScannerTests(unittest.TestCase):
 
     def test_shadowing_external_and_unknown_dependencies(self) -> None:
         """Avoid resolving shadowed names and flag missing local modules."""
-        self.write("main.py", "import domain.missing\nfrom domain import run\nimport math\n"
-                   "def invoke(run):\n    run()\n    math.sqrt(4)\n")
+        self.write(
+            "main.py",
+            "import domain.missing\nfrom domain import run\nimport math\n"
+            "def invoke(run):\n    run()\n    math.sqrt(4)\n",
+        )
         self.write("domain/__init__.py", "def run():\n    pass\n")
         graph = scanner.analyze(self.root, self.rules)
         edges = {(edge["source"], edge["target"]): edge for edge in graph["edges"]}
@@ -82,8 +87,10 @@ class DependencyScannerTests(unittest.TestCase):
         self.rules["tiers"].append({"pattern": "^peer$", "tier": 1, "label": "Peer"})
         graph = scanner.analyze(self.root, self.rules)
         statuses = {edge["target"]: edge["status"] for edge in graph["edges"]}
-        self.assertEqual(statuses, {"domain.b": "allowed", "peer": "violation", "main": "violation",
-                                    "shared": "allowed", "other": "warning"})
+        self.assertEqual(
+            statuses,
+            {"domain.b": "allowed", "peer": "violation", "main": "violation", "shared": "allowed", "other": "warning"},
+        )
 
     def test_intra_package_cycle_is_violation(self) -> None:
         """Flag intra-package module imports that participate in a cycle."""
@@ -118,11 +125,13 @@ class DependencyScannerTests(unittest.TestCase):
 
     def test_classify_package_ignores_init_and_submodule_only_rules(self) -> None:
         """Assign one tier per package using only the top-level package name."""
-        rules = {"tiers": [
-            {"pattern": "__init__$", "tier": 0, "label": "Init"},
-            {"pattern": "^schemas($|\\.)", "tier": 3, "label": "Schemas"},
-            {"pattern": "^pkg\\.a$", "tier": 1, "label": "A"},
-        ]}
+        rules = {
+            "tiers": [
+                {"pattern": "__init__$", "tier": 0, "label": "Init"},
+                {"pattern": "^schemas($|\\.)", "tier": 3, "label": "Schemas"},
+                {"pattern": "^pkg\\.a$", "tier": 1, "label": "A"},
+            ]
+        }
         self.assertEqual(scanner.classify_package("schemas.types", rules), (3, "Schemas"))
         self.assertEqual(scanner.classify_package("pkg.a", rules), (None, "Unclassified"))
 
@@ -156,9 +165,18 @@ class DependencyScannerTests(unittest.TestCase):
         self.write("main.py", "import shared\n")
         self.write("shared.py", "")
         self.write("rules.json", json.dumps(self.rules))
-        command = [sys.executable, str(SKILL / "scripts" / "analyze_dependencies.py"),
-                   "--root", str(self.root), "--rules", str(self.root / "rules.json"),
-                   "--json", str(self.root / "graph.json"), "--html", str(self.root / "graph.html")]
+        command = [
+            sys.executable,
+            str(SKILL / "scripts" / "analyze_dependencies.py"),
+            "--root",
+            str(self.root),
+            "--rules",
+            str(self.root / "rules.json"),
+            "--json",
+            str(self.root / "graph.json"),
+            "--html",
+            str(self.root / "graph.html"),
+        ]
         result = subprocess.run(command, check=True, capture_output=True, text=True)
         self.assertIn("allowed", result.stdout)
         self.assertEqual(json.loads((self.root / "graph.json").read_text(encoding="utf-8"))["version"], 1)
@@ -185,9 +203,16 @@ class DependencyScannerTests(unittest.TestCase):
         self.write("main.py", "")
         self.write("rules.json", json.dumps(self.rules))
         self.write("graph.json", "original")
-        command = [sys.executable, str(SKILL / "scripts" / "analyze_dependencies.py"),
-                   "--root", str(self.root), "--rules", str(self.root / "rules.json"),
-                   "--json", str(self.root / "graph.json")]
+        command = [
+            sys.executable,
+            str(SKILL / "scripts" / "analyze_dependencies.py"),
+            "--root",
+            str(self.root),
+            "--rules",
+            str(self.root / "rules.json"),
+            "--json",
+            str(self.root / "graph.json"),
+        ]
         result = subprocess.run(command, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((self.root / "graph.json").read_text(encoding="utf-8"), "original")

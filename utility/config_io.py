@@ -32,30 +32,35 @@ REPLACE_DICT_PATHS: frozenset[tuple[str, ...]] = frozenset(
 )
 
 
+_YAML_CACHE: dict[tuple[Path, int], dict[str, Any]] = {}
+
+
 def load_yaml(file_path: str | Path) -> dict[str, Any]:
-    """Load and validate a YAML configuration file."""
+    """Load and validate a YAML configuration file with mtime-keyed cache."""
     path = Path(file_path)
     if not path.is_file():
         raise FileNotFoundError(
-            f"Configuration file not found: '{os.path.abspath(path)}'. "
-            "Please ensure the file exists."
+            f"Configuration file not found: '{os.path.abspath(path)}'. Please ensure the file exists."
         )
+
+    resolved = path.resolve()
+    mtime_ns = resolved.stat().st_mtime_ns
+    cache_key = (resolved, mtime_ns)
+    cached = _YAML_CACHE.get(cache_key)
+    if cached is not None:
+        return copy.deepcopy(cached)
 
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(resolved, encoding="utf-8") as f:
             content = yaml.safe_load(f)
     except Exception as exc:
-        raise ValueError(
-            f"Failed to parse YAML configuration file '{path}': {exc}"
-        ) from exc
+        raise ValueError(f"Failed to parse YAML configuration file '{path}': {exc}") from exc
 
     if not isinstance(content, dict):
-        raise ValueError(
-            f"Configuration file '{path}' must parse to a dictionary, "
-            f"got {type(content).__name__}."
-        )
+        raise ValueError(f"Configuration file '{path}' must parse to a dictionary, got {type(content).__name__}.")
 
-    return content
+    _YAML_CACHE[cache_key] = copy.deepcopy(content)
+    return copy.deepcopy(content)
 
 
 def merge_subdict_defaults(
@@ -81,11 +86,7 @@ def deep_merge_override(
     merged = copy.deepcopy(base)
     for key, val in override.items():
         next_path = (*path, str(key))
-        if (
-            isinstance(val, dict)
-            and isinstance(merged.get(key), dict)
-            and next_path not in REPLACE_DICT_PATHS
-        ):
+        if isinstance(val, dict) and isinstance(merged.get(key), dict) and next_path not in REPLACE_DICT_PATHS:
             merged[key] = deep_merge_override(merged[key], val, next_path)
         else:
             merged[key] = copy.deepcopy(val)
@@ -117,27 +118,20 @@ def load_model_yaml(
     ref_path = Path(parent_ref.strip())
     if ref_path.is_absolute():
         raise ValueError(
-            f"Model YAML '{path}' 'extends' must be relative to "
-            f"'{path.parent}', got absolute path {parent_ref!r}."
+            f"Model YAML '{path}' 'extends' must be relative to '{path.parent}', got absolute path {parent_ref!r}."
         )
     parent_path = (path.parent / ref_path).resolve()
     if not parent_path.is_relative_to(path.parent):
-        raise ValueError(
-            f"Model YAML '{path}' 'extends' escapes '{path.parent}': "
-            f"{parent_ref!r}."
-        )
+        raise ValueError(f"Model YAML '{path}' 'extends' escapes '{path.parent}': {parent_ref!r}.")
     if not parent_path.is_file():
         raise FileNotFoundError(
-            f"Parent model YAML '{parent_path}' referenced by 'extends: "
-            f"{parent_ref}' in '{path}' was not found."
+            f"Parent model YAML '{parent_path}' referenced by 'extends: {parent_ref}' in '{path}' was not found."
         )
     parent_cfg = load_model_yaml(parent_path, _seen=(*_seen, path))
     return deep_merge_override(parent_cfg, model_cfg)
 
 
-def _resolve_candidate_file(
-    file_name: str, config_dir: str | Path | None = None
-) -> Path | None:
+def _resolve_candidate_file(file_name: str, config_dir: str | Path | None = None) -> Path | None:
     """Find first existing file in config_dir or DEFAULT_CONFIG_DIR."""
     candidates: list[Path] = []
     if config_dir is not None:
@@ -179,11 +173,7 @@ def _apply_model_subdict(
         return
     if override:
         existing = container.get(key)
-        container[key] = (
-            deep_merge_override(existing, sub)
-            if isinstance(existing, dict)
-            else copy.deepcopy(sub)
-        )
+        container[key] = deep_merge_override(existing, sub) if isinstance(existing, dict) else copy.deepcopy(sub)
         return
     merge_subdict_defaults(container, key, sub)
 
@@ -198,22 +188,16 @@ def _merge_model_sections(
     training = raw_config.setdefault("training", {})
     if isinstance(training, dict):
         for sub_key in ("train_config", "region_configs"):
-            _apply_model_subdict(
-                training, sub_key, model_raw.get(sub_key), override=override
-            )
+            _apply_model_subdict(training, sub_key, model_raw.get(sub_key), override=override)
 
     model_bo = model_raw.get("bayesian_opt")
     _apply_model_subdict(raw_config, "bayesian_opt", model_bo, override=override)
     if not override and isinstance(model_bo, dict):
         bo_dest = raw_config.get("bayesian_opt")
         if isinstance(bo_dest, dict):
-            merge_subdict_defaults(
-                bo_dest, "search_space", model_bo.get("search_space")
-            )
+            merge_subdict_defaults(bo_dest, "search_space", model_bo.get("search_space"))
 
-    _apply_model_subdict(
-        raw_config, "film", model_raw.get("film"), override=override
-    )
+    _apply_model_subdict(raw_config, "film", model_raw.get("film"), override=override)
 
 
 def merge_dedicated_model_config(
@@ -221,6 +205,7 @@ def merge_dedicated_model_config(
     config_dir: str | Path | None = None,
     *,
     override: bool = False,
+    base_cfg: dict[str, Any] | None = None,
 ) -> None:
     """Merge dedicated per-model YAML configuration defaults into raw config."""
     global_cfg = raw_config.get("global", {})
@@ -228,22 +213,19 @@ def merge_dedicated_model_config(
         return
     model_type = str(global_cfg.get("model_type", "resnet")).lower()
     config_file_name = MODEL_CONFIG_MAP.get(model_type)
-    model_path = (
-        _resolve_candidate_file(config_file_name, config_dir)
-        if config_file_name
-        else None
-    )
+    model_path = _resolve_candidate_file(config_file_name, config_dir) if config_file_name else None
     if model_path is None:
         return
 
-    _merge_model_sections(
-        raw_config, load_model_yaml(model_path), override=override
-    )
+    _merge_model_sections(raw_config, load_model_yaml(model_path), override=override)
     if not override:
-        base_yaml_path = _resolve_candidate_file("config.yaml", config_dir)
-        if base_yaml_path is not None:
-            base_cfg = load_yaml(base_yaml_path)
-            merge_subdict_defaults(raw_config, "film", base_cfg.get("film"))
+        resolved_base = base_cfg
+        if resolved_base is None:
+            base_yaml_path = _resolve_candidate_file("config.yaml", config_dir)
+            if base_yaml_path is not None:
+                resolved_base = load_yaml(base_yaml_path)
+        if resolved_base is not None:
+            merge_subdict_defaults(raw_config, "film", resolved_base.get("film"))
 
 
 def backfill_stage_and_model_defaults(
@@ -315,18 +297,12 @@ def scope_active_data_generation_catalog(
     subj_recipes = data_gen.get("subject_recipes")
     if not isinstance(subj_recipes, dict) or not subj_recipes:
         return
-    active_subjs, active_recipes = _collect_active_catalog_keys(
-        subj_recipes, overlay_raw
-    )
+    active_subjs, active_recipes = _collect_active_catalog_keys(subj_recipes, overlay_raw)
     subj_catalog = (
-        raw_config.get("subjects")
-        if isinstance(raw_config.get("subjects"), dict)
-        else data_gen.get("subjects")
+        raw_config.get("subjects") if isinstance(raw_config.get("subjects"), dict) else data_gen.get("subjects")
     )
     _validate_active_catalog_keys(subj_catalog, active_subjs, "subject")
-    filtered_recipes = _filter_catalog_section(
-        data_gen.get("recipes"), active_recipes, "recipe"
-    )
+    filtered_recipes = _filter_catalog_section(data_gen.get("recipes"), active_recipes, "recipe")
     if filtered_recipes is not None:
         data_gen["recipes"] = filtered_recipes
 
@@ -339,18 +315,11 @@ def load_layered_raw_config(
     target_path = Path(file_path)
     raw_target = load_yaml(target_path)
 
-    in_experiments_dir = target_path.resolve().is_relative_to(
-        DEFAULT_EXPERIMENTS_DIR.resolve()
-    )
+    in_experiments_dir = target_path.resolve().is_relative_to(DEFAULT_EXPERIMENTS_DIR.resolve())
     resolved_base_dir: Path | None = (
         Path(base_dir)
         if base_dir is not None
-        else (
-            DEFAULT_CONFIG_DIR
-            if in_experiments_dir
-            and (DEFAULT_CONFIG_DIR / "config.yaml").is_file()
-            else None
-        )
+        else (DEFAULT_CONFIG_DIR if in_experiments_dir and (DEFAULT_CONFIG_DIR / "config.yaml").is_file() else None)
     )
 
     if resolved_base_dir is not None:
@@ -360,29 +329,22 @@ def load_layered_raw_config(
             merge_stage_configs(merged, resolved_base_dir)
             overlay_global = raw_target.get("global")
             if isinstance(overlay_global, dict) and "model_type" in overlay_global:
-                merged.setdefault("global", {})["model_type"] = overlay_global[
-                    "model_type"
-                ]
-            merge_dedicated_model_config(
-                merged, resolved_base_dir, override=True
-            )
+                merged.setdefault("global", {})["model_type"] = overlay_global["model_type"]
+            merge_dedicated_model_config(merged, resolved_base_dir, override=True)
             merged = deep_merge_override(merged, raw_target)
             scope_active_data_generation_catalog(merged, raw_target)
             return merged, resolved_base_dir
 
     effective_dir = target_path.parent
-    is_base_config = (
-        target_path.resolve()
-        == (DEFAULT_CONFIG_DIR / "config.yaml").resolve()
-        or (
-            resolved_base_dir is not None
-            and (resolved_base_dir / "config.yaml").resolve()
-            == target_path.resolve()
-        )
+    is_base_config = target_path.resolve() == (DEFAULT_CONFIG_DIR / "config.yaml").resolve() or (
+        resolved_base_dir is not None and (resolved_base_dir / "config.yaml").resolve() == target_path.resolve()
     )
     merge_stage_configs(raw_target, effective_dir)
     merge_dedicated_model_config(
-        raw_target, effective_dir, override=is_base_config
+        raw_target,
+        effective_dir,
+        override=is_base_config,
+        base_cfg=raw_target if is_base_config else None,
     )
     scope_active_data_generation_catalog(raw_target, {})
     return raw_target, effective_dir

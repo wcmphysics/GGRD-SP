@@ -51,9 +51,7 @@ __all__ = [
 
 def _subject_color_map(subjects: list[str]) -> dict[str, Any]:
     """Assign distinct tab10/tab20 colors to sorted subject names."""
-    return build_category_color_map(
-        subjects, cmap_name="tab10" if len(subjects) <= 10 else "tab20"
-    )
+    return build_category_color_map(subjects, cmap_name="tab10" if len(subjects) <= 10 else "tab20")
 
 
 def _extract_subject_series(df_sub: pd.DataFrame) -> pd.Series:
@@ -67,11 +65,7 @@ def _draw_t7_swap_lines(ax: plt.Axes, df_sub: pd.DataFrame) -> None:
     """Draw vertical dashed lines where physical t7_code wafer changes."""
     if "t7_code" not in df_sub.columns or df_sub["t7_code"].isna().all():
         return
-    ordered = (
-        df_sub.dropna(subset=["t7_code"])
-        .sort_values("time")
-        .drop_duplicates(subset=["time", "t7_code"])
-    )
+    ordered = df_sub.dropna(subset=["t7_code"]).sort_values("time").drop_duplicates(subset=["time", "t7_code"])
     prev_t7: str | None = None
     first_swap = True
     for row in ordered.itertuples(index=False):
@@ -121,9 +115,7 @@ def _draw_subject_timeline_column(
         ax.grid(True, linestyle="--", alpha=0.4)
 
     # Row 2: Double ratio R_r across all non-anchor regions of this subject.
-    regions = sorted(
-        r for r in df_subj["region"].astype(str).unique() if r != anchor_reg
-    )
+    regions = sorted(r for r in df_subj["region"].astype(str).unique() if r != anchor_reg)
     cmap = plt.get_cmap("tab10")
     for idx, reg in enumerate(regions):
         r_sub = df_subj[df_subj["region"] == reg].sort_values("time")
@@ -169,14 +161,10 @@ def plot_ratio_calendar_timeline(
     n_subjs = len(subjects)
 
     # Create 3 rows x M subject columns (6 panels for 2 subjects).
-    fig, axes = plt.subplots(
-        3, n_subjs, figsize=(8.2 * n_subjs, 8.6), sharex="col", squeeze=False
-    )
+    fig, axes = plt.subplots(3, n_subjs, figsize=(8.2 * n_subjs, 8.6), sharex="col", squeeze=False)
     for col_idx, subj_name in enumerate(subjects):
         df_subj = df_ratios[subj_series == subj_name]
-        _draw_subject_timeline_column(
-            axes[:, col_idx], df_subj, subj_name, target_reg, anchor_reg, cols
-        )
+        _draw_subject_timeline_column(axes[:, col_idx], df_subj, subj_name, target_reg, anchor_reg, cols)
 
     finish_fig(
         fig,
@@ -244,9 +232,7 @@ def _draw_spatial_normal_ratio_panel(
     """Render Panel B: normal-period (X, Y) scatter colored by double ratio."""
     norm_sub = sub.loc[~exc_mask]
     if norm_sub.empty:
-        render_spatial_placeholder(
-            ax, "B: (X, Y) Normal Period", "No normal-period samples"
-        )
+        render_spatial_placeholder(ax, "B: (X, Y) Normal Period", "No normal-period samples")
         return
     sc_b = ax.scatter(
         norm_sub["source_die_x"],
@@ -271,14 +257,9 @@ def _draw_spatial_distance_panel(
 ) -> None:
     """Render Panel C: double ratio R_r vs. inter-tool spot separation d."""
     # Guard against missing or all-null inter-tool distance values.
-    has_dist = (
-        "inter_tool_spot_distance" in sub.columns
-        and sub["inter_tool_spot_distance"].notna().any()
-    )
+    has_dist = "inter_tool_spot_distance" in sub.columns and sub["inter_tool_spot_distance"].notna().any()
     if not has_dist:
-        render_spatial_placeholder(
-            ax, "C: Ratio vs. Spot Distance d", "Spot distances unavailable"
-        )
+        render_spatial_placeholder(ax, "C: Ratio vs. Spot Distance d", "Spot distances unavailable")
         return
     dist = sub["inter_tool_spot_distance"].to_numpy(dtype=np.float64)
     ax.scatter(
@@ -317,9 +298,7 @@ def _draw_spatial_region_row(
     req_die: int,
 ) -> None:
     """Render one 3-panel spatial diagnostic row for a single region."""
-    sub_reg = df_ratios[
-        (df_ratios["region"] == region) & df_ratios["die"].notna()
-    ].copy()
+    sub_reg = df_ratios[(df_ratios["region"] == region) & df_ratios["die"].notna()].copy()
     avail_dies = sorted(sub_reg["die"].astype(int).unique())
     if not avail_dies:
         for ax, ttl in (
@@ -344,17 +323,13 @@ def _draw_spatial_region_row(
             (row_axes[1], f"{region} — B: (X, Y) Normal"),
             (row_axes[2], f"{region} — C: Ratio vs. d"),
         ):
-            render_spatial_placeholder(
-                ax, ttl, "die_x / die_y coordinates\nnot available"
-            )
+            render_spatial_placeholder(ax, ttl, "die_x / die_y coordinates\nnot available")
         return
 
     # Render Panels A, B, C and prepend the region label to each title.
     exc_mask = resolve_excursion_mask(sub)
     t_dt = pd.to_datetime(sub["time"], errors="coerce")
-    t_days = (t_dt - t_dt.min()).dt.total_seconds().to_numpy(
-        dtype=np.float64
-    ) / 86400.0
+    t_days = (t_dt - t_dt.min()).dt.total_seconds().to_numpy(dtype=np.float64) / 86400.0
     ratio_vals = sub[cols["double_ratio"]].to_numpy(dtype=np.float64)
     _draw_spatial_date_panel(fig, row_axes[0], sub, exc_mask, t_days)
     _draw_spatial_normal_ratio_panel(fig, row_axes[1], sub, exc_mask, ratio_vals)
@@ -364,12 +339,8 @@ def _draw_spatial_region_row(
         fontsize=10,
         fontweight="bold",
     )
-    row_axes[1].set_title(
-        f"{region} — B: (X, Y) Normal", fontsize=10, fontweight="bold"
-    )
-    row_axes[2].set_title(
-        f"{region} — C: Ratio vs. d", fontsize=10, fontweight="bold"
-    )
+    row_axes[1].set_title(f"{region} — B: (X, Y) Normal", fontsize=10, fontweight="bold")
+    row_axes[2].set_title(f"{region} — C: Ratio vs. d", fontsize=10, fontweight="bold")
 
 
 def plot_ratio_spatial_xy(
@@ -379,38 +350,29 @@ def plot_ratio_spatial_xy(
     """Plot multi-region 3-panel spatial (die_x, die_y) confounding check."""
     cfg = plot_config or {}
     cols = resolve_metric_cols(str(cfg.get("metric", "peak")))
-    check_meta(
-        df_ratios, {"region", "die", "time", cols["double_ratio"]}, "df_ratios"
-    )
+    check_meta(df_ratios, {"region", "die", "time", cols["double_ratio"]}, "df_ratios")
     _, anchor_reg = resolve_regions(df_ratios, cfg)
     plot_regions = resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
     req_die = int(cfg.get("die", 0))
     n_rows = len(plot_regions)
 
-    fig, axes = plt.subplots(
-        n_rows, 3, figsize=(15.0, 4.2 * n_rows), squeeze=False
-    )
+    fig, axes = plt.subplots(n_rows, 3, figsize=(15.0, 4.2 * n_rows), squeeze=False)
     for row_idx, region in enumerate(plot_regions):
-        _draw_spatial_region_row(
-            fig, axes[row_idx], df_ratios, region, cols, req_die
-        )
+        _draw_spatial_region_row(fig, axes[row_idx], df_ratios, region, cols, req_die)
 
     finish_fig(
         fig,
         cfg,
         title=cfg.get(
             "title",
-            f"Spatial (X, Y) Time-Confounding & Overlap "
-            f"(All Non-Anchor Regions, Die {req_die})",
+            f"Spatial (X, Y) Time-Confounding & Overlap (All Non-Anchor Regions, Die {req_die})",
         ),
         tight_layout_rect=(0.0, 0.0, 1.0, 0.96),
     )
     return fig
 
 
-def _select_overlay_groups(
-    sub: pd.DataFrame, ratio_col: str
-) -> tuple[pd.DataFrame, pd.DataFrame, str, str]:
+def _select_overlay_groups(sub: pd.DataFrame, ratio_col: str) -> tuple[pd.DataFrame, pd.DataFrame, str, str]:
     """Select Normal/Excursion groups or bottom/top 20% quantiles."""
     exc_mask = resolve_excursion_mask(sub)
     if np.any(exc_mask) and np.any(~exc_mask):
@@ -462,9 +424,7 @@ def plot_ratio_spectral_overlay(
     # Select low/high groups (Normal/Excursion or 20% quantiles fallback).
     target_reg, anchor_reg = resolve_regions(df_ratios, cfg)
     sub = df_ratios[df_ratios["region"] == target_reg].copy()
-    grp_lo, grp_hi, lbl_lo, lbl_hi = _select_overlay_groups(
-        sub, cols["double_ratio"]
-    )
+    grp_lo, grp_hi, lbl_lo, lbl_hi = _select_overlay_groups(sub, cols["double_ratio"])
     ratio_label = f"{target_reg} / {anchor_reg or 'anchor'}"
     tool_specs = (
         ("Source Tool", "source_spectrum_index", src_anchor_col),
@@ -474,12 +434,8 @@ def plot_ratio_spectral_overlay(
     # Render source and target overlay columns on shared binding-energy axes.
     fig, axes = plt.subplots(2, 2, figsize=(11.2, 7.6), sharex="col")
     for col_idx, (tool_title, idx_col, anchor_col) in enumerate(tool_specs):
-        e_lo, y_lo = mean_anchor_normalized_curve(
-            grp_lo, ary_intensity, ary_energy, idx_col, anchor_col
-        )
-        e_hi, y_hi = mean_anchor_normalized_curve(
-            grp_hi, ary_intensity, ary_energy, idx_col, anchor_col
-        )
+        e_lo, y_lo = mean_anchor_normalized_curve(grp_lo, ary_intensity, ary_energy, idx_col, anchor_col)
+        e_hi, y_hi = mean_anchor_normalized_curve(grp_hi, ary_intensity, ary_energy, idx_col, anchor_col)
         draw_spectral_overlay_column(
             axes[0, col_idx],
             axes[1, col_idx],
@@ -514,14 +470,8 @@ def plot_all_ratio_spectral_overlays(
     for region in plot_regions:
         reg_cfg = {**cfg, "target_region": region}
         if out_dir:
-            reg_cfg["save_path"] = (
-                f"{out_dir}/intensity_ratio_spectral_overlay_{region}.png"
-            )
-        figs.append(
-            plot_ratio_spectral_overlay(
-                ary_intensity, ary_energy, df_ratios, reg_cfg
-            )
-        )
+            reg_cfg["save_path"] = f"{out_dir}/intensity_ratio_spectral_overlay_{region}.png"
+        figs.append(plot_ratio_spectral_overlay(ary_intensity, ary_energy, df_ratios, reg_cfg))
     return figs
 
 
@@ -618,9 +568,7 @@ def plot_ratio_vs_signed_time_diff(
     )
     _, anchor_reg = resolve_regions(df_ratios, cfg)
     plot_regions = resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
-    fig, _, flat_axes = setup_subplot_grid(
-        len(plot_regions), max_cols=3, col_w=5.4, row_h=4.0
-    )
+    fig, _, flat_axes = setup_subplot_grid(len(plot_regions), max_cols=3, col_w=5.4, row_h=4.0)
     for ax, region in zip(flat_axes, plot_regions, strict=False):
         sub = df_ratios[df_ratios["region"] == region].copy()
         _draw_signed_lag_region_panel(ax, sub, region, cols)
@@ -647,12 +595,7 @@ def _lookup_preferred_bulk_ratio(
 ) -> tuple[np.ndarray, str] | None:
     """Return Si2p/Al2p or Al2p/O1s ratio when distinct from Panel B."""
     avail = set(df_ratios["region"].astype(str).unique())
-    piv = (
-        df_ratios.pivot_table(
-            index=key_cols, columns="region", values=raw_col, aggfunc="mean"
-        )
-        .reset_index()
-    )
+    piv = df_ratios.pivot_table(index=key_cols, columns="region", values=raw_col, aggfunc="mean").reset_index()
     merged = sub_target[key_cols].merge(piv, on=key_cols, how="left")
     for num_reg, den_reg in (("Si2p", "Al2p"), ("Al2p", "O1s")):
         if (num_reg, den_reg) == (target_reg, anchor_reg):
@@ -675,22 +618,15 @@ def _select_secondary_ratio_series(
     """Select secondary bulk/substrate source ratio series for check."""
     key_cols = (
         ["measurement_id", "die"]
-        if "measurement_id" in df_ratios.columns
-        and df_ratios["measurement_id"].notna().all()
+        if "measurement_id" in df_ratios.columns and df_ratios["measurement_id"].notna().all()
         else ["time", "die"]
     )
-    raw_col = (
-        "source_peak_intensity"
-        if "peak" in norm_col
-        else "source_area"
-    )
+    raw_col = "source_peak_intensity" if "peak" in norm_col else "source_area"
     avail = set(df_ratios["region"].astype(str).unique())
 
     # Prefer Si2p/Al2p or Al2p/O1s when raw source intensities are present.
     if raw_col in df_ratios.columns:
-        preferred = _lookup_preferred_bulk_ratio(
-            df_ratios, sub_target, key_cols, raw_col, target_reg, anchor_reg
-        )
+        preferred = _lookup_preferred_bulk_ratio(df_ratios, sub_target, key_cols, raw_col, target_reg, anchor_reg)
         if preferred is not None:
             return preferred
 
@@ -698,16 +634,8 @@ def _select_secondary_ratio_series(
     others = sorted(r for r in avail if r not in {target_reg, anchor_reg})
     if others:
         reg_alt = others[0]
-        alt_piv = (
-            df_ratios[df_ratios["region"] == reg_alt]
-            .groupby(key_cols, as_index=False)[norm_col]
-            .mean()
-        )
-        alt_vals = (
-            sub_target[key_cols]
-            .merge(alt_piv, on=key_cols, how="left")[norm_col]
-            .to_numpy(dtype=np.float64)
-        )
+        alt_piv = df_ratios[df_ratios["region"] == reg_alt].groupby(key_cols, as_index=False)[norm_col].mean()
+        alt_vals = sub_target[key_cols].merge(alt_piv, on=key_cols, how="left")[norm_col].to_numpy(dtype=np.float64)
         return alt_vals, f"Source {reg_alt} / {anchor_reg or 'anchor'}"
     return np.array([]), "N/A"
 
@@ -831,9 +759,7 @@ def _draw_t7_reuse_region_row(
     sub = df_ratios[df_ratios["region"] == region].sort_values("time").copy()
     ratio_vals = sub[cols["double_ratio"]].to_numpy(dtype=np.float64)
     _draw_t7_reuse_panel(row_axes[0], sub, cols["double_ratio"], ratio_vals)
-    row_axes[0].set_title(
-        f"{region} — A: Wafer Reuse (t7_code)", fontsize=10, fontweight="bold"
-    )
+    row_axes[0].set_title(f"{region} — A: Wafer Reuse (t7_code)", fontsize=10, fontweight="bold")
     _draw_subject_colored_residual_panel(
         row_axes[1],
         sub,
@@ -843,9 +769,7 @@ def _draw_t7_reuse_region_row(
         title=f"{region} — B: Linearity vs. Source Ratio",
         xlabel=f"Source {region} / {anchor_reg or 'anchor'}",
     )
-    sec_vals, sec_label = _select_secondary_ratio_series(
-        df_ratios, sub, region, anchor_reg, cols["src_norm"]
-    )
+    sec_vals, sec_label = _select_secondary_ratio_series(df_ratios, sub, region, anchor_reg, cols["src_norm"])
     if sec_vals.size > 0 and np.any(np.isfinite(sec_vals)):
         _draw_subject_colored_residual_panel(
             row_axes[2],
@@ -882,13 +806,9 @@ def plot_ratio_t7_reuse_and_residuals(
     subj_colors = _subject_color_map(subjects)
     n_rows = len(plot_regions)
 
-    fig, axes = plt.subplots(
-        n_rows, 3, figsize=(15.0, 4.2 * n_rows), squeeze=False
-    )
+    fig, axes = plt.subplots(n_rows, 3, figsize=(15.0, 4.2 * n_rows), squeeze=False)
     for row_idx, region in enumerate(plot_regions):
-        _draw_t7_reuse_region_row(
-            axes[row_idx], df_ratios, region, anchor_reg, cols, subj_colors
-        )
+        _draw_t7_reuse_region_row(axes[row_idx], df_ratios, region, anchor_reg, cols, subj_colors)
 
     finish_fig(
         fig,
@@ -923,11 +843,7 @@ def plot_ratio_variance_decomposition(
     labels = list(df_r2["step_label"].astype(str))
     r2_vals = df_r2["r2_score"].to_numpy(dtype=np.float64)
     delta_vals = df_r2["delta_r2"].to_numpy(dtype=np.float64)
-    active = (
-        df_r2["active"].to_numpy(dtype=bool)
-        if "active" in df_r2.columns
-        else np.ones(len(df_r2), dtype=bool)
-    )
+    active = df_r2["active"].to_numpy(dtype=bool) if "active" in df_r2.columns else np.ones(len(df_r2), dtype=bool)
 
     # Render bars with cumulative R^2 and incremental delta labels.
     colors = ["#1f77b4" if flag else "#b0b0b0" for flag in active]
@@ -1017,9 +933,5 @@ def plot_intensity_ratio_diagnostics(
             sub_cfg["save_path"] = f"{out_dir}/{filename}"
         figs.append(builder(sub_cfg))
     overlay_cfg = {**cfg, "metric": metric}
-    figs.extend(
-        plot_all_ratio_spectral_overlays(
-            bundle.ary_intensity, bundle.ary_energy, df_ratios, overlay_cfg
-        )
-    )
+    figs.extend(plot_all_ratio_spectral_overlays(bundle.ary_intensity, bundle.ary_energy, df_ratios, overlay_cfg))
     return figs

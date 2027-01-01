@@ -24,9 +24,7 @@ from utility.patching import (
 )
 
 
-def _get_dataset_tensor_attr(
-    dataset: Any, attr_name: str
-) -> torch.Tensor | None:
+def _get_dataset_tensor_attr(dataset: Any, attr_name: str) -> torch.Tensor | None:
     """Retrieve a tensor attribute directly or through nested Subsets."""
     direct = getattr(dataset, attr_name, None)
     if isinstance(direct, torch.Tensor):
@@ -120,18 +118,14 @@ def extract_dataset_tensors(
     return tensors if tensors is not None else _extract_from_items(dataset)
 
 
-def _format_energy_3d(
-    raw_e: Any, expected_shape: tuple[int, int, int]
-) -> torch.Tensor | None:
+def _format_energy_3d(raw_e: Any, expected_shape: tuple[int, int, int]) -> torch.Tensor | None:
     """Normalize 2D/3D energy array/tensor to (N, 1, L) if shape matches."""
     e_t = torch.as_tensor(raw_e, dtype=torch.float32)
     e_t = e_t.unsqueeze(1) if e_t.dim() == 2 else e_t
     return e_t if tuple(e_t.shape) == expected_shape else None
 
 
-def extract_dataset_energy(
-    dataset: Any, expected_shape: tuple[int, int, int]
-) -> torch.Tensor | None:
+def extract_dataset_energy(dataset: Any, expected_shape: tuple[int, int, int]) -> torch.Tensor | None:
     """Extract stacked (N, 1, L) energy tensor if available and homogeneous."""
     attr_e = _get_dataset_tensor_attr(dataset, "energy")
     if attr_e is not None:
@@ -147,9 +141,7 @@ def extract_dataset_energy(
         item = dataset[i]
         if not isinstance(item, dict):
             return None
-        e_t = _coerce_2d_item_tensor(
-            item.get("energy"), expected_shape[-1], strict_channels=False
-        )
+        e_t = _coerce_2d_item_tensor(item.get("energy"), expected_shape[-1], strict_channels=False)
         if e_t is None:
             return None
         energies.append(e_t)
@@ -158,26 +150,17 @@ def extract_dataset_energy(
 
 def _to_1d_spectrum_array(raw_val: Any, label: str) -> np.ndarray:
     """Validate a 1D or (1, L) spectrum and return a 1D NumPy array."""
-    arr = (
-        raw_val.detach().cpu().numpy()
-        if isinstance(raw_val, torch.Tensor)
-        else np.asarray(raw_val)
-    )
+    arr = raw_val.detach().cpu().numpy() if isinstance(raw_val, torch.Tensor) else np.asarray(raw_val)
     if arr.ndim == 1:
         return arr
     if arr.ndim == 2 and arr.shape[0] == 1:
         return arr[0]
-    raise ValueError(
-        f"Expected {label} spectrum of shape (L,) or (1, L), got {arr.shape}."
-    )
+    raise ValueError(f"Expected {label} spectrum of shape (L,) or (1, L), got {arr.shape}.")
 
 
 def extract_dataset_metadata(dataset: Any) -> list[Any]:
     """Extract per-sample metadata list directly or through nested Subsets."""
-    if (
-        isinstance(dataset, SpectrumPairDataset)
-        and len(dataset.metadata) == len(dataset)
-    ):
+    if isinstance(dataset, SpectrumPairDataset) and len(dataset.metadata) == len(dataset):
         return dataset.metadata
     if hasattr(dataset, "dataset") and hasattr(dataset, "indices"):
         parent_meta = extract_dataset_metadata(dataset.dataset)
@@ -209,18 +192,10 @@ def evaluate_sliding_window_sample_by_sample(
         x_np = _to_1d_spectrum_array(item["x"], "input")
         y_np = _to_1d_spectrum_array(item["y"], "target")
         cond = build_batch_film_condition(model, item, device, 1)
-        rec = predict_sliding_window_spectrum(
-            model, x_np, config=p_cfg, cond=cond, energy=item.get("energy")
-        )
-        yp = torch.as_tensor(rec, dtype=torch.float32, device=device).view(
-            1, 1, -1
-        )
-        yt = torch.as_tensor(y_np, dtype=torch.float32, device=device).view(
-            1, 1, -1
-        )
-        total += calculate_batch_loss(
-            criterion, yp, yt, {"meta": item.get("meta")}
-        ).item()
+        rec = predict_sliding_window_spectrum(model, x_np, config=p_cfg, cond=cond, energy=item.get("energy"))
+        yp = torch.as_tensor(rec, dtype=torch.float32, device=device).view(1, 1, -1)
+        yt = torch.as_tensor(y_np, dtype=torch.float32, device=device).view(1, 1, -1)
+        total += calculate_batch_loss(criterion, yp, yt, {"meta": item.get("meta")}).item()
     return total / len(full_val_dataset)
 
 
@@ -229,27 +204,24 @@ def _try_prepare_vectorized_sw_inputs(
     full_val_dataset: Any,
     cfg: dict[str, Any],
     device: torch.device,
-) -> tuple[
-    torch.Tensor,
-    torch.Tensor,
-    torch.Tensor | None,
-    dict[str, torch.Tensor] | None,
-] | None:
+) -> (
+    tuple[
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor | None,
+        dict[str, torch.Tensor] | None,
+    ]
+    | None
+):
     """Prepare homogeneous (x, y, energy, cond) tensors for fast SW eval."""
     tensors = extract_dataset_tensors(full_val_dataset)
     if tensors is None:
         return None
     val_x, val_y = tensors
     resolve_window_and_stride(cfg, seq_len=val_x.shape[-1])
-    needs_energy = (
-        getattr(model, "accepts_energy", False) or model_encodes_energy(model)
-    )
+    needs_energy = getattr(model, "accepts_energy", False) or model_encodes_energy(model)
     b_size, c_size, s_size = val_x.shape
-    val_energy = (
-        extract_dataset_energy(full_val_dataset, (b_size, c_size, s_size))
-        if needs_energy
-        else None
-    )
+    val_energy = extract_dataset_energy(full_val_dataset, (b_size, c_size, s_size)) if needs_energy else None
     if getattr(model, "requires_energy", False) and val_energy is None:
         return None
 
@@ -259,9 +231,7 @@ def _try_prepare_vectorized_sw_inputs(
             return None
         val_meta = extract_dataset_metadata(full_val_dataset)
         val_bounds = (
-            torch.stack([val_energy[:, 0, 0], val_energy[:, 0, -1]], dim=-1)
-            if val_energy is not None
-            else None
+            torch.stack([val_energy[:, 0, 0], val_energy[:, 0, -1]], dim=-1) if val_energy is not None else None
         )
         val_cond = build_model_film_condition(
             model,
@@ -291,20 +261,12 @@ def prepare_sw_val_cache(
             bucket_caches.append((len(bucket), bc))
         return {"kind": "multi_sw_val", "buckets": bucket_caches}
     device: torch.device = eval_cfg["device"]
-    prepared = _try_prepare_vectorized_sw_inputs(
-        model, val_dataset, eval_cfg, device
-    )
+    prepared = _try_prepare_vectorized_sw_inputs(model, val_dataset, eval_cfg, device)
     if prepared is None:
         return None
     val_x, val_y, val_energy, val_cond = prepared
-    precomputed = prepare_sw_precomputed_patches(
-        model, val_x, eval_cfg, energy=val_energy, cond=val_cond
-    )
-    metadata = (
-        extract_dataset_metadata(val_dataset)
-        if criterion.region_weights
-        else None
-    )
+    precomputed = prepare_sw_precomputed_patches(model, val_x, eval_cfg, energy=val_energy, cond=val_cond)
+    metadata = extract_dataset_metadata(val_dataset) if criterion.region_weights else None
     return {
         "precomputed": precomputed,
         "val_y": val_y.to(device=device),
@@ -323,18 +285,12 @@ def evaluate_sw_from_cache(
         total_n = 0
         weighted_loss = 0.0
         for n_b, bc in cache["buckets"]:
-            weighted_loss += n_b * evaluate_sw_from_cache(
-                model, bc, criterion, eval_cfg
-            )
+            weighted_loss += n_b * evaluate_sw_from_cache(model, bc, criterion, eval_cfg)
             total_n += n_b
         return weighted_loss / total_n
     recon = predict_sw_from_precomputed(model, cache["precomputed"], eval_cfg)
     val_y_dev = cache["val_y"].to(dtype=recon.dtype)
-    return float(
-        calculate_batch_loss(
-            criterion, recon, val_y_dev, {"meta": cache["metadata"]}
-        ).item()
-    )
+    return float(calculate_batch_loss(criterion, recon, val_y_dev, {"meta": cache["metadata"]}).item())
 
 
 def evaluate_sliding_window(
@@ -353,18 +309,14 @@ def evaluate_sliding_window(
         weighted_loss = 0.0
         for bucket in full_val_dataset.buckets:
             n_b = len(bucket)
-            weighted_loss += n_b * evaluate_sliding_window(
-                model, bucket, crit, config=cfg
-            )
+            weighted_loss += n_b * evaluate_sliding_window(model, bucket, crit, config=cfg)
             total_n += n_b
         return weighted_loss / total_n
     w_size, s_step = resolve_window_and_stride(cfg)
     device = resolve_model_device(model, cfg)
     model.eval()
 
-    prepared = _try_prepare_vectorized_sw_inputs(
-        model, full_val_dataset, cfg, device
-    )
+    prepared = _try_prepare_vectorized_sw_inputs(model, full_val_dataset, cfg, device)
     if prepared is None:
         return evaluate_sliding_window_sample_by_sample(
             model,
@@ -387,17 +339,7 @@ def evaluate_sliding_window(
         "use_sliding_window_context_halo": resolve_sw_context_halo(cfg),
         "batch_size": int(cfg.get("batch_size", 64)),
     }
-    recon = predict_sliding_window_tensor(
-        model, val_x, config=p_cfg, energy=val_energy, cond=val_cond
-    )
+    recon = predict_sliding_window_tensor(model, val_x, config=p_cfg, energy=val_energy, cond=val_cond)
     val_y_dev = val_y.to(device=device, dtype=recon.dtype)
-    metadata = (
-        extract_dataset_metadata(full_val_dataset)
-        if crit.region_weights
-        else None
-    )
-    return float(
-        calculate_batch_loss(
-            crit, recon, val_y_dev, {"meta": metadata}
-        ).item()
-    )
+    metadata = extract_dataset_metadata(full_val_dataset) if crit.region_weights else None
+    return float(calculate_batch_loss(crit, recon, val_y_dev, {"meta": metadata}).item())

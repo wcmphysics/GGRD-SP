@@ -159,9 +159,7 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
     def setUpClass(cls) -> None:
         """Generate pseudo-measurement data for quantification tests."""
         config = {
-            "subjects": {
-                "TiAlC": {"regions": ["Al2p", "Ti2p", "O1s", "C1s", "Cl2p"]}
-            },
+            "subjects": {"TiAlC": {"regions": ["Al2p", "Ti2p", "O1s", "C1s", "Cl2p"]}},
             "recipes": {
                 "RCP_NMG_A": {
                     "Al2p": (70.0, 78.0),
@@ -219,9 +217,7 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
         """Verify error handling on invalid/missing RSF and RSF table loading."""
         # Non-positive RSF
         with self.assertRaises(ValueError):
-            calculate_atomic_percentages(
-                self.bundle, config={"rsf_table": {"Al2p": -1.0}}
-            )
+            calculate_atomic_percentages(self.bundle, config={"rsf_table": {"Al2p": -1.0}})
         # Missing or empty RSF table fails early with ValueError.
         for bad_cfg in (
             {"measurement_id": "M1"},
@@ -305,10 +301,10 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
 
         from schemas.bundle import SpectralDataBundle
 
-        ary_pred = self.ary_int[:len(meta_pred)] * 1.05
+        ary_pred = self.ary_int[: len(meta_pred)] * 1.05
         df_samples, df_summary = calculate_atomic_percentage_split_statistics(
             SpectralDataBundle(self.ary_int, self.ary_ene, meta_orig),
-            SpectralDataBundle(ary_pred, self.ary_ene[:len(meta_pred)], meta_pred),
+            SpectralDataBundle(ary_pred, self.ary_ene[: len(meta_pred)], meta_pred),
             config={"splits": ["train", "test"], "rsf_table": _TEST_RSF_TABLE},
         )
         self.assertFalse(df_samples.empty)
@@ -347,9 +343,7 @@ class TestAtomicPercentageQuantification(unittest.TestCase):
             "seed": 42,
         }
         bundle = generate_pseudo_measurements(cfg)
-        df_die, _ = calculate_atomic_percentages(
-            bundle, config={"rsf_table": _TEST_RSF_TABLE}
-        )
+        df_die, _ = calculate_atomic_percentages(bundle, config={"rsf_table": _TEST_RSF_TABLE})
         tialc_row = df_die[df_die["subject"] == "TiAlC"].iloc[0]
         hfo2_row = df_die[df_die["subject"] == "HfO2"].iloc[0]
         # Unprobed regions must be NaN, while probed regions sum to 100%
@@ -380,13 +374,9 @@ class TestPhase6QuantificationContract(unittest.TestCase):
         bg_1, area_1 = calculate_shirley_background(base, energy, config=cfg)
         for scale in (1e-4, 1e-2, 1e2, 1e5):
             with self.subTest(scale=scale):
-                bg_s, area_s = calculate_shirley_background(
-                    base * scale, energy, config=cfg
-                )
+                bg_s, area_s = calculate_shirley_background(base * scale, energy, config=cfg)
                 np.testing.assert_allclose(bg_s, bg_1 * scale, rtol=1e-12)
-                self.assertAlmostEqual(
-                    area_s / (area_1 * scale), 1.0, places=11
-                )
+                self.assertAlmostEqual(area_s / (area_1 * scale), 1.0, places=11)
 
         # Confirm relative effective_tol triggers warning when max_iter=1.
         asym = base + np.linspace(0.0, 25.0, len(energy))
@@ -397,9 +387,7 @@ class TestPhase6QuantificationContract(unittest.TestCase):
                 energy,
                 config={"strategy": "edge", "max_iter": 1, "tol": 1e-12},
             )
-        self.assertTrue(
-            any("effective_tol=" in str(w.message) for w in caught)
-        )
+        self.assertTrue(any("effective_tol=" in str(w.message) for w in caught))
 
     def test_batch_shirley_matches_scalar_across_strategies(self) -> None:
         """2D vectorized Shirley matches scalar solver within rtol < 1e-12."""
@@ -423,20 +411,11 @@ class TestPhase6QuantificationContract(unittest.TestCase):
         ]
         for cfg in cases:
             with self.subTest(strategy=cfg["strategy"]):
-                batch_areas = calculate_shirley_backgrounds_batch(
-                    ary_i, ary_e, config=cfg
-                )
+                batch_areas = calculate_shirley_backgrounds_batch(ary_i, ary_e, config=cfg)
                 scalar_areas = np.array(
-                    [
-                        calculate_shirley_background(
-                            ary_i[r], ary_e[r], config=cfg
-                        )[1]
-                        for r in range(len(ary_i))
-                    ]
+                    [calculate_shirley_background(ary_i[r], ary_e[r], config=cfg)[1] for r in range(len(ary_i))]
                 )
-                np.testing.assert_allclose(
-                    batch_areas, scalar_areas, rtol=1e-12, atol=1e-12
-                )
+                np.testing.assert_allclose(batch_areas, scalar_areas, rtol=1e-12, atol=1e-12)
 
     def test_three_tier_lifecycle_and_zero_shirley_downstream(self) -> None:
         """Verify raw->denoise->norm->std->inv->pred sync and 0-Shirley reuse."""
@@ -471,14 +450,10 @@ class TestPhase6QuantificationContract(unittest.TestCase):
             {"mode": "random", "train_ratio": 0.5, "val_ratio": 0.0, "test_ratio": 0.5, "seed": 1},
         )
         quant_cfg = {"rsf_table": _TEST_RSF_TABLE}
-        b_raw = populate_bundle_quantification_columns(
-            split_res.bundle, quant_cfg, tier="raw"
-        )
+        b_raw = populate_bundle_quantification_columns(split_res.bundle, quant_cfg, tier="raw")
         for col in ("net_area_raw", "area_raw", "atomic_percentage_raw"):
             self.assertIn(col, b_raw.df_meta.columns)
-        np.testing.assert_allclose(
-            b_raw.df_meta["area"], b_raw.df_meta["area_raw"]
-        )
+        np.testing.assert_allclose(b_raw.df_meta["area"], b_raw.df_meta["area_raw"])
 
         # Stage 4b selective denoise: untouched rows reuse raw exactly.
         ary_den = b_raw.ary_intensity.copy()
@@ -493,9 +468,7 @@ class TestPhase6QuantificationContract(unittest.TestCase):
             base_bundle=b_raw,
             modified_mask=mod_mask,
         )
-        np.testing.assert_allclose(
-            b_den_kept.df_meta["area"], b_raw.df_meta["area_raw"]
-        )
+        np.testing.assert_allclose(b_den_kept.df_meta["area"], b_raw.df_meta["area_raw"])
         b_den = populate_bundle_quantification_columns(
             b_den_in,
             quant_cfg,
@@ -505,23 +478,14 @@ class TestPhase6QuantificationContract(unittest.TestCase):
             modified_mask=mod_mask,
         )
         self.assertGreater(
-            float(
-                np.max(
-                    np.abs(
-                        b_den.df_meta["area_denoised"]
-                        - b_raw.df_meta["area_raw"]
-                    )
-                )
-            ),
+            float(np.max(np.abs(b_den.df_meta["area_denoised"] - b_raw.df_meta["area_raw"]))),
             0.0,
         )
         with patch(
             "utility.quantification.calculate_shirley_backgrounds_batch",
             side_effect=AssertionError("Unexpected Shirley call"),
         ):
-            compare_denoised_atomic_percentages(
-                b_raw, b_den, {"rsf_table": _TEST_RSF_TABLE}
-            )
+            compare_denoised_atomic_percentages(b_raw, b_den, {"rsf_table": _TEST_RSF_TABLE})
 
         # Per-region normalization scales active area and resyncs active AT%.
         norm_res = normalize_spectral_data(
@@ -531,21 +495,15 @@ class TestPhase6QuantificationContract(unittest.TestCase):
                 "rsf_table": _TEST_RSF_TABLE,
             },
         )
-        np.testing.assert_allclose(
-            norm_res.bundle.df_meta["area_raw"], b_den.df_meta["area_raw"]
-        )
+        np.testing.assert_allclose(norm_res.bundle.df_meta["area_raw"], b_den.df_meta["area_raw"])
         np.testing.assert_allclose(
             norm_res.bundle.df_meta["area"],
             b_den.df_meta["area"] / norm_res.bundle.df_meta["normalization_scale"],
         )
 
         # Standardize & inverse restore active area exactly.
-        std_res = standardize_spectral_intensity(
-            norm_res.bundle, {"enabled": True, "source_tool": "J4"}
-        )
-        inv_bundle = inverse_standardize_spectral_intensity(
-            std_res.bundle, rms=std_res.rms
-        )
+        std_res = standardize_spectral_intensity(norm_res.bundle, {"enabled": True, "source_tool": "J4"})
+        inv_bundle = inverse_standardize_spectral_intensity(std_res.bundle, rms=std_res.rms)
         np.testing.assert_allclose(
             inv_bundle.df_meta["area"],
             norm_res.bundle.df_meta["area"],
@@ -567,21 +525,22 @@ class TestPhase6QuantificationContract(unittest.TestCase):
             quant_cfg,
             tier="active",
         )
-        with patch(
-            "utility.quantification.calculate_shirley_backgrounds_batch",
-            side_effect=AssertionError("Stage 12 Shirley call"),
-        ), patch(
-            "diagnostics.intensity_ratio.calculate_shirley_backgrounds_batch",
-            side_effect=AssertionError("Stage 13 Shirley call"),
+        with (
+            patch(
+                "utility.quantification.calculate_shirley_backgrounds_batch",
+                side_effect=AssertionError("Stage 12 Shirley call"),
+            ),
+            patch(
+                "diagnostics.intensity_ratio.calculate_shirley_backgrounds_batch",
+                side_effect=AssertionError("Stage 13 Shirley call"),
+            ),
         ):
             df_s, _ = calculate_atomic_percentage_split_statistics(
                 inv_bundle,
                 b_pred,
                 config={"quantification_config": quant_cfg},
             )
-            df_r = compute_paired_intensity_ratios(
-                inv_bundle, config={"source_tool": "J4"}
-            )
+            df_r = compute_paired_intensity_ratios(inv_bundle, config={"source_tool": "J4"})
         self.assertFalse(df_s.empty)
         self.assertFalse(df_r.empty)
 

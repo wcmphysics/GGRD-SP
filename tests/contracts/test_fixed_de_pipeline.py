@@ -46,9 +46,7 @@ def _make_fixed_de_config(delta_e_ev: float = 0.10) -> dict[str, Any]:
                     "region_profiles": {
                         "La3d": {
                             "baseline": 15.0,
-                            "peaks": [
-                                {"center": 845.0, "amplitude": 120.0, "fwhm": 1.6, "eta": 0.35}
-                            ],
+                            "peaks": [{"center": 845.0, "amplitude": 120.0, "fwhm": 1.6, "eta": 0.35}],
                         }
                     },
                 },
@@ -162,17 +160,13 @@ class TestFixedDePipelineContracts(unittest.TestCase):
 
     def test_multilength_dataset_sampler_and_multi_pair_cache(self) -> None:
         """LengthBucketBatchSampler and multi_pair cache emit pure single-length batches."""
-        ds = MultiLengthSpectrumPairDataset(
-            [_make_pair_bucket(5, 101, "O1s"), _make_pair_bucket(4, 181, "Ti2p")]
-        )
+        ds = MultiLengthSpectrumPairDataset([_make_pair_bucket(5, 101, "O1s"), _make_pair_bucket(4, 181, "Ti2p")])
         self.assertEqual(ds.bucket_lengths, (101, 181))
         self.assertEqual(ds.min_length, 101)
         self.assertEqual(ds.max_length, 181)
         self.assertEqual(len(ds), 9)
 
-        sampler = LengthBucketBatchSampler(
-            ds.bucket_index_ranges(), batch_size=3, shuffle=True
-        )
+        sampler = LengthBucketBatchSampler(ds.bucket_index_ranges(), batch_size=3, shuffle=True)
         self.assertEqual(len(sampler), 4)
         seen_indices: list[int] = []
         for batch_indices in sampler:
@@ -203,9 +197,7 @@ class TestFixedDePipelineContracts(unittest.TestCase):
 
     def test_multilength_patch_dataset_and_sw_val_cache(self) -> None:
         """SpectrumPatchDataset and prepare_sw_val_cache support variable lengths."""
-        ds_multi = MultiLengthSpectrumPairDataset(
-            [_make_pair_bucket(3, 101, "O1s"), _make_pair_bucket(2, 181, "Ti2p")]
-        )
+        ds_multi = MultiLengthSpectrumPairDataset([_make_pair_bucket(3, 101, "O1s"), _make_pair_bucket(2, 181, "Ti2p")])
         patch_ds = SpectrumPatchDataset(ds_multi, window_size=21, stride=10)
         self.assertGreater(len(patch_ds), 10)
         self.assertEqual(patch_ds[0]["x"].shape, (1, 21))
@@ -225,9 +217,7 @@ class TestFixedDePipelineContracts(unittest.TestCase):
         assert sw_cache is not None
         self.assertEqual(sw_cache["kind"], "multi_sw_val")
         cached_loss = evaluate_sw_from_cache(model, sw_cache, criterion, eval_cfg)
-        direct_loss = evaluate_sliding_window(
-            model, ds_multi, criterion, config=eval_cfg
-        )
+        direct_loss = evaluate_sliding_window(model, ds_multi, criterion, config=eval_cfg)
         self.assertAlmostEqual(cached_loss, direct_loss, places=5)
 
     def test_hann_blend_weights_and_unified_window_warning_suppression(self) -> None:
@@ -357,9 +347,7 @@ class TestFixedDePipelineContracts(unittest.TestCase):
         ary_e = np.array([[0.0, 1.0, 2.0, np.nan], [0.0, 1.0, 2.0, 3.0]])
         ary_i = np.array([[1.0, 2.0, 3.0, np.nan], [1.0, 2.0, 3.0, 4.0]])
         with self.assertRaisesRegex(ValueError, "conflicting lengths"):
-            _compute_regional_distribution_statistics(
-                [(0, 0, 0), (1, 1, 1)], ary_i, ary_e, ary_i, region="Si2p"
-            )
+            _compute_regional_distribution_statistics([(0, 0, 0), (1, 1, 1)], ary_i, ary_e, ary_i, region="Si2p")
         dummy_ax: Any = None
         with self.assertRaisesRegex(ValueError, "length mismatch"):
             _render_comparison_residual(

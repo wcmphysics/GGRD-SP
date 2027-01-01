@@ -10,20 +10,14 @@ __all__ = [
 ]
 
 
-def resolve_regions(
-    df_ratios: pd.DataFrame, cfg: dict[str, Any]
-) -> tuple[str, str]:
+def resolve_regions(df_ratios: pd.DataFrame, cfg: dict[str, Any]) -> tuple[str, str]:
     """Resolve target and anchor region names from df_ratios and config."""
     default_tgt = (
         str(df_ratios["target_region"].iloc[0])
         if "target_region" in df_ratios.columns
         else str(df_ratios["region"].iloc[0])
     )
-    anchor_reg = (
-        str(df_ratios["anchor_region"].iloc[0])
-        if "anchor_region" in df_ratios.columns
-        else ""
-    )
+    anchor_reg = str(df_ratios["anchor_region"].iloc[0]) if "anchor_region" in df_ratios.columns else ""
     return str(cfg.get("target_region") or default_tgt), anchor_reg
 
 

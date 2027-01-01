@@ -41,9 +41,7 @@ def plot_training_history(
     if not regs:
         raise ValueError("Histories dictionary is empty, no training curves to plot.")
     log_scale = bool(cfg.get("log_scale", True))
-    fig, axes, axes_flat = setup_subplot_grid(
-        len(regs), max_cols=3, col_w=5.0, row_h=3.8
-    )
+    fig, axes, axes_flat = setup_subplot_grid(len(regs), max_cols=3, col_w=5.0, row_h=3.8)
     for idx, reg in enumerate(regs):
         ax, h = axes_flat[idx], histories[reg]
         ax.plot(
@@ -69,9 +67,7 @@ def plot_training_history(
             ax,
             title=f"Region: {reg}",
             xlabel="Epoch",
-            ylabel="Loss (log scale)"
-            if log_scale
-            else "Loss (Normalized MSE)",
+            ylabel="Loss (log scale)" if log_scale else "Loss (Normalized MSE)",
             invert_x=False,
             grid_alpha=0.6,
         )

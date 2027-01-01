@@ -83,9 +83,7 @@ class TestFiLMModulation(unittest.TestCase):
 
         # Test DataFrame format
         df_meta = pd.DataFrame(self.sample_meta)
-        cond_df = prepare_film_condition_tensor(
-            metadata=df_meta, energy_bounds=we, config=cfg
-        )
+        cond_df = prepare_film_condition_tensor(metadata=df_meta, energy_bounds=we, config=cfg)
         self.assertEqual(cond_df["die_one_hot"].tolist(), cond["die_one_hot"].tolist())
 
     def test_missing_metadata_fields_raise(self) -> None:
@@ -104,9 +102,7 @@ class TestFiLMModulation(unittest.TestCase):
 
         # Missing energy bounds when encode_energy is True
         with self.assertRaises(ValueError):
-            prepare_film_condition_tensor(
-                self.sample_meta, energy_bounds=None, config=cfg
-            )
+            prepare_film_condition_tensor(self.sample_meta, energy_bounds=None, config=cfg)
 
         # Missing required config flag without default
         with self.assertRaises(KeyError):
@@ -184,9 +180,7 @@ class TestFiLMModulation(unittest.TestCase):
         self.assertTrue(cfg["encode_die"])
         self.assertTrue(cfg["encode_energy"])
 
-        cond = fg.prepare_condition_tensor(
-            self.sample_meta, energy_bounds=np.array([[100.0, 150.0], [120.0, 170.0]])
-        )
+        cond = fg.prepare_condition_tensor(self.sample_meta, energy_bounds=np.array([[100.0, 150.0], [120.0, 170.0]]))
         self.assertIn("die_one_hot", cond)
         self.assertIn("energy_bounds", cond)
 
@@ -226,9 +220,7 @@ class TestFiLMModulation(unittest.TestCase):
                 [{"element_bitmask": 1 << elem_cfg["num_elements"]}],
                 config=elem_cfg,
             )
-        cond_b1 = prepare_film_condition_tensor(
-            {"region_index": [2]}, config=region_cfg
-        )
+        cond_b1 = prepare_film_condition_tensor({"region_index": [2]}, config=region_cfg)
         self.assertEqual(cond_b1["region_one_hot"].tolist(), [[0.0, 0.0, 1.0, 0.0]])
 
         cond = prepare_film_condition_tensor([{"region_index": 1}], config=region_cfg)
@@ -279,12 +271,8 @@ class TestFiLMModulation(unittest.TestCase):
             cond_single["die_position_scaled"],
             torch.tensor([[0.5, -1.0, 1.25, 0.5]], dtype=torch.float32),
         )
-        cond_df = prepare_film_condition_tensor(
-            pd.DataFrame(records), config=pos_cfg
-        )
-        torch.testing.assert_close(
-            cond_df["die_position_scaled"], cond_list["die_position_scaled"]
-        )
+        cond_df = prepare_film_condition_tensor(pd.DataFrame(records), config=pos_cfg)
+        torch.testing.assert_close(cond_df["die_position_scaled"], cond_list["die_position_scaled"])
         batch_dict = {
             "die_x": np.array([75.0, -30.0]),
             "die_y": [-150.0, 0.0],
@@ -433,9 +421,7 @@ class TestFiLMModulation(unittest.TestCase):
                 self.assertIsInstance(fg.mlp[0], nn.Linear)
                 self.assertEqual(fg.mlp[0].in_features, 23)
                 self.assertEqual(fg.mlp[0].out_features, 32)
-                swiglu_blocks = [
-                    m for m in fg.mlp if isinstance(m, SwiGLUResidualBlock)
-                ]
+                swiglu_blocks = [m for m in fg.mlp if isinstance(m, SwiGLUResidualBlock)]
                 self.assertEqual(len(swiglu_blocks), n_layers)
                 self.assertIsInstance(fg.mlp[-1], nn.LayerNorm)
                 linear_layers = [m for m in fg.mlp.modules() if isinstance(m, nn.Linear)]
@@ -473,9 +459,7 @@ class TestFiLMModulation(unittest.TestCase):
         ]
         we = np.array([[100.0, 110.0], [120.0, 130.0]])
         x = torch.rand(2, 1, 24) + 0.1
-        energy = torch.stack(
-            [torch.linspace(100.0, 110.0, 24), torch.linspace(120.0, 130.0, 24)]
-        )
+        energy = torch.stack([torch.linspace(100.0, 110.0, 24), torch.linspace(120.0, 130.0, 24)])
         shared_cfg = {
             **self.base_cfg,
             "encode_die_position": True,
@@ -503,14 +487,10 @@ class TestFiLMModulation(unittest.TestCase):
         }
         for model in (ResNet1Homo1D(24, homo_cfg), Homo1D(24, homo_cfg)):
             assert model.film_gen is not None
-            m_cond = model.film_gen.prepare_condition_tensor(
-                pos_meta, energy_bounds=we
-            )
+            m_cond = model.film_gen.prepare_condition_tensor(pos_meta, energy_bounds=we)
             y_base = model(x, cond=m_cond, energy=energy)
             y_scaled = model(3.5 * x, cond=m_cond, energy=energy)
-            torch.testing.assert_close(
-                y_scaled, 3.5 * y_base, rtol=1e-4, atol=1e-5
-            )
+            torch.testing.assert_close(y_scaled, 3.5 * y_base, rtol=1e-4, atol=1e-5)
 
     def test_parse_required_int_index_rejects_lossy_float(self) -> None:
         """Floats with |val| >= 2**53 must fail instead of truncating."""
@@ -552,27 +532,17 @@ class TestFiLMModulation(unittest.TestCase):
         cond_list = gen.prepare_condition_tensor(rows, energy_bounds=we)
         self.assertEqual(cond_list["die_peak_positions_scaled"].shape, (2, 4))
         self.assertEqual(cond_list["die_chemical_composition"].shape, (2, 4))
-        self.assertAlmostEqual(
-            cond_list["die_peak_positions_scaled"][0, 0].item(), -0.35, places=5
-        )
-        self.assertAlmostEqual(
-            cond_list["die_peak_positions_scaled"][0, 3].item(), 0.0, places=5
-        )
-        self.assertAlmostEqual(
-            cond_list["die_peak_positions_scaled"][1, 3].item(), 1.65, places=5
-        )
-        self.assertAlmostEqual(
-            cond_list["die_chemical_composition"][1, 3].item(), 0.50, places=5
-        )
+        self.assertAlmostEqual(cond_list["die_peak_positions_scaled"][0, 0].item(), -0.35, places=5)
+        self.assertAlmostEqual(cond_list["die_peak_positions_scaled"][0, 3].item(), 0.0, places=5)
+        self.assertAlmostEqual(cond_list["die_peak_positions_scaled"][1, 3].item(), 1.65, places=5)
+        self.assertAlmostEqual(cond_list["die_chemical_composition"][1, 3].item(), 0.50, places=5)
         self.assertEqual(gen.pack_condition(cond_list).shape, (2, 27))
         gamma, beta = gen(cond_list)[0]
         torch.testing.assert_close(gamma, torch.ones_like(gamma))
         torch.testing.assert_close(beta, torch.zeros_like(beta))
 
         # Verify DataFrame input parity.
-        cond_df = gen.prepare_condition_tensor(
-            pd.DataFrame(rows), energy_bounds=we
-        )
+        cond_df = gen.prepare_condition_tensor(pd.DataFrame(rows), energy_bounds=we)
         torch.testing.assert_close(
             cond_df["die_peak_positions_scaled"],
             cond_list["die_peak_positions_scaled"],
@@ -583,20 +553,14 @@ class TestFiLMModulation(unittest.TestCase):
         )
 
         # Verify batched dict input for both N=2 and N=1.
-        batched_n2 = {
-            k: [r[k] for r in rows] for k in rows[0]
-        }
+        batched_n2 = {k: [r[k] for r in rows] for k in rows[0]}
         cond_b2 = gen.prepare_condition_tensor(batched_n2, energy_bounds=we)
         torch.testing.assert_close(
             cond_b2["die_peak_positions_scaled"],
             cond_list["die_peak_positions_scaled"],
         )
-        batched_n1 = {
-            k: [rows[0][k]] for k in rows[0]
-        }
-        cond_b1 = gen.prepare_condition_tensor(
-            batched_n1, energy_bounds=we[:1]
-        )
+        batched_n1 = {k: [rows[0][k]] for k in rows[0]}
+        cond_b1 = gen.prepare_condition_tensor(batched_n1, energy_bounds=we[:1])
         self.assertEqual(cond_b1["die_peak_positions_scaled"].shape, (1, 4))
         self.assertEqual(cond_b1["die_chemical_composition"].shape, (1, 4))
 
@@ -619,26 +583,20 @@ class TestFiLMModulation(unittest.TestCase):
             "region_peak_reference_ev": (100.0, 198.4, 397.0, 455.2),
         }
         vec_gen = FiLMGenerator(channels_list=[8], config=vec_only_cfg)
-        cond_vec = vec_gen.prepare_condition_tensor(
-            {"die_peak_positions": (99.3, 198.4, 397.2, 455.2)}
-        )
+        cond_vec = vec_gen.prepare_condition_tensor({"die_peak_positions": (99.3, 198.4, 397.2, 455.2)})
         self.assertEqual(cond_vec["die_peak_positions_scaled"].shape, (1, 4))
 
         # Verify 1D dtype=object ndarray of tuples (df[col].to_numpy()).
         obj_arr = np.empty(2, dtype=object)
         obj_arr[0] = (99.3, 198.4, 397.2, 455.2)
         obj_arr[1] = (102.8, 199.0, 396.2, 458.5)
-        cond_obj = vec_gen.prepare_condition_tensor(
-            {"die_peak_positions": obj_arr}
-        )
+        cond_obj = vec_gen.prepare_condition_tensor({"die_peak_positions": obj_arr})
         self.assertEqual(cond_obj["die_peak_positions_scaled"].shape, (2, 4))
 
         # Verify leading None in batched list is still treated as a batch of 2.
         from models.film import _infer_metadata_batch_size
 
-        leading_none_meta = {
-            "die_peak_positions": [None, (99.3, 198.4, 397.2, 455.2)]
-        }
+        leading_none_meta = {"die_peak_positions": [None, (99.3, 198.4, 397.2, 455.2)]}
         self.assertEqual(_infer_metadata_batch_size(leading_none_meta), 2)
         with self.assertRaisesRegex(ValueError, "got None"):
             vec_gen.prepare_condition_tensor(leading_none_meta)
@@ -671,11 +629,7 @@ class TestFiLMModulation(unittest.TestCase):
         with self.assertRaisesRegex(KeyError, "region_peak_reference_ev"):
             prepare_film_condition_tensor(
                 [{"die_peak_positions": (1.0, 2.0, 3.0, 4.0)}],
-                config={
-                    k: v
-                    for k, v in peak_cfg.items()
-                    if k != "region_peak_reference_ev"
-                },
+                config={k: v for k, v in peak_cfg.items() if k != "region_peak_reference_ev"},
             )
         for bad_refs in (
             (1.0, 2.0),
@@ -709,9 +663,7 @@ class TestFiLMModulation(unittest.TestCase):
         ):
             with self.subTest(bad_peaks=bad_peaks):
                 with self.assertRaises(ValueError):
-                    prepare_film_condition_tensor(
-                        [{"die_peak_positions": bad_peaks}], config=peak_cfg
-                    )
+                    prepare_film_condition_tensor([{"die_peak_positions": bad_peaks}], config=peak_cfg)
 
         for bad_comp in (
             None,
@@ -747,16 +699,10 @@ class TestFiLMModulation(unittest.TestCase):
         }
         for model_cls in (ResNet1Homo1D, Homo1D):
             with self.subTest(model_cls=model_cls.__name__, mode="reject_comp"):
-                with self.assertRaisesRegex(
-                    ValueError, "encode_chemical_composition"
-                ):
-                    model_cls(
-                        24, {**base_1homo, "encode_chemical_composition": True}
-                    )
+                with self.assertRaisesRegex(ValueError, "encode_chemical_composition"):
+                    model_cls(24, {**base_1homo, "encode_chemical_composition": True})
             with self.subTest(model_cls=model_cls.__name__, mode="allow_peaks"):
-                model = model_cls(
-                    24, {**base_1homo, "encode_peak_positions": True}
-                )
+                model = model_cls(24, {**base_1homo, "encode_peak_positions": True})
                 assert model.film_gen is not None
                 self.assertTrue(model.film_gen.encode_peak_positions)
                 self.assertFalse(model.film_gen.encode_chemical_composition)
@@ -781,37 +727,27 @@ class TestFiLMModulation(unittest.TestCase):
         self.assertEqual(gen.in_dim, 20)
         cond_list = gen.prepare_condition_tensor(rows, energy_bounds=we)
         self.assertEqual(cond_list["t7_elapsed_time_scaled"].shape, (2, 1))
-        self.assertAlmostEqual(
-            cond_list["t7_elapsed_time_scaled"][0, 0].item(), 0.0, places=6
-        )
-        self.assertAlmostEqual(
-            cond_list["t7_elapsed_time_scaled"][1, 0].item(), 0.5, places=6
-        )
+        self.assertAlmostEqual(cond_list["t7_elapsed_time_scaled"][0, 0].item(), 0.0, places=6)
+        self.assertAlmostEqual(cond_list["t7_elapsed_time_scaled"][1, 0].item(), 0.5, places=6)
         gamma, beta = gen(cond_list)[0]
         torch.testing.assert_close(gamma, torch.ones_like(gamma))
         torch.testing.assert_close(beta, torch.zeros_like(beta))
 
         # Check DataFrame, batched dict, and single-sample dict formats.
-        cond_df = gen.prepare_condition_tensor(
-            pd.DataFrame(rows), energy_bounds=we
-        )
+        cond_df = gen.prepare_condition_tensor(pd.DataFrame(rows), energy_bounds=we)
         torch.testing.assert_close(
             cond_df["t7_elapsed_time_scaled"],
             cond_list["t7_elapsed_time_scaled"],
         )
         batched_dict = {k: [r[k] for r in rows] for k in rows[0]}
-        cond_batched = gen.prepare_condition_tensor(
-            batched_dict, energy_bounds=we
-        )
+        cond_batched = gen.prepare_condition_tensor(batched_dict, energy_bounds=we)
         torch.testing.assert_close(
             cond_batched["t7_elapsed_time_scaled"],
             cond_list["t7_elapsed_time_scaled"],
         )
         cond_single = gen.prepare_condition_tensor(rows[1], energy_bounds=we[1:])
         self.assertEqual(cond_single["t7_elapsed_time_scaled"].shape, (1, 1))
-        self.assertAlmostEqual(
-            cond_single["t7_elapsed_time_scaled"][0, 0].item(), 0.5, places=6
-        )
+        self.assertAlmostEqual(cond_single["t7_elapsed_time_scaled"][0, 0].item(), 0.5, places=6)
 
         # Reject invalid t7_code, elapsed hours, and scale configurations.
         minimal_cfg = {
@@ -876,9 +812,7 @@ class TestFiLMModulation(unittest.TestCase):
         )
         bundle = SpectralDataBundle(
             np.ones((2, 16), dtype=np.float32),
-            np.tile(
-                np.linspace(452.0, 470.0, 16, dtype=np.float32), (2, 1)
-            ),
+            np.tile(np.linspace(452.0, 470.0, 16, dtype=np.float32), (2, 1)),
             df_src,
         ).validate()
         pred = predict_spectra(
@@ -927,9 +861,7 @@ class TestFiLMModulation(unittest.TestCase):
             for name, param in fg.named_parameters():
                 if "bias" in name or "norm" in name:
                     param.add_(5.0)
-        self.assertAlmostEqual(
-            float(fg.get_l2_regularization().item()), base_l2, places=6
-        )
+        self.assertAlmostEqual(float(fg.get_l2_regularization().item()), base_l2, places=6)
 
         # Combined film_gen + shortcut_film_gen counted once each.
         resnet_cfg = {
@@ -945,18 +877,11 @@ class TestFiLMModulation(unittest.TestCase):
         }
         resnet = ResNet1D(16, resnet_cfg)
         assert resnet.film_gen is not None and resnet.shortcut_film_gen is not None
-        expected_res_l2 = (
-            resnet.film_gen.get_l2_regularization()
-            + resnet.shortcut_film_gen.get_l2_regularization()
-        )
-        torch.testing.assert_close(
-            compute_film_l2_reg(resnet), expected_res_l2
-        )
+        expected_res_l2 = resnet.film_gen.get_l2_regularization() + resnet.shortcut_film_gen.get_l2_regularization()
+        torch.testing.assert_close(compute_film_l2_reg(resnet), expected_res_l2)
 
         # ResidualCorrectionWrapper aliases backbone.film_gen (no double count).
-        wrapper = ResidualCorrectionWrapper(
-            16, {**resnet_cfg, "film_shortcut": False}
-        )
+        wrapper = ResidualCorrectionWrapper(16, {**resnet_cfg, "film_shortcut": False})
         assert wrapper.film_gen is not None
         torch.testing.assert_close(
             compute_film_l2_reg(wrapper),
@@ -965,26 +890,18 @@ class TestFiLMModulation(unittest.TestCase):
 
         # SpectralLoss adds film_l2_weight * film_l2 only when model is passed.
         x = torch.ones(1, 1, 16)
-        crit_no_l2 = SpectralLoss(
-            config={"l2_weight": 0.0, "film_l2_weight": 0.0}
-        )
-        crit_film_l2 = SpectralLoss(
-            config={"l2_weight": 0.0, "film_l2_weight": 0.5}
-        )
+        crit_no_l2 = SpectralLoss(config={"l2_weight": 0.0, "film_l2_weight": 0.0})
+        crit_film_l2 = SpectralLoss(config={"l2_weight": 0.0, "film_l2_weight": 0.5})
         loss_no_l2 = crit_no_l2(x, x, model=resnet)
         loss_with_l2 = crit_film_l2(x, x, model=resnet)
         loss_val_mode = crit_film_l2(x, x, model=None)
-        torch.testing.assert_close(
-            loss_with_l2 - loss_no_l2, 0.5 * expected_res_l2
-        )
+        torch.testing.assert_close(loss_with_l2 - loss_no_l2, 0.5 * expected_res_l2)
         self.assertEqual(float(loss_val_mode.item()), 0.0)
         loss_with_l2.backward()
         first_lin = resnet.film_gen.mlp[0]
         assert isinstance(first_lin, nn.Linear)
         assert first_lin.weight.grad is not None
-        self.assertGreater(
-            float(first_lin.weight.grad.abs().sum().item()), 0.0
-        )
+        self.assertGreater(float(first_lin.weight.grad.abs().sum().item()), 0.0)
 
         # No FiLM modules -> zero penalty.
         no_film_model = ResNet1D(16, {**resnet_cfg, "use_film": False, "film_shortcut": False})
@@ -1009,9 +926,7 @@ class TestFiLMModulation(unittest.TestCase):
         model = ResNet1D(16, cfg)
         energy_np = np.linspace(450.0, 466.0, 17, dtype=np.float32)
         b_cond: dict[str, torch.Tensor] = {}
-        _attach_patch_energy_bounds(
-            b_cond, model, energy_np, [0, 8], 9, torch.device("cpu")
-        )
+        _attach_patch_energy_bounds(b_cond, model, energy_np, [0, 8], 9, torch.device("cpu"))
         # Patch 0: [450, 458] -> center=0.454, span=0.8; Region: [450, 466] -> center=0.458, span=1.6.
         torch.testing.assert_close(
             b_cond["energy_bounds"][0],
@@ -1068,9 +983,7 @@ class TestFiLMModulation(unittest.TestCase):
 
         # FiLMGenerator.prepare_condition_tensor preserves custom energy_scale_ev.
         fg_custom = FiLMGenerator([8], config=energy_cfg)
-        cond_custom = fg_custom.prepare_condition_tensor(
-            self.sample_meta[:1], energy_bounds=np.array([[450.0, 460.0]])
-        )
+        cond_custom = fg_custom.prepare_condition_tensor(self.sample_meta[:1], energy_bounds=np.array([[450.0, 460.0]]))
         torch.testing.assert_close(
             cond_custom["energy_bounds"],
             torch.tensor([[0.91, 2.0]], dtype=torch.float32),
@@ -1084,9 +997,7 @@ class TestFiLMModulation(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     SpectralLoss(config={"film_l2_weight": bad_w})
                 with self.assertRaises(ValueError):
-                    _validate_training_hyperparameters(
-                        {"film_l2_weight": bad_w}, epochs=10
-                    )
+                    _validate_training_hyperparameters({"film_l2_weight": bad_w}, epochs=10)
 
         # _expand_cond_for_patches scales patch & region bounds with custom span scale.
         resnet_cfg = {
@@ -1141,16 +1052,12 @@ class TestFiLMModulation(unittest.TestCase):
             ],
             dtype=np.float32,
         )
-        refs = _compute_region_peak_references(
-            df_refs, peak_ev, ary_energy, num_regions=3, cfg={"source_tool": "K4"}
-        )
+        refs = _compute_region_peak_references(df_refs, peak_ev, ary_energy, num_regions=3, cfg={"source_tool": "K4"})
         # Region 0 uses K4 train peak (100.0), Region 1 has only J5 -> midpoint (205.0),
         # Region 2 is unseen in train -> midpoint (460.0), ignoring peak_ev=777.0.
         self.assertEqual(refs, (100.0, 205.0, 460.0))
         with self.assertRaisesRegex(ValueError, "no rows found"):
-            _compute_region_peak_references(
-                df_refs, peak_ev, ary_energy, num_regions=4, cfg={"source_tool": "K4"}
-            )
+            _compute_region_peak_references(df_refs, peak_ev, ary_energy, num_regions=4, cfg={"source_tool": "K4"})
 
 
 if __name__ == "__main__":

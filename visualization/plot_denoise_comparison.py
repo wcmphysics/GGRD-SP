@@ -10,15 +10,17 @@ from schemas.contracts import (
     SavgolComparisonData,
     WaveletComparisonData,
 )
+from schemas.protocols import NamedFigure
 from visualization.common import save_figure
 from visualization.plot_fourier_comparison import plot_fourier_comparison
 
 __all__ = [
+    "build_denoise_comparison_figures",
     "plot_denoise_comparison",
 ]
 
 
-def _plot_savgol(data: SavgolComparisonData, path: Path) -> None:
+def _build_savgol_figure(data: SavgolComparisonData) -> plt.Figure:
     """Render local polynomial fits and their full-spectrum results."""
     # Draw raw spectrum overview and local window points around center.
     figure, axes = plt.subplots(1, 2, figsize=(14, 5), constrained_layout=True)
@@ -34,9 +36,7 @@ def _plot_savgol(data: SavgolComparisonData, path: Path) -> None:
     # Overlay each window's local fit and full smoothed spectrum.
     center_energy = data.energy[data.center_index]
     for entry in data.entries:
-        (line,) = axes[0].plot(
-            entry.section_energy, entry.local_fit, label=entry.label
-        )
+        (line,) = axes[0].plot(entry.section_energy, entry.local_fit, label=entry.label)
         axes[0].scatter(
             center_energy,
             entry.center_filtered,
@@ -62,31 +62,22 @@ def _plot_savgol(data: SavgolComparisonData, path: Path) -> None:
     )
     for axis in axes:
         axis.legend()
-    save_figure(figure, {"save_path": str(path)}, default_dpi=150)
-    plt.close(figure)
+    return figure
 
 
-def _plot_wavelet(data: WaveletComparisonData, path: Path) -> None:
+def _build_wavelet_figure(data: WaveletComparisonData) -> plt.Figure:
     """Render finest detail thresholding for each stationary wavelet entry."""
     count = len(data.entries)
     if count < 1:
-        raise ValueError(
-            "WaveletComparisonData requires at least one entry to plot."
-        )
+        raise ValueError("WaveletComparisonData requires at least one entry to plot.")
     # Allocate one detail subplot per setting beside the full spectrum panel.
-    figure = plt.figure(
-        figsize=(14, max(5, 2.7 * count)), constrained_layout=True
-    )
+    figure = plt.figure(figsize=(14, max(5, 2.7 * count)), constrained_layout=True)
     grid = figure.add_gridspec(count, 2)
     spectrum_axis = figure.add_subplot(grid[:, 1])
-    spectrum_axis.plot(
-        data.energy, data.raw, color="black", alpha=0.5, label="Raw"
-    )
+    spectrum_axis.plot(data.energy, data.raw, color="black", alpha=0.5, label="Raw")
     # Plot each filtered spectrum alongside its pre/post detail coefficients.
     for index, entry in enumerate(data.entries):
-        (line,) = spectrum_axis.plot(
-            data.energy, entry.filtered, label=entry.label
-        )
+        (line,) = spectrum_axis.plot(data.energy, entry.filtered, label=entry.label)
         axis = figure.add_subplot(grid[index, 0])
         axis.plot(data.energy, entry.detail, color="0.65", label="Before")
         axis.plot(
@@ -95,13 +86,9 @@ def _plot_wavelet(data: WaveletComparisonData, path: Path) -> None:
             color=line.get_color(),
             label="After",
         )
-        axis.axhline(
-            entry.threshold, color="black", linestyle=":", label="Threshold"
-        )
+        axis.axhline(entry.threshold, color="black", linestyle=":", label="Threshold")
         axis.axhline(-entry.threshold, color="black", linestyle=":")
-        axis.set(
-            title=entry.label + " — finest detail", ylabel="Coefficient"
-        )
+        axis.set(title=entry.label + " — finest detail", ylabel="Coefficient")
         if index == count - 1:
             axis.set_xlabel("Binding energy (eV)")
         axis.legend(loc="upper right")
@@ -111,24 +98,28 @@ def _plot_wavelet(data: WaveletComparisonData, path: Path) -> None:
         ylabel="Intensity",
     )
     spectrum_axis.legend()
-    save_figure(figure, {"save_path": str(path)}, default_dpi=150)
-    plt.close(figure)
+    return figure
 
 
-def plot_denoise_comparison(
-    data: DenoiseComparisonResult, config: dict[str, Any]
-) -> None:
-    """Save separate figures comparing three denoising methods."""
+def build_denoise_comparison_figures(data: DenoiseComparisonResult) -> list[NamedFigure]:
+    """Build pure in-memory Fourier, Savgol, and Wavelet comparison figures."""
     if not isinstance(data, DenoiseComparisonResult):
-        raise TypeError(
-            "plot_denoise_comparison requires a DenoiseComparisonResult, "
-            f"got {type(data).__name__}."
-        )
-    output = Path(config["output_directory"])
-    output.mkdir(parents=True, exist_ok=True)
-    plot_fourier_comparison(
-        data.fourier,
-        {"output_path": str(output / "fourier_comparison.png")},
-    )
-    _plot_savgol(data.savgol, output / "savgol_comparison.png")
-    _plot_wavelet(data.wavelet, output / "wavelet_comparison.png")
+        raise TypeError(f"plot_denoise_comparison requires a DenoiseComparisonResult, got {type(data).__name__}.")
+    return [
+        NamedFigure(stem="fourier_comparison", figure=plot_fourier_comparison(data.fourier, {}), save_dpi=150),
+        NamedFigure(stem="savgol_comparison", figure=_build_savgol_figure(data.savgol), save_dpi=150),
+        NamedFigure(stem="wavelet_comparison", figure=_build_wavelet_figure(data.wavelet), save_dpi=150),
+    ]
+
+
+def plot_denoise_comparison(data: DenoiseComparisonResult, config: dict[str, Any]) -> list[NamedFigure]:
+    """Build and optionally save three denoising comparison figures."""
+    named_figs = build_denoise_comparison_figures(data)
+    out_dir = config.get("output_directory")
+    if out_dir:
+        output = Path(out_dir)
+        output.mkdir(parents=True, exist_ok=True)
+        for item in named_figs:
+            save_figure(item.figure, {"save_path": str(output / f"{item.stem}.png")}, default_dpi=item.save_dpi or 150)
+            plt.close(item.figure)
+    return named_figs

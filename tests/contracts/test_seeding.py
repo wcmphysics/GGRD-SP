@@ -27,9 +27,7 @@ from utility.seeding import make_torch_generator, seed_random_generators
 def _make_tiny_dataset_bundle(num_samples: int = 8, seq_len: int = 24) -> DatasetBundle:
     """Create a tiny deterministic synthetic DatasetBundle for training tests."""
     grid = np.linspace(450.0, 465.0, seq_len, dtype=np.float32)
-    x_arr = np.stack(
-        [np.sin(grid + 0.1 * i).astype(np.float32) + 1.5 for i in range(num_samples)]
-    )
+    x_arr = np.stack([np.sin(grid + 0.1 * i).astype(np.float32) + 1.5 for i in range(num_samples)])
     y_arr = x_arr * 1.05 + 0.05
     e_arr = np.tile(grid, (num_samples, 1))
     ds_train = SpectrumPairDataset(x_arr[:6], y_arr[:6], energy=e_arr[:6])

@@ -33,39 +33,28 @@ class FPNConvBlock1D(nn.Module):
         self.kernel_size = validate_odd_kernel_size(config.get("kernel_size", 3))
         self.use_batch_norm = bool(config.get("use_batch_norm", True))
         self.dropout = float(config.get("dropout", 0.0))
+        self.padding_mode = str(config.get("padding_mode", "reflect"))
         act_name = str(config.get("activation", "relu")).lower()
 
-        # Build first convolution layer with safe reflection padding.
+        # Build first convolution layer with configured padding mode.
         self.conv1 = build_conv1d_layer(
-            (in_channels, out_channels), kernel_size=self.kernel_size
+            (in_channels, out_channels),
+            kernel_size=self.kernel_size,
+            padding_mode=self.padding_mode,
         )
-        self.norm1: nn.Module | None = (
-            SafeBatchNorm1d(out_channels) if self.use_batch_norm else None
-        )
-        self.act1: nn.Module = (
-            nn.LeakyReLU(0.2, inplace=True)
-            if act_name == "leaky_relu"
-            else nn.ReLU(inplace=True)
-        )
-        self.drop1: nn.Module | None = (
-            nn.Dropout(self.dropout) if self.dropout > 0.0 else None
-        )
+        self.norm1: nn.Module | None = SafeBatchNorm1d(out_channels) if self.use_batch_norm else None
+        self.act1: nn.Module = nn.LeakyReLU(0.2, inplace=True) if act_name == "leaky_relu" else nn.ReLU(inplace=True)
+        self.drop1: nn.Module | None = nn.Dropout(self.dropout) if self.dropout > 0.0 else None
 
-        # Build second convolution layer with safe reflection padding.
+        # Build second convolution layer with configured padding mode.
         self.conv2 = build_conv1d_layer(
-            (out_channels, out_channels), kernel_size=self.kernel_size
+            (out_channels, out_channels),
+            kernel_size=self.kernel_size,
+            padding_mode=self.padding_mode,
         )
-        self.norm2: nn.Module | None = (
-            SafeBatchNorm1d(out_channels) if self.use_batch_norm else None
-        )
-        self.act2: nn.Module = (
-            nn.LeakyReLU(0.2, inplace=True)
-            if act_name == "leaky_relu"
-            else nn.ReLU(inplace=True)
-        )
-        self.drop2: nn.Module | None = (
-            nn.Dropout(self.dropout) if self.dropout > 0.0 else None
-        )
+        self.norm2: nn.Module | None = SafeBatchNorm1d(out_channels) if self.use_batch_norm else None
+        self.act2: nn.Module = nn.LeakyReLU(0.2, inplace=True) if act_name == "leaky_relu" else nn.ReLU(inplace=True)
+        self.drop2: nn.Module | None = nn.Dropout(self.dropout) if self.dropout > 0.0 else None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Forward pass through two convolutional layers."""
@@ -107,9 +96,7 @@ class FPN1D(BaseSpectralModel1D):
 
         self.n_points = int(n_points)
         max_allowed_k = validate_common_model_config(cfg, self.n_points)
-        self.kernel_size = validate_odd_kernel_size(
-            cfg.get("kernel_size", 3), max_allowed=max_allowed_k
-        )
+        self.kernel_size = validate_odd_kernel_size(cfg.get("kernel_size", 3), max_allowed=max_allowed_k)
         self.depth = validate_positive_int(cfg.get("depth", 3), "depth")
         min_points = 2**self.depth
         if self.n_points < min_points:
@@ -118,12 +105,8 @@ class FPN1D(BaseSpectralModel1D):
                 f"Requires at least {min_points} points (2**depth)."
             )
 
-        self.fpn_base_channel = validate_positive_int(
-            cfg.get("fpn_base_channel", 16), "fpn_base_channel"
-        )
-        self.fpn_pyramid_channel = validate_positive_int(
-            cfg.get("fpn_pyramid_channel", 32), "fpn_pyramid_channel"
-        )
+        self.fpn_base_channel = validate_positive_int(cfg.get("fpn_base_channel", 16), "fpn_base_channel")
+        self.fpn_pyramid_channel = validate_positive_int(cfg.get("fpn_pyramid_channel", 32), "fpn_pyramid_channel")
         self.shortcut = bool(cfg.get("shortcut", True))
         self.use_batch_norm = bool(cfg.get("use_batch_norm", True))
         self.dropout = float(cfg.get("dropout", 0.0))
@@ -136,6 +119,7 @@ class FPN1D(BaseSpectralModel1D):
             "use_batch_norm": self.use_batch_norm,
             "dropout": self.dropout,
             "activation": act_name,
+            "padding_mode": str(cfg.get("padding_mode", "reflect")),
         }
 
         # Build pyramid pathways and multi-scale fusion head.
@@ -153,12 +137,8 @@ class FPN1D(BaseSpectralModel1D):
             out_ch = self.fpn_base_channel * (2**i)
             if i > 0:
                 self.pools.append(nn.MaxPool1d(kernel_size=2, stride=2))
-            self.encoders.append(
-                FPNConvBlock1D(current_in, out_ch, block_cfg)
-            )
-            self.laterals.append(
-                nn.Conv1d(out_ch, self.fpn_pyramid_channel, kernel_size=1)
-            )
+            self.encoders.append(FPNConvBlock1D(current_in, out_ch, block_cfg))
+            self.laterals.append(nn.Conv1d(out_ch, self.fpn_pyramid_channel, kernel_size=1))
             current_in = out_ch
 
         self.smooth_convs = nn.ModuleList()
@@ -167,36 +147,24 @@ class FPN1D(BaseSpectralModel1D):
                 build_conv1d_layer(
                     (self.fpn_pyramid_channel, self.fpn_pyramid_channel),
                     kernel_size=self.kernel_size,
+                    padding_mode=block_cfg["padding_mode"],
                 )
             )
 
-    def _build_fusion_head(
-        self, cfg: dict[str, Any], act_name: str
-    ) -> None:
+    def _build_fusion_head(self, cfg: dict[str, Any], act_name: str) -> None:
         """Construct multi-scale fusion head, FiLM generator, output conv."""
         fused_in_channels = self.depth * self.fpn_pyramid_channel
         self.fuse_conv = build_conv1d_layer(
             (fused_in_channels, self.fpn_pyramid_channel),
             kernel_size=self.kernel_size,
+            padding_mode=str(cfg.get("padding_mode", "reflect")),
         )
-        self.fuse_norm: nn.Module | None = (
-            SafeBatchNorm1d(self.fpn_pyramid_channel)
-            if self.use_batch_norm
-            else None
-        )
+        self.fuse_norm: nn.Module | None = SafeBatchNorm1d(self.fpn_pyramid_channel) if self.use_batch_norm else None
         self.fuse_act: nn.Module = (
-            nn.LeakyReLU(0.2, inplace=True)
-            if act_name == "leaky_relu"
-            else nn.ReLU(inplace=True)
+            nn.LeakyReLU(0.2, inplace=True) if act_name == "leaky_relu" else nn.ReLU(inplace=True)
         )
-        self.fuse_drop: nn.Module | None = (
-            nn.Dropout(self.dropout) if self.dropout > 0.0 else None
-        )
-        self.film_gen = (
-            FiLMGenerator(channels_list=[self.fpn_pyramid_channel], config=cfg)
-            if self.use_film
-            else None
-        )
+        self.fuse_drop: nn.Module | None = nn.Dropout(self.dropout) if self.dropout > 0.0 else None
+        self.film_gen = FiLMGenerator(channels_list=[self.fpn_pyramid_channel], config=cfg) if self.use_film else None
         self.head = nn.Conv1d(self.fpn_pyramid_channel, 1, kernel_size=1)
 
     def _bottom_up_pass(self, x: torch.Tensor) -> list[torch.Tensor]:
@@ -210,9 +178,7 @@ class FPN1D(BaseSpectralModel1D):
             features.append(feat)
         return features
 
-    def _top_down_pass(
-        self, features: list[torch.Tensor]
-    ) -> list[torch.Tensor]:
+    def _top_down_pass(self, features: list[torch.Tensor]) -> list[torch.Tensor]:
         """Build feature pyramid levels from coarsest to finest."""
         pyramid_levels: list[torch.Tensor] = [None] * self.depth  # type: ignore
         pyramid_levels[-1] = self.laterals[-1](features[-1])
@@ -245,12 +211,7 @@ class FPN1D(BaseSpectralModel1D):
 
         # Upsample all pyramid levels to input sequence length and concatenate.
         seq_len = x.shape[-1]
-        upsampled = [
-            F.interpolate(
-                p, size=seq_len, mode="linear", align_corners=False
-            )
-            for p in pyramid
-        ]
+        upsampled = [F.interpolate(p, size=seq_len, mode="linear", align_corners=False) for p in pyramid]
         fused = torch.cat(upsampled, dim=1)
         fused = self.fuse_conv(fused)
         if self.fuse_norm is not None:
@@ -264,9 +225,7 @@ class FPN1D(BaseSpectralModel1D):
             fused = gamma.unsqueeze(-1) * fused + beta.unsqueeze(-1)
 
         delta = self.head(fused)
-        return self._apply_shortcut(
-            x, delta, cond=cond, shortcut_cond=shortcut_cond
-        )
+        return self._apply_shortcut(x, delta, cond=cond, shortcut_cond=shortcut_cond)
 
 
 __all__ = [

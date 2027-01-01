@@ -33,12 +33,8 @@ def _build_synthetic_spectral_fixture() -> SpectralDataBundle:
     ]
     n_rows = len(rows)
     n_points = 32
-    ary_intensity = (rng.uniform(0.05, 0.5, size=(n_rows, n_points))).astype(
-        np.float32
-    )
-    ary_energy = np.tile(
-        np.linspace(450.0, 470.0, n_points, dtype=np.float32), (n_rows, 1)
-    )
+    ary_intensity = (rng.uniform(0.05, 0.5, size=(n_rows, n_points))).astype(np.float32)
+    ary_energy = np.tile(np.linspace(450.0, 470.0, n_points, dtype=np.float32), (n_rows, 1))
     records = [
         {
             "spectrum_index": idx,
@@ -95,9 +91,7 @@ class TestIntensityStandardization(unittest.TestCase):
             (df_meta["tool"] == "J4") & (df_meta["split"] == "train"),
             "spectrum_index",
         ].to_numpy(dtype=int)
-        expected_rms = float(
-            np.sqrt(np.mean(np.square(ary_int[src_train_idx].astype(np.float64))))
-        )
+        expected_rms = float(np.sqrt(np.mean(np.square(ary_int[src_train_idx].astype(np.float64)))))
 
         rms = fit_intensity_standardization(bundle, config=cfg)
         self.assertAlmostEqual(rms, expected_rms, places=12)
@@ -146,9 +140,7 @@ class TestIntensityStandardization(unittest.TestCase):
             warnings.simplefilter("always")
             rms = fit_intensity_standardization(bundle_z, config=cfg)
         self.assertEqual(rms, eps)
-        self.assertTrue(
-            any(issubclass(w.category, UserWarning) for w in caught)
-        )
+        self.assertTrue(any(issubclass(w.category, UserWarning) for w in caught))
 
         with warnings.catch_warnings(record=True):
             warnings.simplefilter("always")
@@ -159,22 +151,16 @@ class TestIntensityStandardization(unittest.TestCase):
     def test_disabled_flag_is_noop(self) -> None:
         """enabled=False leaves intensities unchanged and records factor 1.0."""
         bundle = _build_synthetic_spectral_fixture()
-        res = standardize_spectral_intensity(
-            bundle, config={"enabled": False, "source_tool": "J4"}
-        )
+        res = standardize_spectral_intensity(bundle, config={"enabled": False, "source_tool": "J4"})
         self.assertFalse(res.enabled)
         self.assertEqual(res.rms, 1.0)
-        np.testing.assert_array_equal(
-            res.bundle.ary_intensity, bundle.ary_intensity
-        )
+        np.testing.assert_array_equal(res.bundle.ary_intensity, bundle.ary_intensity)
 
     def test_metadata_recovery_of_normalized_and_raw_intensity(self) -> None:
         """Recorded normalization_scale and RMS recover I_norm and I_raw."""
         bundle = _build_synthetic_spectral_fixture()
         ary_raw = bundle.ary_intensity * np.float32(5000.0)
-        bundle_raw = SpectralDataBundle(
-            ary_raw, bundle.ary_energy, bundle.df_meta
-        )
+        bundle_raw = SpectralDataBundle(ary_raw, bundle.ary_energy, bundle.df_meta)
         norm_res = utility.normalize_spectral_data(
             bundle_raw,
             config={"normalization_mode": "by_total_flux_single_die", "eps": 1e-6},
@@ -190,9 +176,7 @@ class TestIntensityStandardization(unittest.TestCase):
 
         recovered_norm = std_res.bundle.ary_intensity[idx].astype(np.float64) * rms_col
         recovered_raw = recovered_norm * norm_col
-        np.testing.assert_allclose(
-            recovered_norm, norm_res.bundle.ary_intensity[idx], rtol=1e-5, atol=1e-6
-        )
+        np.testing.assert_allclose(recovered_norm, norm_res.bundle.ary_intensity[idx], rtol=1e-5, atol=1e-6)
         np.testing.assert_allclose(recovered_raw, ary_raw[idx], rtol=1e-5, atol=1e-3)
 
     def test_fit_and_inverse_error_cases(self) -> None:
@@ -203,22 +187,16 @@ class TestIntensityStandardization(unittest.TestCase):
         with self.assertRaises(ValueError):
             fit_intensity_standardization(bundle, config={})
         with self.assertRaises(ValueError):
-            fit_intensity_standardization(
-                bundle, config={"source_tool": "J4", "eps": 0.0}
-            )
+            fit_intensity_standardization(bundle, config={"source_tool": "J4", "eps": 0.0})
         for col in ("split", "tool", "spectrum_index"):
             with self.subTest(missing_col=col):
                 with self.assertRaises(ValueError):
                     fit_intensity_standardization(
-                        SpectralDataBundle(
-                            ary_int, ary_eng, df_meta.drop(columns=[col])
-                        ),
+                        SpectralDataBundle(ary_int, ary_eng, df_meta.drop(columns=[col])),
                         config={"source_tool": "J4"},
                     )
         with self.assertRaises(ValueError):
-            fit_intensity_standardization(
-                bundle, config={"source_tool": "NON_EXISTENT_TOOL"}
-            )
+            fit_intensity_standardization(bundle, config={"source_tool": "NON_EXISTENT_TOOL"})
         for bad_rms in (0.0, -1.0, float("nan"), float("inf"), True):
             with self.subTest(bad_rms=bad_rms):
                 with self.assertRaises(ValueError):
@@ -227,9 +205,7 @@ class TestIntensityStandardization(unittest.TestCase):
         # Missing 'split' column raises ValueError on inverse standardization.
         with self.assertRaises(ValueError):
             inverse_standardize_spectral_intensity(
-                SpectralDataBundle(
-                    ary_int, ary_eng, df_meta.drop(columns=["split"])
-                ),
+                SpectralDataBundle(ary_int, ary_eng, df_meta.drop(columns=["split"])),
                 rms=2.0,
             )
 
@@ -259,9 +235,7 @@ class TestIntensityStandardization(unittest.TestCase):
         """Smoke test of standardize -> predict_spectra -> inverse round-trip."""
         import torch.nn as nn
 
-        ary_norm = np.array(
-            [[2.0, 4.0], [1.0, 3.0], [2.0, 4.0], [1.0, 3.0]], dtype=np.float32
-        )
+        ary_norm = np.array([[2.0, 4.0], [1.0, 3.0], [2.0, 4.0], [1.0, 3.0]], dtype=np.float32)
         ary_eng = np.tile(np.array([[70.0, 72.0]], dtype=np.float32), (4, 1))
         df_meta = pd.DataFrame(
             {
@@ -285,9 +259,7 @@ class TestIntensityStandardization(unittest.TestCase):
             data=std_res.bundle,
             config={"source_tool": "J4", "target_tool": "J5"},
         )
-        pred_inv = inverse_standardize_spectral_intensity(
-            pred_std, rms=std_res.rms
-        )
+        pred_inv = inverse_standardize_spectral_intensity(pred_std, rms=std_res.rms)
         self.assertIn("intensity_standardization_rms", pred_inv.df_meta.columns)
         np.testing.assert_allclose(pred_inv.ary_intensity[0], ary_norm[0], rtol=1e-5)
         np.testing.assert_allclose(pred_inv.ary_intensity[1], ary_norm[2], rtol=1e-5)

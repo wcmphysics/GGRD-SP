@@ -22,6 +22,7 @@ from models.layers import (
 )
 from utility.patching import (
     build_patch_blend_weights,
+    compute_right_anchored_window_starts,
     extract_halo_windows_1d,
     extract_sliding_windows,
     reconstruct_from_patches,
@@ -30,9 +31,7 @@ from utility.patching import (
 )
 
 
-def resolve_window_and_stride(
-    cfg: dict[str, Any], seq_len: int | None = None
-) -> tuple[int, int]:
+def resolve_window_and_stride(cfg: dict[str, Any], seq_len: int | None = None) -> tuple[int, int]:
     """Validate and return (window_size, stride) for sliding-window ops."""
     w_size = int(cfg.get("window_size", 15))
     s_step = int(cfg.get("stride", max(1, w_size // 2)))
@@ -41,14 +40,9 @@ def resolve_window_and_stride(
     if s_step < 1:
         raise ValueError(f"stride must be >= 1, got {s_step}")
     if s_step > w_size:
-        raise ValueError(
-            f"stride ({s_step}) cannot exceed window_size ({w_size}) "
-            "as it creates reconstruction gaps."
-        )
+        raise ValueError(f"stride ({s_step}) cannot exceed window_size ({w_size}) as it creates reconstruction gaps.")
     if seq_len is not None and w_size > seq_len:
-        raise ValueError(
-            f"window_size ({w_size}) cannot exceed spectrum length ({seq_len})"
-        )
+        raise ValueError(f"window_size ({w_size}) cannot exceed spectrum length ({seq_len})")
     return w_size, s_step
 
 
@@ -62,25 +56,14 @@ def _slice_energy_windows(
     """Validate 1D energy grid and slice matching (optional halo) windows."""
     if energy is None:
         return None, None
-    energy_np = (
-        energy.cpu().numpy().ravel()
-        if isinstance(energy, torch.Tensor)
-        else np.asarray(energy).ravel()
-    )
+    energy_np = energy.cpu().numpy().ravel() if isinstance(energy, torch.Tensor) else np.asarray(energy).ravel()
     if len(energy_np) != spectrum_len:
-        raise ValueError(
-            f"Length mismatch: spectrum has {spectrum_len} points "
-            f"but energy has {len(energy_np)} points."
-        )
+        raise ValueError(f"Length mismatch: spectrum has {spectrum_len} points but energy has {len(energy_np)} points.")
     if halo > 0:
         starts = _right_anchored_starts(spectrum_len, w_size, s_step)
-        energy_windows, _, _ = extract_halo_windows_1d(
-            energy_np, starts, w_size, halo
-        )
+        energy_windows, _, _ = extract_halo_windows_1d(energy_np, starts, w_size, halo)
     else:
-        energy_windows, _ = extract_sliding_windows(
-            energy_np, window_size=w_size, stride=s_step
-        )
+        energy_windows, _ = extract_sliding_windows(energy_np, window_size=w_size, stride=s_step)
     return energy_np, energy_windows
 
 
@@ -101,13 +84,8 @@ def _attach_patch_energy_bounds(
             "energy array (energy=None is not allowed)."
         )
     last_idx = len(energy_np) - 1
-    bounds = [
-        [float(energy_np[s]), float(energy_np[min(s + w_size - 1, last_idx)])]
-        for s in batch_starts
-    ]
-    reg_bounds = [[float(energy_np[0]), float(energy_np[-1])]] * len(
-        batch_starts
-    )
+    bounds = [[float(energy_np[s]), float(energy_np[min(s + w_size - 1, last_idx)])] for s in batch_starts]
+    reg_bounds = [[float(energy_np[0]), float(energy_np[-1])]] * len(batch_starts)
     e_scale, span_scale = resolve_model_energy_bound_scales(model)
     b_cond["energy_bounds"] = scale_energy_bounds_tensor(
         torch.tensor(bounds, dtype=torch.float32, device=device),
@@ -121,20 +99,11 @@ def _attach_patch_energy_bounds(
     )
 
 
-def _repeat_cond(
-    c_dict: dict[str, torch.Tensor] | None, n: int
-) -> dict[str, torch.Tensor] | None:
+def _repeat_cond(c_dict: dict[str, torch.Tensor] | None, n: int) -> dict[str, torch.Tensor] | None:
     """Repeat per-spectrum FiLM condition tensors along the batch axis."""
     if not c_dict:
         return None
-    return {
-        k: (
-            v.repeat(n, *([1] * (v.dim() - 1)))
-            if isinstance(v, torch.Tensor)
-            else v
-        )
-        for k, v in c_dict.items()
-    }
+    return {k: (v.repeat(n, *([1] * (v.dim() - 1))) if isinstance(v, torch.Tensor) else v) for k, v in c_dict.items()}
 
 
 def predict_sliding_window_spectrum(
@@ -152,30 +121,22 @@ def predict_sliding_window_spectrum(
     clamp_non_negative = bool(cfg.get("clamp_non_negative", True))
     device = resolve_model_device(model, cfg)
     bs = int(cfg.get("batch_size", 64))
-    windows, start_indices = extract_sliding_windows(
-        spectrum_1d, window_size=w_size, stride=s_step
-    )
+    windows, start_indices = extract_sliding_windows(spectrum_1d, window_size=w_size, stride=s_step)
     halo = resolve_effective_halo_radius(model, resolve_sw_context_halo(cfg))
     b_left_t: torch.Tensor | None = None
     b_right_t: torch.Tensor | None = None
     if halo > 0:
-        windows, b_left_np, b_right_np = extract_halo_windows_1d(
-            spectrum_1d, start_indices, w_size, halo
-        )
+        windows, b_left_np, b_right_np = extract_halo_windows_1d(spectrum_1d, start_indices, w_size, halo)
         b_left_t = torch.as_tensor(b_left_np, dtype=torch.long, device=device)
         b_right_t = torch.as_tensor(b_right_np, dtype=torch.long, device=device)
-    energy_np, energy_windows = _slice_energy_windows(
-        energy, len(spectrum_1d), w_size, s_step, halo=halo
-    )
+    energy_np, energy_windows = _slice_energy_windows(energy, len(spectrum_1d), w_size, s_step, halo=halo)
 
     # Evaluate window batches with optional FiLM bounds and energy coordinates.
     model.eval()
     with torch.no_grad():
         patches = []
         for i in range(0, len(windows), bs):
-            b_wins = torch.as_tensor(
-                windows[i : i + bs], dtype=torch.float32, device=device
-            ).unsqueeze(1)
+            b_wins = torch.as_tensor(windows[i : i + bs], dtype=torch.float32, device=device).unsqueeze(1)
             b_cond = _repeat_cond(cond, len(b_wins)) if cond is not None else None
             _attach_patch_energy_bounds(
                 b_cond,
@@ -199,9 +160,7 @@ def predict_sliding_window_spectrum(
                 if b_left_t is not None and b_right_t is not None
                 else None
             )
-            out = forward_spectral_model(
-                model, b_wins, cond=b_cond, energy=b_energy, halo_bounds=b_halo
-            )
+            out = forward_spectral_model(model, b_wins, cond=b_cond, energy=b_energy, halo_bounds=b_halo)
             patches.append(out.squeeze(1).cpu().numpy())
 
     recon = reconstruct_from_patches(
@@ -227,9 +186,7 @@ def _accumulate_overlapping_patches(
 ) -> torch.Tensor:
     """Accumulate overlapping window predictions with uniform or Hann weights."""
     n_samples = preds.shape[0]
-    accum = torch.zeros(
-        n_samples, 1, seq_len, device=device, dtype=preds.dtype
-    )
+    accum = torch.zeros(n_samples, 1, seq_len, device=device, dtype=preds.dtype)
     counts = torch.zeros(1, 1, seq_len, device=device, dtype=preds.dtype)
     weights = torch.as_tensor(
         build_patch_blend_weights(window_size, mode=window_weight_mode),
@@ -260,10 +217,7 @@ def _format_energy_tensor(
     elif e_t.dim() == 2:
         e_t = e_t.unsqueeze(1)
     if tuple(e_t.shape) != expected_shape:
-        raise ValueError(
-            f"Expected energy tensor of shape {expected_shape}, "
-            f"got {tuple(e_t.shape)}."
-        )
+        raise ValueError(f"Expected energy tensor of shape {expected_shape}, got {tuple(e_t.shape)}.")
     return e_t.to(device=device, dtype=dtype)
 
 
@@ -278,13 +232,9 @@ def _slice_energy_patches(
     if e_dev is None or not getattr(model, "accepts_energy", False):
         return None
     if halo > 0:
-        flat_e, _ = extract_batched_halo_patches(
-            e_dev, start_indices, window_size, halo
-        )
+        flat_e, _ = extract_batched_halo_patches(e_dev, start_indices, window_size, halo)
         return flat_e
-    e_patches = torch.stack(
-        [e_dev[:, :, s : s + window_size] for s in start_indices], dim=1
-    )
+    e_patches = torch.stack([e_dev[:, :, s : s + window_size] for s in start_indices], dim=1)
     return e_patches.view(-1, 1, window_size)
 
 
@@ -301,11 +251,7 @@ def _expand_cond_for_patches(
         return None
     n_windows = len(start_indices)
     flat_cond: dict[str, torch.Tensor] = {
-        k: (
-            v.to(device=device).repeat_interleave(n_windows, dim=0)
-            if isinstance(v, torch.Tensor)
-            else v
-        )
+        k: (v.to(device=device).repeat_interleave(n_windows, dim=0) if isinstance(v, torch.Tensor) else v)
         for k, v in cond.items()
     }
     if not model_encodes_energy(model):
@@ -318,18 +264,10 @@ def _expand_cond_for_patches(
     e_scale, span_scale = resolve_model_energy_bound_scales(model)
     last_idx = e_dev.shape[-1] - 1
     end_indices = [min(s + w_size - 1, last_idx) for s in start_indices]
-    patch_bounds = torch.stack(
-        [e_dev[:, 0, start_indices], e_dev[:, 0, end_indices]], dim=-1
-    ).reshape(-1, 2)
-    reg_bounds = torch.stack(
-        [e_dev[:, 0, 0], e_dev[:, 0, -1]], dim=-1
-    ).repeat_interleave(n_windows, dim=0)
-    flat_cond["energy_bounds"] = scale_energy_bounds_tensor(
-        patch_bounds, e_scale, span_scale
-    )
-    flat_cond["region_energy_bounds"] = scale_energy_bounds_tensor(
-        reg_bounds, e_scale, span_scale
-    )
+    patch_bounds = torch.stack([e_dev[:, 0, start_indices], e_dev[:, 0, end_indices]], dim=-1).reshape(-1, 2)
+    reg_bounds = torch.stack([e_dev[:, 0, 0], e_dev[:, 0, -1]], dim=-1).repeat_interleave(n_windows, dim=0)
+    flat_cond["energy_bounds"] = scale_energy_bounds_tensor(patch_bounds, e_scale, span_scale)
+    flat_cond["region_energy_bounds"] = scale_energy_bounds_tensor(reg_bounds, e_scale, span_scale)
     return flat_cond
 
 
@@ -346,33 +284,34 @@ def _predict_patch_batches(
     def _call_batch(start: int, end: int) -> torch.Tensor:
         eb = flat_e_patches[start:end] if flat_e_patches is not None else None
         hb: HaloBounds | None = (
-            (flat_halo_bounds[0][start:end], flat_halo_bounds[1][start:end])
-            if flat_halo_bounds is not None
-            else None
+            (flat_halo_bounds[0][start:end], flat_halo_bounds[1][start:end]) if flat_halo_bounds is not None else None
         )
         if isinstance(flat_cond, torch.Tensor):
-            bc: dict[str, torch.Tensor] | torch.Tensor | None = flat_cond[
-                start:end
-            ]
+            bc: dict[str, torch.Tensor] | torch.Tensor | None = flat_cond[start:end]
         elif flat_cond is not None:
-            bc = {
-                k: (v[start:end] if isinstance(v, torch.Tensor) else v)
-                for k, v in flat_cond.items()
-            }
+            bc = {k: (v[start:end] if isinstance(v, torch.Tensor) else v) for k, v in flat_cond.items()}
         else:
             bc = None
-        return forward_spectral_model(
-            model, flat_patches[start:end], cond=bc, energy=eb, halo_bounds=hb
-        )
+        return forward_spectral_model(model, flat_patches[start:end], cond=bc, energy=eb, halo_bounds=hb)
 
     if flat_patches.shape[0] <= batch_size:
         return _call_batch(0, flat_patches.shape[0])
     return torch.cat(
-        [
-            _call_batch(i, i + batch_size)
-            for i in range(0, flat_patches.shape[0], batch_size)
-        ],
+        [_call_batch(i, i + batch_size) for i in range(0, flat_patches.shape[0], batch_size)],
         dim=0,
+    )
+
+
+def _can_use_single_pass_sw_halo(
+    model: nn.Module,
+    halo: int,
+) -> bool:
+    """Return True when SW-halo inference equals one exact full-spectrum pass."""
+    return (
+        halo > 0
+        and bool(getattr(model, "is_shift_equivariant_halo", False))
+        and not model_encodes_energy(model)
+        and not getattr(model, "requires_energy", False)
     )
 
 
@@ -391,34 +330,38 @@ def prepare_sw_precomputed_patches(
     device = resolve_model_device(model, cfg)
     model_dtype = next((p.dtype for p in model.parameters()), torch.float32)
     x_dev = x_tensor.to(device=device, dtype=model_dtype)
-    start_indices = _right_anchored_starts(seq_len, w_size, s_step)
     halo = resolve_effective_halo_radius(model, resolve_sw_context_halo(cfg))
+    raw_energy = energy if energy is not None else cfg.get("energy")
+    if _can_use_single_pass_sw_halo(model, halo):
+        film_gen = getattr(model, "film_gen", None)
+        packed_cond: dict[str, torch.Tensor] | torch.Tensor | None = (
+            film_gen.pack_condition(cond)
+            if cond is not None and film_gen is not None and getattr(model, "shortcut_film_gen", None) is None
+            else cond
+        )
+        return {
+            "single_pass_full": True,
+            "x_full": x_dev,
+            "cond_full": packed_cond,
+            "n_samples": n_samples,
+            "seq_len": seq_len,
+            "device": device,
+        }
+
+    start_indices = _right_anchored_starts(seq_len, w_size, s_step)
     flat_halo_bounds: HaloBounds | None = None
     if halo > 0:
-        flat_patches, flat_halo_bounds = extract_batched_halo_patches(
-            x_dev, start_indices, w_size, halo
-        )
+        flat_patches, flat_halo_bounds = extract_batched_halo_patches(x_dev, start_indices, w_size, halo)
     else:
-        patches = torch.stack(
-            [x_dev[:, :, s : s + w_size] for s in start_indices], dim=1
-        )
+        patches = torch.stack([x_dev[:, :, s : s + w_size] for s in start_indices], dim=1)
         flat_patches = patches.view(-1, 1, w_size)
-    raw_energy = energy if energy is not None else cfg.get("energy")
-    e_dev = _resolve_batched_energy(
-        model, raw_energy, (n_samples, 1, seq_len), device, model_dtype
-    )
-    flat_e_patches = _slice_energy_patches(
-        e_dev, model, start_indices, w_size, halo=halo
-    )
-    raw_flat_cond = _expand_cond_for_patches(
-        model, cond, e_dev, start_indices, w_size, device
-    )
+    e_dev = _resolve_batched_energy(model, raw_energy, (n_samples, 1, seq_len), device, model_dtype)
+    flat_e_patches = _slice_energy_patches(e_dev, model, start_indices, w_size, halo=halo)
+    raw_flat_cond = _expand_cond_for_patches(model, cond, e_dev, start_indices, w_size, device)
     film_gen = getattr(model, "film_gen", None)
     flat_cond: dict[str, torch.Tensor] | torch.Tensor | None = (
         film_gen.pack_condition(raw_flat_cond)
-        if raw_flat_cond is not None
-        and film_gen is not None
-        and getattr(model, "shortcut_film_gen", None) is None
+        if raw_flat_cond is not None and film_gen is not None and getattr(model, "shortcut_film_gen", None) is None
         else raw_flat_cond
     )
     return {
@@ -442,9 +385,14 @@ def predict_sw_from_precomputed(
     """Run sliding-window inference directly on precomputed patch tensors."""
     cfg = config or {}
     clamp_non_negative = bool(cfg.get("clamp_non_negative", True))
+    if precomputed.get("single_pass_full"):
+        model.eval()
+        with torch.inference_mode():
+            out_full = forward_spectral_model(model, precomputed["x_full"], cond=precomputed["cond_full"])
+            return torch.clamp(out_full, min=0.0) if clamp_non_negative else out_full
     batch_size = int(cfg.get("batch_size", 256))
     model.eval()
-    with torch.no_grad():
+    with torch.inference_mode():
         flat_preds = _predict_patch_batches(
             model,
             precomputed["flat_patches"],
@@ -455,9 +403,7 @@ def predict_sw_from_precomputed(
         )
     start_indices = precomputed["start_indices"]
     w_size = precomputed["window_size"]
-    preds = flat_preds.view(
-        precomputed["n_samples"], len(start_indices), 1, w_size
-    )
+    preds = flat_preds.view(precomputed["n_samples"], len(start_indices), 1, w_size)
     return _accumulate_overlapping_patches(
         preds,
         start_indices,
@@ -471,28 +417,17 @@ def predict_sw_from_precomputed(
 
 def _right_anchored_starts(seq_len: int, w_size: int, s_step: int) -> list[int]:
     """Build right-edge-anchored window start indices for 100% coverage."""
-    starts = list(range(0, seq_len - w_size + 1, s_step))
-    last_possible = seq_len - w_size
-    if starts and starts[-1] < last_possible:
-        starts.append(last_possible)
-    return starts
+    return compute_right_anchored_window_starts(seq_len, w_size, s_step)
 
 
-def _validate_batched_sw_input(
-    x: torch.Tensor, w_size: int
-) -> tuple[torch.Tensor, int, int]:
+def _validate_batched_sw_input(x: torch.Tensor, w_size: int) -> tuple[torch.Tensor, int, int]:
     """Validate (N, 1, L) or (N, L) tensor and window bound."""
     x_tensor = x.unsqueeze(1) if x.dim() == 2 else x
     if x_tensor.dim() != 3 or x_tensor.shape[1] != 1:
-        raise ValueError(
-            f"Expected input tensor of shape (N, 1, L) or (N, L), "
-            f"got {tuple(x.shape)}"
-        )
+        raise ValueError(f"Expected input tensor of shape (N, 1, L) or (N, L), got {tuple(x.shape)}")
     n_samples, _, seq_len = x_tensor.shape
     if w_size > seq_len:
-        raise ValueError(
-            f"window_size ({w_size}) cannot exceed spectrum length ({seq_len})"
-        )
+        raise ValueError(f"window_size ({w_size}) cannot exceed spectrum length ({seq_len})")
     return x_tensor, n_samples, seq_len
 
 
@@ -535,32 +470,29 @@ def predict_sliding_window_tensor(
     if n_samples == 0:
         return x_dev
 
+    # Fast exact 1-pass full-spectrum shortcut for shift-equivariant halo models.
+    halo = resolve_effective_halo_radius(model, resolve_sw_context_halo(cfg))
+    raw_energy = energy if energy is not None else cfg.get("energy")
+    if _can_use_single_pass_sw_halo(model, halo):
+        model.eval()
+        with torch.inference_mode():
+            out_full = forward_spectral_model(model, x_dev, cond=cond)
+            return torch.clamp(out_full, min=0.0) if clamp_non_negative else out_full
+
     # Extract patches, expand FiLM cond, evaluate in mini-batches, and average.
     start_indices = _right_anchored_starts(seq_len, w_size, s_step)
-    halo = resolve_effective_halo_radius(model, resolve_sw_context_halo(cfg))
     flat_halo_bounds: HaloBounds | None = None
     if halo > 0:
-        flat_patches, flat_halo_bounds = extract_batched_halo_patches(
-            x_dev, start_indices, w_size, halo
-        )
+        flat_patches, flat_halo_bounds = extract_batched_halo_patches(x_dev, start_indices, w_size, halo)
     else:
-        patches = torch.stack(
-            [x_dev[:, :, s : s + w_size] for s in start_indices], dim=1
-        )
+        patches = torch.stack([x_dev[:, :, s : s + w_size] for s in start_indices], dim=1)
         flat_patches = patches.view(-1, 1, w_size)
-    raw_energy = energy if energy is not None else cfg.get("energy")
-    e_dev = _resolve_batched_energy(
-        model, raw_energy, (n_samples, 1, seq_len), device, model_dtype
-    )
-    flat_e_patches = _slice_energy_patches(
-        e_dev, model, start_indices, w_size, halo=halo
-    )
-    flat_cond = _expand_cond_for_patches(
-        model, cond, e_dev, start_indices, w_size, device
-    )
+    e_dev = _resolve_batched_energy(model, raw_energy, (n_samples, 1, seq_len), device, model_dtype)
+    flat_e_patches = _slice_energy_patches(e_dev, model, start_indices, w_size, halo=halo)
+    flat_cond = _expand_cond_for_patches(model, cond, e_dev, start_indices, w_size, device)
 
     model.eval()
-    with torch.no_grad():
+    with torch.inference_mode():
         flat_preds = _predict_patch_batches(
             model,
             flat_patches,
@@ -594,7 +526,5 @@ def predict_sliding_window_spectra(
         arr = arr.unsqueeze(0).unsqueeze(0)
     elif arr.dim() == 2:
         arr = arr.unsqueeze(1)
-    recon = predict_sliding_window_tensor(
-        model, arr, config=config, energy=energy
-    )
+    recon = predict_sliding_window_tensor(model, arr, config=config, energy=energy)
     return recon.squeeze(1).detach().cpu().numpy()

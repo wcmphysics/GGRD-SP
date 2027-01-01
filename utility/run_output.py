@@ -67,11 +67,7 @@ def create_run_output_directory(
 ) -> tuple[Path, str]:
     """Create a unique output/YYYYMMDD_HHMMSS_<experiment> directory."""
     exp_path = Path(experiment_path)
-    exp_stem = (
-        "base"
-        if exp_path.parent.name == "base" and exp_path.stem == "config"
-        else exp_path.stem
-    )
+    exp_stem = "base" if exp_path.parent.name == "base" and exp_path.stem == "config" else exp_path.stem
     exp_token = _sanitize_run_token(exp_stem)
     base_dir = Path(base_output_dir)
     base_dir.mkdir(parents=True, exist_ok=True)
@@ -116,10 +112,25 @@ def save_resolved_config_snapshot(
         "config": thaw_config_copy(config),
     }
     with open(out_path, "w", encoding="utf-8") as handle:
-        yaml.safe_dump(
-            payload, handle, sort_keys=False, default_flow_style=False
-        )
+        yaml.safe_dump(payload, handle, sort_keys=False, default_flow_style=False)
     return out_path
+
+
+def resolve_run_config_and_mode(
+    default_experiment: str = "experiments/pmg_pmg_e.yaml",
+    cli_args: Sequence[str] | None = None,
+    *,
+    base_dir: str | Path = "config",
+) -> tuple[Path, list[str], dict[str, Any], PlotMode]:
+    """Pure config/CLI resolution without git subprocess, mkdir, or torch side effects."""
+    args = list(cli_args or ())
+    experiment_path = resolve_experiment_path(default_experiment, cli_args=args)
+    raw_config = load_config(experiment_path, base_dir=base_dir)
+    cli_allows_plots = "--no-plots" not in args and "--headless" not in args
+    raw_show_plots = raw_config["visualization"]["show_plots"]
+    is_plot_active(raw_show_plots)
+    show_plots: PlotMode = raw_show_plots if cli_allows_plots else False
+    return experiment_path, args, raw_config, show_plots
 
 
 def initialize_run(
@@ -130,15 +141,11 @@ def initialize_run(
     output_directory_override: str | Path | None = None,
 ) -> tuple[Mapping[str, Any], RunContext]:
     """Load config, resolve plot mode, snapshot YAML, and freeze config."""
-    args = list(cli_args or ())
-    experiment_path = resolve_experiment_path(
-        default_experiment, cli_args=args
+    experiment_path, args, raw_config, show_plots = resolve_run_config_and_mode(
+        default_experiment=default_experiment,
+        cli_args=cli_args,
+        base_dir=base_dir,
     )
-    raw_config = load_config(experiment_path, base_dir=base_dir)
-    cli_allows_plots = "--no-plots" not in args and "--headless" not in args
-    raw_show_plots = raw_config["visualization"]["show_plots"]
-    is_plot_active(raw_show_plots)
-    show_plots: PlotMode = raw_show_plots if cli_allows_plots else False
 
     if hasattr(torch.sparse, "check_sparse_tensor_invariants"):
         torch.sparse.check_sparse_tensor_invariants.enable()
@@ -148,9 +155,7 @@ def initialize_run(
         if output_directory_override is not None
         else str(raw_config["global"]["output_directory"])
     )
-    run_dir, run_timestamp = create_run_output_directory(
-        base_output_dir, experiment_path
-    )
+    run_dir, run_timestamp = create_run_output_directory(base_output_dir, experiment_path)
     git_info = get_git_revision_info()
     run_metadata: dict[str, Any] = {
         "experiment": experiment_path.stem,
@@ -159,9 +164,7 @@ def initialize_run(
         "cli_args": args,
         **git_info,
     }
-    resolved_config_path = save_resolved_config_snapshot(
-        raw_config, run_dir, run_metadata
-    )
+    resolved_config_path = save_resolved_config_snapshot(raw_config, run_dir, run_metadata)
     frozen_config = freeze_config(raw_config)
     run_ctx = RunContext(
         experiment_name=experiment_path.stem,
@@ -229,9 +232,7 @@ class TeeTerminalLogger:
     def __enter__(self) -> "TeeTerminalLogger":
         """Open log file and redirect stdout/stderr through stream tees."""
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        self._handle = open(
-            self.log_path, "a", encoding="utf-8", buffering=1
-        )
+        self._handle = open(self.log_path, "a", encoding="utf-8", buffering=1)
         self._orig_stdout = sys.stdout
         self._orig_stderr = sys.stderr
         sys.stdout = cast(TextIO, _StreamTee(self._orig_stdout, self._handle))

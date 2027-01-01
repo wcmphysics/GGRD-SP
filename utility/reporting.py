@@ -11,25 +11,19 @@ import numpy as np
 import pandas as pd
 
 
-def _resolve_metric_keys(
-    spec: dict[str, Any], split: str, label: str
-) -> tuple[str, str]:
+def _resolve_metric_keys(spec: dict[str, Any], split: str, label: str) -> tuple[str, str]:
     """Resolve column names for mean and std numeric outputs."""
     mean_p = spec.get("num_mean_col", f"{label}_{{split}}_mean")
     std_p = spec.get("num_std_col", f"{label}_{{split}}_std")
     return mean_p.format(split=split), std_p.format(split=split)
 
 
-def _extract_metric_mean_std(
-    split_df: pd.DataFrame, col_name: str, std_col_name: str | None
-) -> tuple[float, float]:
+def _extract_metric_mean_std(split_df: pd.DataFrame, col_name: str, std_col_name: str | None) -> tuple[float, float]:
     """Extract or calculate mean and std for a metric in a split subset."""
     if split_df.empty or col_name not in split_df.columns:
         return np.nan, np.nan
     if std_col_name and std_col_name in split_df.columns:
-        return float(split_df[col_name].iloc[0]), float(
-            split_df[std_col_name].iloc[0]
-        )
+        return float(split_df[col_name].iloc[0]), float(split_df[std_col_name].iloc[0])
     series = split_df[col_name].dropna()
     if series.empty:
         return np.nan, np.nan
@@ -65,13 +59,9 @@ def _format_group_row(
         for spec in metric_specs:
             col_name = str(spec["col"])
             label = str(spec.get("label", col_name))
-            val_mean, val_std = _extract_metric_mean_std(
-                split_df, col_name, spec.get("std_col")
-            )
+            val_mean, val_std = _extract_metric_mean_std(split_df, col_name, spec.get("std_col"))
             if format_str:
-                row_dict[f"{label}_{split}"] = _format_metric_cell(
-                    val_mean, val_std, spec.get("formatter")
-                )
+                row_dict[f"{label}_{split}"] = _format_metric_cell(val_mean, val_std, spec.get("formatter"))
             else:
                 m_key, s_key = _resolve_metric_keys(spec, split, label)
                 row_dict[m_key] = val_mean
@@ -98,16 +88,12 @@ def _calculate_overall_summary_row(
             m_key, s_key = _resolve_metric_keys(spec, split, label)
 
             if col_name not in overall_metrics:
-                overall_row[f"{label}_{split}" if format_str else m_key] = (
-                    "-" if format_str else np.nan
-                )
+                overall_row[f"{label}_{split}" if format_str else m_key] = "-" if format_str else np.nan
                 if not format_str:
                     overall_row[s_key] = np.nan
                 continue
 
-            val_mean, val_std = _extract_metric_mean_std(
-                split_df, col_name, None
-            )
+            val_mean, val_std = _extract_metric_mean_std(split_df, col_name, None)
             if format_str:
                 fmt_fn = spec.get("formatter")
                 overall_row[f"{label}_{split}"] = (
@@ -121,9 +107,7 @@ def _calculate_overall_summary_row(
     return overall_row
 
 
-def _is_valid_reporting_dataframe(
-    df_data: pd.DataFrame, group_col: str
-) -> bool:
+def _is_valid_reporting_dataframe(df_data: pd.DataFrame, group_col: str) -> bool:
     """Check if the source DataFrame has required columns and rows."""
     if df_data.empty or "split" not in df_data.columns:
         return False
@@ -137,9 +121,7 @@ def _should_append_overall(cfg: dict[str, Any], has_rows: bool) -> bool:
     return bool(cfg.get("overall_metrics"))
 
 
-def _resolve_present_splits(
-    df_data: pd.DataFrame, cfg: dict[str, Any]
-) -> list[str]:
+def _resolve_present_splits(df_data: pd.DataFrame, cfg: dict[str, Any]) -> list[str]:
     """Identify configured splits that are present in the dataset."""
     preferred = list(cfg.get("splits", ["train", "test"]))
     return [s for s in preferred if s in df_data["split"].unique()]
@@ -229,7 +211,5 @@ def format_split_comparison_table(
     if not present_splits:
         return pd.DataFrame()
 
-    rows = _build_comparison_rows(
-        df_data, group_col, metric_specs, present_splits, cfg
-    )
+    rows = _build_comparison_rows(df_data, group_col, metric_specs, present_splits, cfg)
     return pd.DataFrame(rows)

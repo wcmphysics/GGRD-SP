@@ -22,9 +22,7 @@ SPLIT_LABELS: dict[str, str] = {
 }
 
 
-def _filter_paired_split_rows(
-    df_meta: pd.DataFrame, die_filter: int | None
-) -> pd.DataFrame:
+def _filter_paired_split_rows(df_meta: pd.DataFrame, die_filter: int | None) -> pd.DataFrame:
     """Validate required columns and filter to paired train/val/test rows."""
     for col in ("split", "target_spectrum_index"):
         if col not in df_meta.columns:
@@ -45,11 +43,7 @@ def _find_multi_recipe_conflict_regions(df: pd.DataFrame) -> set[str]:
     """Return regions measured under more than one recipe."""
     if "recipe" not in df.columns or df["recipe"].dropna().nunique() <= 1:
         return set()
-    return {
-        str(reg)
-        for reg, grp in df.groupby("region")
-        if grp["recipe"].dropna().nunique() > 1
-    }
+    return {str(reg) for reg, grp in df.groupby("region") if grp["recipe"].dropna().nunique() > 1}
 
 
 def _collect_paired_indices_by_region_split(
@@ -72,14 +66,10 @@ def _collect_paired_indices_by_region_split(
         else:
             label = reg
         pair = (int(row.spectrum_index), int(row.target_spectrum_index))
-        grouped.setdefault(label, {}).setdefault(
-            str(row.split_norm), []
-        ).append(pair)
+        grouped.setdefault(label, {}).setdefault(str(row.split_norm), []).append(pair)
     regions = sorted(grouped.keys())
     if not regions:
-        raise ValueError(
-            "No paired train/val/test spectra matched the requested regions."
-        )
+        raise ValueError("No paired train/val/test spectra matched the requested regions.")
     return regions, grouped
 
 
@@ -179,15 +169,11 @@ def _finish_split_figure(
             frameon=True,
         )
     if fig_title:
-        fig.suptitle(
-            fig_title, fontsize=10, fontweight="bold", y=1.0 - 0.05 / fig_h
-        )
+        fig.suptitle(fig_title, fontsize=10, fontweight="bold", y=1.0 - 0.05 / fig_h)
 
     fig_w = float(fig.get_size_inches()[0])
     bottom_in, side_in, row_gap_in = 0.55, 0.70, 0.75
-    axes_h_in = (
-        fig_h - header_in - bottom_in - row_gap_in * (n_rows - 1)
-    ) / n_rows
+    axes_h_in = (fig_h - header_in - bottom_in - row_gap_in * (n_rows - 1)) / n_rows
     fig.subplots_adjust(
         left=side_in / fig_w,
         right=1.0 - side_in / fig_w,
@@ -232,12 +218,8 @@ def _render_split_region_row(
             present_splits.append(sp)
         src_indices = [s for s, _ in pairs]
         tgt_indices = [t for _, t in pairs]
-        src_lengths = {
-            int(np.sum(np.isfinite(ary_e[idx]))) for idx in src_indices
-        }
-        tgt_lengths = {
-            int(np.sum(np.isfinite(ary_e[idx]))) for idx in tgt_indices
-        }
+        src_lengths = {int(np.sum(np.isfinite(ary_e[idx]))) for idx in src_indices}
+        tgt_lengths = {int(np.sum(np.isfinite(ary_e[idx]))) for idx in tgt_indices}
         if first_src_idx is None:
             first_src_idx, first_tgt_idx = src_indices[0], tgt_indices[0]
             src_n_pts = int(np.sum(np.isfinite(ary_e[first_src_idx])))
@@ -305,19 +287,13 @@ def plot_split_spectrum_distribution(
     die_filter = cfg.get("die")
     invert_x = bool(cfg.get("invert_x", True))
 
-    regions, grouped = _collect_paired_indices_by_region_split(
-        df_meta, die_filter, cfg.get("regions")
-    )
+    regions, grouped = _collect_paired_indices_by_region_split(df_meta, die_filter, cfg.get("regions"))
     n_rows = len(regions)
     dpi = int(cfg.get("dpi", 300))
     if dpi <= 0:
         raise ValueError(f"dpi must be a positive integer, got {dpi}")
-    figsize = cfg.get(
-        "figsize", (12.0, 1.5 + 2.4 * n_rows + 0.75 * (n_rows - 1))
-    )
-    fig, axes = plt.subplots(
-        n_rows, 2, figsize=figsize, dpi=dpi, squeeze=False
-    )
+    figsize = cfg.get("figsize", (12.0, 1.5 + 2.4 * n_rows + 0.75 * (n_rows - 1)))
+    fig, axes = plt.subplots(n_rows, 2, figsize=figsize, dpi=dpi, squeeze=False)
     die_desc = f"Die {die_filter}" if die_filter is not None else "All Dies"
     present_splits: list[str] = []
     # Render one Source/Target split-distribution row per region.

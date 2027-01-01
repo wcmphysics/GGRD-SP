@@ -39,9 +39,7 @@ class TestConfigSchema(unittest.TestCase):
     def test_splitting_config_validation_rules(self) -> None:
         """Verify random, direct, and material SplittingConfig rules."""
         sc_rand = SplittingConfig(train_ratio=0.6, val_ratio=0.2, test_ratio=0.2)
-        self.assertAlmostEqual(
-            sc_rand.train_ratio + sc_rand.val_ratio + sc_rand.test_ratio, 1.0
-        )
+        self.assertAlmostEqual(sc_rand.train_ratio + sc_rand.val_ratio + sc_rand.test_ratio, 1.0)
         with self.assertRaisesRegex(ValidationError, "must sum to 1.0"):
             SplittingConfig(train_ratio=0.6, val_ratio=0.3, test_ratio=0.3)
 
@@ -105,9 +103,7 @@ class TestConfigSchema(unittest.TestCase):
                 }
             )
         with self.assertRaises(ValidationError):
-            SplittingConfig.model_validate(
-                {"train_ratio": True, "val_ratio": 0.0, "test_ratio": 0.0}
-            )
+            SplittingConfig.model_validate({"train_ratio": True, "val_ratio": 0.0, "test_ratio": 0.0})
 
     def test_energy_input_channels_compatibility(self) -> None:
         """Reject early coordinate input on unsupported architectures."""
@@ -121,9 +117,7 @@ class TestConfigSchema(unittest.TestCase):
         raw_data, _ = load_layered_raw_config("config/config.yaml")
         raw_data["global"]["model_type"] = "tcn"
         raw_data["global"]["use_energy_input_channels"] = False
-        raw_data.setdefault("training", {}).setdefault("train_config", {})[
-            "use_energy_input_channels"
-        ] = True
+        raw_data.setdefault("training", {}).setdefault("train_config", {})["use_energy_input_channels"] = True
         with self.assertRaisesRegex(ValidationError, "use_energy_input_channels=True"):
             PipelineConfig.model_validate(raw_data)
 
@@ -131,9 +125,7 @@ class TestConfigSchema(unittest.TestCase):
         """Verify load_config raises on invalid YAML only when validate=True."""
         raw_data, _ = load_layered_raw_config("config/config.yaml")
         raw_data.setdefault("training", {}).setdefault("train_config", {})["kernel_size"] = 4
-        with tempfile.NamedTemporaryFile(
-            "w", suffix=".yaml", delete=False, encoding="utf-8"
-        ) as tmp:
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False, encoding="utf-8") as tmp:
             yaml.safe_dump(raw_data, tmp)
             tmp_path = tmp.name
         try:
@@ -269,9 +261,7 @@ class TestConfigSchema(unittest.TestCase):
                 },
             }
             with self.subTest(rejected_model=model_name):
-                with self.assertRaisesRegex(
-                    ValidationError, "sequence-length-sensitive"
-                ):
+                with self.assertRaisesRegex(ValidationError, "sequence-length-sensitive"):
                     PipelineConfig.model_validate(bad_mlp)
 
         # Accept just_predict on length-agnostic models and SW MLP.
@@ -393,9 +383,7 @@ class TestConfigSchema(unittest.TestCase):
                     "region_profiles": {
                         "O1s": {
                             "baseline": 10.0,
-                            "peaks": [
-                                {"center": 532.0, "amplitude": 100.0, "fwhm": 1.6}
-                            ],
+                            "peaks": [{"center": 532.0, "amplitude": 100.0, "fwhm": 1.6}],
                         }
                     },
                 }
@@ -454,9 +442,7 @@ class TestConfigSchema(unittest.TestCase):
                 "encode_chemical_composition": True,
             },
         }
-        with self.assertRaisesRegex(
-            ValidationError, "encode_chemical_composition"
-        ):
+        with self.assertRaisesRegex(ValidationError, "encode_chemical_composition"):
             PipelineConfig.model_validate(bad_1homo)
 
     def test_film_t7_elapsed_time_schema_and_one_homo_support(self) -> None:
@@ -474,9 +460,7 @@ class TestConfigSchema(unittest.TestCase):
         for bad_scale in (0.0, -12.0, True, float("nan"), float("inf"), "24"):
             with self.subTest(t7_elapsed_time_scale_hours=bad_scale):
                 with self.assertRaises(ValidationError):
-                    FiLMConfig.model_validate(
-                        {"t7_elapsed_time_scale_hours": bad_scale}
-                    )
+                    FiLMConfig.model_validate({"t7_elapsed_time_scale_hours": bad_scale})
 
         base_raw, _ = load_layered_raw_config("config/config.yaml")
         valid_1homo = {

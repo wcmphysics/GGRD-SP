@@ -7,13 +7,62 @@ libraries.
 
 import warnings
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
+from schemas.protocols import SpectralMetricSpec
 from utility.reporting import format_split_comparison_table
+
+
+@dataclass(frozen=True)
+class _VectorizedMetric:
+    """Built-in vectorized spectral evaluation metric implementing SpectralMetricSpec."""
+
+    name: str
+    column: str
+    _fn: Any
+
+    def compute(
+        self,
+        target_2d: np.ndarray,
+        predicted_2d: np.ndarray,
+        target_max_1d: np.ndarray,
+    ) -> np.ndarray:
+        """Compute per-spectrum metric vector of shape (N,)."""
+        return self._fn(target_2d, predicted_2d, target_max_1d)
+
+
+METRIC_REGISTRY: dict[str, SpectralMetricSpec] = {
+    "mse": _VectorizedMetric(
+        "mse",
+        "MSE",
+        lambda y_t, y_p, _m: np.mean((y_p - y_t) ** 2, axis=1),
+    ),
+    "mse_normalized_by_target": _VectorizedMetric(
+        "mse_normalized_by_target",
+        "MSE_normalized_by_target",
+        lambda y_t, y_p, m: np.mean(((y_p - y_t) / m[:, None]) ** 2, axis=1),
+    ),
+    "rmse": _VectorizedMetric(
+        "rmse",
+        "rmse",
+        lambda y_t, y_p, _m: np.sqrt(np.mean((y_p - y_t) ** 2, axis=1)),
+    ),
+    "peak_error_percentage": _VectorizedMetric(
+        "peak_error_percentage",
+        "peak_error_percentage",
+        lambda _y_t, y_p, m: np.abs(np.max(y_p, axis=1) - m) / m * 100.0,
+    ),
+    "chebyshev_error_peak_normalized_percentage": _VectorizedMetric(
+        "chebyshev_error_peak_normalized_percentage",
+        "chebyshev_error_peak_normalized_percentage",
+        lambda y_t, y_p, m: np.max(np.abs(y_p - y_t), axis=1) / m * 100.0,
+    ),
+}
 
 
 def _normalize_die_str(die_val: Any) -> str:
@@ -48,9 +97,7 @@ def _build_original_index_lookup(
     meas_die_reg_to_spec: dict[tuple[str, str, str], int] = {}
     valid_orig_indices: set[int] = set()
     src_idx_to_tgt: dict[int, tuple[str | None, int | None]] = {}
-    meas_die_reg_to_tgt: dict[
-        tuple[str, str, str], tuple[str | None, int | None]
-    ] = {}
+    meas_die_reg_to_tgt: dict[tuple[str, str, str], tuple[str | None, int | None]] = {}
 
     for row in df_meta_orig.itertuples():
         m_id = str(row.measurement_id)
@@ -85,9 +132,7 @@ def _resolve_source_index(
     valid_orig_indices: set[int],
 ) -> int | None:
     """Resolve original source spectrum index for a prediction record."""
-    if hasattr(pred_row, "source_spectrum_index") and pd.notna(
-        pred_row.source_spectrum_index
-    ):
+    if hasattr(pred_row, "source_spectrum_index") and pd.notna(pred_row.source_spectrum_index):
         cand_src = int(pred_row.source_spectrum_index)
         if cand_src in valid_orig_indices:
             return cand_src
@@ -113,9 +158,7 @@ def _resolve_target_index(
     valid_orig_indices: set[int],
 ) -> int | None:
     """Resolve target spectrum index corresponding to a predicted row."""
-    if hasattr(pred_row, "target_spectrum_index") and pd.notna(
-        pred_row.target_spectrum_index
-    ):
+    if hasattr(pred_row, "target_spectrum_index") and pd.notna(pred_row.target_spectrum_index):
         cand_tgt = int(pred_row.target_spectrum_index)
         if cand_tgt in valid_orig_indices:
             return cand_tgt
@@ -129,9 +172,7 @@ def _resolve_target_index(
                 getattr(pred_row, "measurement_id", ""),
             )
         )
-        tgt_m_str, tgt_s_int = meas_die_reg_to_tgt.get(
-            (s_meas, die_key, reg), (None, None)
-        )
+        tgt_m_str, tgt_s_int = meas_die_reg_to_tgt.get((s_meas, die_key, reg), (None, None))
 
     if tgt_s_int is not None and tgt_s_int in valid_orig_indices:
         return tgt_s_int
@@ -169,9 +210,7 @@ def _match_single_prediction_row(
         return None
 
     meas_die_reg_to_spec, valid_orig_indices, src_idx_to_tgt, meas_die_reg_to_tgt = lookups
-    src_idx = _resolve_source_index(
-        pred_row, die_key, reg, meas_die_reg_to_spec, valid_orig_indices
-    )
+    src_idx = _resolve_source_index(pred_row, die_key, reg, meas_die_reg_to_spec, valid_orig_indices)
     if src_idx is None:
         return None
 
@@ -250,15 +289,10 @@ def _build_empty_metrics_summary(mse_col: str) -> pd.DataFrame:
     )
 
 
-def _require_spectral_bundle(
-    value: Any, arg_name: str, caller: str
-) -> SpectralDataBundle:
+def _require_spectral_bundle(value: Any, arg_name: str, caller: str) -> SpectralDataBundle:
     """Validate that value is a SpectralDataBundle or raise TypeError."""
     if not isinstance(value, SpectralDataBundle):
-        raise TypeError(
-            f"{caller} requires {arg_name} to be a SpectralDataBundle, "
-            f"got {type(value).__name__}."
-        )
+        raise TypeError(f"{caller} requires {arg_name} to be a SpectralDataBundle, got {type(value).__name__}.")
     return value
 
 
@@ -269,7 +303,6 @@ def _compute_sliced_metric_arrays(
     eps: float,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Compute vectorized MSE, RMSE, peak error %, and Chebyshev error %."""
-    diff = y_pred - y_true
     raw_max_true = np.max(np.abs(y_true), axis=1)
     low_mask = raw_max_true < eps
     if np.any(low_mask):
@@ -282,17 +315,13 @@ def _compute_sliced_metric_arrays(
                 stacklevel=4,
             )
     max_true = np.where(low_mask, eps, raw_max_true)
-    max_pred = np.max(y_pred, axis=1)
-    mean_sq = np.mean(diff**2, axis=1)
-    mse_vals = (
-        np.mean((diff / max_true[:, None]) ** 2, axis=1)
-        if norm_by_tgt_max
-        else mean_sq
+    mse_key = "mse_normalized_by_target" if norm_by_tgt_max else "mse"
+    return (
+        METRIC_REGISTRY[mse_key].compute(y_true, y_pred, max_true),
+        METRIC_REGISTRY["rmse"].compute(y_true, y_pred, max_true),
+        METRIC_REGISTRY["peak_error_percentage"].compute(y_true, y_pred, max_true),
+        METRIC_REGISTRY["chebyshev_error_peak_normalized_percentage"].compute(y_true, y_pred, max_true),
     )
-    rmse_vals = np.sqrt(mean_sq)
-    peak_err = np.abs(max_pred - max_true) / max_true * 100.0
-    cheb_err = np.max(np.abs(diff), axis=1) / max_true * 100.0
-    return mse_vals, rmse_vals, peak_err, cheb_err
 
 
 def _compute_region_metrics_batch(
@@ -318,15 +347,9 @@ def _compute_region_metrics_batch(
     for n_pts in np.unique(n_pts_vec):
         n_pts_int = int(n_pts)
         pos = np.flatnonzero(n_pts_vec == n_pts_int)
-        y_true = ary_orig[tgt_idx[pos], :n_pts_int].astype(
-            np.float64, copy=False
-        )
-        y_pred = ary_pred[pred_idx[pos], :n_pts_int].astype(
-            np.float64, copy=False
-        )
-        m_sub, r_sub, p_sub, c_sub = _compute_sliced_metric_arrays(
-            y_true, y_pred, norm_by_tgt_max, eps
-        )
+        y_true = ary_orig[tgt_idx[pos], :n_pts_int].astype(np.float64, copy=False)
+        y_pred = ary_pred[pred_idx[pos], :n_pts_int].astype(np.float64, copy=False)
+        m_sub, r_sub, p_sub, c_sub = _compute_sliced_metric_arrays(y_true, y_pred, norm_by_tgt_max, eps)
         mse_vals[pos] = m_sub
         rmse_vals[pos] = r_sub
         peak_err[pos] = p_sub
@@ -379,9 +402,7 @@ def _build_orig_lookups_and_row_map(
     meas_die_reg_to_spec: dict[tuple[str, str, str], int] = {}
     valid_orig_indices: set[int] = set()
     src_idx_to_tgt: dict[int, tuple[str | None, int | None]] = {}
-    meas_die_reg_to_tgt: dict[
-        tuple[str, str, str], tuple[str | None, int | None]
-    ] = {}
+    meas_die_reg_to_tgt: dict[tuple[str, str, str], tuple[str | None, int | None]] = {}
     orig_lookup: dict[int, Any] = {}
 
     for row in df_meta_orig.itertuples():
@@ -435,12 +456,8 @@ def calculate_prediction_metrics(
     tuple[pd.DataFrame, pd.DataFrame]
         (df_per_sample, df_summary_by_region)
     """
-    orig_bundle = _require_spectral_bundle(
-        data_original, "data_original", "calculate_prediction_metrics"
-    )
-    pred_bundle = _require_spectral_bundle(
-        data_predicted, "data_predicted", "calculate_prediction_metrics"
-    )
+    orig_bundle = _require_spectral_bundle(data_original, "data_original", "calculate_prediction_metrics")
+    pred_bundle = _require_spectral_bundle(data_predicted, "data_predicted", "calculate_prediction_metrics")
     ary_intensity_orig = orig_bundle.ary_intensity
     df_meta_orig = orig_bundle.df_meta
     ary_intensity_pred = pred_bundle.ary_intensity
@@ -451,9 +468,7 @@ def calculate_prediction_metrics(
     mse_col = "MSE_normalized_by_target" if norm_by_tgt_max else "MSE"
 
     # Match prediction rows against original source/target indices in one pass.
-    regions_set = (
-        set(cfg["regions"]) if cfg.get("regions") is not None else None
-    )
+    regions_set = set(cfg["regions"]) if cfg.get("regions") is not None else None
     lookups, orig_lookup = _build_orig_lookups_and_row_map(df_meta_orig)
     matched_by_region: dict[str, list[tuple[int, int, int]]] = {}
     pred_lookup: dict[int, Any] = {}
@@ -495,14 +510,8 @@ def calculate_prediction_metrics(
         "peak_error_percentage",
         "chebyshev_error_peak_normalized_percentage",
     ]
-    df_summary = (
-        df_per_sample.groupby(group_cols)[metrics_to_agg]
-        .agg(["mean", "std"])
-        .reset_index()
-    )
-    df_summary.columns = [
-        "_".join(col).strip("_") for col in df_summary.columns.values
-    ]
+    df_summary = df_per_sample.groupby(group_cols)[metrics_to_agg].agg(["mean", "std"]).reset_index()
+    df_summary.columns = ["_".join(col).strip("_") for col in df_summary.columns.values]
     return df_per_sample, df_summary
 
 
@@ -566,18 +575,16 @@ def _resolve_requested_metric_specs(
     for m in chosen_metrics:
         m_lower = str(m).lower()
         if m_lower not in METRIC_SPECS:
-            raise ValueError(
-                f"Unknown metric '{m}'. Choose from: {list(METRIC_SPECS.keys())}"
-            )
+            raise ValueError(f"Unknown metric '{m}'. Choose from: {list(METRIC_SPECS.keys())}")
         col_name, label, fmt_fn = METRIC_SPECS[m_lower]
-        actual_col, actual_label = _resolve_metric_column(
-            df_per_sample.columns, col_name, label, is_normalized
+        actual_col, actual_label = _resolve_metric_column(df_per_sample.columns, col_name, label, is_normalized)
+        metric_specs.append(
+            {
+                "col": actual_col,
+                "label": actual_label,
+                "formatter": fmt_fn,
+            }
         )
-        metric_specs.append({
-            "col": actual_col,
-            "label": actual_label,
-            "formatter": fmt_fn,
-        })
     return metric_specs
 
 
@@ -612,11 +619,7 @@ def format_side_by_side_metrics(
     pd.DataFrame
         DataFrame with regions as rows and metric columns grouped by split.
     """
-    if (
-        df_per_sample.empty
-        or "split" not in df_per_sample.columns
-        or "region" not in df_per_sample.columns
-    ):
+    if df_per_sample.empty or "split" not in df_per_sample.columns or "region" not in df_per_sample.columns:
         return pd.DataFrame()
 
     cfg = config or {}
@@ -641,9 +644,7 @@ def format_side_by_side_metrics(
     )
 
     # Resolve metric specifications
-    metric_specs = _resolve_requested_metric_specs(
-        df_per_sample, chosen_metrics, bool(is_normalized)
-    )
+    metric_specs = _resolve_requested_metric_specs(df_per_sample, chosen_metrics, bool(is_normalized))
 
     return format_split_comparison_table(
         df_per_sample,
@@ -651,4 +652,3 @@ def format_side_by_side_metrics(
         metric_specs=metric_specs,
         config=config,
     )
-

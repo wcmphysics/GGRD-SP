@@ -52,11 +52,7 @@ DIE_POSITION_JITTER_MM: float = 0.75
 
 def _parse_start_time(start_time: str | datetime) -> datetime:
     """Parse start_time string or return datetime directly."""
-    return (
-        datetime.fromisoformat(start_time)
-        if isinstance(start_time, str)
-        else start_time
-    )
+    return datetime.fromisoformat(start_time) if isinstance(start_time, str) else start_time
 
 
 def pseudo_voigt(
@@ -117,11 +113,7 @@ def _resolve_cycle_base_level(
     if cycle_cache is None:
         return 1.0
     if cycle_idx not in cycle_cache:
-        reset_level = (
-            1.0
-            if (cycle_idx == 0 or jump_std == 0.0)
-            else float(rng.normal(1.0, jump_std))
-        )
+        reset_level = 1.0 if (cycle_idx == 0 or jump_std == 0.0) else float(rng.normal(1.0, jump_std))
         cycle_cache[cycle_idx] = float(np.clip(reset_level, 0.8, 1.3))
     return cycle_cache[cycle_idx]
 
@@ -160,9 +152,7 @@ def calculate_time_decay_factor(
     """
     cfg = dict(config or {})
     rng = rng or cfg.get("rng") or np.random.default_rng()
-    cycle_cache = (
-        cycle_cache if cycle_cache is not None else cfg.get("cycle_cache")
-    )
+    cycle_cache = cycle_cache if cycle_cache is not None else cfg.get("cycle_cache")
 
     decay_rate = float(cfg.get("time_decay_rate", 0.005))
     if decay_rate <= 0.0:
@@ -177,9 +167,7 @@ def calculate_time_decay_factor(
     delta_days = max(0.0, (meas_time - base_time).total_seconds() / 86400.0)
     cycle_idx = int(delta_days // interval_days)
     days_in_cycle = delta_days - (cycle_idx * interval_days)
-    base_level = _resolve_cycle_base_level(
-        cycle_idx, jump_std, rng, cycle_cache
-    )
+    base_level = _resolve_cycle_base_level(cycle_idx, jump_std, rng, cycle_cache)
     scale = base_level - (decay_rate * days_in_cycle)
     return float(np.clip(scale, decay_floor, 2.0))
 
@@ -314,15 +302,9 @@ def generate_tool_timeline(
     dict[str, list[datetime]]
         Mapping of tool name to chronological list of measurement datetimes.
     """
-    measurements_per_tool: dict[str, int] = timeline_config.get(
-        "measurements_per_tool", {}
-    )
-    base_dt = _parse_start_time(
-        timeline_config.get("start_time", "2026-01-01 00:00:00")
-    )
-    interval_range: tuple[float, float] = timeline_config.get(
-        "interval_hours_range", (4.0, 24.0)
-    )
+    measurements_per_tool: dict[str, int] = timeline_config.get("measurements_per_tool", {})
+    base_dt = _parse_start_time(timeline_config.get("start_time", "2026-01-01 00:00:00"))
+    interval_range: tuple[float, float] = timeline_config.get("interval_hours_range", (4.0, 24.0))
 
     timeline: dict[str, list[datetime]] = {}
     for tool in tools:
@@ -331,9 +313,7 @@ def generate_tool_timeline(
         tool_times: list[datetime] = []
         for _ in range(n_meas):
             tool_times.append(current_dt)
-            delta_hours = float(
-                rng.uniform(interval_range[0], interval_range[1])
-            )
+            delta_hours = float(rng.uniform(interval_range[0], interval_range[1]))
             current_dt += timedelta(hours=delta_hours)
         timeline[tool] = tool_times
 
@@ -389,13 +369,9 @@ def _normalize_shift_coefficients(
     shift_coefficients: tuple[float, ...] | list[float],
 ) -> tuple[float, ...]:
     """Validate and convert shift coefficients to a non-empty float tuple."""
-    if (
-        not isinstance(shift_coefficients, (tuple, list))
-        or len(shift_coefficients) == 0
-    ):
+    if not isinstance(shift_coefficients, (tuple, list)) or len(shift_coefficients) == 0:
         raise ValueError(
-            "shift_coefficients must be a non-empty tuple or list of finite "
-            f"numbers, got {shift_coefficients!r}."
+            f"shift_coefficients must be a non-empty tuple or list of finite numbers, got {shift_coefficients!r}."
         )
     normalized: list[float] = []
     for order, value in enumerate(shift_coefficients):
@@ -404,10 +380,7 @@ def _normalize_shift_coefficients(
             or not isinstance(value, (int, float, np.integer, np.floating))
             or not np.isfinite(float(value))
         ):
-            raise ValueError(
-                f"shift_coefficients[{order}] must be a finite number, "
-                f"got {value!r}."
-            )
+            raise ValueError(f"shift_coefficients[{order}] must be a finite number, got {value!r}.")
         normalized.append(float(value))
     return tuple(normalized)
 
@@ -461,9 +434,7 @@ def _advance_monotone_endpoint(
     _, d_cand = _evaluate_calibration_and_derivative(cand, coeffs)
     valid = np.isfinite(d_cand) & (d_cand > 0.0)
     next_val = np.where(need_move & valid, cand, current)
-    next_step = np.where(
-        need_move, np.where(valid, step * 1.5, step * 0.5), step
-    )
+    next_step = np.where(need_move, np.where(valid, step * 1.5, step * 0.5), step)
     return next_val, next_step
 
 
@@ -488,9 +459,7 @@ def _bracket_calibration_roots(
     for _ in range(80):
         g_lo, d_lo = _evaluate_calibration_and_derivative(lo, coeffs)
         g_hi, d_hi = _evaluate_calibration_and_derivative(hi, coeffs)
-        if not np.all(np.isfinite(d_lo) & (d_lo > 0.0)) or not np.all(
-            np.isfinite(d_hi) & (d_hi > 0.0)
-        ):
+        if not np.all(np.isfinite(d_lo) & (d_lo > 0.0)) or not np.all(np.isfinite(d_hi) & (d_hi > 0.0)):
             raise ValueError(
                 "Non-positive or non-finite calibration derivative encountered "
                 f"at bracket endpoints for shift_coefficients={coeffs!r} over "
@@ -500,12 +469,8 @@ def _bracket_calibration_roots(
         need_hi = g_hi < e_tool
         if not np.any(need_lo | need_hi):
             return lo, hi
-        lo, step_lo = _advance_monotone_endpoint(
-            lo, step_lo, need_lo, -1.0, e_tool, coeffs, floor_zero=above_zero
-        )
-        hi, step_hi = _advance_monotone_endpoint(
-            hi, step_hi, need_hi, 1.0, e_tool, coeffs
-        )
+        lo, step_lo = _advance_monotone_endpoint(lo, step_lo, need_lo, -1.0, e_tool, coeffs, floor_zero=above_zero)
+        hi, step_hi = _advance_monotone_endpoint(hi, step_hi, need_hi, 1.0, e_tool, coeffs)
     raise ValueError(
         "Failed to bracket root while inverting tool energy calibration "
         f"(shift_coefficients={coeffs!r}, bounds="
@@ -600,9 +565,7 @@ def _validate_group_resolved_peaks(
         ranges = _resolve_tool_shift_ranges(tool_offsets, tool_name)
         for reg_name in common_regions:
             peaks = mat_profiles[(mat_name, reg_name)].get("peaks", [])
-            bounds, _ = extract_recipe_region_bounds_and_points(
-                rcp_regions[reg_name]
-            )
+            bounds, _ = extract_recipe_region_bounds_and_points(rcp_regions[reg_name])
             validate_peak_window_containment(
                 subject_name=mat_name,
                 recipe_name=rcp_name,
@@ -658,17 +621,12 @@ def _sample_tool_shift_coefficients(
 ) -> dict[str, tuple[float, ...]]:
     """Sample one static normalized shift polynomial per tool using stream 5."""
     seed = merged_config.get("seed")
-    cal_rng = np.random.default_rng(
-        None if seed is None else np.random.SeedSequence([int(seed), 5])
-    )
+    cal_rng = np.random.default_rng(None if seed is None else np.random.SeedSequence([int(seed), 5]))
     tool_offsets = merged_config.get("tool_offsets", {})
     sampled: dict[str, tuple[float, ...]] = {}
     for tool_name in _collect_calibration_tools(merged_config):
         ranges = _resolve_tool_shift_ranges(tool_offsets, tool_name)
-        coeffs = tuple(
-            float(lo) if lo == hi else float(cal_rng.uniform(lo, hi))
-            for lo, hi in ranges
-        )
+        coeffs = tuple(float(lo) if lo == hi else float(cal_rng.uniform(lo, hi)) for lo, hi in ranges)
         sampled[tool_name] = coeffs
     return sampled
 
@@ -683,12 +641,8 @@ def _resolve_shirley_step_params(
         shirley_cfg = shirley_cfg.model_dump()
     elif not isinstance(shirley_cfg, dict):
         shirley_cfg = {}
-    is_enabled = bool(
-        profile.get("shirley_enabled", shirley_cfg.get("enabled", True))
-    )
-    step_ratio_raw = profile.get(
-        "shirley_step_ratio", shirley_cfg.get("step_ratio", 0.10)
-    )
+    is_enabled = bool(profile.get("shirley_enabled", shirley_cfg.get("enabled", True)))
+    step_ratio_raw = profile.get("shirley_step_ratio", shirley_cfg.get("step_ratio", 0.10))
     step_ratio = float(step_ratio_raw) if step_ratio_raw is not None else 0.0
     return is_enabled, step_ratio
 
@@ -701,20 +655,14 @@ def _synthesize_regional_spectrum(
     unit_noise: np.ndarray | None = None,
 ) -> np.ndarray:
     """Synthesize a regional XPS spectrum with warped energy axis and noise."""
-    coeffs = _normalize_shift_coefficients(
-        synth_params["tool_shift_coefficients"]
-    )
+    coeffs = _normalize_shift_coefficients(synth_params["tool_shift_coefficients"])
     total_scale = float(synth_params["total_scale"])
     noise_relative_std = float(synth_params["noise_relative_std"])
     intensity = np.zeros_like(e_grid)
 
     # Preserve bit-identical degree-0 path; invert g(E_true) for higher orders.
     is_constant_shift = all(c == 0.0 for c in coeffs[1:])
-    eval_energy = (
-        e_grid
-        if is_constant_shift
-        else invert_tool_energy_calibration(e_grid, coeffs)
-    )
+    eval_energy = e_grid if is_constant_shift else invert_tool_energy_calibration(e_grid, coeffs)
     center_offset = coeffs[0] if is_constant_shift else 0.0
 
     # 1. Synthesize pure pseudo-Voigt peaks on the true energy coordinate
@@ -756,9 +704,7 @@ def _synthesize_background_spectrum(
         intensity = baseline_level + unit_noise * noise_sigma
     else:
         active_rng = rng if rng is not None else np.random.default_rng()
-        intensity = baseline_level + active_rng.normal(
-            0.0, noise_sigma, size=len(e_grid)
-        )
+        intensity = baseline_level + active_rng.normal(0.0, noise_sigma, size=len(e_grid))
     return np.clip(intensity, 0.0, None)
 
 
@@ -783,12 +729,8 @@ def _build_subject_resources(
         custom_profiles = spec.get("region_profiles")
         custom_strengths = spec.get("relative_strengths")
         for reg_name in reg_list:
-            profile = resolve_material_region_profile(
-                subj_name, reg_name, custom_profiles=custom_profiles
-            )
-            strength = resolve_material_region_strength(
-                subj_name, reg_name, custom_strengths=custom_strengths
-            )
+            profile = resolve_material_region_profile(subj_name, reg_name, custom_profiles=custom_profiles)
+            strength = resolve_material_region_strength(subj_name, reg_name, custom_strengths=custom_strengths)
             base_max = compute_intrinsic_profile_max(profile)
             profiles[(subj_name, reg_name)] = profile
             strengths[(subj_name, reg_name)] = strength
@@ -799,20 +741,12 @@ def _build_subject_resources(
 
 def _resolve_subject_wafer_ranges(
     subjects: dict[str, Any], default_wafer_cfg: Any
-) -> dict[
-    str, tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
-]:
+) -> dict[str, tuple[tuple[float, float], tuple[float, float], tuple[float, float]]]:
     """Resolve (thickness_range, temperature_range, die_z_range) per subject."""
     base_cfg = _as_dict(default_wafer_cfg)
-    base_thick = tuple(
-        float(v) for v in (base_cfg.get("thickness_range") or (3.0, 3.0))
-    )
-    base_temp = tuple(
-        float(v) for v in (base_cfg.get("temperature_range") or (350.0, 350.0))
-    )
-    base_die_z = tuple(
-        float(v) for v in (base_cfg.get("die_z_range") or (0.0, 0.0))
-    )
+    base_thick = tuple(float(v) for v in (base_cfg.get("thickness_range") or (3.0, 3.0)))
+    base_temp = tuple(float(v) for v in (base_cfg.get("temperature_range") or (350.0, 350.0)))
+    base_die_z = tuple(float(v) for v in (base_cfg.get("die_z_range") or (0.0, 0.0)))
     resolved: dict[
         str,
         tuple[tuple[float, float], tuple[float, float], tuple[float, float]],
@@ -822,21 +756,9 @@ def _resolve_subject_wafer_ranges(
         thick_raw = subj_wafer.get("thickness_range")
         temp_raw = subj_wafer.get("temperature_range")
         die_z_raw = subj_wafer.get("die_z_range")
-        thick = (
-            (float(thick_raw[0]), float(thick_raw[1]))
-            if thick_raw is not None
-            else (base_thick[0], base_thick[1])
-        )
-        temp = (
-            (float(temp_raw[0]), float(temp_raw[1]))
-            if temp_raw is not None
-            else (base_temp[0], base_temp[1])
-        )
-        die_z = (
-            (float(die_z_raw[0]), float(die_z_raw[1]))
-            if die_z_raw is not None
-            else (base_die_z[0], base_die_z[1])
-        )
+        thick = (float(thick_raw[0]), float(thick_raw[1])) if thick_raw is not None else (base_thick[0], base_thick[1])
+        temp = (float(temp_raw[0]), float(temp_raw[1])) if temp_raw is not None else (base_temp[0], base_temp[1])
+        die_z = (float(die_z_raw[0]), float(die_z_raw[1])) if die_z_raw is not None else (base_die_z[0], base_die_z[1])
         resolved[subj_name] = (thick, temp, die_z)
     return resolved
 
@@ -857,15 +779,9 @@ def _sample_wafer_properties(
 ) -> tuple[float, float]:
     """Sample wafer-level thickness and deposition temperature."""
     t_lo, t_hi = thickness_range
-    thickness = (
-        float(t_lo) if t_lo == t_hi else float(rng.uniform(t_lo, t_hi))
-    )
+    thickness = float(t_lo) if t_lo == t_hi else float(rng.uniform(t_lo, t_hi))
     temp_lo, temp_hi = temperature_range
-    temperature = (
-        float(temp_lo)
-        if temp_lo == temp_hi
-        else float(rng.uniform(temp_lo, temp_hi))
-    )
+    temperature = float(temp_lo) if temp_lo == temp_hi else float(rng.uniform(temp_lo, temp_hi))
     return thickness, temperature
 
 
@@ -876,15 +792,9 @@ def _resolve_die_scales_config(
     n_die = int(merged_config["n_die"])
     die_base_factors_cfg = merged_config.get("die_base_factors")
     if die_base_factors_cfg is None:
-        die_base_factors = (
-            DEFAULT_DIE_FACTORS_NMG
-            if n_die == 9
-            else {i: 1.0 for i in range(n_die)}
-        )
+        die_base_factors = DEFAULT_DIE_FACTORS_NMG if n_die == 9 else {i: 1.0 for i in range(n_die)}
     else:
-        die_base_factors = {
-            int(k): float(v) for k, v in die_base_factors_cfg.items()
-        }
+        die_base_factors = {int(k): float(v) for k, v in die_base_factors_cfg.items()}
 
     die_rep_std = float(merged_config["die_variation_std"])
     return die_base_factors, die_rep_std
@@ -913,12 +823,8 @@ def _sample_die_position(
 ) -> tuple[float, float]:
     """Sample jittered (die_x, die_y) around a die's nominal wafer center."""
     nom_x, nom_y = nominal_positions[die_idx]
-    dx = float(
-        die_pos_rng.uniform(-DIE_POSITION_JITTER_MM, DIE_POSITION_JITTER_MM)
-    )
-    dy = float(
-        die_pos_rng.uniform(-DIE_POSITION_JITTER_MM, DIE_POSITION_JITTER_MM)
-    )
+    dx = float(die_pos_rng.uniform(-DIE_POSITION_JITTER_MM, DIE_POSITION_JITTER_MM))
+    dy = float(die_pos_rng.uniform(-DIE_POSITION_JITTER_MM, DIE_POSITION_JITTER_MM))
     die_x = float(np.clip(nom_x + dx, DIE_POSITION_MIN_MM, DIE_POSITION_MAX_MM))
     die_y = float(np.clip(nom_y + dy, DIE_POSITION_MIN_MM, DIE_POSITION_MAX_MM))
     return die_x, die_y
@@ -957,9 +863,7 @@ def _sample_recipe_region_point_counts(
     """Sample fixed raw point counts per (recipe, region) around n_points."""
     counts: dict[tuple[str, str], int] = {}
     point_rng = (
-        np.random.default_rng(
-            None if seed is None else np.random.SeedSequence([int(seed), 3])
-        )
+        np.random.default_rng(None if seed is None else np.random.SeedSequence([int(seed), 3]))
         if variation_ratio > 0.0
         else None
     )
@@ -967,17 +871,13 @@ def _sample_recipe_region_point_counts(
     max_pts = max(min_pts, int(round((1.0 + variation_ratio) * n_points)))
     for recipe_name, region_map in recipes.items():
         for region_name, region_spec in region_map.items():
-            _, explicit_n_pts = extract_recipe_region_bounds_and_points(
-                region_spec
-            )
+            _, explicit_n_pts = extract_recipe_region_bounds_and_points(region_spec)
             if explicit_n_pts is not None:
                 counts[(recipe_name, region_name)] = int(explicit_n_pts)
             elif point_rng is None:
                 counts[(recipe_name, region_name)] = n_points
             else:
-                counts[(recipe_name, region_name)] = int(
-                    point_rng.integers(min_pts, max_pts + 1)
-                )
+                counts[(recipe_name, region_name)] = int(point_rng.integers(min_pts, max_pts + 1))
     return counts
 
 
@@ -1041,12 +941,8 @@ def _plan_tool_sessions(
     for meas_num, meas_time in enumerate(tool_times):
         meas_id = f"{mat_name}-{rcp_name}-M-{tool}-{meas_num:05d}"
         t7_code = f"T7_{(meas_num // plan_state['meas_per_t7']) + 1:03d}"
-        thickness_range, temperature_range, die_z_range = plan_state[
-            "mat_wafer_ranges"
-        ][mat_name]
-        thickness, temperature = _sample_wafer_properties(
-            thickness_range, temperature_range, wafer_rng
-        )
+        thickness_range, temperature_range, die_z_range = plan_state["mat_wafer_ranges"][mat_name]
+        thickness, temperature = _sample_wafer_properties(thickness_range, temperature_range, wafer_rng)
         time_scale = calculate_time_decay_factor(
             meas_time=meas_time,
             base_time=plan_state["base_time"],
@@ -1055,9 +951,7 @@ def _plan_tool_sessions(
             cycle_cache=maint_cache,
         )
         for die_idx in range(n_die):
-            die_scale = _sample_die_scale(
-                die_idx, plan_state["die_base_factors"], plan_state["die_rep_std"], rng
-            )
+            die_scale = _sample_die_scale(die_idx, plan_state["die_base_factors"], plan_state["die_rep_std"], rng)
             die_x, die_y = _sample_die_position(
                 die_idx,
                 plan_state["nominal_die_positions"],
@@ -1071,9 +965,7 @@ def _plan_tool_sessions(
                 unit_noise.flags.writeable = False
                 plan_state["unit_noise_draws"].append(unit_noise)
                 rel_strength = (
-                    float(plan_state["mat_strengths"][(mat_name, reg_name)])
-                    if reg_name in mat_active
-                    else bg_strength
+                    float(plan_state["mat_strengths"][(mat_name, reg_name)]) if reg_name in mat_active else bg_strength
                 )
                 plan_state["meta_records"].append(
                     {
@@ -1116,31 +1008,15 @@ def build_pseudo_measurement_metadata(
     variation_ratio = float(merged_config["region_point_variation_ratio"])
     seed = merged_config.get("seed")
     rng = np.random.default_rng(seed)
-    wafer_rng = np.random.default_rng(
-        None if seed is None else np.random.SeedSequence([int(seed), 1])
-    )
-    die_pos_rng = np.random.default_rng(
-        None if seed is None else np.random.SeedSequence([int(seed), 2])
-    )
-    die_z_rng = np.random.default_rng(
-        None if seed is None else np.random.SeedSequence([int(seed), 6])
-    )
-    base_time = _parse_start_time(
-        merged_config.get("start_time", "2026-01-01 00:00:00")
-    )
-    die_base_factors, die_rep_std = _resolve_die_scales_config(
-        merged_config, config
-    )
-    active_regions, mat_profiles, mat_strengths, _ = _build_subject_resources(
-        subjects
-    )
-    _validate_all_resolved_peaks_in_windows(
-        merged_config, active_regions, mat_profiles
-    )
+    wafer_rng = np.random.default_rng(None if seed is None else np.random.SeedSequence([int(seed), 1]))
+    die_pos_rng = np.random.default_rng(None if seed is None else np.random.SeedSequence([int(seed), 2]))
+    die_z_rng = np.random.default_rng(None if seed is None else np.random.SeedSequence([int(seed), 6]))
+    base_time = _parse_start_time(merged_config.get("start_time", "2026-01-01 00:00:00"))
+    die_base_factors, die_rep_std = _resolve_die_scales_config(merged_config, config)
+    active_regions, mat_profiles, mat_strengths, _ = _build_subject_resources(subjects)
+    _validate_all_resolved_peaks_in_windows(merged_config, active_regions, mat_profiles)
     tool_shift_coefficients = _sample_tool_shift_coefficients(merged_config)
-    recipe_region_n_points = _sample_recipe_region_point_counts(
-        recipes, n_points, variation_ratio, seed
-    )
+    recipe_region_n_points = _sample_recipe_region_point_counts(recipes, n_points, variation_ratio, seed)
 
     plan_state: dict[str, Any] = {
         "merged_config": merged_config,
@@ -1159,9 +1035,7 @@ def build_pseudo_measurement_metadata(
         "recipe_region_n_points": recipe_region_n_points,
         "active_regions": active_regions,
         "mat_strengths": mat_strengths,
-        "mat_wafer_ranges": _resolve_subject_wafer_ranges(
-            subjects, merged_config.get("wafer_properties")
-        ),
+        "mat_wafer_ranges": _resolve_subject_wafer_ranges(subjects, merged_config.get("wafer_properties")),
         "meta_records": [],
         "unit_noise_draws": [],
         "tool_maint_caches": {},
@@ -1185,9 +1059,7 @@ def build_pseudo_measurement_metadata(
             )
             pair_idx += 1
             for tool in active_tools:
-                spectrum_idx = _plan_tool_sessions(
-                    plan_state, mat_name, rcp_name, tool, timelines[tool], spectrum_idx
-                )
+                spectrum_idx = _plan_tool_sessions(plan_state, mat_name, rcp_name, tool, timelines[tool], spectrum_idx)
 
     return Stage1RecipeRegionMetadata(
         df_meta=pd.DataFrame(plan_state["meta_records"]),
@@ -1208,12 +1080,8 @@ def _sample_fluctuated_energy_grid(
     """Sample a 1D ascending energy grid with independent boundary jitter."""
     e_min, e_max = float(bounds[0]), float(bounds[1])
     if half_fluctuation_ev > 0.0:
-        e_start = e_min + float(
-            boundary_rng.uniform(-half_fluctuation_ev, half_fluctuation_ev)
-        )
-        e_end = e_max + float(
-            boundary_rng.uniform(-half_fluctuation_ev, half_fluctuation_ev)
-        )
+        e_start = e_min + float(boundary_rng.uniform(-half_fluctuation_ev, half_fluctuation_ev))
+        e_end = e_max + float(boundary_rng.uniform(-half_fluctuation_ev, half_fluctuation_ev))
     else:
         e_start, e_end = e_min, e_max
     if e_start >= e_end:
@@ -1234,23 +1102,17 @@ def _resolve_row_nominal_bounds(
     """Validate subject/recipe/region lookup in config and return bounds."""
     if mat_name not in active_regions:
         raise ValueError(
-            f"plan.df_meta references unknown subject {mat_name!r}; "
-            f"configured subjects: {sorted(active_regions)}."
+            f"plan.df_meta references unknown subject {mat_name!r}; configured subjects: {sorted(active_regions)}."
         )
     if rcp_name not in recipes:
-        raise ValueError(
-            f"plan.df_meta references unknown recipe {rcp_name!r}; "
-            f"configured recipes: {sorted(recipes)}."
-        )
+        raise ValueError(f"plan.df_meta references unknown recipe {rcp_name!r}; configured recipes: {sorted(recipes)}.")
     if reg_name not in recipes[rcp_name]:
         raise ValueError(
             f"plan.df_meta references unknown region {reg_name!r} for "
             f"recipe {rcp_name!r}; configured regions: "
             f"{sorted(recipes[rcp_name])}."
         )
-    bounds, _ = extract_recipe_region_bounds_and_points(
-        recipes[rcp_name][reg_name]
-    )
+    bounds, _ = extract_recipe_region_bounds_and_points(recipes[rcp_name][reg_name])
     return bounds
 
 
@@ -1262,18 +1124,12 @@ def synthesize_fluctuated_raw_spectra(
     plan.validate()
     merged_config = _resolve_validated_generation_config(config)
     recipes = merged_config["recipes"]
-    active_regions, mat_profiles, mat_strengths, mat_norm_factors = (
-        _build_subject_resources(merged_config["subjects"])
-    )
-    _validate_all_resolved_peaks_in_windows(
-        merged_config, active_regions, mat_profiles
-    )
+    active_regions, mat_profiles, mat_strengths, mat_norm_factors = _build_subject_resources(merged_config["subjects"])
+    _validate_all_resolved_peaks_in_windows(merged_config, active_regions, mat_profiles)
     tool_shift_map = plan.tool_shift_coefficients
     half_fluct = 0.5 * float(merged_config["boundary_fluctuation_ev"])
     seed = merged_config.get("seed")
-    boundary_rng = np.random.default_rng(
-        None if seed is None else np.random.SeedSequence([int(seed), 4])
-    )
+    boundary_rng = np.random.default_rng(None if seed is None else np.random.SeedSequence([int(seed), 4]))
     synth_ctx: dict[str, Any] = {
         "mat_profiles": mat_profiles,
         "mat_strengths": mat_strengths,
@@ -1295,9 +1151,7 @@ def synthesize_fluctuated_raw_spectra(
         reg_name = str(row.region)
         tool = str(row.tool)
         n_pts = int(row.n_points)
-        bounds = _resolve_row_nominal_bounds(
-            recipes, active_regions, mat_name, rcp_name, reg_name
-        )
+        bounds = _resolve_row_nominal_bounds(recipes, active_regions, mat_name, rcp_name, reg_name)
         e_grid = _sample_fluctuated_energy_grid(
             bounds,
             n_pts,
@@ -1342,10 +1196,7 @@ def _build_common_target_energy_grid(
     """Build canonical overlap energy grid [max(starts), min(ends)] for group."""
     e_start_common = max(float(energies[int(idx)][0]) for idx in indices)
     e_end_common = min(float(energies[int(idx)][-1]) for idx in indices)
-    if (
-        not (np.isfinite(e_start_common) and np.isfinite(e_end_common))
-        or e_start_common >= e_end_common
-    ):
+    if not (np.isfinite(e_start_common) and np.isfinite(e_end_common)) or e_start_common >= e_end_common:
         raise ValueError(
             f"Empty or inverted overlap energy range "
             f"[{e_start_common}, {e_end_common}] for recipe={recipe_name!r}, "
@@ -1353,14 +1204,10 @@ def _build_common_target_energy_grid(
         )
     if delta_e_ev is not None:
         step = float(delta_e_ev)
-        n_target = compute_delta_e_point_count(
-            e_start_common, e_end_common, step, recipe_name, region_name
-        )
+        n_target = compute_delta_e_point_count(e_start_common, e_end_common, step, recipe_name, region_name)
         grid = e_start_common + np.arange(n_target, dtype=np.float64) * step
     else:
-        grid = np.linspace(
-            e_start_common, e_end_common, n_points, dtype=np.float64
-        )
+        grid = np.linspace(e_start_common, e_end_common, n_points, dtype=np.float64)
     grid.flags.writeable = False
     return grid
 
@@ -1398,14 +1245,8 @@ def _resolve_interpolation_grid_params(
     cfg = config if config is not None else {}
     default_n_pts = int(DataGenerationConfig.model_fields["n_points"].default)
     n_pts_raw = cfg.get("n_points", default_n_pts)
-    if (
-        isinstance(n_pts_raw, bool)
-        or not isinstance(n_pts_raw, (int, np.integer))
-        or int(n_pts_raw) <= 1
-    ):
-        raise ValueError(
-            f"n_points must be an integer > 1, got {n_pts_raw!r}."
-        )
+    if isinstance(n_pts_raw, bool) or not isinstance(n_pts_raw, (int, np.integer)) or int(n_pts_raw) <= 1:
+        raise ValueError(f"n_points must be an integer > 1, got {n_pts_raw!r}.")
     delta_default = DataGenerationConfig.model_fields["delta_e_ev"].default
     delta_raw = cfg.get("delta_e_ev", delta_default)
     if delta_raw is None:
@@ -1416,9 +1257,7 @@ def _resolve_interpolation_grid_params(
         or not np.isfinite(float(delta_raw))
         or float(delta_raw) <= 0.0
     ):
-        raise ValueError(
-            f"delta_e_ev must be a positive finite float or None, got {delta_raw!r}."
-        )
+        raise ValueError(f"delta_e_ev must be a positive finite float or None, got {delta_raw!r}.")
     return int(n_pts_raw), float(delta_raw)
 
 
@@ -1429,10 +1268,7 @@ def interpolate_ragged_spectra_to_common_grids(
     """Align ragged spectra per (recipe, region) via spline interpolation."""
     ragged.validate()
     if "recipe" not in ragged.df_meta.columns:
-        raise ValueError(
-            "interpolate_ragged_spectra_to_common_grids requires 'recipe' "
-            "column in ragged.df_meta."
-        )
+        raise ValueError("interpolate_ragged_spectra_to_common_grids requires 'recipe' column in ragged.df_meta.")
     n_points, delta_e_ev = _resolve_interpolation_grid_params(config)
 
     df_out = ragged.df_meta.copy(deep=True)
@@ -1444,9 +1280,7 @@ def interpolate_ragged_spectra_to_common_grids(
     for (rcp_raw, reg_raw), grp in df_out.groupby(["recipe", "region"], sort=False):
         rcp_name, reg_name = str(rcp_raw), str(reg_raw)
         indices = grp["spectrum_index"].to_numpy(dtype=np.int64)
-        e_target = _build_common_target_energy_grid(
-            ragged.energies, indices, n_points, delta_e_ev, rcp_name, reg_name
-        )
+        e_target = _build_common_target_energy_grid(ragged.energies, indices, n_points, delta_e_ev, rcp_name, reg_name)
         target_len = int(len(e_target))
         for idx in indices.tolist():
             out_intensities[idx] = _spline_interpolate_single_spectrum(
@@ -1524,16 +1358,11 @@ def _validate_production_string_col(df_out: pd.DataFrame, col: str) -> None:
     series = df_out[col]
     if series.isna().any():
         bad_row = int(np.flatnonzero(series.isna().to_numpy())[0])
-        raise ValueError(
-            f"Production df_meta['{col}'] contains missing/NaN value at "
-            f"row {bad_row}."
-        )
+        raise ValueError(f"Production df_meta['{col}'] contains missing/NaN value at row {bad_row}.")
     vals = [str(v).strip() for v in series.tolist()]
     for pos, text in enumerate(vals):
         if not text:
-            raise ValueError(
-                f"Production df_meta['{col}'] contains blank value at row {pos}."
-            )
+            raise ValueError(f"Production df_meta['{col}'] contains blank value at row {pos}.")
     if col in ("subject", "recipe", "tool"):
         for token in dict.fromkeys(vals):
             _validate_identifier_token(
@@ -1548,24 +1377,13 @@ def _validate_production_float_col(df_out: pd.DataFrame, col: str) -> None:
     series = df_out[col]
     if series.isna().any():
         bad_row = int(np.flatnonzero(series.isna().to_numpy())[0])
-        raise ValueError(
-            f"Production df_meta['{col}'] contains missing/NaN value at "
-            f"row {bad_row}."
-        )
+        raise ValueError(f"Production df_meta['{col}'] contains missing/NaN value at row {bad_row}.")
     raw_list = series.tolist()
     for pos, val in enumerate(raw_list):
-        if isinstance(val, bool) or not isinstance(
-            val, (int, float, np.integer, np.floating)
-        ):
-            raise ValueError(
-                f"Production df_meta['{col}'] must be a real number, got "
-                f"{val!r} at row {pos}."
-            )
+        if isinstance(val, bool) or not isinstance(val, (int, float, np.integer, np.floating)):
+            raise ValueError(f"Production df_meta['{col}'] must be a real number, got {val!r} at row {pos}.")
         if not np.isfinite(float(val)):
-            raise ValueError(
-                f"Production df_meta['{col}'] contains non-finite value "
-                f"{val!r} at row {pos}."
-            )
+            raise ValueError(f"Production df_meta['{col}'] contains non-finite value {val!r} at row {pos}.")
 
 
 def _validate_production_meta(
@@ -1575,9 +1393,7 @@ def _validate_production_meta(
     """Validate production metadata columns, values, time, and subjects."""
     missing = [c for c in _PRODUCTION_REQUIRED_COLS if c not in df_out.columns]
     if missing:
-        raise ValueError(
-            f"Production df_meta missing required columns: {missing}."
-        )
+        raise ValueError(f"Production df_meta missing required columns: {missing}.")
     for col in _PRODUCTION_STR_COLS:
         _validate_production_string_col(df_out, col)
     for col in _PRODUCTION_FLOAT_COLS:
@@ -1585,9 +1401,7 @@ def _validate_production_meta(
     _validate_strict_int_array(df_out["die"], "die")
     if df_out["time"].isna().any():
         bad_row = int(np.flatnonzero(df_out["time"].isna().to_numpy())[0])
-        raise ValueError(
-            f"Production df_meta['time'] contains NaN at row {bad_row}."
-        )
+        raise ValueError(f"Production df_meta['time'] contains NaN at row {bad_row}.")
     df_out["time"] = pd.to_datetime(df_out["time"])
 
     for subj in dict.fromkeys(str(s).strip() for s in df_out["subject"].tolist()):
@@ -1595,16 +1409,12 @@ def _validate_production_meta(
             continue
         get_subject_elements(subj)
 
-    idx_vals = _validate_strict_int_array(
-        df_out["spectrum_index"], "spectrum_index"
-    )
+    idx_vals = _validate_strict_int_array(df_out["spectrum_index"], "spectrum_index")
     if len(np.unique(idx_vals)) != len(df_out) or (
-        len(idx_vals) > 0
-        and ((idx_vals < 0).any() or (idx_vals >= len(df_out)).any())
+        len(idx_vals) > 0 and ((idx_vals < 0).any() or (idx_vals >= len(df_out)).any())
     ):
         raise ValueError(
-            "Production df_meta['spectrum_index'] must be a unique permutation "
-            f"covering [0, {len(df_out)})."
+            f"Production df_meta['spectrum_index'] must be a unique permutation covering [0, {len(df_out)})."
         )
     return idx_vals
 
@@ -1616,9 +1426,7 @@ def _extract_ragged_spectrum_tuples(
 ) -> tuple[tuple[np.ndarray, ...], tuple[np.ndarray, ...], np.ndarray]:
     """Validate and freeze raw 1D intensity and energy array sequences."""
     if isinstance(intensities, (str, bytes)) or isinstance(energies, (str, bytes)):
-        raise TypeError(
-            "intensities and energies must be sequences of 1D NumPy arrays."
-        )
+        raise TypeError("intensities and energies must be sequences of 1D NumPy arrays.")
     if len(intensities) != n_rows or len(energies) != n_rows:
         raise ValueError(
             f"Sequence length mismatch: intensities={len(intensities)}, "
@@ -1647,9 +1455,7 @@ def _extract_ragged_spectrum_tuples(
                 f"arrays, got shapes {arr_i.shape} and {arr_e.shape}."
             )
         if len(arr_e) < 2:
-            raise ValueError(
-                f"Spectrum {pos} must have >= 2 points, got {len(arr_e)}."
-            )
+            raise ValueError(f"Spectrum {pos} must have >= 2 points, got {len(arr_e)}.")
         arr_i.flags.writeable = False
         arr_e.flags.writeable = False
         out_i.append(arr_i)
@@ -1667,18 +1473,14 @@ def _assign_and_check_recipe_region_n_points(
     row_lengths = derived_lengths[idx_vals]
     if "n_points" in df_out.columns:
         existing = _validate_strict_int_array(df_out["n_points"], "n_points")
-        for pos, (exp_len, got_len) in enumerate(
-            zip(row_lengths.tolist(), existing.tolist(), strict=True)
-        ):
+        for pos, (exp_len, got_len) in enumerate(zip(row_lengths.tolist(), existing.tolist(), strict=True)):
             if got_len != exp_len:
                 raise ValueError(
                     f"Production df_meta['n_points']={got_len!r} at row {pos} "
                     f"does not match energy array length {exp_len}."
                 )
     df_out["n_points"] = row_lengths.astype(np.int64)
-    for (rcp_val, reg_val), grp in df_out.groupby(
-        ["recipe", "region"], sort=False
-    ):
+    for (rcp_val, reg_val), grp in df_out.groupby(["recipe", "region"], sort=False):
         uniq_pts = sorted(int(v) for v in grp["n_points"].unique())
         if len(uniq_pts) != 1:
             raise ValueError(
@@ -1697,14 +1499,10 @@ def ingest_raw_ragged_spectra(
 ) -> RaggedSpectralData:
     """Validate raw production ragged spectra and return Stage 1 hand-off."""
     if df_meta.empty:
-        raise ValueError(
-            "Production df_meta must be non-empty for raw ingestion."
-        )
+        raise ValueError("Production df_meta must be non-empty for raw ingestion.")
     df_out = df_meta.copy(deep=True)
     idx_vals = _validate_production_meta(df_out, subjects)
-    frozen_i, frozen_e, derived_lengths = _extract_ragged_spectrum_tuples(
-        intensities, energies, len(df_out)
-    )
+    frozen_i, frozen_e, derived_lengths = _extract_ragged_spectrum_tuples(intensities, energies, len(df_out))
     _assign_and_check_recipe_region_n_points(df_out, derived_lengths, idx_vals)
     return RaggedSpectralData(
         intensities=frozen_i,
@@ -1739,5 +1537,3 @@ def generate_pseudo_measurements(
     fluctuated = synthesize_fluctuated_raw_spectra(plan, config)
     interpolated = interpolate_ragged_spectra_to_common_grids(fluctuated, config)
     return pad_ragged_spectra_to_bundle(interpolated)
-
-

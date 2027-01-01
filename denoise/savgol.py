@@ -39,9 +39,7 @@ def _compute_odd_window_points(
     if cfg["window_length_ev"] is not None:
         win_ev = float(cfg["window_length_ev"])
         if not np.isfinite(win_ev) or win_ev <= 0.0:
-            raise ValueError(
-                f"window_length_ev must be finite and > 0, got {win_ev!r}."
-            )
+            raise ValueError(f"window_length_ev must be finite and > 0, got {win_ev!r}.")
         raw_points = int(round(win_ev / point_spacing))
         window_points = max(3, raw_points)
         if window_points % 2 == 0:
@@ -91,9 +89,7 @@ def denoise_spectrum_savgol(
     energy_arr = spec.energy
     intensity_arr = spec.intensity
     point_spacing = spec.point_spacing
-    window_points = _compute_odd_window_points(
-        energy_arr.size, point_spacing, cfg
-    )
+    window_points = _compute_odd_window_points(energy_arr.size, point_spacing, cfg)
     denoised_signal = np.asarray(
         savgol_filter(
             intensity_arr,
@@ -103,9 +99,7 @@ def denoise_spectrum_savgol(
         ),
         dtype=np.float64,
     )
-    confidence_curve, noise_sigma, snr = summarize_denoised_spectrum(
-        intensity_arr, denoised_signal, cfg
-    )
+    confidence_curve, noise_sigma, snr = summarize_denoised_spectrum(intensity_arr, denoised_signal, cfg)
     effective_window_ev = float(window_points * point_spacing)
     return (
         denoised_signal,
@@ -140,6 +134,4 @@ def denoise_batch_savgol(
         summary_metrics (B, 3)).
     """
     cfg = resolve_savgol_config(config)
-    return run_batch_denoise(
-        denoise_spectrum_savgol, intensities, energies, metas, cfg
-    )
+    return run_batch_denoise(denoise_spectrum_savgol, intensities, energies, metas, cfg)

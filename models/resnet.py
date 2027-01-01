@@ -5,7 +5,7 @@ Transforms a regional spectrum measured on a source tool into the corresponding
 spectrum as if measured on a target tool, fulfilling Stage 9 of AGENTS.md.
 """
 
-from typing import Any
+from typing import Any, Self
 
 import torch
 import torch.nn as nn
@@ -16,7 +16,7 @@ from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
     build_conv1d_layer,
-    compute_conv1d_l2_reg,
+    fuse_conv_bn_module,
     prepare_energy_stem_input,
     resolve_optional_bool,
     validate_3d_spectrum_tensor,
@@ -62,11 +62,15 @@ def _build_hidden_conv_and_norm_layers(
     """
 
     # CNN layers (1st layer input channel matches 1-channel or 3-channel stem)
-    conv_list = [build_conv1d_layer(channels = (in_channels if i == 0 else resnet_channel, resnet_channel),
-                                    kernel_size = kernel_size,
-                                    padding_mode = padding_mode,
-                                    bias = bias,)
-                 for i in range(num_hidden)]
+    conv_list = [
+        build_conv1d_layer(
+            channels=(in_channels if i == 0 else resnet_channel, resnet_channel),
+            kernel_size=kernel_size,
+            padding_mode=padding_mode,
+            bias=bias,
+        )
+        for i in range(num_hidden)
+    ]
     hidden_convs = nn.ModuleList(conv_list)
 
     # batch norm layers if needed, otherwise just identidy layers
@@ -127,6 +131,7 @@ class ResNet1D(BaseSpectralModel1D):
     _conv_bias: bool = True
     _film_scale_only: bool = False
     accepts_halo_bounds: bool = True
+    is_shift_equivariant_halo: bool = True
 
     def __init__(self, n_points_generalized: int, config: dict[str, Any] | None = None) -> None:
 
@@ -139,17 +144,13 @@ class ResNet1D(BaseSpectralModel1D):
         _validate_required_resnet_keys(cfg)
         if cfg["kernel_size"] > self.n_points_generalized:
             raise ValueError(
-                f"kernel_size ({cfg["kernel_size"]}) cannot be larger than "
+                f"kernel_size ({cfg['kernel_size']}) cannot be larger than "
                 f"n_points_generalized ({self.n_points_generalized})."
             )
-        self.energy_scale_ev = validate_positive_finite_float(
-            cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev"
-        )
+        self.energy_scale_ev = validate_positive_finite_float(cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev")
         num_layers = int(cfg.get("num_layers", 3))
         if num_layers < 1:
-            raise ValueError(
-                f"ResNet1D requires num_layers >= 1, got {num_layers}."
-            )
+            raise ValueError(f"ResNet1D requires num_layers >= 1, got {num_layers}.")
         self.num_layers = num_layers
         self.kernel_size = int(cfg["kernel_size"])
         self.padding_mode = str(cfg["padding_mode"])
@@ -157,12 +158,9 @@ class ResNet1D(BaseSpectralModel1D):
         self.use_film = cfg["use_film"]
         if self.use_film and self.num_layers < 2:
             raise ValueError(
-                "ResNet1D with use_film=True requires num_layers >= 2 "
-                "(FiLM modulates hidden conv layers)."
+                "ResNet1D with use_film=True requires num_layers >= 2 (FiLM modulates hidden conv layers)."
             )
-        self.use_energy_input_channels = resolve_optional_bool(
-            cfg, "use_energy_input_channels", False
-        )
+        self.use_energy_input_channels = resolve_optional_bool(cfg, "use_energy_input_channels", False)
         self.accepts_energy = True
         self.requires_energy = self.use_energy_input_channels
         stem_in_channels = 3 if self.use_energy_input_channels else 1
@@ -178,9 +176,7 @@ class ResNet1D(BaseSpectralModel1D):
             in_channels=stem_in_channels,
             bias=self._conv_bias,
         )
-        out_in_channels = (
-            stem_in_channels if self.num_layers == 1 else cfg["resnet_channel"]
-        )
+        out_in_channels = stem_in_channels if self.num_layers == 1 else cfg["resnet_channel"]
         self.conv_out = build_conv1d_layer(
             (out_in_channels, 1),
             cfg["kernel_size"],
@@ -189,12 +185,20 @@ class ResNet1D(BaseSpectralModel1D):
         )
         self.activation = nn.ReLU(inplace=True)
         self.dropout = nn.Dropout(cfg["dropout"]) if cfg["dropout"] > 0.0 else nn.Identity()
-        self.film_gen = (FiLMGenerator([cfg["resnet_channel"]] * (self.num_layers - 1), config=cfg)
-                         if self.use_film else None)
+        self.film_gen = (
+            FiLMGenerator(
+                [cfg["resnet_channel"]] * (self.num_layers - 1),
+                config=cfg,
+                scale_only=self._film_scale_only,
+            )
+            if self.use_film
+            else None
+        )
         self._init_film_shortcut(cfg)
 
-    def _get_film_modulations(self, cond: dict[str, torch.Tensor] | torch.Tensor | None
-                             ) -> list[tuple[torch.Tensor, torch.Tensor]] | None:
+    def _get_film_modulations(
+        self, cond: dict[str, torch.Tensor] | torch.Tensor | None
+    ) -> list[tuple[torch.Tensor, torch.Tensor]] | None:
         """Compute FiLM modulation parameters from metadata condition vector.
 
         Returns None early if FiLM is disabled, condition is absent, or the
@@ -204,8 +208,11 @@ class ResNet1D(BaseSpectralModel1D):
             return None
         return self.film_gen(cond)
 
-    def _forward_delta(self, x: torch.Tensor,
-                       film_modulations: list[tuple[torch.Tensor, torch.Tensor]] | None = None,) -> torch.Tensor:
+    def _forward_delta(
+        self,
+        x: torch.Tensor,
+        film_modulations: list[tuple[torch.Tensor, torch.Tensor]] | None = None,
+    ) -> torch.Tensor:
         """Execute the convolutional residual branch Delta(x)."""
         hidden_features = x
         layer_pairs = zip(self.hidden_convs, self.hidden_bns, strict=True)
@@ -216,7 +223,7 @@ class ResNet1D(BaseSpectralModel1D):
                 if self._film_scale_only:
                     hidden_features = gamma.unsqueeze(-1) * hidden_features
                 else:
-                    hidden_features = (gamma.unsqueeze(-1) * hidden_features + beta.unsqueeze(-1))
+                    hidden_features = gamma.unsqueeze(-1) * hidden_features + beta.unsqueeze(-1)
             hidden_features = self.dropout(self.activation(hidden_features))
 
         return self.conv_out(hidden_features)
@@ -224,6 +231,15 @@ class ResNet1D(BaseSpectralModel1D):
     def get_context_halo_radius(self) -> int:
         """Return multi-layer receptive-field halo radius per patch side."""
         return self.num_layers * ((self.kernel_size - 1) // 2)
+
+    def fuse_for_eval(self) -> Self:
+        """Return an eval-mode copy with all hidden Conv1d+BatchNorm pairs fused."""
+        fused = super().fuse_for_eval()
+        for idx, (conv_layer, bn_layer) in enumerate(zip(fused.hidden_convs, fused.hidden_bns, strict=True)):
+            fused_conv, fused_bn = fuse_conv_bn_module(conv_layer, bn_layer)
+            fused.hidden_convs[idx] = fused_conv
+            fused.hidden_bns[idx] = fused_bn
+        return fused
 
     def _forward_delta_halo(
         self,
@@ -236,9 +252,7 @@ class ResNet1D(BaseSpectralModel1D):
         cur_bounds = halo_bounds
         layer_pairs = zip(self.hidden_convs, self.hidden_bns, strict=True)
         for layer_index, (conv_layer, batch_norm_layer) in enumerate(layer_pairs):
-            hidden_features, cur_bounds = apply_halo_conv1d(
-                hidden_features, conv_layer, cur_bounds, self.padding_mode
-            )
+            hidden_features, cur_bounds = apply_halo_conv1d(hidden_features, conv_layer, cur_bounds, self.padding_mode)
             hidden_features = batch_norm_layer(hidden_features)
             if film_modulations is not None:
                 gamma, beta = film_modulations[layer_index]
@@ -247,9 +261,7 @@ class ResNet1D(BaseSpectralModel1D):
                 else:
                     hidden_features = gamma.unsqueeze(-1) * hidden_features + beta.unsqueeze(-1)
             hidden_features = self.dropout(self.activation(hidden_features))
-        out, _ = apply_halo_conv1d(
-            hidden_features, self.conv_out, cur_bounds, self.padding_mode
-        )
+        out, _ = apply_halo_conv1d(hidden_features, self.conv_out, cur_bounds, self.padding_mode)
         return out
 
     def forward(
@@ -279,29 +291,12 @@ class ResNet1D(BaseSpectralModel1D):
         film_modulations = self._get_film_modulations(cond)
         halo = self.get_context_halo_radius()
         if halo_bounds is not None and halo > 0:
-            delta = self._forward_delta_halo(
-                stem_in, halo_bounds, film_modulations
-            )
+            delta = self._forward_delta_halo(stem_in, halo_bounds, film_modulations)
             x_target = crop_center_halo(x, halo)
         else:
             delta = self._forward_delta(stem_in, film_modulations)
             x_target = x
-        return self._apply_shortcut(
-            x_target, delta, cond=cond, shortcut_cond=shortcut_cond
-        )
-
-    def get_l2_regularization(self) -> torch.Tensor:
-        """Compute the sum of squared weights for conv layers.
-
-        Biases and BatchNorm parameters are intentionally excluded to avoid
-        penalizing baseline intensity shifts and scaling factors.
-
-        Returns
-        -------
-        torch.Tensor
-            Scalar tensor representing sum of squared convolutional weights.
-        """
-        return compute_conv1d_l2_reg(self)
+        return self._apply_shortcut(x_target, delta, cond=cond, shortcut_cond=shortcut_cond)
 
 
 __all__ = ["REQUIRED_RESNET_KEYS", "ResNet1D"]

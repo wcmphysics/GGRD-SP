@@ -35,15 +35,17 @@ def _make_data(
                 clean = 1.0 + 3.0 * np.exp(-((grid - center) ** 2) / (2 * 1.2**2))
                 intensity.append(clean + rng.normal(0, noise_levels[region], n_points))
                 energy.append(grid)
-                rows.append({
-                    "spectrum_index": len(rows),
-                    "measurement_id": f"M{m_idx}",
-                    "tool": tool,
-                    "time": pd.Timestamp("2026-01-01") + pd.Timedelta(days=m_idx),
-                    "die": die,
-                    "region": region,
-                    "split": split,
-                })
+                rows.append(
+                    {
+                        "spectrum_index": len(rows),
+                        "measurement_id": f"M{m_idx}",
+                        "tool": tool,
+                        "time": pd.Timestamp("2026-01-01") + pd.Timedelta(days=m_idx),
+                        "die": die,
+                        "region": region,
+                        "split": split,
+                    }
+                )
     return np.array(intensity), np.array(energy), pd.DataFrame(rows)
 
 
@@ -75,9 +77,7 @@ class TestNoiseAnalysisAndDenoising(unittest.TestCase):
         noisy = clean + rng.normal(0.0, 20.0, energy.size)
         raw_rmse = float(np.sqrt(np.mean((noisy - clean) ** 2)))
 
-        sig_sg, _, (_, snr_sg, _) = denoise_spectrum_savgol(
-            noisy, energy, {"window_length": 11, "polynomial_order": 3}
-        )
+        sig_sg, _, (_, snr_sg, _) = denoise_spectrum_savgol(noisy, energy, {"window_length": 11, "polynomial_order": 3})
         self.assertLess(float(np.sqrt(np.mean((sig_sg - clean) ** 2))), raw_rmse)
         self.assertGreater(snr_sg, 5.0)
 
@@ -101,9 +101,7 @@ class TestNoiseAnalysisAndDenoising(unittest.TestCase):
         """Verify perform_spectral_noise_analysis and selective region masking."""
         ary_i, ary_e, df_meta = _make_data({"Ti2p": 0.02, "O1s": 0.2})
         bundle = SpectralDataBundle(ary_i, ary_e, df_meta)
-        noise_res = perform_spectral_noise_analysis(
-            bundle, {"method": "savgol", "show_progress": False}
-        )
+        noise_res = perform_spectral_noise_analysis(bundle, {"method": "savgol", "show_progress": False})
         sig, df_out = noise_res.ary_signal, noise_res.bundle.df_meta
         self.assertEqual(sig.shape, (8, 48))
         analysed = df_out[df_out["noise_analysis_index"].notna()]
@@ -111,9 +109,7 @@ class TestNoiseAnalysisAndDenoising(unittest.TestCase):
         self.assertGreater(by_reg.loc["O1s", "gp_noise_sigma"], by_reg.loc["Ti2p", "gp_noise_sigma"])
 
         raw_backup = ary_i.copy()
-        den_res = denoise_regional_spectra(
-            bundle, {"apply_denoise": False, "regions": ["Ti2p"], "method": "savgol"}
-        )
+        den_res = denoise_regional_spectra(bundle, {"apply_denoise": False, "regions": ["Ti2p"], "method": "savgol"})
         np.testing.assert_array_equal(den_res.bundle_active.ary_intensity, raw_backup)
         np.testing.assert_array_equal(den_res.bundle_non_denoised.ary_intensity, raw_backup)
         den = den_res.bundle_denoised.ary_intensity

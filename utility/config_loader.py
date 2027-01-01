@@ -24,26 +24,18 @@ from utility.config_io import (
 )
 
 
-def _validate_single_subject_elements(
-    subj_name: Any, subj_info: Any
-) -> list[str]:
+def _validate_single_subject_elements(subj_name: Any, subj_info: Any) -> list[str]:
     """Validate and normalize the element symbol list for one subject."""
     if not isinstance(subj_info, dict) or "elements" not in subj_info:
-        raise ValueError(
-            f"Subject '{subj_name}' must be a dictionary with an 'elements' key."
-        )
+        raise ValueError(f"Subject '{subj_name}' must be a dictionary with an 'elements' key.")
     elements = subj_info["elements"]
     if not isinstance(elements, (list, tuple)) or not elements:
-        raise ValueError(
-            f"Subject '{subj_name}' must have a non-empty list of elements, "
-            f"got {elements!r}."
-        )
+        raise ValueError(f"Subject '{subj_name}' must have a non-empty list of elements, got {elements!r}.")
     cleaned: list[str] = []
     for elem in elements:
         if not isinstance(elem, str) or not elem.strip():
             raise ValueError(
-                f"Subject '{subj_name}' contains invalid element {elem!r}; "
-                "all elements must be non-empty strings."
+                f"Subject '{subj_name}' contains invalid element {elem!r}; all elements must be non-empty strings."
             )
         cleaned.append(str(elem).strip())
     return cleaned
@@ -53,30 +45,17 @@ def load_subject_elements(
     config_or_path: dict[str, Any] | str | Path,
 ) -> dict[str, list[str]]:
     """Extract and validate subject element compositions."""
-    raw_cfg = (
-        load_yaml(config_or_path)
-        if isinstance(config_or_path, (str, Path))
-        else config_or_path
-    )
+    raw_cfg = load_yaml(config_or_path) if isinstance(config_or_path, (str, Path)) else config_or_path
     if not isinstance(raw_cfg, dict):
-        raise ValueError(
-            f"Expected dictionary or path, got {type(raw_cfg).__name__}."
-        )
+        raise ValueError(f"Expected dictionary or path, got {type(raw_cfg).__name__}.")
     if "subjects" not in raw_cfg:
         raise KeyError(
-            "Configuration missing required 'subjects' section. "
-            f"Available top-level keys: {sorted(raw_cfg.keys())}."
+            f"Configuration missing required 'subjects' section. Available top-level keys: {sorted(raw_cfg.keys())}."
         )
     subjects = raw_cfg["subjects"]
     if not isinstance(subjects, dict) or not subjects:
-        raise ValueError(
-            "'subjects' must be a non-empty dictionary mapping subject names "
-            "to element lists."
-        )
-    return {
-        str(name): _validate_single_subject_elements(name, info)
-        for name, info in subjects.items()
-    }
+        raise ValueError("'subjects' must be a non-empty dictionary mapping subject names to element lists.")
+    return {str(name): _validate_single_subject_elements(name, info) for name, info in subjects.items()}
 
 
 def _parse_subject_element_list(subj_name: str, subj_val: Any) -> list[str]:
@@ -86,21 +65,13 @@ def _parse_subject_element_list(subj_name: str, subj_val: Any) -> list[str]:
     elif isinstance(subj_val, (list, tuple, set)):
         elems = subj_val
     else:
-        raise ValueError(
-            f"Subject '{subj_name}' has invalid element specification: "
-            f"{subj_val!r}."
-        )
+        raise ValueError(f"Subject '{subj_name}' has invalid element specification: {subj_val!r}.")
     if not isinstance(elems, (list, tuple, set)) or not elems:
-        raise ValueError(
-            f"Subject '{subj_name}' must specify a non-empty list of elements, "
-            f"got {elems!r}."
-        )
+        raise ValueError(f"Subject '{subj_name}' must specify a non-empty list of elements, got {elems!r}.")
     result: list[str] = []
     for elem in elems:
         if not isinstance(elem, str) or not elem.strip():
-            raise ValueError(
-                f"Subject '{subj_name}' contains invalid element {elem!r}."
-            )
+            raise ValueError(f"Subject '{subj_name}' contains invalid element {elem!r}.")
         result.append(str(elem).strip())
     return result
 
@@ -123,15 +94,24 @@ def extract_element_vocabulary(
     """
     if not subject_elements:
         raise ValueError("subject_elements dictionary must not be empty.")
-    if "subjects" in subject_elements and isinstance(
-        subject_elements["subjects"], dict
-    ):
+    if "subjects" in subject_elements and isinstance(subject_elements["subjects"], dict):
         subject_elements = load_subject_elements(subject_elements)
 
     vocab_set: set[str] = set()
     for subj_name, subj_val in subject_elements.items():
         vocab_set.update(_parse_subject_element_list(subj_name, subj_val))
     return sorted(vocab_set)
+
+
+def load_rsf_from_yaml(
+    config_path: str | Path = "config/config.yaml",
+) -> dict[str, float]:
+    """Load quantification RSF sensitivity table strictly from YAML config."""
+    raw = load_yaml(config_path)
+    quant = raw.get("quantification")
+    if not isinstance(quant, dict) or not isinstance(quant.get("rsf_table"), dict):
+        raise ValueError(f"Config file '{config_path}' missing required 'quantification.rsf_table' mapping.")
+    return {str(k): float(v) for k, v in quant["rsf_table"].items()}
 
 
 def _set_if_none(d: dict[str, Any], key: str, value: Any) -> None:
@@ -149,7 +129,9 @@ DECLARATIVE_GLOBAL_INJECTIONS: list[tuple[str, str, str]] = [
     ("splitting", "source_tool", "source_tool"),
     ("splitting", "target_tool", "target_tool"),
     ("splitting", "seed", "seed"),
+    ("noise_analysis", "apply_noise_analysis", "apply_noise_analysis"),
     ("noise_analysis", "seed", "seed"),
+    ("gp_flux", "apply_gp_flux", "apply_gp_flux"),
     ("gp_flux", "source_tool", "source_tool"),
     ("gp_flux", "target_tool", "target_tool"),
     ("gp_flux", "seed", "seed"),
@@ -172,9 +154,7 @@ DECLARATIVE_GLOBAL_INJECTIONS: list[tuple[str, str, str]] = [
 ]
 
 
-def _inject_declarative_defaults(
-    resolved: dict[str, Any], context: dict[str, Any]
-) -> None:
+def _inject_declarative_defaults(resolved: dict[str, Any], context: dict[str, Any]) -> None:
     """Inject global-to-stage defaults using the declarative mapping table."""
     for stage, target_key, ctx_key in DECLARATIVE_GLOBAL_INJECTIONS:
         if ctx_key in context:
@@ -239,9 +219,7 @@ def _inject_model_and_training_settings(
         training.setdefault("model_type", model_type)
         training.setdefault("unified_model", unified_model)
         training["use_film"] = use_film
-        _set_if_none(
-            training, "use_energy_input_channels", use_energy_input_channels
-        )
+        _set_if_none(training, "use_energy_input_channels", use_energy_input_channels)
         training.setdefault("film_config", copy.deepcopy(film))
         train_cfg = training.setdefault("train_config", {})
         if isinstance(train_cfg, dict):
@@ -265,9 +243,7 @@ def _inject_model_and_training_settings(
 def _propagate_window_weight_mode(resolved: dict[str, Any]) -> None:
     """Propagate model train_config.window_weight_mode to prediction sections."""
     training = resolved.get("training")
-    train_cfg = (
-        training.get("train_config") if isinstance(training, dict) else None
-    )
+    train_cfg = training.get("train_config") if isinstance(training, dict) else None
     if isinstance(train_cfg, dict) and "window_weight_mode" in train_cfg:
         raw_mode = train_cfg["window_weight_mode"]
         mode = "uniform" if raw_mode is None else raw_mode
@@ -280,21 +256,11 @@ def _propagate_window_weight_mode(resolved: dict[str, Any]) -> None:
     second_stage = resolved.get("second_stage")
     if isinstance(second_stage, dict):
         sec_train = second_stage.get("training")
-        sec_train_cfg = (
-            sec_train.get("train_config") if isinstance(sec_train, dict) else None
-        )
-        sec_raw = (
-            sec_train_cfg.get("window_weight_mode")
-            if isinstance(sec_train_cfg, dict)
-            else None
-        )
+        sec_train_cfg = sec_train.get("train_config") if isinstance(sec_train, dict) else None
+        sec_raw = sec_train_cfg.get("window_weight_mode") if isinstance(sec_train_cfg, dict) else None
         sec_mode = sec_raw if sec_raw is not None else mode
         sec_pred = second_stage.get("prediction")
-        if (
-            sec_mode is not None
-            and isinstance(sec_pred, dict)
-            and sec_pred.get("window_weight_mode") is None
-        ):
+        if sec_mode is not None and isinstance(sec_pred, dict) and sec_pred.get("window_weight_mode") is None:
             sec_pred["window_weight_mode"] = sec_mode
 
 
@@ -310,22 +276,16 @@ def _inject_quant_into_downstream_sections(
             norm_cfg["rsf_table"] = copy.deepcopy(rsf_tbl)
     viz_cfg = resolved.setdefault("visualization", {})
     if isinstance(viz_cfg, dict):
-        merge_subdict_defaults(
-            viz_cfg, "quantification_config", copy.deepcopy(quant)
-        )
+        merge_subdict_defaults(viz_cfg, "quantification_config", copy.deepcopy(quant))
     sec = resolved.get("second_stage")
     if isinstance(sec, dict):
         sec_metrics = sec.setdefault("metrics_report", {})
         if isinstance(sec_metrics, dict):
-            merge_subdict_defaults(
-                sec_metrics, "quantification_config", copy.deepcopy(quant)
-            )
+            merge_subdict_defaults(sec_metrics, "quantification_config", copy.deepcopy(quant))
         merge_subdict_defaults(sec, "quantification", copy.deepcopy(quant))
 
 
-def _inject_quantification_defaults(
-    resolved: dict[str, Any], subject: str
-) -> None:
+def _inject_quantification_defaults(resolved: dict[str, Any], subject: str) -> None:
     """Propagate subject and RSF table into denoise and metrics_report."""
     quant = resolved.setdefault("quantification", {})
     if not isinstance(quant, dict):
@@ -340,15 +300,11 @@ def _inject_quantification_defaults(
             denoise_cfg["quantification"] = copy.deepcopy(quant)
     metrics_rep = resolved.get("metrics_report", {})
     if isinstance(metrics_rep, dict):
-        merge_subdict_defaults(
-            metrics_rep, "quantification_config", copy.deepcopy(quant)
-        )
+        merge_subdict_defaults(metrics_rep, "quantification_config", copy.deepcopy(quant))
     _inject_quant_into_downstream_sections(resolved, quant, rsf_tbl)
 
 
-def _inject_metrics_defaults(
-    metrics_rep: dict[str, Any], norm_by_max: bool
-) -> None:
+def _inject_metrics_defaults(metrics_rep: dict[str, Any], norm_by_max: bool) -> None:
     """Populate normalized_by_target_max and default MSE metric key."""
     metrics_rep.setdefault("normalized_by_target_max", norm_by_max)
     mse_metric = "MSE_normalized_by_target" if norm_by_max else "MSE"
@@ -372,11 +328,7 @@ def _inject_evaluation_settings(
 ) -> None:
     """Inject metrics, quantification, and visualization config defaults."""
     cost = resolved.get("cost", {})
-    raw_norm_by_max = (
-        cost.get("normalized_by_target_max", True)
-        if isinstance(cost, dict)
-        else True
-    )
+    raw_norm_by_max = cost.get("normalized_by_target_max", True) if isinstance(cost, dict) else True
     norm_by_max = True if raw_norm_by_max is None else bool(raw_norm_by_max)
     metrics_rep = resolved.setdefault("metrics_report", {})
     if isinstance(metrics_rep, dict):
@@ -385,9 +337,7 @@ def _inject_evaluation_settings(
     if isinstance(sec, dict):
         sec_cost = sec.get("cost", {})
         raw_sec_norm = (
-            sec_cost.get("normalized_by_target_max", norm_by_max)
-            if isinstance(sec_cost, dict)
-            else norm_by_max
+            sec_cost.get("normalized_by_target_max", norm_by_max) if isinstance(sec_cost, dict) else norm_by_max
         )
         sec_norm = norm_by_max if raw_sec_norm is None else bool(raw_sec_norm)
         sec_metrics = sec.setdefault("metrics_report", {})
@@ -416,13 +366,10 @@ def _extract_data_gen_subject_elements(
         name = str(subj_name)
         if not isinstance(subj_spec, dict):
             raise ValueError(
-                f"data_generation.subjects['{name}'] must be a dict, "
-                f"got {type(subj_spec).__name__}: {subj_spec!r}."
+                f"data_generation.subjects['{name}'] must be a dict, got {type(subj_spec).__name__}: {subj_spec!r}."
             )
         if subj_spec.get("elements") is not None:
-            parsed[name] = sorted(
-                set(_parse_subject_element_list(name, subj_spec["elements"]))
-            )
+            parsed[name] = sorted(set(_parse_subject_element_list(name, subj_spec["elements"])))
         else:
             parsed[name] = sorted(get_subject_elements(name))
     return parsed
@@ -454,9 +401,7 @@ def _inject_second_stage_film_settings(
         prediction.setdefault("film_config", copy.deepcopy(film_cfg))
 
 
-def _inject_second_stage_settings(
-    resolved: dict[str, Any], context: dict[str, Any]
-) -> None:
+def _inject_second_stage_settings(resolved: dict[str, Any], context: dict[str, Any]) -> None:
     """Inject global tool, region, and layout defaults into second_stage."""
     sec = resolved.get("second_stage")
     if not isinstance(sec, dict):
@@ -477,9 +422,7 @@ def _inject_second_stage_settings(
     train_cfg = sec.setdefault("train_config", {})
     if isinstance(train_cfg, dict):
         _set_if_none(train_cfg, "seed", context.get("seed"))
-    _inject_second_stage_film_settings(
-        resolved, sec, prediction, context.get("explicit_regions")
-    )
+    _inject_second_stage_film_settings(resolved, sec, prediction, context.get("explicit_regions"))
 
 
 def _resolve_subjects_and_vocab(resolved: dict[str, Any]) -> None:
@@ -492,14 +435,9 @@ def _resolve_subjects_and_vocab(resolved: dict[str, Any]) -> None:
                 "film.subject_elements must be a non-empty dict mapping "
                 f"subject names to element lists, got {raw_subj_elems!r}."
             )
-        validated = {
-            str(s): sorted(set(_parse_subject_element_list(str(s), e)))
-            for s, e in raw_subj_elems.items()
-        }
+        validated = {str(s): sorted(set(_parse_subject_element_list(str(s), e))) for s, e in raw_subj_elems.items()}
         film_sec["subject_elements"] = validated
-        film_sec.setdefault(
-            "element_vocab", extract_element_vocabulary(validated)
-        )
+        film_sec.setdefault("element_vocab", extract_element_vocabulary(validated))
         return
 
     if "subjects" in resolved and isinstance(resolved["subjects"], dict):
@@ -514,9 +452,7 @@ def _resolve_subjects_and_vocab(resolved: dict[str, Any]) -> None:
         target_film = resolved.setdefault("film", {})
         if isinstance(target_film, dict):
             target_film.setdefault("subject_elements", subjects)
-            target_film.setdefault(
-                "element_vocab", extract_element_vocabulary(subjects)
-            )
+            target_film.setdefault("element_vocab", extract_element_vocabulary(subjects))
 
 
 def _inject_active_data_gen_subjects(resolved: dict[str, Any]) -> None:
@@ -529,14 +465,10 @@ def _inject_active_data_gen_subjects(resolved: dict[str, Any]) -> None:
         return
     subj_recipes = data_gen.get("subject_recipes")
     active_names = (
-        list(subj_recipes.keys())
-        if isinstance(subj_recipes, dict) and subj_recipes
-        else list(top_subjects.keys())
+        list(subj_recipes.keys()) if isinstance(subj_recipes, dict) and subj_recipes else list(top_subjects.keys())
     )
     data_gen["subjects"] = {
-        str(name): copy.deepcopy(top_subjects[name])
-        for name in active_names
-        if name in top_subjects
+        str(name): copy.deepcopy(top_subjects[name]) for name in active_names if name in top_subjects
     }
 
 
@@ -562,16 +494,11 @@ def resolve_pipeline_config(
     raw_dataset = resolved.get("dataset")
     explicit_regions = (
         list(raw_dataset["regions"])
-        if isinstance(raw_dataset, dict)
-        and isinstance(raw_dataset.get("regions"), list)
+        if isinstance(raw_dataset, dict) and isinstance(raw_dataset.get("regions"), list)
         else None
     )
-    model_type = str(
-        global_cfg.get("model_type", global_defaults.model_type)
-    ).lower()
-    use_sliding_window = bool(
-        global_cfg.get("use_sliding_window", global_defaults.use_sliding_window)
-    )
+    model_type = str(global_cfg.get("model_type", global_defaults.model_type)).lower()
+    use_sliding_window = bool(global_cfg.get("use_sliding_window", global_defaults.use_sliding_window))
     use_energy_input_channels = bool(
         global_cfg.get(
             "use_energy_input_channels",
@@ -590,15 +517,11 @@ def resolve_pipeline_config(
     )
 
     # Propagate resolved global context into all downstream stage sections.
-    unified_model = bool(
-        global_cfg.get("unified_model", global_defaults.unified_model)
-    )
-    apply_denoise = bool(
-        global_cfg.get("apply_denoise", global_defaults.apply_denoise)
-    )
-    example_region = str(
-        global_cfg.get("example_region", global_defaults.example_region)
-    )
+    unified_model = bool(global_cfg.get("unified_model", global_defaults.unified_model))
+    apply_denoise = bool(global_cfg.get("apply_denoise", global_defaults.apply_denoise))
+    apply_noise_analysis = bool(global_cfg.get("apply_noise_analysis", global_defaults.apply_noise_analysis))
+    apply_gp_flux = bool(global_cfg.get("apply_gp_flux", global_defaults.apply_gp_flux))
+    example_region = str(global_cfg.get("example_region", global_defaults.example_region))
     global_seed = global_cfg.get("seed", global_defaults.seed)
     context: dict[str, Any] = {
         "source_tool": source_tool,
@@ -609,6 +532,8 @@ def resolve_pipeline_config(
         "use_sliding_window": use_sliding_window,
         "unified_model": unified_model,
         "apply_denoise": apply_denoise,
+        "apply_noise_analysis": apply_noise_analysis,
+        "apply_gp_flux": apply_gp_flux,
         "example_region": example_region,
         "seed": global_seed,
     }
@@ -653,14 +578,10 @@ def _extract_cli_experiment_arg(cli_args: list[str] | None) -> str | None:
         if arg.startswith("--experiment="):
             selected = arg.split("=", 1)[1].strip()
             if not selected:
-                raise ValueError(
-                    "--experiment requires a non-empty experiment name or path."
-                )
+                raise ValueError("--experiment requires a non-empty experiment name or path.")
         elif arg == "--experiment":
             if idx + 1 >= len(cli_args) or cli_args[idx + 1].startswith("-"):
-                raise ValueError(
-                    "--experiment requires an experiment name or YAML path."
-                )
+                raise ValueError("--experiment requires an experiment name or YAML path.")
             selected = cli_args[idx + 1].strip()
     return selected
 
@@ -686,8 +607,7 @@ def resolve_experiment_path(
     if resolved is None:
         avail = list_available_experiments(exp_dir)
         raise FileNotFoundError(
-            f"Experiment config '{selected}' not found. "
-            f"Available experiments in '{exp_dir}': {avail}."
+            f"Experiment config '{selected}' not found. Available experiments in '{exp_dir}': {avail}."
         )
     return resolved
 
@@ -720,6 +640,4 @@ def load_config(
     if validate:
         validated = PipelineConfig.model_validate(raw)
         raw = validated.to_dict()
-    return resolve_pipeline_config(
-        raw, config_dir=effective_dir, stage_configs_merged=True
-    )
+    return resolve_pipeline_config(raw, config_dir=effective_dir, stage_configs_merged=True)

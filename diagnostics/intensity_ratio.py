@@ -10,12 +10,10 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import SplineTransformer, StandardScaler
+from scipy.interpolate import BSpline
 
 from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
+from utility.pairing import parse_utc_timestamps
 from utility.quantification import has_explicit_shirley_override
 from utility.shirley import calculate_shirley_backgrounds_batch
 
@@ -48,8 +46,7 @@ def _validate_ratio_inputs(
         raise KeyError(f"df_meta missing columns: {sorted(missing)}")
     if len(ary_intensity) != len(ary_energy):
         raise ValueError(
-            "ary_intensity and ary_energy must have equal row counts, "
-            f"got {len(ary_intensity)} vs {len(ary_energy)}."
+            f"ary_intensity and ary_energy must have equal row counts, got {len(ary_intensity)} vs {len(ary_energy)}."
         )
 
 
@@ -57,10 +54,7 @@ def _validate_metric_name(metric: str) -> str:
     """Validate metric selector is 'peak' or 'area'."""
     norm = str(metric).lower()
     if norm not in _VALID_METRICS:
-        raise ValueError(
-            f"Invalid metric '{metric}'. Supported options: "
-            f"{list(_VALID_METRICS)}."
-        )
+        raise ValueError(f"Invalid metric '{metric}'. Supported options: {list(_VALID_METRICS)}.")
     return norm
 
 
@@ -72,10 +66,7 @@ def _resolve_anchor_region(
     if configured_anchor is not None:
         anchor = str(configured_anchor)
         if anchor not in available_regions:
-            raise ValueError(
-                f"Configured anchor_region '{anchor}' not found in paired "
-                f"regions: {available_regions}."
-            )
+            raise ValueError(f"Configured anchor_region '{anchor}' not found in paired regions: {available_regions}.")
         return anchor
     if "O1s" in available_regions:
         return "O1s"
@@ -92,10 +83,7 @@ def _resolve_target_region(
     if explicit is not None:
         target = str(explicit)
         if target not in available_regions:
-            raise ValueError(
-                f"Configured target_region '{target}' not found in paired "
-                f"regions: {available_regions}."
-            )
+            raise ValueError(f"Configured target_region '{target}' not found in paired regions: {available_regions}.")
         return target
     if "C1s" in available_regions:
         return "C1s"
@@ -108,11 +96,9 @@ def _resolve_target_region(
 
 def _safe_to_datetime(series: pd.Series) -> pd.Series:
     """Parse timestamps robustly, handling mixed tz-aware/naive strings."""
-    if pd.api.types.is_datetime64_any_dtype(series):
-        return series
     try:
-        return pd.to_datetime(series, errors="coerce")
-    except ValueError:
+        return parse_utc_timestamps(series)
+    except (ValueError, TypeError):
         return pd.to_datetime(series, format="mixed", utc=True, errors="coerce")
 
 
@@ -163,10 +149,7 @@ def _compute_t7_reuse_counts(paired: pd.DataFrame) -> pd.Series:
         .sort_values(["t7_code", "time_dt", "session_key"])
     )
     sessions["reuse_count"] = sessions.groupby("t7_code").cumcount() + 1
-    reuse_map = {
-        (str(r.t7_code), str(r.session_key)): float(r.reuse_count)
-        for r in sessions.itertuples(index=False)
-    }
+    reuse_map = {(str(r.t7_code), str(r.session_key)): float(r.reuse_count) for r in sessions.itertuples(index=False)}
     return pd.Series(
         [
             reuse_map.get((str(t7), str(sk)), np.nan) if pd.notna(t7) else np.nan
@@ -243,9 +226,7 @@ def _extract_row_trace_metadata(
     return {
         "subject": _optional_str(row, "subject", columns, default="Unknown"),
         "measurement_id": _optional_str(row, "measurement_id", columns),
-        "target_measurement_id": _optional_str(
-            row, "target_measurement_id", columns
-        ),
+        "target_measurement_id": _optional_str(row, "target_measurement_id", columns),
         "source_tool": _optional_str(row, "tool", columns),
         "target_tool": _optional_str(row, "target_tool", columns),
         "split": _optional_str(row, "split", columns),
@@ -272,11 +253,7 @@ def _attach_double_ratios(
     eps: float,
 ) -> pd.DataFrame:
     """Compute anchor-normalized intensities and double ratios per die."""
-    session_key = (
-        ["measurement_id", "die"]
-        if df_out["measurement_id"].notna().all()
-        else ["time", "die"]
-    )
+    session_key = ["measurement_id", "die"] if df_out["measurement_id"].notna().all() else ["time", "die"]
     anchor_rows = df_out[df_out["region"] == anchor_region][
         session_key
         + [
@@ -345,14 +322,8 @@ def _flag_excursion_rows(
     """Flag excursion rows via explicit window or robust MAD outlier rule."""
     excursion_window = cfg.get("excursion_window")
     if excursion_window is not None:
-        if (
-            not isinstance(excursion_window, (list, tuple))
-            or len(excursion_window) != 2
-        ):
-            raise ValueError(
-                "excursion_window must be a 2-element [start, end] pair, "
-                f"got {excursion_window!r}."
-            )
+        if not isinstance(excursion_window, (list, tuple)) or len(excursion_window) != 2:
+            raise ValueError(f"excursion_window must be a 2-element [start, end] pair, got {excursion_window!r}.")
         t_start = pd.to_datetime(excursion_window[0])
         t_end = pd.to_datetime(excursion_window[1])
         return (df_out["time"] >= t_start) & (df_out["time"] <= t_end)
@@ -373,11 +344,7 @@ def _flag_excursion_rows(
         return pd.Series(False, index=df_out.index, dtype=bool)
 
     flagged = np.isfinite(vals) & (np.abs(vals - med) > mad_thresh * mad_sigma)
-    key_col = (
-        "measurement_id"
-        if df_out["measurement_id"].notna().all()
-        else "time"
-    )
+    key_col = "measurement_id" if df_out["measurement_id"].notna().all() else "time"
     excursion_keys = set(sub.loc[flagged, key_col].tolist())
     return df_out[key_col].isin(excursion_keys)
 
@@ -392,9 +359,7 @@ def _resolve_pair_areas(
     """Read precomputed df_meta['area'] or compute via 2D batch Shirley."""
     src_indices = paired["spectrum_index"].to_numpy(dtype=int)
     tgt_indices = paired["target_spectrum_index"].to_numpy(dtype=int)
-    if "area" in df_meta.columns and not has_explicit_shirley_override(
-        quant_cfg
-    ):
+    if "area" in df_meta.columns and not has_explicit_shirley_override(quant_cfg):
         all_idx = df_meta["spectrum_index"].to_numpy(dtype=int)
         all_area = df_meta["area"].to_numpy(dtype=np.float64)
         area_map = dict(zip(all_idx.tolist(), all_area.tolist(), strict=True))
@@ -412,9 +377,7 @@ def _resolve_pair_areas(
     # Standalone fallback: batch 2D Shirley once per (region, n_points).
     regions = paired["region"].astype(str).to_numpy()
     src_lengths = resolve_row_valid_lengths(paired, ary_intensity, src_indices)
-    tgt_lengths = np.sum(np.isfinite(ary_intensity[tgt_indices]), axis=1).astype(
-        int
-    )
+    tgt_lengths = np.sum(np.isfinite(ary_intensity[tgt_indices]), axis=1).astype(int)
     src_areas = np.empty(len(paired), dtype=np.float64)
     tgt_areas = np.empty(len(paired), dtype=np.float64)
     for reg in pd.unique(regions):
@@ -457,9 +420,7 @@ def _compute_paired_row_metrics(
     src_time = pd.to_datetime(row.time)
     tgt_time = _resolve_target_timestamp(row, columns, tgt_idx, time_map)
     signed_dt_h = (
-        float((tgt_time - src_time).total_seconds() / 3600.0)
-        if pd.notna(tgt_time) and pd.notna(src_time)
-        else np.nan
+        float((tgt_time - src_time).total_seconds() / 3600.0) if pd.notna(tgt_time) and pd.notna(src_time) else np.nan
     )
 
     # Combine trace metadata, spectral metrics, and die spot offsets.
@@ -522,22 +483,16 @@ def compute_paired_intensity_ratios(
         return pd.DataFrame()
 
     avail_regions = sorted(paired["region"].dropna().astype(str).unique())
-    anchor_region = _resolve_anchor_region(
-        avail_regions, cfg.get("anchor_region")
-    )
+    anchor_region = _resolve_anchor_region(avail_regions, cfg.get("anchor_region"))
     target_region = _resolve_target_region(avail_regions, anchor_region, cfg)
     lookups = _build_spectrum_lookups(df_meta)
     reuse_counts = _compute_t7_reuse_counts(paired)
-    src_areas, tgt_areas = _resolve_pair_areas(
-        ary_intensity, ary_energy, df_meta, paired, quant_cfg
-    )
+    src_areas, tgt_areas = _resolve_pair_areas(ary_intensity, ary_energy, df_meta, paired, quant_cfg)
     columns = set(paired.columns)
 
     # Extract peak heights, Shirley areas, signed lag, and spot offsets.
     records = [
-        _compute_paired_row_metrics(
-            row, ary_intensity, lookups, columns, (sa, ta), rc
-        )
+        _compute_paired_row_metrics(row, ary_intensity, lookups, columns, (sa, ta), rc)
         for row, sa, ta, rc in zip(
             paired.itertuples(index=False),
             src_areas.tolist(),
@@ -575,14 +530,11 @@ def _extract_unique_shots(df_meta: pd.DataFrame) -> pd.DataFrame:
     else:
         work["t7_key"] = None
 
-    return (
-        work.groupby(["shot_key", "die"], as_index=False, dropna=False)
-        .agg(
-            t7_key=("t7_key", "first"),
-            time_dt=("time_dt", "min"),
-            die_x_num=("die_x_num", "first"),
-            die_y_num=("die_y_num", "first"),
-        )
+    return work.groupby(["shot_key", "die"], as_index=False, dropna=False).agg(
+        t7_key=("t7_key", "first"),
+        time_dt=("time_dt", "min"),
+        die_x_num=("die_x_num", "first"),
+        die_y_num=("die_y_num", "first"),
     )
 
 
@@ -600,11 +552,7 @@ def _compute_group_prior_distances(grp: pd.DataFrame) -> dict[Any, float]:
         if not (np.isfinite(xs[k]) and np.isfinite(ys[k]) and pd.notna(times[k])):
             result[key] = np.nan
             continue
-        prior = (
-            (times < times[k])
-            & np.isfinite(xs)
-            & np.isfinite(ys)
-        )
+        prior = (times < times[k]) & np.isfinite(xs) & np.isfinite(ys)
         if not np.any(prior):
             result[key] = np.nan
             continue
@@ -615,19 +563,11 @@ def _compute_group_prior_distances(grp: pd.DataFrame) -> dict[Any, float]:
 
 def _compute_die_center_distances(shots: pd.DataFrame) -> dict[Any, float]:
     """Compute Euclidean distance from each die's median (die_x, die_y)."""
-    medians = (
-        shots.dropna(subset=["die_x_num", "die_y_num"])
-        .groupby("die")[["die_x_num", "die_y_num"]]
-        .median()
-    )
+    medians = shots.dropna(subset=["die_x_num", "die_y_num"]).groupby("die")[["die_x_num", "die_y_num"]].median()
     center_map: dict[tuple[Any, Any], float] = {}
     for row in shots.itertuples(index=False):
         key = (row.shot_key, row.die)
-        if (
-            row.die not in medians.index
-            or not np.isfinite(row.die_x_num)
-            or not np.isfinite(row.die_y_num)
-        ):
+        if row.die not in medians.index or not np.isfinite(row.die_x_num) or not np.isfinite(row.die_y_num):
             center_map[key] = np.nan
             continue
         mx = float(medians.loc[row.die, "die_x_num"])
@@ -665,10 +605,7 @@ def _map_shot_values(
     value_map: dict[tuple[Any, Any], float],
 ) -> list[float]:
     """Map a list of optional (shot_key, die) tuples through value_map."""
-    return [
-        value_map.get(key, np.nan) if key is not None else np.nan
-        for key in shot_keys
-    ]
+    return [value_map.get(key, np.nan) if key is not None else np.nan for key in shot_keys]
 
 
 def _has_finite_die_xy(df_meta: pd.DataFrame) -> bool:
@@ -707,26 +644,12 @@ def _attach_prior_shot_and_center_distances(
 
     # Map shot-level distances back onto paired source and target spectrum rows.
     spec_to_shot = _build_shot_key_by_spectrum(df_meta)
-    src_shots = [
-        spec_to_shot.get(int(i))
-        for i in df_out["source_spectrum_index"].to_numpy(dtype=int)
-    ]
-    tgt_shots = [
-        spec_to_shot.get(int(i))
-        for i in df_out["target_spectrum_index"].to_numpy(dtype=int)
-    ]
-    df_out["source_prior_shot_min_distance"] = _map_shot_values(
-        src_shots, prior_map
-    )
-    df_out["target_prior_shot_min_distance"] = _map_shot_values(
-        tgt_shots, prior_map
-    )
-    df_out["source_die_center_distance"] = _map_shot_values(
-        src_shots, center_map
-    )
-    df_out["target_die_center_distance"] = _map_shot_values(
-        tgt_shots, center_map
-    )
+    src_shots = [spec_to_shot.get(int(i)) for i in df_out["source_spectrum_index"].to_numpy(dtype=int)]
+    tgt_shots = [spec_to_shot.get(int(i)) for i in df_out["target_spectrum_index"].to_numpy(dtype=int)]
+    df_out["source_prior_shot_min_distance"] = _map_shot_values(src_shots, prior_map)
+    df_out["target_prior_shot_min_distance"] = _map_shot_values(tgt_shots, prior_map)
+    df_out["source_die_center_distance"] = _map_shot_values(src_shots, center_map)
+    df_out["target_die_center_distance"] = _map_shot_values(tgt_shots, center_map)
     return df_out
 
 
@@ -741,9 +664,7 @@ def _bootstrap_std_ci(
         return np.nan, np.nan
     indices = rng.integers(0, n_vals, size=(n_bootstrap, n_vals))
     boot_stds = np.std(vals[indices], axis=1, ddof=1)
-    return float(np.quantile(boot_stds, 0.025)), float(
-        np.quantile(boot_stds, 0.975)
-    )
+    return float(np.quantile(boot_stds, 0.025)), float(np.quantile(boot_stds, 0.975))
 
 
 def _format_bin_label(lo: float, hi: float) -> str:
@@ -800,9 +721,7 @@ def _compute_spread_bin_rows(
             lo, hi = float(edges[b_idx]), float(edges[b_idx + 1])
             upper = dist_all <= hi if b_idx == n_bins - 1 else dist_all < hi
             in_bin = sub_mask & (dist_all >= lo) & upper
-            stats = _summarize_distance_bin(
-                log_all[in_bin], ratio_all[in_bin], n_bootstrap, rng
-            )
+            stats = _summarize_distance_bin(log_all[in_bin], ratio_all[in_bin], n_bootstrap, rng)
             rows.append(
                 {
                     "subset": subset_name,
@@ -865,9 +784,7 @@ def compute_spot_distance_spread_summary(
     dist_all = sub["inter_tool_spot_distance"].to_numpy(dtype=np.float64)
     ratio_all = sub[ratio_col].to_numpy(dtype=np.float64)
     log_all = sub[log_col].to_numpy(dtype=np.float64)
-    valid = (
-        np.isfinite(dist_all) & np.isfinite(ratio_all) & np.isfinite(log_all)
-    )
+    valid = np.isfinite(dist_all) & np.isfinite(ratio_all) & np.isfinite(log_all)
     if not np.any(valid):
         return pd.DataFrame()
 
@@ -877,32 +794,39 @@ def compute_spot_distance_spread_summary(
         else np.zeros(len(sub), dtype=bool)
     )
     subsets = (("all", valid), ("normal", valid & ~exc_mask))
-    return _compute_spread_bin_rows(
-        dist_all, log_all, ratio_all, subsets, edges, n_bootstrap, rng
-    )
+    return _compute_spread_bin_rows(dist_all, log_all, ratio_all, subsets, edges, n_bootstrap, rng)
+
+
+def _build_bspline_basis(values_1d: np.ndarray, n_knots: int, degree: int = 3) -> np.ndarray:
+    """Build B-spline basis (no bias) matching sklearn SplineTransformer."""
+    lo = float(np.min(values_1d))
+    hi = float(np.max(values_1d))
+    if hi <= lo:
+        return np.zeros((len(values_1d), 1), dtype=np.float64)
+    base_knots = np.linspace(lo, hi, n_knots)
+    step = float(base_knots[1] - base_knots[0])
+    left = base_knots[0] - step * np.arange(degree, 0, -1)
+    right = base_knots[-1] + step * np.arange(1, degree + 1)
+    knots = np.concatenate([left, base_knots, right])
+    design = BSpline.design_matrix(values_1d, knots, degree).toarray()
+    # Drop trailing basis column to match SplineTransformer(include_bias=False).
+    return design[:, :-1]
 
 
 def _build_time_features(df_sub: pd.DataFrame) -> np.ndarray:
     """Build smooth calendar-time spline features (or linear fallback)."""
-    t_dt = pd.to_datetime(df_sub["time"], errors="coerce")
+    t_dt = _safe_to_datetime(df_sub["time"])
     valid_dt = t_dt.dropna()
     if valid_dt.empty:
         return np.empty((len(df_sub), 0), dtype=np.float64)
-    t_days = (t_dt - valid_dt.min()).dt.total_seconds().to_numpy(
-        dtype=np.float64
-    ) / 86400.0
+    t_days = (t_dt - valid_dt.min()).dt.total_seconds().to_numpy(dtype=np.float64) / 86400.0
     finite = t_days[np.isfinite(t_days)]
-    t_rel = np.where(
-        np.isfinite(t_days), t_days, float(np.median(finite))
-    ).reshape(-1, 1)
+    t_rel = np.where(np.isfinite(t_days), t_days, float(np.median(finite)))
     n_unique = len(np.unique(finite))
     if n_unique >= 4:
         n_knots = min(6, max(3, n_unique // 3 + 1))
-        spline = SplineTransformer(
-            n_knots=n_knots, degree=3, include_bias=False
-        )
-        return spline.fit_transform(t_rel)
-    return t_rel
+        return _build_bspline_basis(t_rel, n_knots=n_knots, degree=3)
+    return t_rel.reshape(-1, 1)
 
 
 def _build_numeric_block(df_sub: pd.DataFrame, cols: list[str]) -> np.ndarray:
@@ -911,19 +835,13 @@ def _build_numeric_block(df_sub: pd.DataFrame, cols: list[str]) -> np.ndarray:
     for col in cols:
         if col not in df_sub.columns:
             continue
-        arr = pd.to_numeric(df_sub[col], errors="coerce").to_numpy(
-            dtype=np.float64
-        )
+        arr = pd.to_numeric(df_sub[col], errors="coerce").to_numpy(dtype=np.float64)
         finite = arr[np.isfinite(arr)]
         if finite.size == 0 or np.nanstd(finite) <= 1e-12:
             continue
         filled = np.where(np.isfinite(arr), arr, float(np.median(finite)))
         blocks.append(filled.reshape(-1, 1))
-    return (
-        np.hstack(blocks)
-        if blocks
-        else np.empty((len(df_sub), 0), dtype=np.float64)
-    )
+    return np.hstack(blocks) if blocks else np.empty((len(df_sub), 0), dtype=np.float64)
 
 
 def _build_one_hot_block(df_sub: pd.DataFrame, col: str) -> np.ndarray:
@@ -949,26 +867,51 @@ def _build_source_ratio_block(
         return np.empty((len(df_sub), 0), dtype=np.float64)
     key_cols = (
         ["measurement_id", "die"]
-        if "measurement_id" in df_all.columns
-        and df_all["measurement_id"].notna().all()
+        if "measurement_id" in df_all.columns and df_all["measurement_id"].notna().all()
         else ["time", "die"]
     )
-    anchor_reg = (
-        str(df_all["anchor_region"].iloc[0])
-        if "anchor_region" in df_all.columns
-        else ""
-    )
-    other = df_all[
-        (df_all["region"] != target_region) & (df_all["region"] != anchor_reg)
-    ]
+    anchor_reg = str(df_all["anchor_region"].iloc[0]) if "anchor_region" in df_all.columns else ""
+    other = df_all[(df_all["region"] != target_region) & (df_all["region"] != anchor_reg)]
     if other.empty:
         return np.empty((len(df_sub), 0), dtype=np.float64)
-    pivoted = other.pivot_table(
-        index=key_cols, columns="region", values=src_col, aggfunc="mean"
-    ).reset_index()
+    pivoted = other.pivot_table(index=key_cols, columns="region", values=src_col, aggfunc="mean").reset_index()
     merged = df_sub[key_cols].merge(pivoted, on=key_cols, how="left")
     ratio_cols = [c for c in merged.columns if c not in key_cols]
     return _build_numeric_block(merged, ratio_cols)
+
+
+def _fit_predict_scaled_ridge(
+    x_train: np.ndarray,
+    y_train: np.ndarray,
+    x_val: np.ndarray,
+    alpha: float,
+) -> np.ndarray:
+    """Exact standardized Ridge regression via centered SVD (zero sklearn)."""
+    x_mean = np.mean(x_train, axis=0)
+    x_std = np.std(x_train, axis=0)
+    x_scale = np.where(x_std > 0.0, x_std, 1.0)
+    z_train = (x_train - x_mean) / x_scale
+    z_val = (x_val - x_mean) / x_scale
+    y_mean = float(np.mean(y_train))
+    y_centered = y_train - y_mean
+    # Solve (Z^T Z + alpha I) w = Z^T y in float64 via SVD for numerical parity.
+    u, s, vt = np.linalg.svd(z_train, full_matrices=False)
+    denom = s * s + alpha
+    weights = vt.T @ ((s / denom) * (u.T @ y_centered))
+    return z_val @ weights + y_mean
+
+
+def _kfold_indices(n_samples: int, n_splits: int, seed: int = 42) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Generate deterministic shuffled K-fold (train_idx, val_idx) splits."""
+    rng = np.random.default_rng(seed)
+    perm = rng.permutation(n_samples)
+    folds = np.array_split(perm, n_splits)
+    splits: list[tuple[np.ndarray, np.ndarray]] = []
+    for k in range(n_splits):
+        val_idx = folds[k]
+        train_idx = np.concatenate([folds[j] for j in range(n_splits) if j != k])
+        splits.append((train_idx, val_idx))
+    return splits
 
 
 def _cv_ridge_r2(
@@ -982,17 +925,9 @@ def _cv_ridge_r2(
     if features.shape[1] == 0 or n_samples < 4 or np.std(target) <= 1e-12:
         return 0.0
     n_splits = max(2, min(max_splits, n_samples // 2))
-    kf = KFold(n_splits=n_splits, shuffle=True, random_state=42)
     preds = np.empty(n_samples, dtype=np.float64)
-    for train_idx, val_idx in kf.split(features):
-        pipe = Pipeline(
-            [
-                ("scaler", StandardScaler()),
-                ("ridge", Ridge(alpha=alpha)),
-            ]
-        )
-        pipe.fit(features[train_idx], target[train_idx])
-        preds[val_idx] = pipe.predict(features[val_idx])
+    for train_idx, val_idx in _kfold_indices(n_samples, n_splits, seed=42):
+        preds[val_idx] = _fit_predict_scaled_ridge(features[train_idx], target[train_idx], features[val_idx], alpha)
     ss_res = float(np.sum((target - preds) ** 2))
     ss_tot = float(np.sum((target - np.mean(target)) ** 2))
     if ss_tot <= 1e-12:
@@ -1047,9 +982,7 @@ def _build_variance_step_specs(
         ),
         (
             "+ source ratios",
-            _build_source_ratio_block(
-                df_ratios, df_sub, target_region, metric_prefix
-            ),
+            _build_source_ratio_block(df_ratios, df_sub, target_region, metric_prefix),
         ),
     ]
 
@@ -1118,9 +1051,7 @@ def compute_ratio_variance_decomposition(
     metric_prefix = _metric_column_prefix(str(cfg.get("metric", "peak")))
     target_col = f"log_{metric_prefix}_double_ratio"
     if target_col not in df_ratios.columns:
-        raise KeyError(
-            f"df_ratios missing required column '{target_col}'."
-        )
+        raise KeyError(f"df_ratios missing required column '{target_col}'.")
     default_target = (
         str(df_ratios["target_region"].iloc[0])
         if "target_region" in df_ratios.columns
@@ -1138,7 +1069,5 @@ def compute_ratio_variance_decomposition(
     y = df_sub[target_col].to_numpy(dtype=np.float64)
 
     # Assemble cumulative feature blocks and score cross-validated R^2.
-    step_specs = _build_variance_step_specs(
-        df_ratios, df_sub, target_region, metric_prefix
-    )
+    step_specs = _build_variance_step_specs(df_ratios, df_sub, target_region, metric_prefix)
     return _evaluate_cumulative_r2_steps(step_specs, y, alpha, n_splits)

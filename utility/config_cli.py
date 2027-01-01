@@ -35,9 +35,7 @@ def _resolve_target_path(
     if target_str.lower() == "base":
         base_cfg = Path(base_dir) / "config.yaml"
         if not base_cfg.is_file():
-            raise FileNotFoundError(
-                f"Base configuration not found at '{base_cfg}'."
-            )
+            raise FileNotFoundError(f"Base configuration not found at '{base_cfg}'.")
         return base_cfg
     return resolve_experiment_path(
         target_str,
@@ -46,9 +44,7 @@ def _resolve_target_path(
     )
 
 
-def _flatten_dict(
-    data: dict[str, Any], prefix: str = ""
-) -> dict[str, Any]:
+def _flatten_dict(data: dict[str, Any], prefix: str = "") -> dict[str, Any]:
     """Flatten nested dictionaries into dot-separated key -> value pairs."""
     flat: dict[str, Any] = {}
     for key, val in data.items():
@@ -135,11 +131,7 @@ def diff_configs(
             print("  (no differences)")
         for key in sorted(diffs.keys()):
             val_a, val_b = diffs[key]
-            print(
-                f"  {key}:\n"
-                f"    {label_a}: {_format_diff_value(val_a)}\n"
-                f"    {label_b}: {_format_diff_value(val_b)}"
-            )
+            print(f"  {key}:\n    {label_a}: {_format_diff_value(val_a)}\n    {label_b}: {_format_diff_value(val_b)}")
     return diffs
 
 
@@ -159,9 +151,7 @@ def validate_experiments(
         targets = [_resolve_target_path(target, experiments_dir, base_dir)]
 
     if not targets:
-        raise FileNotFoundError(
-            f"No experiment YAML files found in '{experiments_dir}'."
-        )
+        raise FileNotFoundError(f"No experiment YAML files found in '{experiments_dir}'.")
 
     results: dict[str, bool] = {}
     for path in targets:
@@ -184,9 +174,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     show_p = sub.add_parser("show", help="Print fully resolved config YAML.")
     show_p.add_argument("experiment", help="Experiment name, 'base', or path.")
 
-    diff_p = sub.add_parser(
-        "diff", help="Diff two configs (defaults second target to 'base')."
-    )
+    diff_p = sub.add_parser("diff", help="Diff two configs (defaults second target to 'base').")
     diff_p.add_argument("exp_a", help="First experiment name or path.")
     diff_p.add_argument(
         "exp_b",

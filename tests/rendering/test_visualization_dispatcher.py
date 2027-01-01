@@ -39,9 +39,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
         """Create minimal synthetic pipeline artifacts."""
         n_pts = 20
         self.ary_intensity = np.ones((4, n_pts), dtype=np.float32)
-        self.ary_energy = np.tile(
-            np.linspace(100.0, 120.0, n_pts, dtype=np.float32), (4, 1)
-        )
+        self.ary_energy = np.tile(np.linspace(100.0, 120.0, n_pts, dtype=np.float32), (4, 1))
         self.df_meta = pd.DataFrame(
             [
                 {
@@ -57,9 +55,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
                 for i in range(4)
             ]
         )
-        self.bundle_orig = SpectralDataBundle(
-            self.ary_intensity, self.ary_energy, self.df_meta
-        )
+        self.bundle_orig = SpectralDataBundle(self.ary_intensity, self.ary_energy, self.df_meta)
         self.pipeline_data = VisualizationInputs(
             data_original=self.bundle_orig,
             data_predicted=self.bundle_orig,
@@ -117,9 +113,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
 
     def test_show_plots_false_renders_nothing(self) -> None:
         """Verify show_plots=False returns empty list and skips rendering."""
-        rendered = dispatch_visualizations(
-            self.pipeline_data, config={"show_plots": False}
-        )
+        rendered = dispatch_visualizations(self.pipeline_data, config={"show_plots": False})
         self.assertEqual(rendered, [])
 
     @patch("visualization.dispatcher.plot_pairing_timeline")
@@ -166,9 +160,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
         data = replace(
             self.pipeline_data,
             denoise_intensity_pair=(self.ary_intensity, self.ary_intensity),
-            df_denoise_atomic_samples=pd.DataFrame(
-                {"region": ["Al2p"], "abs_diff_atomic_percentage": [0.1]}
-            ),
+            df_denoise_atomic_samples=pd.DataFrame({"region": ["Al2p"], "abs_diff_atomic_percentage": [0.1]}),
         )
         cfg = {
             "show_plots": True,
@@ -205,10 +197,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
         cfg = {
             "show_plots": True,
             "gp_flux_config": gp_flux_cfg,
-            "plots": {
-                k: k == "gp_die_flux_timeline"
-                for k in DEFAULT_PLOT_TOGGLES
-            },
+            "plots": {k: k == "gp_die_flux_timeline" for k in DEFAULT_PLOT_TOGGLES},
         }
         rendered = dispatch_visualizations(data, config=cfg)
         self.assertIn("gp_die_flux_timeline", rendered)
@@ -281,13 +270,9 @@ class TestVisualizationDispatcher(unittest.TestCase):
                 entries=(),
             ),
         )
-        dummy_shirley = ShirleyBackgroundPlotData(
-            measurement_id="M_VAL", die=0, panels=()
-        )
+        dummy_shirley = ShirleyBackgroundPlotData(measurement_id="M_VAL", die=0, panels=())
         data = VisualizationInputs(
-            data_original=SpectralDataBundle(
-                ary, np.tile(np.linspace(13, 23, 10), (2, 1)), df_meta
-            ),
+            data_original=SpectralDataBundle(ary, np.tile(np.linspace(13, 23, 10), (2, 1)), df_meta),
             noise_analysis=(ary, ary * 0.1),
             gp_hyperparameter_convergence=dummy_conv,
             denoise_comparison=dummy_comp,
@@ -344,16 +329,12 @@ class TestVisualizationDispatcher(unittest.TestCase):
             self.pipeline_data,
             data_original=data_orig,
             data_predicted=data_pred,
-            matched_prediction_indices=match_prediction_source_target_indices(
-                data_orig.df_meta, data_pred.df_meta
-            ),
+            matched_prediction_indices=match_prediction_source_target_indices(data_orig.df_meta, data_pred.df_meta),
         )
         cfg = {
             "show_plots": True,
             "die": 0,
-            "plots": {
-                k: (k == "prediction_comparison") for k in DEFAULT_PLOT_TOGGLES
-            },
+            "plots": {k: (k == "prediction_comparison") for k in DEFAULT_PLOT_TOGGLES},
         }
         rendered = dispatch_visualizations(data, config=cfg)
         self.assertEqual(rendered, ["prediction_comparison"])
@@ -371,25 +352,19 @@ class TestVisualizationDispatcher(unittest.TestCase):
         self.assertFalse(any(c["use_original_intensity"] for c in calls))
 
     @patch("visualization.dispatcher.plot_prediction_comparison")
-    def test_prediction_comparison_skips_missing_splits(
-        self, mock_pred_comp: unittest.mock.MagicMock
-    ) -> None:
+    def test_prediction_comparison_skips_missing_splits(self, mock_pred_comp: unittest.mock.MagicMock) -> None:
         """Verify prediction_comparison skips splits without paired sessions."""
         data_orig, data_pred = self._make_paired_split_data(("train",))
         data = replace(
             self.pipeline_data,
             data_original=data_orig,
             data_predicted=data_pred,
-            matched_prediction_indices=match_prediction_source_target_indices(
-                data_orig.df_meta, data_pred.df_meta
-            ),
+            matched_prediction_indices=match_prediction_source_target_indices(data_orig.df_meta, data_pred.df_meta),
         )
         cfg = {
             "show_plots": True,
             "die": 0,
-            "plots": {
-                k: (k == "prediction_comparison") for k in DEFAULT_PLOT_TOGGLES
-            },
+            "plots": {k: (k == "prediction_comparison") for k in DEFAULT_PLOT_TOGGLES},
         }
         rendered = dispatch_visualizations(data, config=cfg)
         self.assertEqual(rendered, ["prediction_comparison"])
@@ -406,16 +381,12 @@ class TestVisualizationDispatcher(unittest.TestCase):
             self.pipeline_data,
             data_original=data_orig,
             data_predicted=data_pred,
-            matched_prediction_indices=match_prediction_source_target_indices(
-                data_orig.df_meta, data_pred.df_meta
-            ),
+            matched_prediction_indices=match_prediction_source_target_indices(data_orig.df_meta, data_pred.df_meta),
         )
         cfg = {
             "show_plots": True,
             "die": 0,
-            "plots": {
-                k: (k == "prediction_comparison") for k in DEFAULT_PLOT_TOGGLES
-            },
+            "plots": {k: (k == "prediction_comparison") for k in DEFAULT_PLOT_TOGGLES},
             "prediction_comparison": {"use_original_intensity": True},
         }
         dispatch_visualizations(data, config=cfg)
@@ -481,9 +452,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
         )
         orig_bundle = SpectralDataBundle(ary_i_orig[:2], ary_e[:2], df_orig)
         pred_bundle = SpectralDataBundle(ary_i_pred, ary_e[:1], df_pred)
-        matched = match_prediction_source_target_indices(
-            orig_bundle.df_meta, pred_bundle.df_meta
-        )
+        matched = match_prediction_source_target_indices(orig_bundle.df_meta, pred_bundle.df_meta)
         with self.assertRaisesRegex(ValueError, "matched_indices"):
             plot_prediction_comparison(
                 orig_bundle,
@@ -523,12 +492,8 @@ class TestVisualizationDispatcher(unittest.TestCase):
         mock_atom_mae: unittest.mock.MagicMock,
     ) -> None:
         """Both 1st-model and 2nd-model evaluation/quantification plots render."""
-        data_orig_1st, data_pred_1st = self._make_paired_split_data(
-            ("train", "val", "test")
-        )
-        data_orig_2nd, data_pred_2nd = self._make_paired_split_data(
-            ("train", "val", "test")
-        )
+        data_orig_1st, data_pred_1st = self._make_paired_split_data(("train", "val", "test"))
+        data_orig_2nd, data_pred_2nd = self._make_paired_split_data(("train", "val", "test"))
         splits_1st = {"train": ["M_train"], "val": ["M_val"], "test": ["M_test"]}
         splits_2nd = {"train": ["M_train"], "val": ["M_val"], "test": ["M_test"]}
         pipeline_data = replace(
@@ -548,9 +513,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
                 histories={"Al2p": {"train_loss": [0.5], "val_loss": [0.4]}},
                 best_val_losses={"Al2p": 0.4},
             ),
-            df_atomic_percentage_samples_2nd=pd.DataFrame(
-                {"Al": [50.0], "O": [50.0]}
-            ),
+            df_atomic_percentage_samples_2nd=pd.DataFrame({"Al": [50.0], "O": [50.0]}),
         )
         cfg = {
             "show_plots": True,
@@ -605,17 +568,14 @@ class TestVisualizationDispatcher(unittest.TestCase):
         """Verify atomic_percentage.splits filters both 1st and 2nd models."""
         data = replace(
             self.pipeline_data,
-            df_atomic_percentage_samples_2nd=pd.DataFrame(
-                {"Al": [50.0], "O": [50.0]}
-            ),
+            df_atomic_percentage_samples_2nd=pd.DataFrame({"Al": [50.0], "O": [50.0]}),
         )
         cfg = {
             "show_plots": True,
             "output_directory": "out_test",
             "atomic_percentage": {"splits": ["train", "test"]},
             "plots": {
-                k: k in {"atomic_percentage_distributions", "atomic_percentage_mae"}
-                for k in DEFAULT_PLOT_TOGGLES
+                k: k in {"atomic_percentage_distributions", "atomic_percentage_mae"} for k in DEFAULT_PLOT_TOGGLES
             },
         }
         dispatch_visualizations(data, config=cfg)
@@ -626,9 +586,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
 
         mock_atom_dist.reset_mock()
         mock_atom_mae.reset_mock()
-        dispatch_visualizations(
-            data, config={**cfg, "atomic_percentage": {"splits": None}}
-        )
+        dispatch_visualizations(data, config={**cfg, "atomic_percentage": {"splits": None}})
         for call in mock_atom_dist.call_args_list + mock_atom_mae.call_args_list:
             self.assertNotIn("splits", call.kwargs["plot_config"])
 
@@ -675,9 +633,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
                 )
                 self.assertEqual(mock_save.call_count, 1)
                 mock_save.reset_mock()
-                plot_denoise_atomic_percentage_mae(
-                    df_mae, {"save_path": mae_path}
-                )
+                plot_denoise_atomic_percentage_mae(df_mae, {"save_path": mae_path})
                 self.assertEqual(mock_save.call_count, 1)
         plt.close("all")
 
@@ -693,13 +649,10 @@ class TestVisualizationDispatcher(unittest.TestCase):
             }
         )
         with self.assertRaises(ValueError):
-            plot_pairing_timeline(
-                df_meta, {"source_tool": "J4", "target_tool": "J5"}
-            )
+            plot_pairing_timeline(df_meta, {"source_tool": "J4", "target_tool": "J5"})
 
     def test_per_plot_save_only_closes_only_save_only_figures(self) -> None:
         """Per-plot 'save_only' closes its figures while True keeps them."""
-        import tempfile
         from pathlib import Path
 
         import matplotlib.pyplot as plt
@@ -728,10 +681,10 @@ class TestVisualizationDispatcher(unittest.TestCase):
         try:
             for spec in specs:
                 register_plot(spec)
-            with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(plt.Figure, "savefig") as mock_save:
                 cfg = {
                     "show_plots": True,
-                    "output_directory": tmp,
+                    "output_directory": "mem_tmp",
                     "plots": {
                         **{k: False for k in DEFAULT_PLOT_TOGGLES},
                         "_test_kept": True,
@@ -740,8 +693,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
                 }
                 rendered = dispatch_visualizations(self.pipeline_data, config=cfg)
                 self.assertEqual(rendered, ["_test_kept", "_test_saved"])
-                self.assertTrue((Path(tmp) / "kept.png").exists())
-                self.assertTrue((Path(tmp) / "saved.png").exists())
+                self.assertEqual(mock_save.call_count, 2)
                 self.assertIn(created["kept"], plt.get_fignums())
                 self.assertNotIn(created["saved"], plt.get_fignums())
         finally:
@@ -751,7 +703,6 @@ class TestVisualizationDispatcher(unittest.TestCase):
 
     def test_global_show_plots_save_only_closes_all_new_figures(self) -> None:
         """Global show_plots='save_only' saves active plots and closes figs."""
-        import tempfile
         from pathlib import Path
 
         import matplotlib.pyplot as plt
@@ -766,15 +717,13 @@ class TestVisualizationDispatcher(unittest.TestCase):
             fig.savefig(Path(ctx.output_dir) / "global_saved.png")
             return ["_test_global_saved"]
 
-        spec = PlotSpec(
-            name="_test_global_saved", render_fn=_render_tmp, order=902
-        )
+        spec = PlotSpec(name="_test_global_saved", render_fn=_render_tmp, order=902)
         try:
             register_plot(spec)
-            with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(plt.Figure, "savefig") as mock_save:
                 cfg = {
                     "show_plots": "save_only",
-                    "output_directory": tmp,
+                    "output_directory": "mem_tmp",
                     "plots": {
                         **{k: False for k in DEFAULT_PLOT_TOGGLES},
                         "_test_global_saved": True,
@@ -782,7 +731,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
                 }
                 rendered = dispatch_visualizations(self.pipeline_data, config=cfg)
                 self.assertEqual(rendered, ["_test_global_saved"])
-                self.assertTrue((Path(tmp) / "global_saved.png").exists())
+                self.assertEqual(mock_save.call_count, 1)
                 self.assertEqual(plt.get_fignums(), [preexisting.number])
         finally:
             PLOT_REGISTRY.pop(spec.name, None)
@@ -791,9 +740,7 @@ class TestVisualizationDispatcher(unittest.TestCase):
     def test_invalid_plot_mode_and_unknown_toggle_raise_value_error(self) -> None:
         """Invalid modes and unknown toggle keys must fail fast."""
         with self.assertRaises(ValueError):
-            dispatch_visualizations(
-                self.pipeline_data, config={"show_plots": "invalid"}
-            )
+            dispatch_visualizations(self.pipeline_data, config={"show_plots": "invalid"})
         with self.assertRaises(ValueError):
             dispatch_visualizations(
                 self.pipeline_data,
@@ -887,6 +834,88 @@ class TestVisualizationDispatcher(unittest.TestCase):
         colors = build_category_color_map(labels, cmap_name="tab20")
         self.assertEqual(colors["C01"], cmap(1))
         self.assertEqual(colors["C11"], cmap(11))
+
+    def test_save_figures_false_performs_no_disk_writes(self) -> None:
+        """save_figures=False renders built-in specs in memory with zero savefig/mkdir."""
+        from pathlib import Path
+
+        import matplotlib.pyplot as plt
+
+        df_meta = self.df_meta.copy()
+        df_meta["target_spectrum_index"] = [2, 3, np.nan, np.nan]
+        data = replace(
+            self.pipeline_data,
+            data_original=SpectralDataBundle(self.ary_intensity, self.ary_energy, df_meta),
+        )
+        cfg = {
+            "show_plots": "save_only",
+            "source_tool": "J4",
+            "target_tool": "J5",
+            "example_region": "Al2p",
+            "output_directory": "should_not_be_created_test_dir",
+            "plots": {
+                **{k: False for k in DEFAULT_PLOT_TOGGLES},
+                "pairing_timeline": True,
+                "training_history": True,
+                "tool_comparison": True,
+                "split_spectrum_distribution": True,
+            },
+        }
+        with (
+            patch.object(plt.Figure, "savefig") as mock_savefig,
+            patch.object(Path, "mkdir") as mock_mkdir,
+        ):
+            rendered = dispatch_visualizations(data, config=cfg, save_figures=False)
+        self.assertEqual(
+            set(rendered),
+            {"pairing_timeline", "tool_comparison", "training_history", "split_spectrum_distribution"},
+        )
+        mock_savefig.assert_not_called()
+        mock_mkdir.assert_not_called()
+        plt.close("all")
+
+    def test_noise_analysis_example_selection_is_seeded_and_propagated(self) -> None:
+        """_plot_example_spectrum and dispatcher honor seeded example selection."""
+        import matplotlib.pyplot as plt
+
+        from visualization.dispatcher import _resolve_noise_plot_config
+        from visualization.plot_noise_analysis import _plot_example_spectrum
+
+        n_spec = 10
+        energy = np.tile(np.linspace(70.0, 74.0, 5), (n_spec, 1))
+        intensity = np.linspace(1.0, 10.0, n_spec)[:, None] + energy * 0.01
+        signal = intensity.copy()
+        noise = np.full_like(intensity, 0.1)
+        df_meta = pd.DataFrame(
+            {
+                "spectrum_index": list(range(n_spec)),
+                "noise_analysis_index": list(range(n_spec)),
+                "measurement_id": [f"M{i}" for i in range(n_spec)],
+                "die": [0] * n_spec,
+                "region": ["Al2p"] * n_spec,
+                "tool": ["J4"] * n_spec,
+                "time": pd.date_range("2026-01-01", periods=n_spec, freq="h"),
+                "split": ["train"] * n_spec,
+                "gp_noise_sigma": [0.1] * n_spec,
+                "gp_snr": [10.0] * n_spec,
+            }
+        )
+        data = (intensity, energy, df_meta, signal, noise)
+        fig_a = _plot_example_spectrum(data, {}, seed=42)
+        fig_b = _plot_example_spectrum(data, {}, seed=42)
+        self.assertEqual(fig_a.axes[0].get_title(), fig_b.axes[0].get_title())
+        plt.close("all")
+
+        resolved = _resolve_noise_plot_config({"seed": 42, "noise_plot_config": {"example": {}}}, df_meta)
+        self.assertEqual(resolved["seed"], 42)
+        self.assertIn("measurement_id", resolved["example"])
+
+        override_a = _resolve_noise_plot_config({"seed": 42, "noise_plot_config": {"seed": 99, "example": {}}}, df_meta)
+        override_b = _resolve_noise_plot_config(
+            {"seed": 777, "noise_plot_config": {"seed": 99, "example": {}}}, df_meta
+        )
+        self.assertEqual(override_a["seed"], 99)
+        self.assertEqual(override_a["example"]["measurement_id"], override_b["example"]["measurement_id"])
 
 
 if __name__ == "__main__":

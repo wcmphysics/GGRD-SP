@@ -43,10 +43,7 @@ class SigmoidStepKernel(gpytorch.kernels.Kernel):
             self.register_buffer("raw_step_time", step_tensor)
         s_val = float(steepness)
         if not math.isfinite(s_val) or s_val <= 0.0:
-            raise ValueError(
-                "SigmoidStepKernel steepness must be finite and > 0.0, "
-                f"got {steepness!r}."
-            )
+            raise ValueError(f"SigmoidStepKernel steepness must be finite and > 0.0, got {steepness!r}.")
         raw_steep_init = math.log(math.expm1(s_val)) if s_val < 20.0 else s_val
         self.register_parameter(
             name="raw_steepness",
@@ -84,12 +81,9 @@ def _build_time_base_kernel(k_type: str) -> gpytorch.kernels.Kernel:
     if k_type == "rbf":
         return gpytorch.kernels.RBFKernel(active_dims=[0])
     if k_type in _MATERN_NU_MAP:
-        return gpytorch.kernels.MaternKernel(
-            nu=_MATERN_NU_MAP[k_type], active_dims=[0]
-        )
+        return gpytorch.kernels.MaternKernel(nu=_MATERN_NU_MAP[k_type], active_dims=[0])
     raise ValueError(
-        f"Unknown GP flux time_continuous kernel type {k_type!r}. "
-        f"Expected one of {_VALID_TIME_KERNEL_TYPES}."
+        f"Unknown GP flux time_continuous kernel type {k_type!r}. Expected one of {_VALID_TIME_KERNEL_TYPES}."
     )
 
 
@@ -106,10 +100,7 @@ def _build_die_kernel(die_cfg: dict[str, Any]) -> gpytorch.kernels.Kernel:
         base_d = gpytorch.kernels.RBFKernel(active_dims=[1])
         base_d.lengthscale = float(die_cfg.get("initial_lengthscale", 1.0))
         return gpytorch.kernels.ScaleKernel(base_d)
-    raise ValueError(
-        f"Unknown GP flux die kernel type {die_type!r}. "
-        f"Expected one of {_VALID_DIE_KERNEL_TYPES}."
-    )
+    raise ValueError(f"Unknown GP flux die kernel type {die_type!r}. Expected one of {_VALID_DIE_KERNEL_TYPES}.")
 
 
 def build_composite_kernel(
@@ -117,9 +108,7 @@ def build_composite_kernel(
 ) -> gpytorch.kernels.Kernel:
     """Build a configurable composite GPyTorch covariance kernel."""
     cfg = kernel_config or {}
-    t_configs = cfg.get(
-        "time_continuous", [{"type": "rbf", "initial_lengthscale": 5.0}]
-    )
+    t_configs = cfg.get("time_continuous", [{"type": "rbf", "initial_lengthscale": 5.0}])
     jump_configs = cfg.get("time_jump", [{}])
     die_cfg = cfg.get("die", {})
     comp = cfg.get("composition", "product_with_jump")
@@ -151,8 +140,7 @@ def build_composite_kernel(
     if comp in ("product_with_jump", "composite", "time_times_die"):
         return k_time * k_die
     raise ValueError(
-        f"Unknown GP flux kernel composition {comp!r}. "
-        "Expected 'additive', 'product', or 'product_with_jump'."
+        f"Unknown GP flux kernel composition {comp!r}. Expected 'additive', 'product', or 'product_with_jump'."
     )
 
 
@@ -170,10 +158,6 @@ class DieFluxExactGPModel(gpytorch.models.ExactGP):
         self.mean_module = gpytorch.means.ConstantMean()
         self.covar_module = build_composite_kernel(kernel_config)
 
-    def forward(
-        self, x: torch.Tensor
-    ) -> gpytorch.distributions.MultivariateNormal:
+    def forward(self, x: torch.Tensor) -> gpytorch.distributions.MultivariateNormal:
         """Compute the prior MultivariateNormal distribution at inputs x."""
-        return gpytorch.distributions.MultivariateNormal(
-            self.mean_module(x), self.covar_module(x)
-        )
+        return gpytorch.distributions.MultivariateNormal(self.mean_module(x), self.covar_module(x))

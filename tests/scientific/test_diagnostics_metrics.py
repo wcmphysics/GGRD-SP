@@ -60,14 +60,10 @@ class TestPeakEnergyEstimator(unittest.TestCase):
         y_nan[5] = np.nan
         ary_y = np.vstack([y_1, y_2, y_desc, y_flat, y_nan])
         ary_e = np.vstack([e_asc_1, e_asc_2, e_desc, e_asc_1, e_asc_1])
-        batch_res = _estimate_peak_energies_batch(
-            ary_y, ary_e, smooth_window_ev=0.8, top_fraction=0.85
-        )
+        batch_res = _estimate_peak_energies_batch(ary_y, ary_e, smooth_window_ev=0.8, top_fraction=0.85)
         scalar_res = np.array(
             [
-                estimate_peak_energy(
-                    ary_y[i], ary_e[i], smooth_window_ev=0.8, top_fraction=0.85
-                )
+                estimate_peak_energy(ary_y[i], ary_e[i], smooth_window_ev=0.8, top_fraction=0.85)
                 for i in range(len(ary_y))
             ]
         )
@@ -89,9 +85,7 @@ class TestPeakEnergyEstimator(unittest.TestCase):
             for region, center in [("Ti2p", 458.0), ("O1s", 530.0)]:
                 e_grid = np.linspace(center - 6.0, center + 6.0, 121)
                 src_y = 5.0 + 80.0 * np.exp(-0.5 * ((e_grid - center) / 0.7) ** 2)
-                tgt_y = 5.0 + 80.0 * np.exp(
-                    -0.5 * ((e_grid - (center + shift)) / 0.7) ** 2
-                )
+                tgt_y = 5.0 + 80.0 * np.exp(-0.5 * ((e_grid - (center + shift)) / 0.7) ** 2)
                 spectra.extend([src_y, tgt_y])
                 energies.extend([e_grid, e_grid])
                 rows_meta.append(
@@ -120,15 +114,11 @@ class TestPeakEnergyEstimator(unittest.TestCase):
                 )
                 idx += 2
         df_shifts = compute_paired_energy_shifts(
-            SpectralDataBundle(
-                np.vstack(spectra), np.vstack(energies), pd.DataFrame(rows_meta)
-            ),
+            SpectralDataBundle(np.vstack(spectra), np.vstack(energies), pd.DataFrame(rows_meta)),
             config={"source_tool": "K4"},
         )
         self.assertEqual(len(df_shifts), 8)
-        self.assertEqual(
-            set(df_shifts["subject"].unique()), {"PMG_QC", "PMG_E1", "PMG_E2"}
-        )
+        self.assertEqual(set(df_shifts["subject"].unique()), {"PMG_QC", "PMG_E1", "PMG_E2"})
         self.assertAlmostEqual(
             float(df_shifts[df_shifts["subject"] == "PMG_E1"]["delta_e"].mean()),
             0.50,
@@ -278,9 +268,7 @@ class TestIntensityRatioComputation(unittest.TestCase):
 
     def test_variance_decomposition_tracks_signal_and_handles_missing(self) -> None:
         """Progressive R^2 detects excursion signal and handles missing cols."""
-        ary_i, ary_e, df_meta = _build_synthetic_paired_dataset(
-            include_xy=False, include_t7=False
-        )
+        ary_i, ary_e, df_meta = _build_synthetic_paired_dataset(include_xy=False, include_t7=False)
         df_ratios = compute_paired_intensity_ratios(
             SpectralDataBundle(ary_i, ary_e, df_meta),
             config={"source_tool": "K4"},
@@ -317,46 +305,88 @@ class TestSpotOverlapMetrics(unittest.TestCase):
         spec = make_gaussian_peak(e_grid, 285.0, 100.0)
         rows = [
             {
-                "spectrum_index": 0, "target_spectrum_index": 1,
-                "tool": "K4", "target_tool": "J5", "measurement_id": "S1",
-                "t7_code": "T7_001", "region": "C1s",
-                "time": "2026-01-01 00:00", "target_time": "2026-01-01 02:00",
-                "die": 0, "die_x": 0.0, "die_y": 0.0,
+                "spectrum_index": 0,
+                "target_spectrum_index": 1,
+                "tool": "K4",
+                "target_tool": "J5",
+                "measurement_id": "S1",
+                "t7_code": "T7_001",
+                "region": "C1s",
+                "time": "2026-01-01 00:00",
+                "target_time": "2026-01-01 02:00",
+                "die": 0,
+                "die_x": 0.0,
+                "die_y": 0.0,
             },
             {
-                "spectrum_index": 1, "target_spectrum_index": np.nan,
-                "tool": "J5", "target_tool": np.nan, "measurement_id": "T1",
-                "t7_code": "T7_001", "region": "C1s",
-                "time": "2026-01-01 02:00", "target_time": pd.NaT,
-                "die": 0, "die_x": 0.3, "die_y": 0.4,
+                "spectrum_index": 1,
+                "target_spectrum_index": np.nan,
+                "tool": "J5",
+                "target_tool": np.nan,
+                "measurement_id": "T1",
+                "t7_code": "T7_001",
+                "region": "C1s",
+                "time": "2026-01-01 02:00",
+                "target_time": pd.NaT,
+                "die": 0,
+                "die_x": 0.3,
+                "die_y": 0.4,
             },
             {
-                "spectrum_index": 2, "target_spectrum_index": np.nan,
-                "tool": "K4", "target_tool": np.nan, "measurement_id": "U1",
-                "t7_code": "T7_001", "region": "C1s",
-                "time": "2026-01-01 03:00", "target_time": pd.NaT,
-                "die": 0, "die_x": 1.0, "die_y": 0.0,
+                "spectrum_index": 2,
+                "target_spectrum_index": np.nan,
+                "tool": "K4",
+                "target_tool": np.nan,
+                "measurement_id": "U1",
+                "t7_code": "T7_001",
+                "region": "C1s",
+                "time": "2026-01-01 03:00",
+                "target_time": pd.NaT,
+                "die": 0,
+                "die_x": 1.0,
+                "die_y": 0.0,
             },
             {
-                "spectrum_index": 3, "target_spectrum_index": 4,
-                "tool": "K4", "target_tool": "J5", "measurement_id": "S2",
-                "t7_code": "T7_001", "region": "C1s",
-                "time": "2026-01-01 04:00", "target_time": "2026-01-01 05:00",
-                "die": 0, "die_x": 1.0, "die_y": 0.1,
+                "spectrum_index": 3,
+                "target_spectrum_index": 4,
+                "tool": "K4",
+                "target_tool": "J5",
+                "measurement_id": "S2",
+                "t7_code": "T7_001",
+                "region": "C1s",
+                "time": "2026-01-01 04:00",
+                "target_time": "2026-01-01 05:00",
+                "die": 0,
+                "die_x": 1.0,
+                "die_y": 0.1,
             },
             {
-                "spectrum_index": 4, "target_spectrum_index": np.nan,
-                "tool": "J5", "target_tool": np.nan, "measurement_id": "T2",
-                "t7_code": "T7_001", "region": "C1s",
-                "time": "2026-01-01 05:00", "target_time": pd.NaT,
-                "die": 0, "die_x": 0.3, "die_y": 0.5,
+                "spectrum_index": 4,
+                "target_spectrum_index": np.nan,
+                "tool": "J5",
+                "target_tool": np.nan,
+                "measurement_id": "T2",
+                "t7_code": "T7_001",
+                "region": "C1s",
+                "time": "2026-01-01 05:00",
+                "target_time": pd.NaT,
+                "die": 0,
+                "die_x": 0.3,
+                "die_y": 0.5,
             },
             {
-                "spectrum_index": 5, "target_spectrum_index": np.nan,
-                "tool": "K4", "target_tool": np.nan, "measurement_id": "N1",
-                "t7_code": "T7_002", "region": "C1s",
-                "time": "2026-01-02 00:00", "target_time": pd.NaT,
-                "die": 0, "die_x": 0.0, "die_y": 0.0,
+                "spectrum_index": 5,
+                "target_spectrum_index": np.nan,
+                "tool": "K4",
+                "target_tool": np.nan,
+                "measurement_id": "N1",
+                "t7_code": "T7_002",
+                "region": "C1s",
+                "time": "2026-01-02 00:00",
+                "target_time": pd.NaT,
+                "die": 0,
+                "die_x": 0.0,
+                "die_y": 0.0,
             },
         ]
         df_ratios = compute_paired_intensity_ratios(
@@ -396,20 +426,40 @@ class TestSpotOverlapMetrics(unittest.TestCase):
                 energies.extend([grid, grid])
                 rows.append(
                     {
-                        "spectrum_index": idx, "target_spectrum_index": idx + 1,
-                        "tool": "K4", "target_tool": "J5", "subject": "ALO_QC",
-                        "measurement_id": f"ALO_QC-S-{sess:03d}", "target_measurement_id": f"ALO_QC-T-{sess:03d}",
-                        "t7_code": "T7_001", "region": reg, "time": src_time, "target_time": tgt_time,
-                        "die": 0, "die_x": 0.0, "die_y": 0.0, "split": "train",
+                        "spectrum_index": idx,
+                        "target_spectrum_index": idx + 1,
+                        "tool": "K4",
+                        "target_tool": "J5",
+                        "subject": "ALO_QC",
+                        "measurement_id": f"ALO_QC-S-{sess:03d}",
+                        "target_measurement_id": f"ALO_QC-T-{sess:03d}",
+                        "t7_code": "T7_001",
+                        "region": reg,
+                        "time": src_time,
+                        "target_time": tgt_time,
+                        "die": 0,
+                        "die_x": 0.0,
+                        "die_y": 0.0,
+                        "split": "train",
                     }
                 )
                 rows.append(
                     {
-                        "spectrum_index": idx + 1, "target_spectrum_index": np.nan,
-                        "tool": "J5", "target_tool": np.nan, "subject": "ALO_QC",
-                        "measurement_id": f"ALO_QC-T-{sess:03d}", "target_measurement_id": np.nan,
-                        "t7_code": "T7_001", "region": reg, "time": tgt_time, "target_time": pd.NaT,
-                        "die": 0, "die_x": dist, "die_y": 0.0, "split": "train",
+                        "spectrum_index": idx + 1,
+                        "target_spectrum_index": np.nan,
+                        "tool": "J5",
+                        "target_tool": np.nan,
+                        "subject": "ALO_QC",
+                        "measurement_id": f"ALO_QC-T-{sess:03d}",
+                        "target_measurement_id": np.nan,
+                        "t7_code": "T7_001",
+                        "region": reg,
+                        "time": tgt_time,
+                        "target_time": pd.NaT,
+                        "die": 0,
+                        "die_x": dist,
+                        "die_y": 0.0,
+                        "split": "train",
                     }
                 )
                 idx += 2
@@ -435,46 +485,88 @@ class TestSpotOverlapMetrics(unittest.TestCase):
         spec = make_gaussian_peak(e_grid, 285.0, 100.0)
         rows = [
             {
-                "spectrum_index": 0, "target_spectrum_index": 1,
-                "tool": "K4", "target_tool": "J5", "measurement_id": "A1",
-                "t7_code": "T7_001", "region": "C1s",
-                "time": "2026-01-01 00:00", "target_time": "2026-01-01 01:00",
-                "die": 0, "die_x": 0.0, "die_y": 0.0,
+                "spectrum_index": 0,
+                "target_spectrum_index": 1,
+                "tool": "K4",
+                "target_tool": "J5",
+                "measurement_id": "A1",
+                "t7_code": "T7_001",
+                "region": "C1s",
+                "time": "2026-01-01 00:00",
+                "target_time": "2026-01-01 01:00",
+                "die": 0,
+                "die_x": 0.0,
+                "die_y": 0.0,
             },
             {
-                "spectrum_index": 1, "target_spectrum_index": np.nan,
-                "tool": "J5", "target_tool": np.nan, "measurement_id": "A2",
-                "t7_code": "T7_001", "region": "C1s",
-                "time": "2026-01-01 01:00", "target_time": pd.NaT,
-                "die": 0, "die_x": 0.1, "die_y": 0.0,
+                "spectrum_index": 1,
+                "target_spectrum_index": np.nan,
+                "tool": "J5",
+                "target_tool": np.nan,
+                "measurement_id": "A2",
+                "t7_code": "T7_001",
+                "region": "C1s",
+                "time": "2026-01-01 01:00",
+                "target_time": pd.NaT,
+                "die": 0,
+                "die_x": 0.1,
+                "die_y": 0.0,
             },
             {
-                "spectrum_index": 2, "target_spectrum_index": 3,
-                "tool": "K4", "target_tool": "J5", "measurement_id": "M1",
-                "t7_code": np.nan, "region": "C1s",
-                "time": "2026-01-02 00:00", "target_time": "2026-01-02 01:00",
-                "die": 0, "die_x": 0.0, "die_y": 0.0,
+                "spectrum_index": 2,
+                "target_spectrum_index": 3,
+                "tool": "K4",
+                "target_tool": "J5",
+                "measurement_id": "M1",
+                "t7_code": np.nan,
+                "region": "C1s",
+                "time": "2026-01-02 00:00",
+                "target_time": "2026-01-02 01:00",
+                "die": 0,
+                "die_x": 0.0,
+                "die_y": 0.0,
             },
             {
-                "spectrum_index": 3, "target_spectrum_index": np.nan,
-                "tool": "J5", "target_tool": np.nan, "measurement_id": "M2",
-                "t7_code": np.nan, "region": "C1s",
-                "time": "2026-01-02 01:00", "target_time": pd.NaT,
-                "die": 0, "die_x": 0.05, "die_y": 0.0,
+                "spectrum_index": 3,
+                "target_spectrum_index": np.nan,
+                "tool": "J5",
+                "target_tool": np.nan,
+                "measurement_id": "M2",
+                "t7_code": np.nan,
+                "region": "C1s",
+                "time": "2026-01-02 01:00",
+                "target_time": pd.NaT,
+                "die": 0,
+                "die_x": 0.05,
+                "die_y": 0.0,
             },
             {
-                "spectrum_index": 4, "target_spectrum_index": 5,
-                "tool": "K4", "target_tool": "J5", "measurement_id": "M3",
-                "t7_code": np.nan, "region": "C1s",
-                "time": "2026-01-10 00:00", "target_time": "2026-01-10 01:00",
-                "die": 0, "die_x": 0.0, "die_y": 0.0,
+                "spectrum_index": 4,
+                "target_spectrum_index": 5,
+                "tool": "K4",
+                "target_tool": "J5",
+                "measurement_id": "M3",
+                "t7_code": np.nan,
+                "region": "C1s",
+                "time": "2026-01-10 00:00",
+                "target_time": "2026-01-10 01:00",
+                "die": 0,
+                "die_x": 0.0,
+                "die_y": 0.0,
             },
             {
-                "spectrum_index": 5, "target_spectrum_index": np.nan,
-                "tool": "J5", "target_tool": np.nan, "measurement_id": "M4",
-                "t7_code": np.nan, "region": "C1s",
-                "time": "2026-01-10 01:00", "target_time": pd.NaT,
-                "die": 0, "die_x": 0.05, "die_y": 0.0,
+                "spectrum_index": 5,
+                "target_spectrum_index": np.nan,
+                "tool": "J5",
+                "target_tool": np.nan,
+                "measurement_id": "M4",
+                "t7_code": np.nan,
+                "region": "C1s",
+                "time": "2026-01-10 01:00",
+                "target_time": pd.NaT,
+                "die": 0,
+                "die_x": 0.05,
+                "die_y": 0.0,
             },
         ]
         df_ratios = compute_paired_intensity_ratios(
@@ -484,6 +576,26 @@ class TestSpotOverlapMetrics(unittest.TestCase):
         m3 = df_ratios[df_ratios["measurement_id"] == "M3"].iloc[0]
         self.assertTrue(np.isnan(m3["source_prior_shot_min_distance"]))
         self.assertTrue(np.isnan(m3["target_prior_shot_min_distance"]))
+
+    def test_bspline_ridge_parity_against_normal_equations(self) -> None:
+        """SciPy BSpline + SVD Ridge matches exact closed-form Ridge to < 1e-12."""
+        from diagnostics.intensity_ratio import _build_bspline_basis, _fit_predict_scaled_ridge
+
+        rng = np.random.default_rng(7)
+        x = np.linspace(0.0, 10.0, 40)
+        y = np.sin(x) + 0.1 * rng.standard_normal(40)
+        basis = _build_bspline_basis(x, n_knots=5, degree=3)
+        tr, te = np.arange(0, 30), np.arange(30, 40)
+        pred_svd = _fit_predict_scaled_ridge(basis[tr], y[tr], basis[te], alpha=1.5)
+        mu = basis[tr].mean(axis=0)
+        sd = basis[tr].std(axis=0)
+        keep = sd > 0.0
+        x_tr = (basis[tr][:, keep] - mu[keep]) / sd[keep]
+        x_te = (basis[te][:, keep] - mu[keep]) / sd[keep]
+        y_mu = y[tr].mean()
+        weights = np.linalg.solve(x_tr.T @ x_tr + 1.5 * np.eye(x_tr.shape[1]), x_tr.T @ (y[tr] - y_mu))
+        pred_ref = x_te @ weights + y_mu
+        np.testing.assert_allclose(pred_svd, pred_ref, rtol=1e-12, atol=1e-12)
 
 
 if __name__ == "__main__":

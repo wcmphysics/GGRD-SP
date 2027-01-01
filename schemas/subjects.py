@@ -16,17 +16,12 @@ from schemas.data import (
 def _validate_clean_elements(elements: list[str], context: str) -> list[str]:
     """Validate non-empty list of unique non-empty element symbols."""
     if not elements:
-        raise ValueError(
-            f"{context} must specify a non-empty list of element symbols."
-        )
+        raise ValueError(f"{context} must specify a non-empty list of element symbols.")
     deduped: list[str] = []
     seen: set[str] = set()
     for elem in elements:
         if not isinstance(elem, str) or not elem.strip():
-            raise ValueError(
-                f"{context} contains invalid element symbol {elem!r}; "
-                "expected non-empty strings."
-            )
+            raise ValueError(f"{context} contains invalid element symbol {elem!r}; expected non-empty strings.")
         cleaned = elem.strip()
         if cleaned not in seen:
             seen.add(cleaned)
@@ -34,9 +29,7 @@ def _validate_clean_elements(elements: list[str], context: str) -> list[str]:
     return deduped
 
 
-def _validate_estimated_atomic_percentage(
-    pct_map: dict[str, float], elements: list[str]
-) -> dict[str, float]:
+def _validate_estimated_atomic_percentage(pct_map: dict[str, float], elements: list[str]) -> dict[str, float]:
     """Validate keys match elements, finite [0, 100], summing to 100 +/- 0.5."""
     elem_set = set(elements)
     pct_keys = set(pct_map.keys())
@@ -50,21 +43,16 @@ def _validate_estimated_atomic_percentage(
     for elem, raw_val in pct_map.items():
         if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
             raise ValueError(
-                f"estimated_atomic_percentage[{elem!r}] must be a finite "
-                f"number in [0.0, 100.0], got {raw_val!r}."
+                f"estimated_atomic_percentage[{elem!r}] must be a finite number in [0.0, 100.0], got {raw_val!r}."
             )
         val = float(raw_val)
         if not math.isfinite(val) or not (0.0 <= val <= 100.0):
-            raise ValueError(
-                f"estimated_atomic_percentage[{elem!r}] must lie in "
-                f"[0.0, 100.0], got {val!r}."
-            )
+            raise ValueError(f"estimated_atomic_percentage[{elem!r}] must lie in [0.0, 100.0], got {val!r}.")
         validated[elem] = val
     total = sum(validated.values())
     if abs(total - 100.0) > 0.5:
         raise ValueError(
-            f"estimated_atomic_percentage values must sum to 100.0 +/- 0.5, "
-            f"got {total:.4f} ({validated})."
+            f"estimated_atomic_percentage values must sum to 100.0 +/- 0.5, got {total:.4f} ({validated})."
         )
     return validated
 
@@ -87,9 +75,7 @@ class SubjectInfoSpec(BaseModel):
         """Require a non-empty stripped description string."""
         cleaned = val.strip()
         if not cleaned:
-            raise ValueError(
-                "Subject 'description' must be a non-empty string."
-            )
+            raise ValueError("Subject 'description' must be a non-empty string.")
         return cleaned
 
     @field_validator("elements")
@@ -100,9 +86,7 @@ class SubjectInfoSpec(BaseModel):
 
     @field_validator("region_profiles")
     @classmethod
-    def validate_region_profiles_shirley(
-        cls, val: dict[str, dict[str, Any]]
-    ) -> dict[str, dict[str, Any]]:
+    def validate_region_profiles_shirley(cls, val: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """Validate optional Shirley overrides inside region profiles."""
         for reg_name, profile in val.items():
             _validate_region_profile_shirley(reg_name, profile)
@@ -128,9 +112,7 @@ class SubjectComposition:
     def __post_init__(self) -> None:
         """Validate subject identifier and deduplicate non-empty elements."""
         if not isinstance(self.subject, str) or not self.subject.strip():
-            raise ValueError(
-                f"Subject identifier must be a non-empty string, got {self.subject!r}."
-            )
+            raise ValueError(f"Subject identifier must be a non-empty string, got {self.subject!r}.")
         cleaned_subject = self.subject.strip()
         if "-" in cleaned_subject:
             raise ValueError(
@@ -139,12 +121,9 @@ class SubjectComposition:
             )
         if isinstance(self.elements, (str, bytes)) or not self.elements:
             raise ValueError(
-                f"Subject '{cleaned_subject}' must specify a non-empty tuple of "
-                f"element symbols, got {self.elements!r}."
+                f"Subject '{cleaned_subject}' must specify a non-empty tuple of element symbols, got {self.elements!r}."
             )
-        deduped = _validate_clean_elements(
-            list(self.elements), f"Subject '{cleaned_subject}'"
-        )
+        deduped = _validate_clean_elements(list(self.elements), f"Subject '{cleaned_subject}'")
         object.__setattr__(self, "subject", cleaned_subject)
         object.__setattr__(self, "elements", tuple(deduped))
 
@@ -243,9 +222,7 @@ SUBJECT_COMPOSITIONS: dict[str, SubjectComposition] = {
 def get_subject_composition(subject: str) -> SubjectComposition:
     """Return the registered SubjectComposition for a subject identifier."""
     if not isinstance(subject, str) or not subject.strip():
-        raise ValueError(
-            f"Subject identifier must be a non-empty string, got {subject!r}."
-        )
+        raise ValueError(f"Subject identifier must be a non-empty string, got {subject!r}.")
     key = subject.strip()
     if key not in SUBJECT_COMPOSITIONS:
         raise KeyError(
@@ -264,7 +241,4 @@ def get_subject_elements(subject: str) -> tuple[str, ...]:
 
 def build_subject_elements_map(subjects: Iterable[str]) -> dict[str, list[str]]:
     """Build a sorted element-list mapping for registered subject identifiers."""
-    return {
-        str(s).strip(): sorted(get_subject_elements(str(s)))
-        for s in subjects
-    }
+    return {str(s).strip(): sorted(get_subject_elements(str(s))) for s in subjects}

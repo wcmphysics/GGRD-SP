@@ -15,25 +15,13 @@ from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
 from schemas.common import GlobalConfig, resolve_subconfig
 from schemas.contracts import ShirleyBackgroundPlotData, ShirleyPanelData
 from schemas.reporting import QuantificationConfig
-from utility.config_io import load_yaml
+from utility.config_loader import load_rsf_from_yaml
 from utility.flux_and_intensity import integrate_spectral_flux
 from utility.reporting import format_split_comparison_table
 from utility.shirley import (
     calculate_shirley_background,
     calculate_shirley_backgrounds_batch,
 )
-
-
-def _load_rsf_from_yaml(path: Path) -> dict[str, float]:
-    """Load and validate an RSF mapping from a YAML configuration file."""
-    raw = load_yaml(path)
-    tbl = _extract_rsf_from_dict(raw)
-    if tbl is not None:
-        return tbl
-    raise KeyError(
-        f"Configuration file '{path}' does not contain "
-        "'quantification.rsf_table'."
-    )
 
 
 def _extract_rsf_from_dict(cfg: dict[str, Any]) -> dict[str, float] | None:
@@ -72,24 +60,15 @@ def load_rsf_table(
         If 'rsf_table' content is invalid or empty.
     """
     if isinstance(config_or_path, (str, Path)):
-        tbl: dict[str, float] | None = _load_rsf_from_yaml(Path(config_or_path))
+        tbl: dict[str, float] | None = load_rsf_from_yaml(Path(config_or_path))
     elif isinstance(config_or_path, dict):
         tbl = _extract_rsf_from_dict(config_or_path)
         if tbl is None:
-            raise KeyError(
-                "Configuration missing required 'rsf_table' "
-                "(or 'quantification.rsf_table')."
-            )
+            raise KeyError("Configuration missing required 'rsf_table' (or 'quantification.rsf_table').")
     else:
-        raise ValueError(
-            "load_rsf_table requires a config dict or YAML path, "
-            f"got {type(config_or_path).__name__}."
-        )
+        raise ValueError(f"load_rsf_table requires a config dict or YAML path, got {type(config_or_path).__name__}.")
     if not tbl:
-        raise ValueError(
-            "RSF table ('rsf_table') must be non-empty; no default RSF "
-            "fallback is allowed."
-        )
+        raise ValueError("RSF table ('rsf_table') must be non-empty; no default RSF fallback is allowed.")
     return tbl
 
 
@@ -98,8 +77,7 @@ def _require_non_empty_rsf_table(cfg: dict[str, Any]) -> dict[str, float]:
     rsf_table = cfg.get("rsf_table")
     if not isinstance(rsf_table, dict) or not rsf_table:
         raise ValueError(
-            "Quantification requires an explicit non-empty 'rsf_table' in "
-            "config (no default RSF fallback is allowed)."
+            "Quantification requires an explicit non-empty 'rsf_table' in config (no default RSF fallback is allowed)."
         )
     return rsf_table
 
@@ -128,9 +106,7 @@ def get_default_quantification_config() -> dict[str, Any]:
     return resolve_subconfig(QuantificationConfig)
 
 
-def _filter_quantification_rows(
-    df_meta: pd.DataFrame, cfg: dict[str, Any]
-) -> pd.DataFrame:
+def _filter_quantification_rows(df_meta: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
     """Validate required columns and filter metadata for quantification."""
     required_cols = {"spectrum_index", "measurement_id", "die", "region"}
     missing = required_cols - set(df_meta.columns)
@@ -143,17 +119,9 @@ def _filter_quantification_rows(
     recipe_filter: str | None = cfg.get("recipe")
     if target_meas is not None:
         filtered_df = filtered_df[filtered_df["measurement_id"] == target_meas]
-    if (
-        subject is not None
-        and str(subject).lower() != "all"
-        and "subject" in filtered_df.columns
-    ):
+    if subject is not None and str(subject).lower() != "all" and "subject" in filtered_df.columns:
         filtered_df = filtered_df[filtered_df["subject"] == subject]
-    if (
-        recipe_filter is not None
-        and str(recipe_filter).lower() != "all"
-        and "recipe" in filtered_df.columns
-    ):
+    if recipe_filter is not None and str(recipe_filter).lower() != "all" and "recipe" in filtered_df.columns:
         filtered_df = filtered_df[filtered_df["recipe"] == recipe_filter]
     if filtered_df.empty:
         raise ValueError(
@@ -209,9 +177,7 @@ def _compute_batch_areas_by_region(
     return areas
 
 
-def _lookup_rsf_vector(
-    df_rows: pd.DataFrame, rsf_table: dict[str, float]
-) -> np.ndarray:
+def _lookup_rsf_vector(df_rows: pd.DataFrame, rsf_table: dict[str, float]) -> np.ndarray:
     """Map each row's region to a positive RSF factor or raise KeyError."""
     regions = df_rows["region"].astype(str).to_numpy()
     unique_regs = pd.unique(regions)
@@ -225,16 +191,12 @@ def _lookup_rsf_vector(
             )
         val = float(rsf_table[reg])
         if val <= 0.0:
-            raise ValueError(
-                f"RSF for region '{reg}' must be positive, got {val}"
-            )
+            raise ValueError(f"RSF for region '{reg}' must be positive, got {val}")
         rsf_map[reg] = val
     return np.array([rsf_map[r] for r in regions], dtype=np.float64)
 
 
-def recompute_active_atomic_percentage_from_area(
-    df_meta: pd.DataFrame, rsf_table: dict[str, float]
-) -> pd.Series:
+def recompute_active_atomic_percentage_from_area(df_meta: pd.DataFrame, rsf_table: dict[str, float]) -> pd.Series:
     """Compute per-die atomic_percentage directly from df_meta['area']."""
     if df_meta.empty:
         return pd.Series(dtype=np.float64, index=df_meta.index)
@@ -242,23 +204,17 @@ def recompute_active_atomic_percentage_from_area(
     area_vec = df_meta["area"].to_numpy(dtype=np.float64)
     if not np.all(np.isfinite(area_vec)):
         raise ValueError(
-            "df_meta['area'] contains non-finite (NaN/Inf) values; cannot "
-            "compute per-die atomic percentages safely."
+            "df_meta['area'] contains non-finite (NaN/Inf) values; cannot compute per-die atomic percentages safely."
         )
     area_vec = np.maximum(0.0, area_vec)
     scaled = area_vec / rsf_vec
-    id_cols = (
-        ["measurement_id", "die"]
-        if "measurement_id" in df_meta.columns
-        else ["die"]
-    )
+    id_cols = ["measurement_id", "die"] if "measurement_id" in df_meta.columns else ["die"]
     work = df_meta[id_cols].copy()
     work["_scaled"] = scaled
     totals = work.groupby(id_cols, sort=False)["_scaled"].transform("sum")
     if (totals <= 0.0).any():
         warnings.warn(
-            "One or more dies have total scaled peak area <= 0.0; "
-            "atomic percentages for those dies are set to 0.0%.",
+            "One or more dies have total scaled peak area <= 0.0; atomic percentages for those dies are set to 0.0%.",
             UserWarning,
             stacklevel=2,
         )
@@ -280,30 +236,20 @@ def _compute_tier_quant_arrays(
         and modified_mask is not None
         and len(modified_mask) == len(df_meta)
         and {"net_area_raw", "area_raw"}.issubset(base_bundle.df_meta.columns)
-        and np.array_equal(
-            base_bundle.df_meta["spectrum_index"].to_numpy(), idx
-        )
+        and np.array_equal(base_bundle.df_meta["spectrum_index"].to_numpy(), idx)
     )
     if not can_reuse:
         net_area = np.asarray(
-            integrate_spectral_flux(
-                data.ary_intensity[idx], data.ary_energy[idx], axis=-1
-            ),
+            integrate_spectral_flux(data.ary_intensity[idx], data.ary_energy[idx], axis=-1),
             dtype=np.float64,
         )
-        area = _compute_batch_areas_by_region(
-            data.ary_energy, data.ary_intensity, df_meta, cfg
-        )
+        area = _compute_batch_areas_by_region(data.ary_energy, data.ary_intensity, df_meta, cfg)
         return net_area, area
 
     assert base_bundle is not None and modified_mask is not None
     mask = np.asarray(modified_mask, dtype=bool)
-    net_area = base_bundle.df_meta["net_area_raw"].to_numpy(
-        dtype=np.float64, copy=True
-    )
-    area = base_bundle.df_meta["area_raw"].to_numpy(
-        dtype=np.float64, copy=True
-    )
+    net_area = base_bundle.df_meta["net_area_raw"].to_numpy(dtype=np.float64, copy=True)
+    area = base_bundle.df_meta["area_raw"].to_numpy(dtype=np.float64, copy=True)
     if np.any(mask):
         mod_idx = idx[mask]
         net_area[mask] = np.asarray(
@@ -314,9 +260,7 @@ def _compute_tier_quant_arrays(
             ),
             dtype=np.float64,
         )
-        area[mask] = _compute_batch_areas_by_region(
-            data.ary_energy, data.ary_intensity, df_meta.loc[mask], cfg
-        )
+        area[mask] = _compute_batch_areas_by_region(data.ary_energy, data.ary_intensity, df_meta.loc[mask], cfg)
     return net_area, area
 
 
@@ -337,20 +281,14 @@ def populate_bundle_quantification_columns(
     - ``atomic_percentage``: per-die AT% from ``max(0, area) / RSF``.
     """
     if tier not in ("raw", "denoised", "active"):
-        raise ValueError(
-            f"tier must be 'raw', 'denoised', or 'active', got {tier!r}."
-        )
-    cfg = resolve_subconfig(
-        QuantificationConfig, {**get_default_quantification_config(), **config}
-    )
+        raise ValueError(f"tier must be 'raw', 'denoised', or 'active', got {tier!r}.")
+    cfg = resolve_subconfig(QuantificationConfig, {**get_default_quantification_config(), **config})
     rsf_table = _require_non_empty_rsf_table(cfg)
     df_out = data.df_meta.copy()
     if df_out.empty:
         return SpectralDataBundle(data.ary_intensity, data.ary_energy, df_out)
 
-    net_area, area = _compute_tier_quant_arrays(
-        data, cfg, base_bundle, modified_mask
-    )
+    net_area, area = _compute_tier_quant_arrays(data, cfg, base_bundle, modified_mask)
     tmp_df = df_out.copy()
     tmp_df["area"] = area
     at_pct = recompute_active_atomic_percentage_from_area(tmp_df, rsf_table)
@@ -367,9 +305,7 @@ def populate_bundle_quantification_columns(
         df_out["net_area"] = net_area
         df_out["area"] = area
         df_out["atomic_percentage"] = at_pct.to_numpy(dtype=np.float64)
-    return SpectralDataBundle(
-        data.ary_intensity, data.ary_energy, df_out
-    ).validate()
+    return SpectralDataBundle(data.ary_intensity, data.ary_energy, df_out).validate()
 
 
 def has_explicit_shirley_override(config: dict[str, Any] | None) -> bool:
@@ -404,9 +340,7 @@ def _compute_scaled_peak_areas(
     if use_precomputed_area and "area" in filtered_df.columns:
         areas = filtered_df["area"].to_numpy(dtype=np.float64)
     else:
-        areas = _compute_batch_areas_by_region(
-            ary_energy, ary_intensity, filtered_df, cfg
-        )
+        areas = _compute_batch_areas_by_region(ary_energy, ary_intensity, filtered_df, cfg)
     rsf_vec = _lookup_rsf_vector(filtered_df, rsf_table)
     scaled_vec = np.maximum(0.0, areas) / rsf_vec
     subjs = (
@@ -414,11 +348,7 @@ def _compute_scaled_peak_areas(
         if "subject" in filtered_df.columns
         else np.full(len(filtered_df), "", dtype=object)
     )
-    recipes = (
-        filtered_df["recipe"].astype(str).to_numpy()
-        if has_recipe
-        else None
-    )
+    recipes = filtered_df["recipe"].astype(str).to_numpy() if has_recipe else None
     rows_data: list[dict[str, Any]] = []
     for i, (m_id, die_raw, reg, sc_val, subj_val) in enumerate(
         zip(
@@ -453,20 +383,15 @@ def _pivot_per_die_atomic_percentages(
     id_cols: list[str],
 ) -> tuple[pd.DataFrame, list[str]]:
     """Normalize scaled areas to 100% per die and pivot to wide format."""
-    df_calc = pd.DataFrame(rows_data).drop_duplicates(
-        subset=id_cols + ["region"], keep="last"
-    )
+    df_calc = pd.DataFrame(rows_data).drop_duplicates(subset=id_cols + ["region"], keep="last")
     totals = df_calc.groupby(id_cols)["scaled_area"].transform("sum")
     if (totals <= 0.0).any():
         warnings.warn(
-            "One or more dies have total scaled peak area <= 0.0; "
-            "atomic percentages for those dies are set to 0.0%.",
+            "One or more dies have total scaled peak area <= 0.0; atomic percentages for those dies are set to 0.0%.",
             UserWarning,
             stacklevel=3,
         )
-    df_calc["at_pct"] = np.where(
-        totals > 0.0, (df_calc["scaled_area"] / totals) * 100.0, 0.0
-    ).round(4)
+    df_calc["at_pct"] = np.where(totals > 0.0, (df_calc["scaled_area"] / totals) * 100.0, 0.0).round(4)
     df_calc["col_name"] = df_calc["region"] + "_atomic_percentage"
 
     # Pivot regions to wide format; unprobed regions stay NaN.
@@ -541,9 +466,7 @@ def calculate_atomic_percentages(
     filtered_df = _filter_quantification_rows(df_meta, cfg)
     _warn_if_distorted_normalization(cfg)
 
-    has_recipe = (
-        "recipe" in filtered_df.columns and filtered_df["recipe"].notna().any()
-    )
+    has_recipe = "recipe" in filtered_df.columns and filtered_df["recipe"].notna().any()
     use_precomp = (
         not has_explicit_shirley_override(config)
         and "area" in filtered_df.columns
@@ -558,17 +481,9 @@ def calculate_atomic_percentages(
         has_recipe,
         use_precomputed_area=use_precomp,
     )
-    id_cols = (
-        ["measurement_id", "subject", "recipe", "die"]
-        if has_recipe
-        else ["measurement_id", "subject", "die"]
-    )
-    df_per_die, region_cols = _pivot_per_die_atomic_percentages(
-        rows_data, filtered_df, id_cols
-    )
-    return df_per_die, _summarize_per_die_atomic_percentages(
-        df_per_die, region_cols, has_recipe
-    )
+    id_cols = ["measurement_id", "subject", "recipe", "die"] if has_recipe else ["measurement_id", "subject", "die"]
+    df_per_die, region_cols = _pivot_per_die_atomic_percentages(rows_data, filtered_df, id_cols)
+    return df_per_die, _summarize_per_die_atomic_percentages(df_per_die, region_cols, has_recipe)
 
 
 def _resolve_split_quantification_config(
@@ -592,24 +507,16 @@ def _match_split_quantification_sessions(
     splits_filter: list[str] | None,
 ) -> pd.DataFrame:
     """Build predicted-source-target session mapping filtered by splits."""
-    pred_meta_subset = (
-        df_meta_pred[["measurement_id", "source_measurement_id", "split"]]
-        .dropna()
-        .drop_duplicates()
-    )
+    pred_meta_subset = df_meta_pred[["measurement_id", "source_measurement_id", "split"]].dropna().drop_duplicates()
     src_target_map = (
         df_meta_orig[["measurement_id", "target_measurement_id"]]
         .dropna()
         .drop_duplicates()
         .rename(columns={"measurement_id": "source_measurement_id"})
     )
-    session_mapping = pred_meta_subset.merge(
-        src_target_map, on="source_measurement_id", how="inner"
-    )
+    session_mapping = pred_meta_subset.merge(src_target_map, on="source_measurement_id", how="inner")
     if splits_filter is not None:
-        session_mapping = session_mapping[
-            session_mapping["split"].isin(splits_filter)
-        ]
+        session_mapping = session_mapping[session_mapping["split"].isin(splits_filter)]
     return session_mapping
 
 
@@ -617,10 +524,7 @@ def _index_per_die_by_measurement(
     df_per_die: pd.DataFrame,
 ) -> dict[str, pd.DataFrame]:
     """Index wide per-die quantification rows by measurement_id once."""
-    return {
-        str(mid): grp.set_index("die")
-        for mid, grp in df_per_die.groupby("measurement_id", sort=False)
-    }
+    return {str(mid): grp.set_index("die") for mid, grp in df_per_die.groupby("measurement_id", sort=False)}
 
 
 def _collect_die_atomic_records(
@@ -633,9 +537,7 @@ def _collect_die_atomic_records(
 ) -> list[dict[str, Any]]:
     """Collect atomic percentage comparison rows for one matched session."""
     s_id, t_id, p_id, split_val = ids_and_split
-    common_dies = sorted(
-        set(sub_p.index) & set(sub_s.index) & set(sub_t.index)
-    )
+    common_dies = sorted(set(sub_p.index) & set(sub_s.index) & set(sub_t.index))
     suffix_len = len("_atomic_percentage")
     records: list[dict[str, Any]] = []
     for die in common_dies:
@@ -707,16 +609,10 @@ def _collect_split_atomic_samples(
     return pd.DataFrame(records)
 
 
-def _resolve_subject_recipe_groups(
-    df_samples: pd.DataFrame, has_recipe: bool
-) -> list[tuple[str | None, str | None]]:
+def _resolve_subject_recipe_groups(df_samples: pd.DataFrame, has_recipe: bool) -> list[tuple[str | None, str | None]]:
     """Determine unique (subject, recipe) grouping tuples for aggregation."""
     if has_recipe:
-        return list(
-            df_samples[["subject", "recipe"]]
-            .drop_duplicates()
-            .itertuples(index=False, name=None)
-        )
+        return list(df_samples[["subject", "recipe"]].drop_duplicates().itertuples(index=False, name=None))
     if df_samples["subject"].nunique() > 1:
         return [(s, None) for s in df_samples["subject"].unique()]
     return [(None, None)]
@@ -733,9 +629,7 @@ def _build_split_element_summary_row(
     # Compute mean/std metrics across matched samples for this element.
     src_mean, src_std = _mean_std(el_df["source_atomic_percentage"], decimals=3)
     tgt_mean, tgt_std = _mean_std(el_df["target_atomic_percentage"], decimals=3)
-    pred_mean, pred_std = _mean_std(
-        el_df["predicted_atomic_percentage"], decimals=3
-    )
+    pred_mean, pred_std = _mean_std(el_df["predicted_atomic_percentage"], decimals=3)
     diff_mean, diff_std = _mean_std(el_df["diff_atomic_percentage"], decimals=3)
     mae, mae_std = _mean_std(el_df["abs_diff_atomic_percentage"], decimals=3)
     base_mae = round(float(el_df["base_abs_diff_atomic_percentage"].mean()), 3)
@@ -766,9 +660,7 @@ def _build_split_element_summary_row(
     return s_rec
 
 
-def _filter_by_subject_and_recipe(
-    sp_df: pd.DataFrame, subj_val: str | None, rcp_val: str | None
-) -> pd.DataFrame:
+def _filter_by_subject_and_recipe(sp_df: pd.DataFrame, subj_val: str | None, rcp_val: str | None) -> pd.DataFrame:
     """Filter a split DataFrame by optional subject and recipe labels."""
     grp_df = sp_df
     if subj_val is not None:
@@ -789,9 +681,7 @@ def _summarize_split_atomic_samples(
     ordered_splits = [s for s in splits_filter if s in present_splits]
     present_elems = set(df_samples["element"].unique())
     suffix_len = len("_atomic_percentage")
-    ordered_elements = [
-        c[:-suffix_len] for c in element_cols if c[:-suffix_len] in present_elems
-    ]
+    ordered_elements = [c[:-suffix_len] for c in element_cols if c[:-suffix_len] in present_elems]
     sr_pairs = _resolve_subject_recipe_groups(df_samples, has_recipe)
 
     summary_records: list[dict[str, Any]] = []
@@ -802,11 +692,7 @@ def _summarize_split_atomic_samples(
             for elem in ordered_elements:
                 el_df = grp_df[grp_df["element"] == elem]
                 if not el_df.empty:
-                    summary_records.append(
-                        _build_split_element_summary_row(
-                            split, subj_val, rcp_val, elem, el_df
-                        )
-                    )
+                    summary_records.append(_build_split_element_summary_row(split, subj_val, rcp_val, elem, el_df))
     return pd.DataFrame(summary_records)
 
 
@@ -862,13 +748,10 @@ def calculate_atomic_percentage_split_statistics(
     ary_energy_pred = data_predicted.ary_energy
     df_meta_pred = data_predicted.df_meta
     splits_filter, quant_cfg = _resolve_split_quantification_config(config or {})
-    session_mapping = _match_split_quantification_sessions(
-        df_meta_orig, df_meta_pred, splits_filter
-    )
+    session_mapping = _match_split_quantification_sessions(df_meta_orig, df_meta_pred, splits_filter)
     if session_mapping.empty:
         warnings.warn(
-            "No paired sessions found matching requested splits for atomic "
-            "percentage statistics.",
+            "No paired sessions found matching requested splits for atomic percentage statistics.",
             stacklevel=2,
         )
         return pd.DataFrame(), pd.DataFrame()
@@ -888,26 +771,20 @@ def calculate_atomic_percentage_split_statistics(
         ary_energy_pred,
         df_meta_pred[df_meta_pred["measurement_id"].astype(str).isin(pred_ids)],
     )
-    df_per_die_orig, _ = calculate_atomic_percentages(
-        orig_filt, config=quant_cfg
-    )
+    df_per_die_orig, _ = calculate_atomic_percentages(orig_filt, config=quant_cfg)
     df_per_die_pred, _ = calculate_atomic_percentages(
         pred_filt,
         config=dict(quant_cfg, warn_normalization=False),
     )
 
     has_recipe = "recipe" in df_per_die_orig.columns
-    element_cols = [
-        c for c in df_per_die_orig.columns if c.endswith("_atomic_percentage")
-    ]
+    element_cols = [c for c in df_per_die_orig.columns if c.endswith("_atomic_percentage")]
     df_samples = _collect_split_atomic_samples(
         session_mapping, df_per_die_orig, df_per_die_pred, element_cols, has_recipe
     )
     if df_samples.empty:
         return pd.DataFrame(), pd.DataFrame()
-    return df_samples, _summarize_split_atomic_samples(
-        df_samples, splits_filter, element_cols, has_recipe
-    )
+    return df_samples, _summarize_split_atomic_samples(df_samples, splits_filter, element_cols, has_recipe)
 
 
 def format_side_by_side_atomic_percentages(
@@ -979,9 +856,7 @@ def format_side_by_side_atomic_percentages(
 
     work_df = df_split_summary.copy()
     has_recipe = "recipe" in work_df.columns
-    has_multi_subj = (
-        "subject" in work_df.columns and work_df["subject"].nunique() > 1
-    )
+    has_multi_subj = "subject" in work_df.columns and work_df["subject"].nunique() > 1
     if has_recipe:
         work_df["element"] = (
             work_df["subject"].astype(str)
@@ -991,11 +866,7 @@ def format_side_by_side_atomic_percentages(
             + work_df["element"].astype(str)
         )
     elif has_multi_subj:
-        work_df["element"] = (
-            work_df["subject"].astype(str)
-            + " | "
-            + work_df["element"].astype(str)
-        )
+        work_df["element"] = work_df["subject"].astype(str) + " | " + work_df["element"].astype(str)
 
     return format_split_comparison_table(
         work_df,
@@ -1011,10 +882,7 @@ def _resolve_allowed_comparison_tools(cfg: dict[str, Any]) -> set[str]:
         return {str(t) for t in cfg["allowed_tools"]}
     apply_to = str(cfg.get("apply_to", "both")).lower()
     if apply_to not in ("both", "source", "target"):
-        raise ValueError(
-            f"Invalid apply_to={apply_to!r}; choose one of "
-            "('both', 'source', 'target')."
-        )
+        raise ValueError(f"Invalid apply_to={apply_to!r}; choose one of ('both', 'source', 'target').")
     global_defaults = GlobalConfig()
     source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
     target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
@@ -1076,32 +944,16 @@ def _collect_denoise_atomic_samples(
     info_cols = ["measurement_id", "tool"]
     if "split" in df_filtered.columns:
         info_cols.append("split")
-    session_info = (
-        df_filtered[info_cols]
-        .drop_duplicates(subset=["measurement_id"])
-        .set_index("measurement_id")
-    )
+    session_info = df_filtered[info_cols].drop_duplicates(subset=["measurement_id"]).set_index("measurement_id")
     has_recipe = "recipe" in df_raw_die.columns
-    merge_keys = (
-        ["measurement_id", "subject", "recipe", "die"]
-        if has_recipe
-        else ["measurement_id", "subject", "die"]
-    )
-    element_cols = [
-        col for col in df_raw_die.columns if col.endswith("_atomic_percentage")
-    ]
-    merged = df_raw_die.merge(
-        df_den_die, on=merge_keys, suffixes=("_non_denoised", "_denoised")
-    )
+    merge_keys = ["measurement_id", "subject", "recipe", "die"] if has_recipe else ["measurement_id", "subject", "die"]
+    element_cols = [col for col in df_raw_die.columns if col.endswith("_atomic_percentage")]
+    merged = df_raw_die.merge(df_den_die, on=merge_keys, suffixes=("_non_denoised", "_denoised"))
     has_split = "split" in session_info.columns
 
     sample_records: list[dict[str, Any]] = []
     for _, row in merged.iterrows():
-        sample_records.extend(
-            _extract_row_denoise_records(
-                row, session_info, element_cols, has_recipe, has_split
-            )
-        )
+        sample_records.extend(_extract_row_denoise_records(row, session_info, element_cols, has_recipe, has_split))
     return pd.DataFrame(sample_records)
 
 
@@ -1109,15 +961,9 @@ def _summarize_denoise_atomic_samples(df_samples: pd.DataFrame) -> pd.DataFrame:
     """Aggregate sample-level denoise atomic-% differences per region."""
     summary_records: list[dict[str, Any]] = []
     for region_name, grp in df_samples.groupby("region", sort=False):
-        raw_mean, raw_std = _mean_std(
-            grp["non_denoised_atomic_percentage"], decimals=4
-        )
-        den_mean, den_std = _mean_std(
-            grp["denoised_atomic_percentage"], decimals=4
-        )
-        diff_mean, diff_std = _mean_std(
-            grp["diff_atomic_percentage"], decimals=4
-        )
+        raw_mean, raw_std = _mean_std(grp["non_denoised_atomic_percentage"], decimals=4)
+        den_mean, den_std = _mean_std(grp["denoised_atomic_percentage"], decimals=4)
+        diff_mean, diff_std = _mean_std(grp["diff_atomic_percentage"], decimals=4)
         mae, mae_std = _mean_std(grp["abs_diff_atomic_percentage"], decimals=4)
         summary_records.append(
             {
@@ -1141,9 +987,7 @@ def _collect_denoise_samples_from_columns(
 ) -> pd.DataFrame:
     """Build raw-vs-denoised comparison table from 3-tier df_meta columns."""
     raw_vals = df_filtered["atomic_percentage_raw"].to_numpy(dtype=np.float64)
-    den_vals = df_filtered["atomic_percentage_denoised"].to_numpy(
-        dtype=np.float64
-    )
+    den_vals = df_filtered["atomic_percentage_denoised"].to_numpy(dtype=np.float64)
     diff_vals = den_vals - raw_vals
     out = pd.DataFrame(
         {
@@ -1186,27 +1030,19 @@ def compare_denoised_atomic_percentages(
     df_meta = data_non_denoised.df_meta
     tool_mask = df_meta["tool"].astype(str).isin(allowed_tools)
     if not tool_mask.any():
-        raise ValueError(
-            f"No spectra found in df_meta for tools {sorted(allowed_tools)}."
-        )
+        raise ValueError(f"No spectra found in df_meta for tools {sorted(allowed_tools)}.")
 
     # Zero-Shirley fast path when 3-tier columns are already populated.
     if (
         "atomic_percentage_raw" in data_non_denoised.df_meta.columns
         and "atomic_percentage_denoised" in data_denoised.df_meta.columns
-        and data_non_denoised.df_meta.loc[
-            tool_mask, "atomic_percentage_raw"
-        ].notna().all()
-        and data_denoised.df_meta.loc[
-            tool_mask, "atomic_percentage_denoised"
-        ].notna().all()
+        and data_non_denoised.df_meta.loc[tool_mask, "atomic_percentage_raw"].notna().all()
+        and data_denoised.df_meta.loc[tool_mask, "atomic_percentage_denoised"].notna().all()
     ):
         df_den_filt = data_denoised.df_meta.loc[tool_mask].copy()
-        df_den_filt["atomic_percentage_raw"] = (
-            data_non_denoised.df_meta.loc[
-                tool_mask, "atomic_percentage_raw"
-            ].to_numpy(dtype=np.float64)
-        )
+        df_den_filt["atomic_percentage_raw"] = data_non_denoised.df_meta.loc[
+            tool_mask, "atomic_percentage_raw"
+        ].to_numpy(dtype=np.float64)
         df_samples = _collect_denoise_samples_from_columns(df_den_filt)
         return df_samples, _summarize_denoise_atomic_samples(df_samples)
 
@@ -1220,31 +1056,19 @@ def compare_denoised_atomic_percentages(
         quant_cfg["rsf_table"] = cfg["rsf_table"]
     _require_non_empty_rsf_table(quant_cfg)
 
-    bundle_raw_filt = SpectralDataBundle(
-        data_non_denoised.ary_intensity, data_non_denoised.ary_energy, df_filtered
-    )
-    bundle_den_filt = SpectralDataBundle(
-        data_denoised.ary_intensity, data_denoised.ary_energy, df_filtered
-    )
+    bundle_raw_filt = SpectralDataBundle(data_non_denoised.ary_intensity, data_non_denoised.ary_energy, df_filtered)
+    bundle_den_filt = SpectralDataBundle(data_denoised.ary_intensity, data_denoised.ary_energy, df_filtered)
 
     # Quantify raw and denoised bundles and summarize regional differences.
-    df_raw_die, _ = calculate_atomic_percentages(
-        bundle_raw_filt, config=quant_cfg
-    )
-    df_den_die, _ = calculate_atomic_percentages(
-        bundle_den_filt, config=dict(quant_cfg, warn_normalization=False)
-    )
-    df_samples = _collect_denoise_atomic_samples(
-        df_raw_die, df_den_die, df_filtered
-    )
+    df_raw_die, _ = calculate_atomic_percentages(bundle_raw_filt, config=quant_cfg)
+    df_den_die, _ = calculate_atomic_percentages(bundle_den_filt, config=dict(quant_cfg, warn_normalization=False))
+    df_samples = _collect_denoise_atomic_samples(df_raw_die, df_den_die, df_filtered)
     if df_samples.empty:
         return pd.DataFrame(), pd.DataFrame()
     return df_samples, _summarize_denoise_atomic_samples(df_samples)
 
 
-def _select_shirley_measurement_id(
-    subset: pd.DataFrame, cfg: dict[str, Any]
-) -> str | None:
+def _select_shirley_measurement_id(subset: pd.DataFrame, cfg: dict[str, Any]) -> str | None:
     """Resolve explicit measurement_id or pick a valid split session."""
     if cfg.get("measurement_id") is not None:
         return str(cfg["measurement_id"])
@@ -1255,15 +1079,12 @@ def _select_shirley_measurement_id(
         candidates = valid["measurement_id"].dropna().astype(str).unique()
         if len(candidates) == 0:
             raise ValueError(
-                "No valid split session found for Shirley background plot "
-                "(expected split in ('train', 'val', 'test'))."
+                "No valid split session found for Shirley background plot (expected split in ('train', 'val', 'test'))."
             )
         return str(np.random.default_rng().choice(candidates))
     candidates = subset["measurement_id"].dropna().astype(str).unique()
     if len(candidates) == 0:
-        raise ValueError(
-            "No non-null measurement_id found for Shirley background plot."
-        )
+        raise ValueError("No non-null measurement_id found for Shirley background plot.")
     return str(candidates[0])
 
 
@@ -1274,13 +1095,10 @@ def compute_shirley_background_plot_data(
     """Precompute Shirley background curves and net areas for plotting."""
     if not isinstance(data, SpectralDataBundle):
         raise TypeError(
-            "compute_shirley_background_plot_data requires a "
-            f"SpectralDataBundle, got {type(data).__name__}."
+            f"compute_shirley_background_plot_data requires a SpectralDataBundle, got {type(data).__name__}."
         )
     if "die" not in config or config["die"] is None:
-        raise KeyError(
-            "Missing required key 'die' in Shirley background plot config."
-        )
+        raise KeyError("Missing required key 'die' in Shirley background plot config.")
     # Filter metadata down to one die, session, and optional region.
     die = config["die"]
     target_region = config.get("region")
@@ -1291,10 +1109,7 @@ def compute_shirley_background_plot_data(
     if target_region is not None:
         subset = subset[subset["region"] == target_region]
     if subset.empty:
-        raise ValueError(
-            f"No matching spectra for meas_id={meas_id!r}, "
-            f"die={die}, region={target_region!r}."
-        )
+        raise ValueError(f"No matching spectra for meas_id={meas_id!r}, die={die}, region={target_region!r}.")
     # Compute Shirley baseline and net peak area per selected region.
     regions = (
         [str(subset["region"].iloc[0])]
@@ -1303,13 +1118,9 @@ def compute_shirley_background_plot_data(
     )
     panels: list[ShirleyPanelData] = []
     for reg in regions:
-        spec_idx = int(
-            subset[subset["region"] == reg].iloc[0]["spectrum_index"]
-        )
+        spec_idx = int(subset[subset["region"] == reg].iloc[0]["spectrum_index"])
         intensity, energy = data.valid_row(spec_idx)
-        background, net_area = calculate_shirley_background(
-            intensity, energy, {**config, "region": reg}
-        )
+        background, net_area = calculate_shirley_background(intensity, energy, {**config, "region": reg})
         panels.append(
             ShirleyPanelData(
                 region=reg,

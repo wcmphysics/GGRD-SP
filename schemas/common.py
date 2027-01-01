@@ -14,9 +14,7 @@ def validate_strict_optional_seed(val: Any, field_label: str) -> int | None:
     if val is None:
         return None
     if isinstance(val, bool) or not isinstance(val, int):
-        raise ValueError(
-            f"{field_label} must be None or a non-negative integer, got {val!r}."
-        )
+        raise ValueError(f"{field_label} must be None or a non-negative integer, got {val!r}.")
     return val
 
 
@@ -28,6 +26,8 @@ class GlobalConfig(BaseModel):
     use_sliding_window: bool = False
     use_energy_input_channels: bool = False
     apply_denoise: bool = False
+    apply_noise_analysis: bool = False
+    apply_gp_flux: bool = False
     unified_model: bool = True
     source_tool: str = "K4"
     target_tool: str = "J5"
@@ -56,11 +56,7 @@ class GlobalConfig(BaseModel):
 def strip_required_recursive(node: Any) -> Any:
     """Recursively remove 'required' keys from a JSON Schema dict."""
     if isinstance(node, dict):
-        return {
-            k: strip_required_recursive(v)
-            for k, v in node.items()
-            if k != "required"
-        }
+        return {k: strip_required_recursive(v) for k, v in node.items() if k != "required"}
     if isinstance(node, list):
         return [strip_required_recursive(item) for item in node]
     return node

@@ -23,31 +23,23 @@ _VALID_SPLIT_NAMES: tuple[Literal["train", "val", "test"], ...] = (
 def _reject_bool_int(val: Any, info: Any) -> Any:
     """Reject booleans before Pydantic int coercion."""
     if isinstance(val, bool) or not isinstance(val, int):
-        raise ValueError(
-            f"{info.field_name} must be an integer, got {val!r}."
-        )
+        raise ValueError(f"{info.field_name} must be an integer, got {val!r}.")
     return val
 
 
 def _reject_bool_number(val: Any, info: Any) -> Any:
     """Reject booleans and non-finite numbers before float coercion."""
     if isinstance(val, bool) or not isinstance(val, (int, float)):
-        raise ValueError(
-            f"{info.field_name} must be a finite number, got {val!r}."
-        )
+        raise ValueError(f"{info.field_name} must be a finite number, got {val!r}.")
     if not math.isfinite(float(val)):
-        raise ValueError(
-            f"{info.field_name} must be finite, got {val!r}."
-        )
+        raise ValueError(f"{info.field_name} must be finite, got {val!r}.")
     return val
 
 
 def _reject_non_bool(val: Any, info: Any) -> bool:
     """Require strict boolean values without coercion."""
     if not isinstance(val, bool):
-        raise ValueError(
-            f"{info.field_name} must be a boolean, got {val!r}."
-        )
+        raise ValueError(f"{info.field_name} must be a boolean, got {val!r}.")
     return val
 
 
@@ -58,41 +50,22 @@ MIN_CALIBRATION_DERIVATIVE: float = 0.05
 def _validate_shift_coefficient_pair(pair: Any, order: int) -> tuple[float, float]:
     """Validate one [min_k, max_k] calibration coefficient range pair."""
     if not isinstance(pair, (list, tuple)) or len(pair) != 2:
-        raise ValueError(
-            f"shift_coefficient_ranges[{order}] must be a 2-element "
-            f"[min, max] range, got {pair!r}."
-        )
+        raise ValueError(f"shift_coefficient_ranges[{order}] must be a 2-element [min, max] range, got {pair!r}.")
     lo_raw, hi_raw = pair
     for side, bound in (("min", lo_raw), ("max", hi_raw)):
-        if (
-            isinstance(bound, bool)
-            or not isinstance(bound, (int, float))
-            or not math.isfinite(float(bound))
-        ):
-            raise ValueError(
-                f"shift_coefficient_ranges[{order}] {side} bound must be a "
-                f"finite number, got {bound!r}."
-            )
+        if isinstance(bound, bool) or not isinstance(bound, (int, float)) or not math.isfinite(float(bound)):
+            raise ValueError(f"shift_coefficient_ranges[{order}] {side} bound must be a finite number, got {bound!r}.")
     lo, hi = float(lo_raw), float(hi_raw)
     if lo > hi:
-        raise ValueError(
-            f"shift_coefficient_ranges[{order}] must satisfy min <= max, "
-            f"got ({lo}, {hi})."
-        )
+        raise ValueError(f"shift_coefficient_ranges[{order}] must satisfy min <= max, got ({lo}, {hi}).")
     return lo, hi
 
 
 def _validate_shift_coefficient_ranges(val: Any) -> list[tuple[float, float]]:
     """Validate a non-empty list of [min_k, max_k] shift coefficient ranges."""
     if not isinstance(val, (list, tuple)) or len(val) == 0:
-        raise ValueError(
-            "shift_coefficient_ranges must be a non-empty list of "
-            f"[min, max] pairs, got {val!r}."
-        )
-    return [
-        _validate_shift_coefficient_pair(pair, order)
-        for order, pair in enumerate(val)
-    ]
+        raise ValueError(f"shift_coefficient_ranges must be a non-empty list of [min, max] pairs, got {val!r}.")
+    return [_validate_shift_coefficient_pair(pair, order) for order, pair in enumerate(val)]
 
 
 def _monomial_power_bounds(u_lo: float, u_hi: float, power: int) -> tuple[float, float]:
@@ -200,8 +173,7 @@ def _validate_calibration_monotonicity(
 
 def _interval_shift_bounds(
     energy_ev: float,
-    shift_coefficient_ranges: list[tuple[float, float]]
-    | tuple[tuple[float, float], ...],
+    shift_coefficient_ranges: list[tuple[float, float]] | tuple[tuple[float, float], ...],
 ) -> tuple[float, float]:
     """Compute exact (min, max) polynomial shift at energy_ev over ranges."""
     u = energy_ev / CALIBRATION_ENERGY_REFERENCE_EV
@@ -224,8 +196,7 @@ def validate_peak_window_containment(
     region_name: str,
     region_bounds: tuple[float, float] | list[float],
     boundary_fluctuation_ev: float,
-    shift_coefficient_ranges: list[tuple[float, float]]
-    | tuple[tuple[float, float], ...],
+    shift_coefficient_ranges: list[tuple[float, float]] | tuple[tuple[float, float], ...],
     peaks: list[dict[str, Any]],
 ) -> None:
     """Ensure every peak stays within worst-case overlap bounds +/- 0.5*FWHM."""
@@ -235,14 +206,10 @@ def validate_peak_window_containment(
     for peak in peaks:
         center = float(peak["center"])
         fwhm = float(peak["fwhm"])
-        shift_min, shift_max = _interval_shift_bounds(
-            center, shift_coefficient_ranges
-        )
+        shift_min, shift_max = _interval_shift_bounds(center, shift_coefficient_ranges)
         shifted_min = center + shift_min
         shifted_max = center + shift_max
-        observed_fwhm_max = fwhm * _upper_bound_calibration_derivative(
-            center, shift_coefficient_ranges
-        )
+        observed_fwhm_max = fwhm * _upper_bound_calibration_derivative(center, shift_coefficient_ranges)
         allowed_lo = e_start_worst + 0.5 * observed_fwhm_max
         allowed_hi = e_end_worst - 0.5 * observed_fwhm_max
         if shifted_min < allowed_lo or shifted_max > allowed_hi:
@@ -273,9 +240,7 @@ class ToolOffsetConfig(BaseModel):
     def validate_shift_ranges(cls, val: Any) -> list[tuple[float, float]]:
         """Validate coefficient range pairs and default-domain monotonicity."""
         validated = _validate_shift_coefficient_ranges(val)
-        _validate_calibration_monotonicity(
-            validated, min_energy_ev=-50.0, max_energy_ev=1500.0
-        )
+        _validate_calibration_monotonicity(validated, min_energy_ev=-50.0, max_energy_ev=1500.0)
         return validated
 
 
@@ -287,9 +252,7 @@ class ShirleyGenerationConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     _strict_enabled = field_validator("enabled", mode="before")(_reject_non_bool)
-    _strict_step_ratio = field_validator("step_ratio", mode="before")(
-        _reject_bool_number
-    )
+    _strict_step_ratio = field_validator("step_ratio", mode="before")(_reject_bool_number)
 
 
 def _validate_wafer_range(
@@ -300,14 +263,10 @@ def _validate_wafer_range(
 ) -> None:
     """Validate a [min, max] wafer property range (allowing min == max)."""
     if len(bounds) != 2:
-        raise ValueError(
-            f"{name} must have 2 bounds [min, max], got {bounds!r}."
-        )
+        raise ValueError(f"{name} must have 2 bounds [min, max], got {bounds!r}.")
     lo, hi = float(bounds[0]), float(bounds[1])
     if not (math.isfinite(lo) and math.isfinite(hi)) or hi < lo:
-        raise ValueError(
-            f"{name} must satisfy finite min <= max, got ({lo}, {hi})."
-        )
+        raise ValueError(f"{name} must satisfy finite min <= max, got ({lo}, {hi}).")
     if strictly_positive and lo <= 0.0:
         raise ValueError(f"{name} must satisfy min > 0, got ({lo}, {hi}).")
 
@@ -315,9 +274,7 @@ def _validate_wafer_range(
 def _reject_bool_wafer_bounds(val: Any) -> Any:
     """Reject boolean elements before Pydantic float coercion."""
     if isinstance(val, (tuple, list)) and any(isinstance(x, bool) for x in val):
-        raise ValueError(
-            f"Wafer property bounds must be numeric, got {val!r}."
-        )
+        raise ValueError(f"Wafer property bounds must be numeric, got {val!r}.")
     return val
 
 
@@ -329,16 +286,14 @@ class WaferPropertiesConfig(BaseModel):
     die_z_range: tuple[float, float] | list[float] = (0.0, 0.0)
     model_config = ConfigDict(extra="allow")
 
-    reject_bool_bounds = field_validator(
-        "thickness_range", "temperature_range", "die_z_range", mode="before"
-    )(_reject_bool_wafer_bounds)
+    reject_bool_bounds = field_validator("thickness_range", "temperature_range", "die_z_range", mode="before")(
+        _reject_bool_wafer_bounds
+    )
 
     @model_validator(mode="after")
     def validate_ranges(self) -> Self:
         """Validate thickness_range > 0, temperature_range, and die_z_range."""
-        _validate_wafer_range(
-            self.thickness_range, "thickness_range", strictly_positive=True
-        )
+        _validate_wafer_range(self.thickness_range, "thickness_range", strictly_positive=True)
         _validate_wafer_range(self.temperature_range, "temperature_range")
         _validate_wafer_range(self.die_z_range, "die_z_range")
         return self
@@ -352,17 +307,15 @@ class WaferPropertiesOverrideConfig(BaseModel):
     die_z_range: tuple[float, float] | list[float] | None = None
     model_config = ConfigDict(extra="allow")
 
-    reject_bool_bounds = field_validator(
-        "thickness_range", "temperature_range", "die_z_range", mode="before"
-    )(_reject_bool_wafer_bounds)
+    reject_bool_bounds = field_validator("thickness_range", "temperature_range", "die_z_range", mode="before")(
+        _reject_bool_wafer_bounds
+    )
 
     @model_validator(mode="after")
     def validate_ranges(self) -> Self:
         """Validate any provided wafer property range overrides."""
         if self.thickness_range is not None:
-            _validate_wafer_range(
-                self.thickness_range, "thickness_range", strictly_positive=True
-            )
+            _validate_wafer_range(self.thickness_range, "thickness_range", strictly_positive=True)
         if self.temperature_range is not None:
             _validate_wafer_range(self.temperature_range, "temperature_range")
         if self.die_z_range is not None:
@@ -370,16 +323,11 @@ class WaferPropertiesOverrideConfig(BaseModel):
         return self
 
 
-def _validate_region_profile_shirley(
-    region_name: str, profile: dict[str, Any]
-) -> None:
+def _validate_region_profile_shirley(region_name: str, profile: dict[str, Any]) -> None:
     """Validate optional Shirley flags inside a subject region profile."""
-    if "shirley_enabled" in profile and not isinstance(
-        profile["shirley_enabled"], bool
-    ):
+    if "shirley_enabled" in profile and not isinstance(profile["shirley_enabled"], bool):
         raise ValueError(
-            f"Region '{region_name}' shirley_enabled must be a boolean, "
-            f"got {profile['shirley_enabled']!r}."
+            f"Region '{region_name}' shirley_enabled must be a boolean, got {profile['shirley_enabled']!r}."
         )
     if "shirley_step_ratio" in profile:
         ratio = profile["shirley_step_ratio"]
@@ -391,8 +339,7 @@ def _validate_region_profile_shirley(
             or float(ratio) > 1.0
         ):
             raise ValueError(
-                f"Region '{region_name}' shirley_step_ratio must be a finite "
-                f"float in [0.0, 1.0], got {ratio!r}."
+                f"Region '{region_name}' shirley_step_ratio must be a finite float in [0.0, 1.0], got {ratio!r}."
             )
 
 
@@ -413,42 +360,30 @@ class SubjectGenerationSpec(BaseModel):
         if val is None:
             return None
         if not val:
-            raise ValueError(
-                "Subject 'elements' override must be a non-empty list of strings."
-            )
+            raise ValueError("Subject 'elements' override must be a non-empty list of strings.")
         cleaned: list[str] = []
         for elem in val:
             if not isinstance(elem, str) or not elem.strip():
-                raise ValueError(
-                    f"Subject 'elements' contains invalid symbol {elem!r}; "
-                    "expected non-empty strings."
-                )
+                raise ValueError(f"Subject 'elements' contains invalid symbol {elem!r}; expected non-empty strings.")
             cleaned.append(elem.strip())
         return cleaned
 
     @field_validator("region_profiles")
     @classmethod
-    def validate_region_profiles_shirley(
-        cls, val: dict[str, dict[str, Any]]
-    ) -> dict[str, dict[str, Any]]:
+    def validate_region_profiles_shirley(cls, val: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """Validate optional Shirley overrides inside region profiles."""
         for reg_name, profile in val.items():
             _validate_region_profile_shirley(reg_name, profile)
         return val
 
 
-def _validate_identifier_token(
-    name: str, kind: str, *, forbid_underscore: bool = False
-) -> None:
+def _validate_identifier_token(name: str, kind: str, *, forbid_underscore: bool = False) -> None:
     """Ensure identifier tokens do not collide with ID delimiters."""
     if not name or not name.strip():
-        raise ValueError(
-            f"{kind} identifier must be a non-empty string, got {name!r}."
-        )
+        raise ValueError(f"{kind} identifier must be a non-empty string, got {name!r}.")
     if "-" in name:
         raise ValueError(
-            f"{kind} identifier {name!r} must not contain '-'; "
-            "'-' is reserved as the measurement_id field delimiter."
+            f"{kind} identifier {name!r} must not contain '-'; '-' is reserved as the measurement_id field delimiter."
         )
     if forbid_underscore and "_" in name:
         raise ValueError(
@@ -476,19 +411,10 @@ class RecipeRegionSpec(BaseModel):
     def validate_bounds(self) -> Self:
         """Validate bounds has 2 finite elements with e_min < e_max."""
         if len(self.bounds) != 2:
-            raise ValueError(
-                f"Recipe region 'bounds' must have 2 values [e_min, e_max], "
-                f"got {self.bounds!r}."
-            )
+            raise ValueError(f"Recipe region 'bounds' must have 2 values [e_min, e_max], got {self.bounds!r}.")
         e_min, e_max = float(self.bounds[0]), float(self.bounds[1])
-        if (
-            not (math.isfinite(e_min) and math.isfinite(e_max))
-            or e_min >= e_max
-        ):
-            raise ValueError(
-                f"Recipe region 'bounds' must satisfy finite e_min < e_max, "
-                f"got ({e_min}, {e_max})."
-            )
+        if not (math.isfinite(e_min) and math.isfinite(e_max)) or e_min >= e_max:
+            raise ValueError(f"Recipe region 'bounds' must satisfy finite e_min < e_max, got ({e_min}, {e_max}).")
         return self
 
 
@@ -503,23 +429,13 @@ def extract_recipe_region_bounds_and_points(
         return (float(spec.bounds[0]), float(spec.bounds[1])), spec.n_points
     if isinstance(spec, dict):
         if "bounds" not in spec:
-            raise ValueError(
-                f"Recipe region mapping must define 'bounds', got {spec!r}."
-            )
+            raise ValueError(f"Recipe region mapping must define 'bounds', got {spec!r}.")
         bounds = spec["bounds"]
         if not isinstance(bounds, (list, tuple)) or len(bounds) != 2:
-            raise ValueError(
-                f"Recipe region 'bounds' must have 2 values [e_min, e_max], "
-                f"got {bounds!r}."
-            )
+            raise ValueError(f"Recipe region 'bounds' must have 2 values [e_min, e_max], got {bounds!r}.")
         n_pts_raw = spec.get("n_points")
-        if n_pts_raw is not None and (
-            isinstance(n_pts_raw, bool) or not isinstance(n_pts_raw, int)
-        ):
-            raise ValueError(
-                f"Recipe region 'n_points' must be an integer > 1, "
-                f"got {n_pts_raw!r}."
-            )
+        if n_pts_raw is not None and (isinstance(n_pts_raw, bool) or not isinstance(n_pts_raw, int)):
+            raise ValueError(f"Recipe region 'n_points' must be an integer > 1, got {n_pts_raw!r}.")
         return (
             (float(bounds[0]), float(bounds[1])),
             int(n_pts_raw) if n_pts_raw is not None else None,
@@ -527,48 +443,34 @@ def extract_recipe_region_bounds_and_points(
     if isinstance(spec, (list, tuple)) and len(spec) == 2:
         return (float(spec[0]), float(spec[1])), None
     raise ValueError(
-        f"Recipe region spec must be [e_min, e_max] or "
-        f"{{bounds: [e_min, e_max], n_points: int}}, got {spec!r}."
+        f"Recipe region spec must be [e_min, e_max] or {{bounds: [e_min, e_max], n_points: int}}, got {spec!r}."
     )
 
 
-def _validate_recipe_bounds(
-    recipes: dict[str, dict[str, RecipeRegionEntry]]
-) -> None:
+def _validate_recipe_bounds(recipes: dict[str, dict[str, RecipeRegionEntry]]) -> None:
     """Validate recipe names, region lists, [e_min, e_max] bounds, and counts."""
     for recipe_name, region_map in recipes.items():
         _validate_identifier_token(recipe_name, "Recipe")
         if not region_map:
-            raise ValueError(
-                f"Recipe '{recipe_name}' must probe at least one spectral region."
-            )
+            raise ValueError(f"Recipe '{recipe_name}' must probe at least one spectral region.")
         for region_name, entry in region_map.items():
             bounds, raw_n_pts = extract_recipe_region_bounds_and_points(entry)
             e_min, e_max = float(bounds[0]), float(bounds[1])
-            if (
-                not (math.isfinite(e_min) and math.isfinite(e_max))
-                or e_min >= e_max
-            ):
+            if not (math.isfinite(e_min) and math.isfinite(e_max)) or e_min >= e_max:
                 raise ValueError(
                     f"Recipe '{recipe_name}' region '{region_name}' energy range "
                     f"must satisfy finite e_min < e_max, got ({e_min}, {e_max})."
                 )
             if raw_n_pts is not None and raw_n_pts <= 1:
                 raise ValueError(
-                    f"Recipe '{recipe_name}' region '{region_name}' n_points "
-                    f"must be > 1, got {raw_n_pts!r}."
+                    f"Recipe '{recipe_name}' region '{region_name}' n_points must be > 1, got {raw_n_pts!r}."
                 )
 
 
-def _validate_tool_counts(
-    subj_name: str, recipe_name: str, tool_counts: dict[str, int]
-) -> int:
+def _validate_tool_counts(subj_name: str, recipe_name: str, tool_counts: dict[str, int]) -> int:
     """Validate tool names and non-negative integer counts for one group."""
     if not tool_counts:
-        raise ValueError(
-            f"subject_recipes['{subj_name}']['{recipe_name}'] must specify "
-            "at least one tool count."
-        )
+        raise ValueError(f"subject_recipes['{subj_name}']['{recipe_name}'] must specify at least one tool count.")
     subtotal = 0
     for tool_name, count in tool_counts.items():
         _validate_identifier_token(tool_name, "Tool", forbid_underscore=True)
@@ -595,22 +497,17 @@ def _validate_subject_recipe_schedule(
                 f"Defined subjects: {sorted(subjects.keys())}."
             )
         if not recipe_map:
-            raise ValueError(
-                f"subject_recipes['{subj_name}'] must assign at least one recipe."
-            )
+            raise ValueError(f"subject_recipes['{subj_name}'] must assign at least one recipe.")
         for recipe_name, tool_counts in recipe_map.items():
             if recipe_name not in recipes:
                 raise ValueError(
                     f"subject_recipes['{subj_name}'] references unknown recipe "
                     f"'{recipe_name}'. Defined recipes: {sorted(recipes.keys())}."
                 )
-            total_measurements += _validate_tool_counts(
-                subj_name, recipe_name, tool_counts
-            )
+            total_measurements += _validate_tool_counts(subj_name, recipe_name, tool_counts)
     if total_measurements <= 0:
         raise ValueError(
-            "subject_recipes must specify at least one (subject, recipe, tool) "
-            "group with measurement count > 0."
+            "subject_recipes must specify at least one (subject, recipe, tool) group with measurement count > 0."
         )
 
 
@@ -623,39 +520,27 @@ def _validate_schedule_without_subjects(
     for subj_name, recipe_map in subject_recipes.items():
         _validate_identifier_token(subj_name, "Subject")
         if not recipe_map:
-            raise ValueError(
-                f"subject_recipes['{subj_name}'] must assign at least one recipe."
-            )
+            raise ValueError(f"subject_recipes['{subj_name}'] must assign at least one recipe.")
         for recipe_name, tool_counts in recipe_map.items():
             if recipe_name not in recipes:
                 raise ValueError(
                     f"subject_recipes['{subj_name}'] references unknown recipe "
                     f"'{recipe_name}'. Defined recipes: {sorted(recipes.keys())}."
                 )
-            total_measurements += _validate_tool_counts(
-                subj_name, recipe_name, tool_counts
-            )
+            total_measurements += _validate_tool_counts(subj_name, recipe_name, tool_counts)
     if total_measurements <= 0:
         raise ValueError(
-            "subject_recipes must specify at least one (subject, recipe, tool) "
-            "group with measurement count > 0."
+            "subject_recipes must specify at least one (subject, recipe, tool) group with measurement count > 0."
         )
 
 
-def _validate_interval_hours_range(
-    interval_range: tuple[float, float] | list[float]
-) -> None:
+def _validate_interval_hours_range(interval_range: tuple[float, float] | list[float]) -> None:
     """Validate interval_hours_range has 2 finite bounds with 0 <= min < max."""
     if len(interval_range) != 2:
-        raise ValueError(
-            f"interval_hours_range must have 2 bounds, got {interval_range!r}."
-        )
+        raise ValueError(f"interval_hours_range must have 2 bounds, got {interval_range!r}.")
     lo, hi = float(interval_range[0]), float(interval_range[1])
     if not (math.isfinite(lo) and math.isfinite(hi)) or lo < 0.0 or hi <= lo:
-        raise ValueError(
-            "interval_hours_range must satisfy finite 0 <= min < max, "
-            f"got ({lo}, {hi})."
-        )
+        raise ValueError(f"interval_hours_range must satisfy finite 0 <= min < max, got ({lo}, {hi}).")
 
 
 def _validate_boundary_fluctuation_and_delta_e(
@@ -688,9 +573,7 @@ def _validate_boundary_fluctuation_and_delta_e(
                     recipe_name,
                     region_name,
                 )
-            elif (e_end_worst - e_start_worst) / (n_points - 1) <= math.ulp(
-                max(abs(e_start_worst), abs(e_end_worst))
-            ):
+            elif (e_end_worst - e_start_worst) / (n_points - 1) <= math.ulp(max(abs(e_start_worst), abs(e_end_worst))):
                 raise ValueError(
                     f"Recipe '{recipe_name}' region '{region_name}' worst-case "
                     f"overlap [{e_start_worst}, {e_end_worst}] cannot resolve "
@@ -735,19 +618,13 @@ def _validate_subject_recipe_profiles_for_tools(
         if count <= 0:
             continue
         tool_cfg = cfg.tool_offsets.get(tool_name)
-        ranges = (
-            tool_cfg.shift_coefficient_ranges
-            if tool_cfg is not None
-            else [(0.0, 0.0)]
-        )
+        ranges = tool_cfg.shift_coefficient_ranges if tool_cfg is not None else [(0.0, 0.0)]
         for region_name in common_regions:
             profile = region_profiles.get(region_name)
             peaks = profile.get("peaks") if isinstance(profile, dict) else None
             if not isinstance(peaks, list) or not peaks:
                 continue
-            bounds, _ = extract_recipe_region_bounds_and_points(
-                rcp_regions[region_name]
-            )
+            bounds, _ = extract_recipe_region_bounds_and_points(rcp_regions[region_name])
             validate_peak_window_containment(
                 subject_name=subj_name,
                 recipe_name=recipe_name,
@@ -763,12 +640,8 @@ def _validate_subject_recipe_profiles_for_tools(
 class DataGenerationConfig(BaseModel):
     """Synthetic multi-subject and recipe-driven generation parameters."""
 
-    recipes: dict[str, dict[str, RecipeRegionEntry]] = Field(
-        ..., min_length=1
-    )
-    subject_recipes: dict[str, dict[str, dict[str, int]]] = Field(
-        ..., min_length=1
-    )
+    recipes: dict[str, dict[str, RecipeRegionEntry]] = Field(..., min_length=1)
+    subject_recipes: dict[str, dict[str, dict[str, int]]] = Field(..., min_length=1)
     n_die: int = Field(9, ge=1)
     n_points: int = Field(100, gt=1)
     region_point_variation_ratio: float = Field(0.0, ge=0.0, lt=1.0)
@@ -781,17 +654,11 @@ class DataGenerationConfig(BaseModel):
     background_relative_strength: float = Field(0.5, gt=0.0)
     seed: int | None = Field(None, ge=0)
     tool_offsets: dict[str, ToolOffsetConfig] = Field(default_factory=dict)
-    shirley_background: ShirleyGenerationConfig = Field(
-        default_factory=ShirleyGenerationConfig
-    )
-    wafer_properties: WaferPropertiesConfig = Field(
-        default_factory=WaferPropertiesConfig
-    )
+    shirley_background: ShirleyGenerationConfig = Field(default_factory=ShirleyGenerationConfig)
+    wafer_properties: WaferPropertiesConfig = Field(default_factory=WaferPropertiesConfig)
     model_config = ConfigDict(extra="allow")
 
-    _strict_ints = field_validator(
-        "n_die", "n_points", "measurements_per_t7_code", mode="before"
-    )(_reject_bool_int)
+    _strict_ints = field_validator("n_die", "n_points", "measurements_per_t7_code", mode="before")(_reject_bool_int)
     _strict_floats = field_validator(
         "background_relative_strength",
         "region_point_variation_ratio",
@@ -843,16 +710,12 @@ class DataGenerationConfig(BaseModel):
             return None
         raw_subjects = extra["subjects"]
         if not isinstance(raw_subjects, dict) or not raw_subjects:
-            raise ValueError(
-                "data_generation.subjects must be a non-empty dict when provided."
-            )
+            raise ValueError("data_generation.subjects must be a non-empty dict when provided.")
         parsed: dict[str, SubjectGenerationSpec] = {}
         for subj_name, spec in raw_subjects.items():
             _validate_identifier_token(str(subj_name), "Subject")
             parsed[str(subj_name)] = (
-                spec
-                if isinstance(spec, SubjectGenerationSpec)
-                else SubjectGenerationSpec.model_validate(spec)
+                spec if isinstance(spec, SubjectGenerationSpec) else SubjectGenerationSpec.model_validate(spec)
             )
         return parsed
 
@@ -871,13 +734,9 @@ class DataGenerationConfig(BaseModel):
             )
         inline_subjects = self._validate_extra_subjects()
         if inline_subjects is not None:
-            _validate_subject_recipe_schedule(
-                inline_subjects, self.recipes, self.subject_recipes
-            )
+            _validate_subject_recipe_schedule(inline_subjects, self.recipes, self.subject_recipes)
         else:
-            _validate_schedule_without_subjects(
-                self.recipes, self.subject_recipes
-            )
+            _validate_schedule_without_subjects(self.recipes, self.subject_recipes)
         _validate_boundary_fluctuation_and_delta_e(
             self.recipes,
             self.boundary_fluctuation_ev,
@@ -899,9 +758,7 @@ class DataGenerationConfig(BaseModel):
                 tool_name=tool_name,
             )
         if inline_subjects is not None:
-            _validate_configured_profile_peaks_in_windows(
-                self, inline_subjects
-            )
+            _validate_configured_profile_peaks_in_windows(self, inline_subjects)
         return self
 
 
@@ -937,40 +794,24 @@ class PairingConfig(BaseModel):
     match_recipe: bool = True
     model_config = ConfigDict(extra="allow")
 
-    _strict_pairing_bool = field_validator(
-        "match_t7_code", "match_recipe", mode="before"
-    )(_reject_non_bool)
+    _strict_pairing_bool = field_validator("match_t7_code", "match_recipe", mode="before")(_reject_non_bool)
 
     @model_validator(mode="after")
     def validate_distinct_tools(self) -> Self:
         """Reject identical source_tool and target_tool values."""
-        if (
-            self.source_tool
-            and self.target_tool
-            and self.source_tool == self.target_tool
-        ):
-            raise ValueError(
-                "source_tool and target_tool cannot be identical "
-                f"('{self.source_tool}')."
-            )
+        if self.source_tool and self.target_tool and self.source_tool == self.target_tool:
+            raise ValueError(f"source_tool and target_tool cannot be identical ('{self.source_tool}').")
         return self
 
     @field_validator("subject_time_threshold_hours")
     @classmethod
-    def validate_subject_time_thresholds(
-        cls, val: dict[str, float]
-    ) -> dict[str, float]:
+    def validate_subject_time_thresholds(cls, val: dict[str, float]) -> dict[str, float]:
         """Ensure per-subject pairing thresholds are positive floats."""
         for subj, thresh in val.items():
             if not str(subj).strip():
-                raise ValueError(
-                    "subject_time_threshold_hours keys must be non-empty strings."
-                )
+                raise ValueError("subject_time_threshold_hours keys must be non-empty strings.")
             if thresh <= 0.0:
-                raise ValueError(
-                    f"subject_time_threshold_hours[{subj!r}] must be > 0.0, "
-                    f"got {thresh}."
-                )
+                raise ValueError(f"subject_time_threshold_hours[{subj!r}] must be > 0.0, got {thresh}.")
         return val
 
 
@@ -1005,9 +846,7 @@ class SubjectSplitRatios(BaseModel):
     test: float = Field(0.0, ge=0.0, le=1.0)
     model_config = ConfigDict(extra="forbid")
 
-    _strict_ratios = field_validator("train", "val", "test", mode="before")(
-        _reject_bool_number
-    )
+    _strict_ratios = field_validator("train", "val", "test", mode="before")(_reject_bool_number)
 
     @model_validator(mode="after")
     def validate_sum_to_one(self) -> Self:
@@ -1021,18 +860,13 @@ class SubjectSplitRatios(BaseModel):
         return self
 
 
-def _normalize_direct_split_ids(
-    raw_items: list[str], split_name: str
-) -> set[str]:
+def _normalize_direct_split_ids(raw_items: list[str], split_name: str) -> set[str]:
     """Strip IDs for one direct split and reject empty identifiers."""
     cleaned: set[str] = set()
     for raw_item in raw_items:
         item = str(raw_item).strip()
         if not item:
-            raise ValueError(
-                f"direct_assignment['{split_name}'] contains an empty "
-                "measurement ID."
-            )
+            raise ValueError(f"direct_assignment['{split_name}'] contains an empty measurement ID.")
         cleaned.add(item)
     return cleaned
 
@@ -1042,14 +876,11 @@ def _validate_direct_assignment_mapping(
 ) -> None:
     """Validate direct_assignment keys and reject cross-split overlaps."""
     if not assignment:
-        raise ValueError(
-            "method='direct' requires 'direct_assignment' mapping."
-        )
+        raise ValueError("method='direct' requires 'direct_assignment' mapping.")
     unknown = sorted(set(assignment.keys()) - set(_VALID_SPLIT_NAMES))
     if unknown:
         raise ValueError(
-            f"Unknown split keys in direct_assignment: {unknown}. "
-            f"Expected subset of {_VALID_SPLIT_NAMES}."
+            f"Unknown split keys in direct_assignment: {unknown}. Expected subset of {_VALID_SPLIT_NAMES}."
         )
     set_train = _normalize_direct_split_ids(assignment.get("train", []), "train")
     set_val = _normalize_direct_split_ids(assignment.get("val", []), "val")
@@ -1068,7 +899,7 @@ def _validate_direct_assignment_mapping(
 class SplittingConfig(BaseModel):
     """Session-level train-val-test partitioning parameters."""
 
-    method: Literal["random", "direct", "subject"] = "random"
+    method: Literal["random", "direct", "subject", "chronological"] = "random"
     train_ratio: float = Field(0.5, ge=0.0, le=1.0)
     val_ratio: float = Field(0.2, ge=0.0, le=1.0)
     test_ratio: float = Field(0.3, ge=0.0, le=1.0)
@@ -1081,9 +912,7 @@ class SplittingConfig(BaseModel):
     subject_splits: dict[str, SubjectSplitRatios] | None = None
     model_config = ConfigDict(extra="allow")
 
-    _strict_ratios = field_validator(
-        "train_ratio", "val_ratio", "test_ratio", mode="before"
-    )(_reject_bool_number)
+    _strict_ratios = field_validator("train_ratio", "val_ratio", "test_ratio", mode="before")(_reject_bool_number)
 
     @field_validator("seed", mode="before")
     @classmethod
@@ -1094,22 +923,16 @@ class SplittingConfig(BaseModel):
     def _validate_subject_splits(self) -> None:
         """Validate per-subject split ratios and train/eval coverage."""
         if not self.subject_splits:
-            raise ValueError(
-                "method='subject' requires non-empty 'subject_splits' mapping."
-            )
+            raise ValueError("method='subject' requires non-empty 'subject_splits' mapping.")
         seen: set[str] = set()
         has_train = False
         has_eval = False
         for raw_subj, ratios in self.subject_splits.items():
             subj = raw_subj.strip()
             if not subj:
-                raise ValueError(
-                    "subject_splits contains an empty subject name."
-                )
+                raise ValueError("subject_splits contains an empty subject name.")
             if subj in seen:
-                raise ValueError(
-                    f"Duplicate subject name '{subj}' in subject_splits."
-                )
+                raise ValueError(f"Duplicate subject name '{subj}' in subject_splits.")
             seen.add(subj)
             if ratios.train > 0.0:
                 has_train = True
@@ -1117,20 +940,16 @@ class SplittingConfig(BaseModel):
                 has_eval = True
 
         if not has_train:
-            raise ValueError(
-                "method='subject' requires at least one subject with "
-                "train > 0.0 in 'subject_splits'."
-            )
+            raise ValueError("method='subject' requires at least one subject with train > 0.0 in 'subject_splits'.")
         if not has_eval:
             raise ValueError(
-                "method='subject' requires at least one subject with "
-                "val > 0.0 or test > 0.0 in 'subject_splits'."
+                "method='subject' requires at least one subject with val > 0.0 or test > 0.0 in 'subject_splits'."
             )
 
     @model_validator(mode="after")
     def validate_ratios_sum_to_one(self) -> Self:
         """Verify partition ratios sum to 1.0 or assignment mapping is set."""
-        if self.method == "random":
+        if self.method in {"random", "chronological"}:
             total = self.train_ratio + self.val_ratio + self.test_ratio
             if abs(total - 1.0) > 1e-4:
                 raise ValueError(
@@ -1140,7 +959,7 @@ class SplittingConfig(BaseModel):
                 )
             if self.train_ratio == 0.0 or self.val_ratio + self.test_ratio == 0.0:
                 raise ValueError(
-                    f"Unsupported random split ratios: train={self.train_ratio}, "
+                    f"Unsupported {self.method} split ratios: train={self.train_ratio}, "
                     f"val={self.val_ratio}, test={self.test_ratio}. Expected a "
                     "positive train_ratio and at least one positive evaluation "
                     "ratio."

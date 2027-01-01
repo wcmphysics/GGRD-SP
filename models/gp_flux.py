@@ -15,7 +15,7 @@ from models.gp_flux_analysis import (
 )
 from models.gp_flux_kernel import DieFluxExactGPModel
 from schemas.common import resolve_subconfig
-from schemas.contracts import GPFluxResult
+from schemas.contracts import GPFluxGroupDataset, GPFluxResult, StandardScalerStats
 from schemas.gp_flux import GPFluxConfig, GPFluxTraining
 
 
@@ -53,9 +53,7 @@ def _filter_gp_tool_group(
     return df_tool, group_desc
 
 
-def _extract_split_gp_tensors(
-    die_df: pd.DataFrame, split_name: str
-) -> tuple[torch.Tensor, torch.Tensor]:
+def _extract_split_gp_tensors(die_df: pd.DataFrame, split_name: str) -> tuple[torch.Tensor, torch.Tensor]:
     """Extract (X=[time_days, die_idx], y=target_norm) tensors for a split."""
     subset = die_df[die_df["split"] == split_name]
     if subset.empty:
@@ -82,15 +80,13 @@ def build_gp_flux_dataset(
     *,
     subject: str | None = None,
     recipe: str | None = None,
-) -> dict[str, Any]:
+) -> GPFluxGroupDataset:
     """Extract and prepare train/val/test die-flux GP tensors for a group."""
     cfg = resolve_subconfig(GPFluxConfig, config)
     ref_date = pd.to_datetime(cfg.get("reference_date", "2026-01-01"))
     unpaired_split = str(cfg.get("unpaired_split", "train"))
     target_col = str(cfg.get("target_column", "total_flux_single_die"))
-    df_tool, group_desc = _filter_gp_tool_group(
-        df_meta, tool_name, subject, recipe, target_col
-    )
+    df_tool, group_desc = _filter_gp_tool_group(df_meta, tool_name, subject, recipe, target_col)
 
     # Deduplicate to die-level rows and normalize elapsed days.
     die_df = df_tool.drop_duplicates(subset=["measurement_id", "die"]).copy()
@@ -101,17 +97,13 @@ def build_gp_flux_dataset(
         die_df.loc[mask_unpaired, "split"] = unpaired_split
 
     die_df["time"] = pd.to_datetime(die_df["time"])
-    die_df["time_days"] = (
-        (die_df["time"] - ref_date).dt.total_seconds() / 86400.0
-    ).astype(float)
+    die_df["time_days"] = ((die_df["time"] - ref_date).dt.total_seconds() / 86400.0).astype(float)
     die_df["die_idx"] = die_df["die"].astype(int)
 
     # Z-score target strictly on the training split to prevent leakage.
     df_train = die_df[die_df["split"] == "train"]
     if df_train.empty:
-        raise ValueError(
-            f"No training records found for {group_desc} after splitting."
-        )
+        raise ValueError(f"No training records found for {group_desc} after splitting.")
     y_mean = float(df_train[target_col].mean())
     y_std = float(df_train[target_col].std(ddof=0))
     y_std = 1.0 if y_std < 1e-8 else y_std
@@ -121,20 +113,20 @@ def build_gp_flux_dataset(
     val_x, val_y = _extract_split_gp_tensors(die_df, "val")
     test_x, test_y = _extract_split_gp_tensors(die_df, "test")
 
-    return {
-        "tool": tool_name,
-        "subject": subject,
-        "recipe": recipe,
-        "die_df": die_df,
-        "train_x": train_x,
-        "train_y": train_y,
-        "val_x": val_x,
-        "val_y": val_y,
-        "test_x": test_x,
-        "test_y": test_y,
-        "scaler": {"mean": y_mean, "std": y_std},
-        "target_column": target_col,
-    }
+    return GPFluxGroupDataset(
+        tool=tool_name,
+        subject=subject,
+        recipe=recipe,
+        die_df=die_df,
+        train_x=train_x,
+        train_y=train_y,
+        val_x=val_x,
+        val_y=val_y,
+        test_x=test_x,
+        test_y=test_y,
+        scaler=StandardScalerStats(mean=y_mean, std=y_std),
+        target_column=target_col,
+    )
 
 
 def _resolve_gp_train_params(
@@ -145,30 +137,19 @@ def _resolve_gp_train_params(
     train_cfg = cfg.get("training", {})
     num_iter = int(train_cfg.get("num_iterations", defaults.num_iterations))
     lr = float(train_cfg.get("learning_rate", defaults.learning_rate))
-    conv_tol = float(
-        train_cfg.get("convergence_tolerance", defaults.convergence_tolerance)
-    )
-    conv_patience = int(
-        train_cfg.get("convergence_patience", defaults.convergence_patience)
-    )
+    conv_tol = float(train_cfg.get("convergence_tolerance", defaults.convergence_tolerance))
+    conv_patience = int(train_cfg.get("convergence_patience", defaults.convergence_patience))
     if conv_tol < 0.0:
-        raise ValueError(
-            f"convergence_tolerance must be >= 0.0, got {conv_tol}."
-        )
+        raise ValueError(f"convergence_tolerance must be >= 0.0, got {conv_tol}.")
     if conv_patience < 1:
-        raise ValueError(
-            f"convergence_patience must be >= 1, got {conv_patience}."
-        )
+        raise ValueError(f"convergence_patience must be >= 1, got {conv_patience}.")
     return num_iter, lr, conv_tol, conv_patience
 
 
 def _validate_gp_die_indices(train_x: torch.Tensor, kernel_cfg: Any) -> None:
     """Ensure die indices fall within [0, num_dies - 1] for IndexKernel."""
     die_cfg = kernel_cfg.get("die", {}) if isinstance(kernel_cfg, dict) else {}
-    if (
-        str(die_cfg.get("type", "index")).lower() != "index"
-        or train_x.numel() == 0
-    ):
+    if str(die_cfg.get("type", "index")).lower() != "index" or train_x.numel() == 0:
         return
     num_dies = int(die_cfg.get("num_dies", 9))
     die_indices = train_x[:, 1].long()
@@ -203,9 +184,7 @@ def train_gp_die_flux_model(
     _validate_gp_die_indices(train_x, kernel_cfg)
 
     likelihood = gpytorch.likelihoods.GaussianLikelihood()
-    model = DieFluxExactGPModel(
-        train_x, train_y, likelihood, kernel_config=kernel_cfg
-    )
+    model = DieFluxExactGPModel(train_x, train_y, likelihood, kernel_config=kernel_cfg)
     model.train()
     likelihood.train()
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
@@ -223,15 +202,10 @@ def train_gp_die_flux_model(
             loss = -mll(model(train_x), train_y)
             cur_loss = float(loss.item())
             if not math.isfinite(cur_loss):
-                raise RuntimeError(
-                    f"Non-finite GP flux MLL loss ({cur_loss}) at step "
-                    f"{step_idx}."
-                )
+                raise RuntimeError(f"Non-finite GP flux MLL loss ({cur_loss}) at step {step_idx}.")
             loss.backward()
             optimizer.step()
-            stable_steps = _update_gp_stability(
-                prev_loss, cur_loss, stable_steps, conv_tol
-            )
+            stable_steps = _update_gp_stability(prev_loss, cur_loss, stable_steps, conv_tol)
             if conv_tol > 0.0 and stable_steps >= conv_patience:
                 break
             prev_loss = cur_loss
@@ -241,9 +215,7 @@ def train_gp_die_flux_model(
     return model, likelihood
 
 
-def _format_gp_group_label(
-    tool_name: str, mat_val: str | None, rcp_val: str | None
-) -> str:
+def _format_gp_group_label(tool_name: str, mat_val: str | None, rcp_val: str | None) -> str:
     """Format concise human-readable label for a GP die-flux group."""
     parts = [str(p) for p in (mat_val, rcp_val) if p is not None]
     return f"{tool_name} | {'-'.join(parts)}" if parts else tool_name
@@ -254,16 +226,11 @@ def _discover_subject_recipe_groups(
 ) -> list[tuple[str | None, str | None]]:
     """Discover ordered (subject, recipe) groups present in df_meta."""
     has_recipe = "recipe" in df_meta.columns and df_meta["recipe"].notna().any()
-    has_subj = (
-        "subject" in df_meta.columns and df_meta["subject"].notna().any()
-    )
+    has_subj = "subject" in df_meta.columns and df_meta["subject"].notna().any()
     if has_recipe:
         cols = ["subject", "recipe"] if has_subj else ["recipe"]
         dedup = df_meta[cols].dropna().drop_duplicates()
-        return [
-            (str(r.subject) if has_subj else None, str(r.recipe))
-            for r in dedup.itertuples()
-        ]
+        return [(str(r.subject) if has_subj else None, str(r.recipe)) for r in dedup.itertuples()]
     if has_subj and df_meta["subject"].dropna().nunique() > 1:
         return [(str(s), None) for s in df_meta["subject"].dropna().unique()]
     return [(None, None)]
@@ -274,10 +241,7 @@ def _resolve_gp_tools(df_meta: pd.DataFrame, cfg: dict[str, Any]) -> list[str]:
     src_cfg, tgt_cfg = cfg.get("source_tool"), cfg.get("target_tool")
     if src_cfg and tgt_cfg:
         return [str(src_cfg), str(tgt_cfg)]
-    if (
-        "target_tool" in df_meta.columns
-        and df_meta["target_tool"].dropna().any()
-    ):
+    if "target_tool" in df_meta.columns and df_meta["target_tool"].dropna().any():
         paired_rows = df_meta[df_meta["target_tool"].notna()]
         return [
             str(paired_rows["tool"].iloc[0]),
@@ -303,13 +267,11 @@ def run_gp_flux_pipeline(
     use_tuple_keys = any(m is not None or r is not None for m, r in groups)
 
     models_dict: dict[Any, Any] = {}
-    datasets_dict: dict[Any, dict[str, Any]] = {}
+    datasets_dict: dict[Any, GPFluxGroupDataset] = {}
 
     for subj_val, rcp_val in groups:
         for tool_name in tools_to_run:
-            key: Any = (
-                (tool_name, subj_val, rcp_val) if use_tuple_keys else tool_name
-            )
+            key: Any = (tool_name, subj_val, rcp_val) if use_tuple_keys else tool_name
             try:
                 ds = build_gp_flux_dataset(
                     df_meta,
@@ -331,18 +293,13 @@ def run_gp_flux_pipeline(
             label = _format_gp_group_label(tool_name, subj_val, rcp_val)
             print(
                 f"  [{label}] GP dataset sample counts: "
-                f"train={len(ds['train_x'])}, val={len(ds['val_x'])}, "
-                f"test={len(ds['test_x'])}"
+                f"train={len(ds.train_x)}, val={len(ds.val_x)}, "
+                f"test={len(ds.test_x)}"
             )
-            models_dict[key] = train_gp_die_flux_model(
-                ds["train_x"], ds["train_y"], cfg
-            )
+            models_dict[key] = train_gp_die_flux_model(ds.train_x, ds.train_y, cfg)
 
     if not models_dict:
-        raise ValueError(
-            "No GP die-flux models could be trained for any "
-            "(tool, subject, recipe) group."
-        )
+        raise ValueError("No GP die-flux models could be trained for any (tool, subject, recipe) group.")
 
     df_metrics = evaluate_gp_die_flux_models(models_dict, datasets_dict)
     plot_data = precompute_gp_plot_data(

@@ -9,6 +9,7 @@ from schemas.bundle import SpectralDataBundle
 from schemas.common import resolve_subconfig
 from schemas.contracts import SplitResult
 from schemas.data import SplittingConfig
+from schemas.protocols import SplitAssignment, SplitSpec
 
 _VALID_SPLIT_NAMES: tuple[str, ...] = ("train", "val", "test")
 
@@ -58,9 +59,7 @@ def _partition_session_group(
     }
 
 
-def _filter_paired_source_rows(
-    df_meta: pd.DataFrame, cfg: dict[str, Any]
-) -> pd.DataFrame:
+def _filter_paired_source_rows(df_meta: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
     """Return paired source rows matching optional tool filters."""
     source_tool = cfg.get("source_tool")
     target_tool = cfg.get("target_tool")
@@ -81,8 +80,7 @@ def _group_sessions_by_subject(
     # Verify the subject column exists and isolate paired source rows.
     if "subject" not in df_meta.columns:
         raise ValueError(
-            "method='subject' requires a 'subject' column in df_meta, "
-            f"got columns {sorted(df_meta.columns.tolist())}."
+            f"method='subject' requires a 'subject' column in df_meta, got columns {sorted(df_meta.columns.tolist())}."
         )
     paired_df = _filter_paired_source_rows(df_meta, cfg)
     session_set = {str(s) for s in source_sessions}
@@ -185,10 +183,7 @@ def _execute_direct_split(
     extra = all_assigned - all_paired
     missing = set() if allow_unassigned else (all_paired - all_assigned)
     if missing or extra:
-        raise ValueError(
-            "Direct assignment must cover all paired measurements. "
-            f"Missing: {missing}, Extra: {extra}"
-        )
+        raise ValueError(f"Direct assignment must cover all paired measurements. Missing: {missing}, Extra: {extra}")
     return set_train, set_val, set_test
 
 
@@ -198,10 +193,7 @@ def _partition_three_way_random(
     """Split shuffled sessions into non-empty train, val, and test sets."""
     n_sessions = len(shuffled)
     if n_sessions < 3:
-        raise ValueError(
-            "Need >= 3 distinct sessions for train/val/test splits, "
-            f"found {n_sessions}."
-        )
+        raise ValueError(f"Need >= 3 distinct sessions for train/val/test splits, found {n_sessions}.")
     n_tr = min(n_sessions - 2, int(round(n_sessions * train_ratio)))
     if train_ratio > 0.0:
         n_tr = max(1, n_tr)
@@ -219,9 +211,7 @@ def _partition_two_way_random(
     """Split shuffled sessions into train and one active eval split."""
     n_sessions = len(shuffled)
     if n_sessions < 2:
-        raise ValueError(
-            f"Need >= 2 distinct sessions to split, found {n_sessions}."
-        )
+        raise ValueError(f"Need >= 2 distinct sessions to split, found {n_sessions}.")
     eval_ratio = val_ratio if val_ratio > 0.0 else test_ratio
     if eval_ratio <= 0.0:
         return set(shuffled), set(), set()
@@ -247,22 +237,15 @@ def _execute_random_split(
     return _partition_two_way_random(shuffled, val_ratio, test_ratio)
 
 
-def _build_session_mapping(
-    df_meta: pd.DataFrame, cfg: dict[str, Any]
-) -> tuple[dict[str, str], np.ndarray]:
+def _build_session_mapping(df_meta: pd.DataFrame, cfg: dict[str, Any]) -> tuple[dict[str, str], np.ndarray]:
     """Filter paired measurements and return mapping and sorted source IDs."""
     source_tool = cfg.get("source_tool")
     target_tool = cfg.get("target_tool")
     paired_df = _filter_paired_source_rows(df_meta, cfg)
     if paired_df.empty:
-        raise ValueError(
-            f"No paired measurements found in df_meta for {source_tool=}, {target_tool=}."
-        )
+        raise ValueError(f"No paired measurements found in df_meta for {source_tool=}, {target_tool=}.")
 
-    meas_pairs = (
-        paired_df[["measurement_id", "target_measurement_id"]]
-        .drop_duplicates()
-    )
+    meas_pairs = paired_df[["measurement_id", "target_measurement_id"]].drop_duplicates()
     mapping: dict[str, str] = dict(
         zip(
             meas_pairs["measurement_id"].astype(str).tolist(),
@@ -283,25 +266,60 @@ def _populate_split_column(
     df_meta[split_column] = "none"
     for split_name, src_set in session_splits.items():
         tgt_set = {mapping[s] for s in src_set if s in mapping}
-        df_meta.loc[
-            df_meta["measurement_id"].isin(src_set | tgt_set), split_column
-        ] = split_name
+        df_meta.loc[df_meta["measurement_id"].isin(src_set | tgt_set), split_column] = split_name
+
+
+def _execute_chronological_split(
+    df_meta: pd.DataFrame,
+    source_sessions: np.ndarray,
+    mapping: dict[str, str],
+    ratios: tuple[float, float, float],
+) -> tuple[set[str], set[str], set[str]]:
+    """Partition paired sessions ordered chronologically by min(src, tgt)."""
+    train_ratio, val_ratio, test_ratio = ratios
+    if "time" not in df_meta.columns:
+        raise ValueError("method='chronological' requires a 'time' column in df_meta.")
+    session_times: dict[str, pd.Timestamp] = {}
+    parsed_times = pd.to_datetime(df_meta["time"], utc=True, errors="raise")
+    time_by_mid = (
+        pd.DataFrame(
+            {
+                "measurement_id": df_meta["measurement_id"].astype(str),
+                "ts": parsed_times,
+            }
+        )
+        .groupby("measurement_id")["ts"]
+        .min()
+        .to_dict()
+    )
+    for src_id in source_sessions:
+        sid = str(src_id)
+        tgt_id = mapping[sid]
+        t_src = time_by_mid.get(sid)
+        t_tgt = time_by_mid.get(tgt_id)
+        if t_src is None or t_tgt is None:
+            raise ValueError(f"Chronological split missing timestamp for session pair ({sid!r}, {tgt_id!r}).")
+        session_times[sid] = min(t_src, t_tgt)
+
+    ordered = sorted((str(s) for s in source_sessions), key=lambda s: (session_times[s], s))
+    if test_ratio > 0.0 and val_ratio > 0.0:
+        return _partition_three_way_random(ordered, train_ratio, val_ratio)
+    return _partition_two_way_random(ordered, val_ratio, test_ratio)
 
 
 def _resolve_session_split_sets(
     source_sessions: np.ndarray,
     cfg: dict[str, Any],
     df_meta: pd.DataFrame | None = None,
+    mapping: dict[str, str] | None = None,
 ) -> dict[str, set[str]]:
     """Determine train, val, and test session sets from config."""
-    # Dispatch to explicit, grouped, or random session splitting strategy.
+    # Dispatch to explicit, grouped, chronological, or random strategy.
     method = str(cfg.get("method", "random")).lower()
     if method == "direct":
         direct_cfg = cfg.get("direct_assignment")
         if not isinstance(direct_cfg, dict):
-            raise ValueError(
-                "method='direct' requires a 'direct_assignment' mapping."
-            )
+            raise ValueError("method='direct' requires a 'direct_assignment' mapping.")
         train_s, val_s, test_s = _execute_direct_split(
             source_sessions,
             direct_cfg,
@@ -309,27 +327,56 @@ def _resolve_session_split_sets(
         )
     elif method == "subject":
         if df_meta is None:
-            raise ValueError(
-                "method='subject' requires df_meta to read the 'subject' column."
-            )
-        train_s, val_s, test_s = _execute_subject_split(
-            df_meta, source_sessions, cfg
+            raise ValueError("method='subject' requires df_meta to read the 'subject' column.")
+        train_s, val_s, test_s = _execute_subject_split(df_meta, source_sessions, cfg)
+    elif method == "chronological":
+        if df_meta is None or mapping is None:
+            raise ValueError("method='chronological' requires df_meta and session mapping.")
+        ratios = (
+            float(cfg.get("train_ratio", 0.5)),
+            float(cfg.get("val_ratio", 0.2)),
+            float(cfg.get("test_ratio", 0.3)),
         )
+        train_s, val_s, test_s = _execute_chronological_split(df_meta, source_sessions, mapping, ratios)
     elif method == "random":
         ratios = (
             float(cfg.get("train_ratio", 0.5)),
             float(cfg.get("val_ratio", 0.2)),
             float(cfg.get("test_ratio", 0.3)),
         )
-        train_s, val_s, test_s = _execute_random_split(
-            source_sessions, ratios, cfg.get("seed")
-        )
+        train_s, val_s, test_s = _execute_random_split(source_sessions, ratios, cfg.get("seed"))
     else:
         raise ValueError(
-            f"Unknown splitting method '{method}'. Choose 'random', 'direct', "
-            "or 'subject'."
+            f"Unknown splitting method '{method}'. Choose 'random', 'direct', 'subject', or 'chronological'."
         )
     return {"train": train_s, "val": val_s, "test": test_s}
+
+
+class DefaultSessionSplitter:
+    """Default ``SessionSplitter`` supporting random, subject, direct, chronological."""
+
+    def partition(self, df_meta: pd.DataFrame, spec: SplitSpec) -> SplitAssignment:
+        """Assign each paired session to train/val/test according to spec."""
+        cfg: dict[str, Any] = {
+            "method": spec.method,
+            "source_tool": spec.source_tool,
+            "target_tool": spec.target_tool,
+            "train_ratio": spec.train_ratio,
+            "val_ratio": spec.val_ratio,
+            "test_ratio": spec.test_ratio,
+            "seed": spec.seed,
+            "allow_unassigned": spec.allow_unassigned,
+            "direct_assignment": (dict(spec.direct_assignment) if spec.direct_assignment is not None else None),
+            "subject_splits": (
+                {k: dict(v) for k, v in spec.subject_splits.items()} if spec.subject_splits is not None else None
+            ),
+        }
+        mapping, source_sessions = _build_session_mapping(df_meta, cfg)
+        session_splits = _resolve_session_split_sets(source_sessions, cfg, df_meta=df_meta, mapping=mapping)
+        return SplitAssignment(
+            measurement_mapping=mapping,
+            session_splits=session_splits,
+        )
 
 
 def split_measurement_sessions(
@@ -358,15 +405,9 @@ def split_measurement_sessions(
     df_meta = data.df_meta.copy()
     split_column = cfg["split_column"]
     mapping, source_sessions = _build_session_mapping(df_meta, cfg)
-    session_splits = _resolve_session_split_sets(
-        source_sessions, cfg, df_meta=df_meta
-    )
-    _populate_split_column(
-        df_meta, session_splits, mapping, split_column=split_column
-    )
-    bundle_out = SpectralDataBundle(
-        data.ary_intensity, data.ary_energy, df_meta
-    ).validate()
+    session_splits = _resolve_session_split_sets(source_sessions, cfg, df_meta=df_meta, mapping=mapping)
+    _populate_split_column(df_meta, session_splits, mapping, split_column=split_column)
+    bundle_out = SpectralDataBundle(data.ary_intensity, data.ary_energy, df_meta).validate()
     return SplitResult(
         bundle=bundle_out,
         measurement_mapping=mapping,

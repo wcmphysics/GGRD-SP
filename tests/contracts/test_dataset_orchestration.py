@@ -22,9 +22,7 @@ class TestDatasetOrchestration(unittest.TestCase):
         n_spectra = 24
         n_points = 50
         self.n_points = n_points
-        self.ary_intensity = np.random.uniform(
-            0.1, 1.0, (n_spectra, n_points)
-        ).astype(np.float32)
+        self.ary_intensity = np.random.uniform(0.1, 1.0, (n_spectra, n_points)).astype(np.float32)
         self.ary_energy = np.tile(
             np.linspace(100.0, 150.0, n_points, dtype=np.float32),
             (n_spectra, 1),
@@ -137,9 +135,7 @@ class TestPatchConcatenate(unittest.TestCase):
 
     def _patches(self, window: int, stride: int) -> SpectrumPatchDataset:
         data = np.arange(60, dtype=np.float32).reshape(2, 30)
-        return SpectrumPatchDataset(
-            SpectrumPairDataset(data, data), window_size=window, stride=stride
-        )
+        return SpectrumPatchDataset(SpectrumPairDataset(data, data), window_size=window, stride=stride)
 
     def test_empty_list_raises(self) -> None:
         """Concatenating empty list of datasets must raise ValueError."""
@@ -149,9 +145,7 @@ class TestPatchConcatenate(unittest.TestCase):
     def test_geometry_mismatch_raises(self) -> None:
         """Datasets with different windows must not be merged."""
         with self.assertRaisesRegex(ValueError, "must share"):
-            SpectrumPatchDataset.concatenate(
-                [self._patches(5, 2), self._patches(7, 2)]
-            )
+            SpectrumPatchDataset.concatenate([self._patches(5, 2), self._patches(7, 2)])
 
     def test_lengths_add_up(self) -> None:
         """The merged length is the sum of component dataset lengths."""
@@ -164,12 +158,8 @@ class TestPatchConcatenate(unittest.TestCase):
         """Concatenating with mismatched metadata presence must raise."""
         ds_no_meta = self._patches(5, 2)
         data = np.arange(60, dtype=np.float32).reshape(2, 30)
-        pair_with_meta = SpectrumPairDataset(
-            data, data, metadata=[{"region": "Al2p"}, {"region": "Ti2p"}]
-        )
-        ds_with_meta = SpectrumPatchDataset(
-            pair_with_meta, window_size=5, stride=2
-        )
+        pair_with_meta = SpectrumPairDataset(data, data, metadata=[{"region": "Al2p"}, {"region": "Ti2p"}])
+        ds_with_meta = SpectrumPatchDataset(pair_with_meta, window_size=5, stride=2)
         with self.assertRaisesRegex(ValueError, "per-patch metadata"):
             SpectrumPatchDataset.concatenate([ds_no_meta, ds_with_meta])
 
@@ -190,15 +180,11 @@ class TestPatchConcatenate(unittest.TestCase):
         """Verify SpectrumPatchDataset slices energy and enforces parity."""
         x = np.ones((4, 30), dtype=np.float32)
         e = np.tile(np.linspace(452.0, 470.0, 30, dtype=np.float32), (4, 1))
-        p_with_e = SpectrumPatchDataset(
-            SpectrumPairDataset(x, x, energy=e), window_size=12, stride=4
-        )
+        p_with_e = SpectrumPatchDataset(SpectrumPairDataset(x, x, energy=e), window_size=12, stride=4)
         self.assertIn("energy", p_with_e[0])
         self.assertEqual(p_with_e[0]["energy"].shape, (1, 12))
 
-        p_no_e = SpectrumPatchDataset(
-            SpectrumPairDataset(x, x), window_size=12, stride=4
-        )
+        p_no_e = SpectrumPatchDataset(SpectrumPairDataset(x, x), window_size=12, stride=4)
         with self.assertRaisesRegex(ValueError, "energy grids"):
             SpectrumPatchDataset.concatenate([p_with_e, p_no_e])
 

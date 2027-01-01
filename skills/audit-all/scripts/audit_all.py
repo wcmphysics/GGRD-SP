@@ -76,9 +76,7 @@ def _build_steps(full: bool) -> list[tuple[str, list[str]]]:
         ),
     ]
     if full:
-        steps.append(
-            ("full-tests", [py, "-m", "unittest", "discover", "-s", "tests", "-t", "."])
-        )
+        steps.append(("full-tests", [py, "-m", "unittest", "discover", "-s", "tests", "-t", "."]))
     else:
         steps.append(
             (

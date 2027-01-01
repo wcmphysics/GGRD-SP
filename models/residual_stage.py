@@ -22,16 +22,18 @@ from models.dataset import (
 )
 from models.epoch_runner import (
     build_optimizer_and_scheduler,
+    can_use_tensor_epoch_cache,
+    fold_conv_l2_for_adam,
     run_training_loop,
 )
-from models.inference import predict_batched_full_spectrum
+from models.inference import (
+    dispatch_region_predictions,
+    predict_batched_full_spectrum,
+    resolve_target_fallback_indices,
+)
 from models.layers import BaseSpectralModel1D, resolve_model_device
 from models.resnet import ResNet1D
-from schemas.bundle import (
-    SpectralDataBundle,
-    _validate_strict_int_array,
-    resolve_row_valid_lengths,
-)
+from schemas.bundle import SpectralDataBundle
 from schemas.contracts import (
     DatasetBundle,
     DatasetEncodingSpec,
@@ -54,6 +56,7 @@ from utility.stage_runners import (
     merge_stage_comparison_tables,
     rebind_bundle_split_column,
 )
+from utility.standardize import restore_prediction_standardization
 
 
 class ResidualCorrectionWrapper(BaseSpectralModel1D):
@@ -66,6 +69,7 @@ class ResidualCorrectionWrapper(BaseSpectralModel1D):
 
     supports_sliding_window: bool = False
     supports_energy_input_channels: bool = False
+    _delegates_conv1d_l2: bool = True
 
     def __init__(
         self,
@@ -78,15 +82,9 @@ class ResidualCorrectionWrapper(BaseSpectralModel1D):
         self.use_film = bool(getattr(self.backbone, "use_film", False))
         self.film_gen = getattr(self.backbone, "film_gen", None)
         self.shortcut_film_gen = None
-        self.energy_scale_ev = float(
-            getattr(self.backbone, "energy_scale_ev", 1000.0)
-        )
-        self.accepts_energy = bool(
-            getattr(self.backbone, "accepts_energy", True)
-        )
-        self.requires_energy = bool(
-            getattr(self.backbone, "requires_energy", False)
-        )
+        self.energy_scale_ev = float(getattr(self.backbone, "energy_scale_ev", 1000.0))
+        self.accepts_energy = bool(getattr(self.backbone, "accepts_energy", True))
+        self.requires_energy = bool(getattr(self.backbone, "requires_energy", False))
 
     def predict_residual(
         self,
@@ -131,19 +129,19 @@ def build_second_stage_datasets(
 def _prepare_second_stage_loaders(
     ds_bundle: DatasetBundle, batch_size: int, seed: int | None = None
 ) -> tuple[Any, Any, bool]:
-    """Create train/validation DataLoaders and return has_val flag."""
+    """Create train/validation DataLoaders when cached epochs cannot run."""
     ds_train = ds_bundle.dataset_train
     ds_val = ds_bundle.dataset_val
     has_val = ds_val is not None and len(ds_val) > 0
+    skip_train = can_use_tensor_epoch_cache(ds_train)
+    skip_val = (not has_val) or can_use_tensor_epoch_cache(ds_val)
+    if skip_train and skip_val:
+        return None, None, has_val
     if has_val:
-        train_loader, val_loader = create_dataloaders(
-            ds_train, ds_val, config={"batch_size": batch_size, "seed": seed}
-        )
-        return train_loader, val_loader, True
-    train_loader, _ = create_dataloaders(
-        ds_train, ds_train, config={"batch_size": batch_size, "seed": seed}
-    )
-    return train_loader, None, False
+        raw_train, raw_val = create_dataloaders(ds_train, ds_val, config={"batch_size": batch_size, "seed": seed})
+        return (None if skip_train else raw_train), (None if skip_val else raw_val), True
+    raw_train, _ = create_dataloaders(ds_train, ds_train, config={"batch_size": batch_size, "seed": seed})
+    return (None if skip_train else raw_train), None, False
 
 
 def _resolve_second_stage_model_cfg(
@@ -171,24 +169,15 @@ def _train_single_residual_model(
     epochs = int(train_cfg.get("epochs", 100))
     patience = int(train_cfg.get("patience", 20))
     verbose = bool(train_cfg.get("verbose", True))
-    use_film = bool(
-        train_cfg.get("use_film", film_cfg.get("use_film", False))
-    )
+    use_film = bool(train_cfg.get("use_film", film_cfg.get("use_film", False)))
     model_cfg = _resolve_second_stage_model_cfg(train_cfg, film_cfg, use_film)
-    device = resolve_model_device(
-        config=train_cfg, enforce_cpu=True, context_label="Stage 11 training"
-    )
+    device = resolve_model_device(config=train_cfg, enforce_cpu=True, context_label="Stage 11 training")
     seed = train_cfg.get("seed")
     seed_random_generators(seed)
-    train_loader, val_loader, has_val = _prepare_second_stage_loaders(
-        ds_bundle, batch_size, seed=seed
-    )
+    train_loader, val_loader, has_val = _prepare_second_stage_loaders(ds_bundle, batch_size, seed=seed)
 
     if verbose:
-        print(
-            f"[2nd:{group_name}] Training 2nd-stage residual model "
-            f"(epochs={epochs}, patience={patience})..."
-        )
+        print(f"[2nd:{group_name}] Training 2nd-stage residual model (epochs={epochs}, patience={patience})...")
 
     model = ResidualCorrectionWrapper(seq_len, model_cfg).to(device)
     opt_cfg = {
@@ -196,11 +185,11 @@ def _train_single_residual_model(
         "learning_rate": float(train_cfg.get("learning_rate", 1e-3)),
         "min_learning_rate": float(train_cfg.get("min_learning_rate", 1e-6)),
         "film_config": film_cfg,
-        "scaled_film_lr_attr": "film_gen",
     }
+    criterion_eff, opt_cfg = fold_conv_l2_for_adam(model, criterion, opt_cfg)
     optimizer, scheduler = build_optimizer_and_scheduler(model, opt_cfg)
     loop_cfg = {
-        "criterion": criterion,
+        "criterion": criterion_eff,
         "epochs": epochs,
         "has_val": has_val,
         "patience": patience,
@@ -209,22 +198,17 @@ def _train_single_residual_model(
         "batch_size": batch_size,
         "train_dataset": ds_bundle.dataset_train,
         "val_dataset": ds_bundle.dataset_val if has_val else None,
+        "seed": seed,
         "include_l2_in_val": False,
         "reset_patience_on_lr_drop": True,
     }
-    best_loss, _, history = run_training_loop(
-        model, train_loader, val_loader, optimizer, scheduler, loop_cfg
-    )
+    best_loss, _, history = run_training_loop(model, train_loader, val_loader, optimizer, scheduler, loop_cfg)
     return model, history, best_loss
 
 
 def _infer_dataset_num_regions(datasets: Mapping[str, DatasetBundle]) -> int:
     """Infer standalone num_regions covering all mapped or trained indices."""
-    mapped_sizes = [
-        len(ds.region_index_mapping)
-        for ds in datasets.values()
-        if ds.region_index_mapping
-    ]
+    mapped_sizes = [len(ds.region_index_mapping) for ds in datasets.values() if ds.region_index_mapping]
     if mapped_sizes:
         return max(mapped_sizes)
     if "all" in datasets and datasets["all"].regions:
@@ -239,9 +223,7 @@ def _extract_second_stage_film_cfg(
 ) -> dict[str, Any]:
     """Resolve Stage 11 FiLM config, preferring canonical 'film' over 'film_config'."""
     raw_film_config = cfg.get("film_config")
-    film_cfg: dict[str, Any] = (
-        dict(raw_film_config) if isinstance(raw_film_config, Mapping) else {}
-    )
+    film_cfg: dict[str, Any] = dict(raw_film_config) if isinstance(raw_film_config, Mapping) else {}
     raw_film = cfg.get("film")
     if isinstance(raw_film, Mapping):
         prev_num_regions = film_cfg.get("num_regions")
@@ -260,15 +242,9 @@ def _prepare_second_stage_predict_cfg(
     encoding_spec: DatasetEncodingSpec | None,
 ) -> dict[str, Any]:
     """Enrich Stage 11 prediction config with encoding_spec and resolved FiLM."""
-    cfg = (
-        encoding_spec.merge_into(config)
-        if encoding_spec is not None
-        else dict(config or {})
-    )
+    cfg = encoding_spec.merge_into(config) if encoding_spec is not None else dict(config or {})
     if cfg.get("film") is not None or cfg.get("film_config") is not None:
-        cfg["film_config"] = _extract_second_stage_film_cfg(
-            cfg, encoding_spec=encoding_spec
-        )
+        cfg["film_config"] = _extract_second_stage_film_cfg(cfg, encoding_spec=encoding_spec)
     return cfg
 
 
@@ -300,14 +276,8 @@ def train_second_stage_models(
     """Train Stage 11 residual correction models without Bayesian opt."""
     cfg = config or {}
     base_train_cfg = dict(cfg.get("train_config") or cfg)
-    film_cfg = _extract_second_stage_film_cfg(
-        cfg, datasets=datasets, encoding_spec=encoding_spec
-    )
-    train_cfg = (
-        encoding_spec.merge_into(base_train_cfg)
-        if encoding_spec is not None
-        else base_train_cfg
-    )
+    film_cfg = _extract_second_stage_film_cfg(cfg, datasets=datasets, encoding_spec=encoding_spec)
+    train_cfg = encoding_spec.merge_into(base_train_cfg) if encoding_spec is not None else base_train_cfg
     if "use_film" in cfg:
         train_cfg["use_film"] = bool(cfg["use_film"])
 
@@ -323,11 +293,7 @@ def train_second_stage_models(
         histories_map[key] = history
         best_losses[key] = best_loss
 
-    trained_regions: tuple[str, ...] = (
-        tuple(datasets["all"].regions)
-        if "all" in datasets
-        else tuple(models_map.keys())
-    )
+    trained_regions: tuple[str, ...] = tuple(datasets["all"].regions) if "all" in datasets else tuple(models_map.keys())
     return SecondStageResult(
         models=models_map,
         histories=histories_map,
@@ -358,9 +324,7 @@ def _apply_unseen_second_stage_region(
         )
         return
     if behavior != "use_target_for_prediction":
-        raise ValueError(
-            f"Invalid unseen_region_prediction_behavior={behavior!r} in Stage 11."
-        )
+        raise ValueError(f"Invalid unseen_region_prediction_behavior={behavior!r} in Stage 11.")
     warnings.warn(
         f"Stage 11 region {reg_key!r} has no trained residual model; using "
         "target spectrum (unseen_region_prediction_behavior="
@@ -368,52 +332,27 @@ def _apply_unseen_second_stage_region(
         UserWarning,
         stacklevel=3,
     )
-    if (
-        bundle_target is None
-        or "target_spectrum_index" not in df_group.columns
-        or df_group["target_spectrum_index"].isna().any()
-    ):
+    if bundle_target is None:
         raise ValueError(
             f"Stage 11 region {reg_key!r} uses 'use_target_for_prediction' "
             "but target bundle or target_spectrum_index is missing."
         )
-    tgt_idx = _validate_strict_int_array(
-        df_group["target_spectrum_index"], "target_spectrum_index"
+    tgt_idx = resolve_target_fallback_indices(
+        reg_key,
+        df_group,
+        row_lengths,
+        bundle_target.ary_intensity,
+        context_label="Stage 11",
     )
-    n_tgt_rows, n_tgt_cols = bundle_target.ary_intensity.shape
-    if (tgt_idx < 0).any() or (tgt_idx >= n_tgt_rows).any():
-        raise ValueError(
-            f"Stage 11 region {reg_key!r} has out-of-bounds "
-            f"'target_spectrum_index' values outside [0, {n_tgt_rows})."
-        )
-    tgt_lengths = np.sum(
-        np.isfinite(bundle_target.ary_intensity[tgt_idx]), axis=1
-    ).astype(np.int64)
-    if not np.array_equal(row_lengths, tgt_lengths):
-        raise ValueError(
-            f"Stage 11 region {reg_key!r} uses 'use_target_for_prediction' "
-            "but target valid lengths do not match Stage 10 lengths."
-        )
     for n_pts in np.unique(row_lengths):
         n_pts_int = int(n_pts)
-        if n_pts_int > n_tgt_cols:
-            raise ValueError(
-                f"Stage 11 region {reg_key!r} length {n_pts_int} exceeds "
-                f"target array width {n_tgt_cols}."
-            )
         pos = np.flatnonzero(row_lengths == n_pts_int)
         sub_rows = row_indices[pos]
-        tgt_slice = bundle_target.ary_intensity[tgt_idx[pos], :n_pts_int].astype(
-            np.float32
-        )
-        ary_residual[sub_rows, :n_pts_int] = (
-            tgt_slice - ary_pred_2nd[sub_rows, :n_pts_int]
-        )
+        tgt_slice = bundle_target.ary_intensity[tgt_idx[pos], :n_pts_int].astype(np.float32)
+        ary_residual[sub_rows, :n_pts_int] = tgt_slice - ary_pred_2nd[sub_rows, :n_pts_int]
         ary_pred_2nd[sub_rows, :n_pts_int] = tgt_slice
     if "prediction_mode" in df_meta.columns:
-        df_meta.loc[df_group.index, "prediction_mode"] = (
-            "use_target_for_prediction"
-        )
+        df_meta.loc[df_group.index, "prediction_mode"] = "use_target_for_prediction"
 
 
 def _predict_second_stage_region_group(
@@ -448,56 +387,6 @@ def _predict_second_stage_region_group(
         ary_pred_2nd[sub_rows, :n_pts_int] = updated
 
 
-def _resolve_second_stage_unseen_config(
-    models_2nd: dict[str, ResidualCorrectionWrapper],
-    df_active: pd.DataFrame,
-    cfg: dict[str, Any],
-) -> tuple[str, bool, set[str]]:
-    """Validate Stage 11 unseen-region policy and resolve trained regions."""
-    behavior = str(
-        cfg.get(
-            "unseen_region_prediction_behavior", "use_source_for_prediction"
-        )
-    )
-    if behavior not in (
-        "use_source_for_prediction",
-        "use_target_for_prediction",
-        "just_predict",
-    ):
-        raise ValueError(
-            f"Invalid unseen_region_prediction_behavior={behavior!r} in Stage 11."
-        )
-    is_unified = "all" in models_2nd
-    if behavior == "just_predict":
-        if not is_unified:
-            raise ValueError(
-                "second_stage.prediction.unseen_region_prediction_behavior="
-                "'just_predict' requires unified Stage 11 model ('all'), got "
-                f"{sorted(models_2nd.keys())}."
-            )
-        unified_model = models_2nd["all"]
-        backbone = getattr(unified_model, "backbone", None)
-        if bool(
-            getattr(unified_model, "requires_fixed_input_length", False)
-        ) or bool(getattr(backbone, "requires_fixed_input_length", False)):
-            raise ValueError(
-                "second_stage.prediction.unseen_region_prediction_behavior="
-                "'just_predict' is incompatible with sequence-length-sensitive "
-                f"model {type(unified_model).__name__}."
-            )
-    raw_trained = cfg.get("trained_regions")
-    trained_regions: set[str] = (
-        {str(r) for r in raw_trained}
-        if raw_trained is not None
-        else (
-            set(df_active["region"].dropna().astype(str).unique())
-            if is_unified and "region" in df_active.columns
-            else set(models_2nd.keys())
-        )
-    )
-    return behavior, is_unified, trained_regions
-
-
 def predict_second_stage_spectra(
     models_2nd: dict[str, ResidualCorrectionWrapper],
     bundle_pred_1st: SpectralDataBundle,
@@ -513,85 +402,68 @@ def predict_second_stage_spectra(
     clamp_non_negative = bool(cfg.get("clamp_non_negative", True))
     df_meta = bundle_pred_1st.df_meta.copy()
     if "split_2nd_model" not in df_meta.columns:
-        raise KeyError(
-            "bundle_pred_1st.df_meta is missing 'split_2nd_model' column."
-        )
+        raise KeyError("bundle_pred_1st.df_meta is missing 'split_2nd_model' column.")
 
     ary_pred_2nd = bundle_pred_1st.ary_intensity.copy()
-    ary_residual = np.where(
-        np.isfinite(ary_pred_2nd), np.float32(0.0), np.float32(np.nan)
-    )
+    ary_residual = np.where(np.isfinite(ary_pred_2nd), np.float32(0.0), np.float32(np.nan))
 
     active_mask = df_meta["split_2nd_model"].isin(["train", "val", "test"])
-    df_active = _ensure_active_region_index(
-        df_meta[active_mask], df_meta, cfg
-    )
-    behavior, is_unified, trained_regions = (
-        _resolve_second_stage_unseen_config(models_2nd, df_active, cfg)
-    )
+    df_active = _ensure_active_region_index(df_meta[active_mask], df_meta, cfg)
     bundle_target: SpectralDataBundle | None = cfg.get("bundle_target")
 
-    # Predict residual per (region, n_points) and handle unseen regions.
-    for key, df_group in sorted(
-        df_active.groupby("region"), key=lambda item: str(item[0])
-    ):
-        key_str = str(key)
-        if df_group.empty:
-            continue
-        row_indices = df_group["spectrum_index"].astype(int).to_numpy()
-        row_lengths = resolve_row_valid_lengths(
-            df_group, bundle_pred_1st.ary_intensity, row_indices
+    def _on_model(
+        _reg_key: str,
+        model_obj: ResidualCorrectionWrapper,
+        df_group: pd.DataFrame,
+        _group_positions: np.ndarray,
+        row_indices: np.ndarray,
+        row_lengths: np.ndarray,
+        mode: str,
+    ) -> None:
+        _predict_second_stage_region_group(
+            model_obj,
+            df_group,
+            row_indices,
+            row_lengths,
+            bundle_pred_1st,
+            ary_pred_2nd,
+            ary_residual,
+            cfg,
+            clamp_non_negative,
         )
-        is_seen = key_str in trained_regions and (
-            is_unified or key_str in models_2nd
+        if "prediction_mode" in df_meta.columns:
+            df_meta.loc[df_group.index, "prediction_mode"] = mode
+
+    def _on_fallback(
+        reg_key: str,
+        behavior: str,
+        df_group: pd.DataFrame,
+        _group_positions: np.ndarray,
+        row_indices: np.ndarray,
+        row_lengths: np.ndarray,
+    ) -> None:
+        _apply_unseen_second_stage_region(
+            reg_key,
+            behavior,
+            df_group,
+            row_indices,
+            row_lengths,
+            ary_pred_2nd,
+            ary_residual,
+            df_meta,
+            bundle_target,
         )
-        if is_seen:
-            model_obj = models_2nd["all"] if is_unified else models_2nd[key_str]
-            _predict_second_stage_region_group(
-                model_obj,
-                df_group,
-                row_indices,
-                row_lengths,
-                bundle_pred_1st,
-                ary_pred_2nd,
-                ary_residual,
-                cfg,
-                clamp_non_negative,
-            )
-            if "prediction_mode" in df_meta.columns:
-                df_meta.loc[df_group.index, "prediction_mode"] = "trained_model"
-        elif behavior == "just_predict":
-            warnings.warn(
-                f"Stage 11 region {key_str!r} was unseen during training; "
-                "predicting residual with unified model.",
-                UserWarning,
-                stacklevel=3,
-            )
-            _predict_second_stage_region_group(
-                models_2nd["all"],
-                df_group,
-                row_indices,
-                row_lengths,
-                bundle_pred_1st,
-                ary_pred_2nd,
-                ary_residual,
-                cfg,
-                clamp_non_negative,
-            )
-            if "prediction_mode" in df_meta.columns:
-                df_meta.loc[df_group.index, "prediction_mode"] = "just_predict"
-        else:
-            _apply_unseen_second_stage_region(
-                key_str,
-                behavior,
-                df_group,
-                row_indices,
-                row_lengths,
-                ary_pred_2nd,
-                ary_residual,
-                df_meta,
-                bundle_target,
-            )
+
+    dispatch_region_predictions(
+        df_active,
+        models_2nd,
+        bundle_pred_1st.ary_intensity,
+        cfg,
+        context_label="Stage 11",
+        on_model_group=_on_model,
+        on_fallback_group=_on_fallback,
+        sort_regions=True,
+    )
 
     bundle_pred_2nd = SpectralDataBundle(
         ary_pred_2nd,
@@ -608,28 +480,16 @@ def build_second_stage_comparison_tables(
     atomic_sum_2nd: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build side-by-side Stage 10 vs. 11 spectral and atomic-% delta tables."""
-    metric_cols = [
-        c
-        for c in SPECTRAL_COMPARISON_METRIC_COLS
-        if c in summary_1st.columns and c in summary_2nd.columns
-    ]
-    spectral_comparison = merge_stage_comparison_tables(
-        summary_1st, summary_2nd, ["split", "region"], metric_cols
-    )
+    metric_cols = [c for c in SPECTRAL_COMPARISON_METRIC_COLS if c in summary_1st.columns and c in summary_2nd.columns]
+    spectral_comparison = merge_stage_comparison_tables(summary_1st, summary_2nd, ["split", "region"], metric_cols)
 
     atomic_group_cols = [
         c
         for c in ("split", "subject", "recipe", "element")
         if c in atomic_sum_1st.columns and c in atomic_sum_2nd.columns
     ]
-    atomic_cols = [
-        c
-        for c in ("mae", "base_mae")
-        if c in atomic_sum_1st.columns and c in atomic_sum_2nd.columns
-    ]
-    atomic_comparison = merge_stage_comparison_tables(
-        atomic_sum_1st, atomic_sum_2nd, atomic_group_cols, atomic_cols
-    )
+    atomic_cols = [c for c in ("mae", "base_mae") if c in atomic_sum_1st.columns and c in atomic_sum_2nd.columns]
+    atomic_comparison = merge_stage_comparison_tables(atomic_sum_1st, atomic_sum_2nd, atomic_group_cols, atomic_cols)
     return spectral_comparison, atomic_comparison
 
 
@@ -658,26 +518,16 @@ def evaluate_second_stage_comparison(
     eval_1st = rebind_bundle_split_column(bundle_pred_1st, "split_2nd_model")
     eval_2nd = rebind_bundle_split_column(bundle_pred_2nd, "split_2nd_model")
 
-    _, summary_1st = calculate_prediction_metrics(
-        eval_target, eval_1st, config=report_cfg
-    )
-    df_metrics_2nd, summary_2nd = calculate_prediction_metrics(
+    _, summary_1st = calculate_prediction_metrics(eval_target, eval_1st, config=report_cfg)
+    df_metrics_2nd, summary_2nd = calculate_prediction_metrics(eval_target, eval_2nd, config=report_cfg)
+
+    _, atomic_sum_1st = calculate_atomic_percentage_split_statistics(eval_target, eval_1st, config=report_cfg)
+    df_ap_samples_2nd, atomic_sum_2nd = calculate_atomic_percentage_split_statistics(
         eval_target, eval_2nd, config=report_cfg
     )
 
-    _, atomic_sum_1st = calculate_atomic_percentage_split_statistics(
-        eval_target, eval_1st, config=report_cfg
-    )
-    df_ap_samples_2nd, atomic_sum_2nd = (
-        calculate_atomic_percentage_split_statistics(
-            eval_target, eval_2nd, config=report_cfg
-        )
-    )
-
-    spectral_comparison, atomic_comparison = (
-        build_second_stage_comparison_tables(
-            summary_1st, summary_2nd, atomic_sum_1st, atomic_sum_2nd
-        )
+    spectral_comparison, atomic_comparison = build_second_stage_comparison_tables(
+        summary_1st, summary_2nd, atomic_sum_1st, atomic_sum_2nd
     )
     return {
         "prediction_metrics_2nd_model": df_metrics_2nd,
@@ -687,6 +537,46 @@ def evaluate_second_stage_comparison(
         "spectral_comparison_2nd_model": spectral_comparison,
         "atomic_comparison_2nd_model": atomic_comparison,
     }
+
+
+def _scale_stage10_for_stage11(stage10_pred: SpectralDataBundle, rms: float) -> SpectralDataBundle:
+    """Scale active Stage 11 rows of Stage 10 predictions by 1/rms, failing on split=='none' overlap."""
+    ary_1st_std = stage10_pred.ary_intensity.astype(np.float32, copy=True)
+    df_1st = stage10_pred.df_meta
+    if "split_2nd_model" in df_1st.columns:
+        active_mask = df_1st["split_2nd_model"].isin(("train", "val", "test"))
+        if "split" in df_1st.columns:
+            mismatch = active_mask & (~df_1st["split"].isin(("train", "val", "test")))
+            if bool(mismatch.any()):
+                n_bad = int(mismatch.sum())
+                raise ValueError(
+                    f"Stage 11 standardization found {n_bad} row(s) with "
+                    "split_2nd_model in ('train', 'val', 'test') and split not in "
+                    "('train', 'val', 'test'). Exclude unpaired split=='none' rows "
+                    "from split_2nd_model when standardization is enabled."
+                )
+        active_idx = df_1st.loc[active_mask, "spectrum_index"].to_numpy(dtype=int)
+        if active_idx.size > 0:
+            ary_1st_std[active_idx] /= np.float32(rms)
+    else:
+        ary_1st_std /= np.float32(rms)
+    return SpectralDataBundle(ary_1st_std, stage10_pred.ary_energy, stage10_pred.df_meta).validate()
+
+
+def _restore_none_split_rows(
+    bundle_pred_2nd: SpectralDataBundle,
+    stage10_pred: SpectralDataBundle,
+) -> SpectralDataBundle:
+    """Preserve exact Stage 10 intensities on split_2nd_model == 'none' rows."""
+    df_2nd = bundle_pred_2nd.df_meta
+    if "split_2nd_model" not in df_2nd.columns:
+        return bundle_pred_2nd
+    none_idx = df_2nd.loc[df_2nd["split_2nd_model"] == "none", "spectrum_index"].to_numpy(dtype=int)
+    if none_idx.size == 0:
+        return bundle_pred_2nd
+    ary_fixed = bundle_pred_2nd.ary_intensity.copy()
+    ary_fixed[none_idx] = stage10_pred.ary_intensity[none_idx]
+    return SpectralDataBundle(ary_fixed, bundle_pred_2nd.ary_energy, df_2nd).validate()
 
 
 def run_stage11_residual_correction(
@@ -700,16 +590,17 @@ def run_stage11_residual_correction(
         return Stage11ResidualSummary(enabled=False)
 
     print("\n=== Stage 11: 2nd-Stage Residual Correction Modeling ===")
-    datasets_2nd = build_second_stage_datasets(
-        stage5.bundle_normalized, stage10_pred, config=sec_cfg
+    use_std = bool(stage5.standardization.enabled)
+    target_bundle = stage5.bundle_standardized if use_std else stage5.bundle_normalized
+    pred_1st_model_in = (
+        _scale_stage10_for_stage11(stage10_pred, float(stage5.standardization.rms)) if use_std else stage10_pred
     )
+
+    datasets_2nd = build_second_stage_datasets(target_bundle, pred_1st_model_in, config=sec_cfg)
     for grp_name, ds_b in datasets_2nd.items():
         n_val = len(ds_b.dataset_val) if ds_b.dataset_val is not None else 0
         n_test = len(ds_b.dataset_test) if ds_b.dataset_test is not None else 0
-        print(
-            f"  [2nd:{grp_name}] train={len(ds_b.dataset_train)}, "
-            f"val={n_val}, test={n_test}"
-        )
+        print(f"  [2nd:{grp_name}] train={len(ds_b.dataset_train)}, val={n_val}, test={n_test}")
     criterion_2nd = SpectralLoss(config=sec_cfg["cost"])
     results_2nd = train_second_stage_models(
         datasets_2nd,
@@ -724,17 +615,23 @@ def run_stage11_residual_correction(
         **sec_cfg["prediction"],
         "film_config": resolved_film_cfg,
         "trained_regions": results_2nd.trained_regions,
-        "bundle_target": stage5.bundle_normalized,
+        "bundle_target": target_bundle,
     }
-    bundle_pred_2nd, _ = predict_second_stage_spectra(
+    bundle_pred_2nd_model, _ = predict_second_stage_spectra(
         results_2nd.models,
-        stage10_pred,
+        pred_1st_model_in,
         config=pred_2nd_cfg,
         encoding_spec=stage5.encoding_spec,
     )
-    bundle_pred_2nd = populate_bundle_quantification_columns(
-        bundle_pred_2nd, sec_cfg["quantification"], tier="active"
+    bundle_pred_2nd = (
+        _restore_none_split_rows(
+            restore_prediction_standardization(bundle_pred_2nd_model, stage5.standardization),
+            stage10_pred,
+        )
+        if use_std
+        else bundle_pred_2nd_model
     )
+    bundle_pred_2nd = populate_bundle_quantification_columns(bundle_pred_2nd, sec_cfg["quantification"], tier="active")
     validate_stage_transition(
         "stage_11_residual_prediction",
         stage10_pred.df_meta.columns,

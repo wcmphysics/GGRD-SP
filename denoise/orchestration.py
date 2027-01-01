@@ -49,6 +49,7 @@ from schemas.contracts import (
     VisualizationInputs,
 )
 from schemas.denoise import DenoiseConfig, NoiseAnalysisConfig
+from schemas.protocols import FilterBatchResult
 from schemas.reporting import PlotMode, is_plot_active
 from schemas.stage_contracts import (
     thaw_config_copy,
@@ -82,6 +83,49 @@ _NEW_META_COLUMNS: tuple[str, ...] = (
 )
 
 
+class _RegisteredSpectralFilter:
+    """Adapter wrapping a Stage 4 batch filter function as a SpectralFilter."""
+
+    def __init__(self, name: str, resolver: Any, runner: Any) -> None:
+        """Store filter identifier, config resolver, and batch runner."""
+        self.name = name
+        self._resolver = resolver
+        self._runner = runner
+
+    def resolve_config(self, raw_cfg: Mapping[str, Any]) -> Any:
+        """Validate and resolve filter-specific configuration."""
+        return self._resolver(dict(raw_cfg))
+
+    def filter_batch(
+        self,
+        intensities_2d: np.ndarray,
+        energies_2d: np.ndarray,
+        df_meta: pd.DataFrame,
+        cfg: Any,
+    ) -> FilterBatchResult:
+        """Execute batch filter and wrap output in FilterBatchResult."""
+        metas = df_meta.to_dict("records")
+        denoised, _conf, summary = self._runner(intensities_2d, energies_2d, metas, cfg)
+        return FilterBatchResult(
+            intensities_denoised=denoised,
+            noise_sigma=summary[:, 0],
+            snr=summary[:, 1],
+            lengthscale=summary[:, 2],
+        )
+
+
+SPECTRAL_FILTER_REGISTRY: dict[str, _RegisteredSpectralFilter] = {}
+
+
+def register_spectral_filter(name: str, resolver: Any, runner: Any) -> None:
+    """Register one Stage 4 filter implementation by method name."""
+    SPECTRAL_FILTER_REGISTRY[name] = _RegisteredSpectralFilter(name=name, resolver=resolver, runner=runner)
+
+
+for _fname in _BATCH_DENOISE_REGISTRY:
+    register_spectral_filter(_fname, _METHOD_RESOLVERS[_fname], _BATCH_DENOISE_REGISTRY[_fname])
+
+
 def get_default_noise_analysis_config() -> dict[str, Any]:
     """Return default configuration for ``perform_spectral_noise_analysis``.
 
@@ -105,9 +149,7 @@ def get_default_noise_analysis_config() -> dict[str, Any]:
     }
 
 
-def _normalize_lowercase_keys(
-    cfg: dict[str, Any], keys: tuple[str, ...]
-) -> None:
+def _normalize_lowercase_keys(cfg: dict[str, Any], keys: tuple[str, ...]) -> None:
     """Lowercase string values for case-insensitive enum config keys."""
     for key in keys:
         if key in cfg and isinstance(cfg[key], str):
@@ -126,9 +168,7 @@ def _resolve_noise_analysis_config(
         if sub_method in user_cfg:
             sub_dict = user_cfg.pop(sub_method)
             if not isinstance(sub_dict, dict):
-                raise ValueError(
-                    f"'{sub_method}' config must be a dict, got {sub_dict!r}."
-                )
+                raise ValueError(f"'{sub_method}' config must be a dict, got {sub_dict!r}.")
             cfg[sub_method] = _METHOD_RESOLVERS[sub_method](sub_dict)
 
     merged = {**cfg, **user_cfg}
@@ -158,9 +198,7 @@ def _analyse_chunk_by_method(
     return runner(intensities, energies, metas, sub_cfg)
 
 
-def _build_noise_chunks(
-    n_rows: int, batch_size: int, workers: int
-) -> list[tuple[int, int]]:
+def _build_noise_chunks(n_rows: int, batch_size: int, workers: int) -> list[tuple[int, int]]:
     """Compute (start, stop) chunk ranges for noise analysis dispatch."""
     if batch_size > 1:
         chunk_size = batch_size
@@ -168,10 +206,7 @@ def _build_noise_chunks(
         chunk_size = math.ceil(n_rows / (workers * 4))
     else:
         chunk_size = 1
-    return [
-        (start, min(start + chunk_size, n_rows))
-        for start in range(0, n_rows, chunk_size)
-    ]
+    return [(start, min(start + chunk_size, n_rows)) for start in range(0, n_rows, chunk_size)]
 
 
 def _build_length_grouped_chunks(
@@ -201,12 +236,8 @@ def _execute_noise_analysis_chunks(
     summary = np.empty((n_rows, 3), dtype=np.float64)
     metas = selected.to_dict("records")
     workers = cfg["num_workers"]
-    row_lengths = resolve_row_valid_lengths(
-        selected, ary_intensity, spectrum_indices
-    )
-    chunks = _build_length_grouped_chunks(
-        row_lengths, cfg["batch_size"], workers
-    )
+    row_lengths = resolve_row_valid_lengths(selected, ary_intensity, spectrum_indices)
+    chunks = _build_length_grouped_chunks(row_lengths, cfg["batch_size"], workers)
 
     def chunk_args(positions: np.ndarray, length_int: int) -> tuple[Any, ...]:
         rows = spectrum_indices[positions]
@@ -223,21 +254,14 @@ def _execute_noise_analysis_chunks(
     with tqdm(total=n_rows, desc=desc, disable=not cfg["show_progress"]) as bar:
         if workers <= 1:
             for positions, length_int in chunks:
-                sig, noise, sum_m = _analyse_chunk_by_method(
-                    *chunk_args(positions, length_int)
-                )
+                sig, noise, sum_m = _analyse_chunk_by_method(*chunk_args(positions, length_int))
                 ary_signal[positions, :length_int] = sig
                 ary_noise[positions, :length_int] = noise
                 summary[positions] = sum_m
                 bar.update(len(positions))
             return ary_signal, ary_noise, summary
-        with ProcessPoolExecutor(
-            max_workers=workers, initializer=_init_worker
-        ) as pool:
-            futures = {
-                pool.submit(_analyse_chunk_by_method, *chunk_args(*c)): c
-                for c in chunks
-            }
+        with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker) as pool:
+            futures = {pool.submit(_analyse_chunk_by_method, *chunk_args(*c)): c for c in chunks}
             try:
                 for future in as_completed(futures):
                     positions, length_int = futures[future]
@@ -283,34 +307,23 @@ def perform_spectral_noise_analysis(
         )
     selected = select_spectra(df_meta, cfg)
     spectrum_indices = selected["spectrum_index"].to_numpy()
-    if (
-        spectrum_indices.min() < 0
-        or spectrum_indices.max() >= ary_intensity.shape[0]
-    ):
+    if spectrum_indices.min() < 0 or spectrum_indices.max() >= ary_intensity.shape[0]:
         raise ValueError(
             f"spectrum_index range [{spectrum_indices.min()}, "
             f"{spectrum_indices.max()}] is outside the arrays "
             f"({ary_intensity.shape[0]} rows)."
         )
 
-    ary_signal, ary_noise, summary = _execute_noise_analysis_chunks(
-        ary_intensity, ary_energy, selected, cfg
-    )
+    ary_signal, ary_noise, summary = _execute_noise_analysis_chunks(ary_intensity, ary_energy, selected, cfg)
     df_out = df_meta.copy()
-    df_out["noise_analysis_index"] = pd.array(
-        [pd.NA] * len(df_out), dtype="Int64"
-    )
+    df_out["noise_analysis_index"] = pd.array([pd.NA] * len(df_out), dtype="Int64")
     for column in _NEW_META_COLUMNS[1:]:
         df_out[column] = np.nan
     df_out.loc[selected.index, "noise_analysis_index"] = np.arange(len(selected))
     for column, values in zip(_NEW_META_COLUMNS[1:], summary.T, strict=True):
         df_out.loc[selected.index, column] = values
-    bundle_out = SpectralDataBundle(
-        ary_intensity, ary_energy, df_out
-    ).validate()
-    return NoiseAnalysisResult(
-        bundle=bundle_out, ary_signal=ary_signal, ary_noise=ary_noise
-    )
+    bundle_out = SpectralDataBundle(ary_intensity, ary_energy, df_out).validate()
+    return NoiseAnalysisResult(bundle=bundle_out, ary_signal=ary_signal, ary_noise=ary_noise)
 
 
 def get_default_denoise_config() -> dict[str, Any]:
@@ -362,16 +375,12 @@ def get_default_denoise_config() -> dict[str, Any]:
     }
 
 
-def _resolve_denoise_subconfigs(
-    user_cfg: dict[str, Any], cfg: dict[str, Any]
-) -> None:
+def _resolve_denoise_subconfigs(user_cfg: dict[str, Any], cfg: dict[str, Any]) -> None:
     """Resolve method-specific sub-configs inheriting shared SNR settings."""
     for sub_name, resolver in _METHOD_RESOLVERS.items():
         sub_val = user_cfg.pop(sub_name, None)
         if sub_val is not None and not isinstance(sub_val, dict):
-            raise ValueError(
-                f"'{sub_name}' config must be a dict, got {sub_val!r}."
-            )
+            raise ValueError(f"'{sub_name}' config must be a dict, got {sub_val!r}.")
         merged_sub = dict(sub_val) if sub_val is not None else {}
         for shared_key in ("snr_definition", "confidence_z"):
             if shared_key in user_cfg and shared_key not in merged_sub:
@@ -400,9 +409,7 @@ def _merge_region_method_override(
 ) -> None:
     """Merge per-region override dict into base_method_cfg (GP-aware)."""
     if not isinstance(override, dict):
-        raise ValueError(
-            f"region_configs[{region!r}][{method!r}] must be a dict."
-        )
+        raise ValueError(f"region_configs[{region!r}][{method!r}] must be a dict.")
     if method != "gp":
         base_method_cfg.update(override)
         return
@@ -426,9 +433,7 @@ def _resolve_region_denoise_spec(
     method = str(reg_override.get("method", cfg["method"])).lower()
     base_method_cfg = copy.deepcopy(cfg[method])
     if method in reg_override:
-        _merge_region_method_override(
-            base_method_cfg, reg_override[method], method, region
-        )
+        _merge_region_method_override(base_method_cfg, reg_override[method], method, region)
     base_method_cfg.setdefault("snr_definition", cfg["snr_definition"])
     base_method_cfg.setdefault("confidence_z", cfg["confidence_z"])
     return method, _METHOD_RESOLVERS[method](base_method_cfg)
@@ -446,19 +451,13 @@ def _denoise_single_region_group(
     method, method_cfg = _resolve_region_denoise_spec(region_name, cfg)
     reg_indices = df_region["spectrum_index"].to_numpy(dtype=int)
     reg_metas = df_region.to_dict("records")
-    row_lengths = resolve_row_valid_lengths(
-        df_region, ary_intensity_raw, reg_indices
-    )
+    row_lengths = resolve_row_valid_lengths(df_region, ary_intensity_raw, reg_indices)
     runner = _BATCH_DENOISE_REGISTRY[method]
     batch_sz = int(method_cfg.get("batch_size", 0)) if method == "gp" else 0
     for length in np.unique(row_lengths):
         length_int = int(length)
         positions = np.flatnonzero(row_lengths == length_int)
-        step = (
-            batch_sz
-            if (batch_sz > 0 and len(positions) > batch_sz)
-            else len(positions)
-        )
+        step = batch_sz if (batch_sz > 0 and len(positions) > batch_sz) else len(positions)
         for start in range(0, len(positions), step):
             sub_pos = positions[start : start + step]
             chunk_idx = reg_indices[sub_pos]
@@ -469,9 +468,7 @@ def _denoise_single_region_group(
                 sub_metas,
                 method_cfg,
             )
-            ary_intensity_out[chunk_idx, :length_int] = denoised_chunk.astype(
-                ary_intensity_out.dtype
-            )
+            ary_intensity_out[chunk_idx, :length_int] = denoised_chunk.astype(ary_intensity_out.dtype)
 
 
 def denoise_regional_spectra(
@@ -495,15 +492,13 @@ def denoise_regional_spectra(
             f"{ary_energy.shape} must be 2D arrays of the same shape."
         )
 
-    ary_non_denoised = copy.deepcopy(ary_intensity)
-    ary_denoised = copy.deepcopy(ary_intensity)
+    ary_non_denoised = ary_intensity.copy()
+    ary_denoised = ary_intensity.copy()
     selected = select_denoise_rows(df_meta, cfg)
     if selected.empty:
         b_raw = SpectralDataBundle(ary_non_denoised, ary_energy, df_meta).validate()
         b_den = SpectralDataBundle(ary_denoised, ary_energy, df_meta).validate()
-        b_act = SpectralDataBundle(
-            copy.deepcopy(ary_non_denoised), ary_energy, df_meta
-        ).validate()
+        b_act = SpectralDataBundle(ary_non_denoised.copy(), ary_energy, df_meta).validate()
         return DenoiseResult(
             bundle_active=b_act,
             bundle_non_denoised=b_raw,
@@ -511,10 +506,7 @@ def denoise_regional_spectra(
         )
 
     spectrum_indices = selected["spectrum_index"].to_numpy()
-    if (
-        spectrum_indices.min() < 0
-        or spectrum_indices.max() >= ary_intensity.shape[0]
-    ):
+    if spectrum_indices.min() < 0 or spectrum_indices.max() >= ary_intensity.shape[0]:
         raise ValueError(
             f"spectrum_index range [{spectrum_indices.min()}, "
             f"{spectrum_indices.max()}] is outside the arrays "
@@ -532,19 +524,11 @@ def denoise_regional_spectra(
             cfg,
         )
 
-    ary_active = copy.deepcopy(
-        ary_denoised if cfg["apply_denoise"] else ary_non_denoised
-    )
+    ary_active = (ary_denoised if cfg["apply_denoise"] else ary_non_denoised).copy()
     return DenoiseResult(
-        bundle_active=SpectralDataBundle(
-            ary_active, ary_energy, df_meta
-        ).validate(),
-        bundle_non_denoised=SpectralDataBundle(
-            ary_non_denoised, ary_energy, df_meta
-        ).validate(),
-        bundle_denoised=SpectralDataBundle(
-            ary_denoised, ary_energy, df_meta
-        ).validate(),
+        bundle_active=SpectralDataBundle(ary_active, ary_energy, df_meta).validate(),
+        bundle_non_denoised=SpectralDataBundle(ary_non_denoised, ary_energy, df_meta).validate(),
+        bundle_denoised=SpectralDataBundle(ary_denoised, ary_energy, df_meta).validate(),
     )
 
 
@@ -555,40 +539,45 @@ def run_stage4_noise_and_denoise(
     denoise_config: Mapping[str, Any],
     quantification_config: Mapping[str, Any],
 ) -> Stage4NoiseDenoiseSummary:
-    """Execute Stage 4a noise analysis and strictly gated Stage 4b denoise."""
+    """Execute gated Stage 4a noise analysis and gated Stage 4b denoise."""
     print("\n=== Stage 4: Noise Analysis & Regional De-noising ===")
     noise_cfg = thaw_config_copy(noise_config)
     den_cfg = thaw_config_copy(denoise_config)
     quant_cfg = thaw_config_copy(quantification_config)
 
-    seed_random_generators(noise_cfg.get("seed"))
-    noise_res = perform_spectral_noise_analysis(bundle_in, noise_cfg)
-    validate_stage_transition(
-        "stage_4a_noise_analysis",
-        bundle_in.df_meta.columns,
-        noise_res.bundle.df_meta.columns,
-    )
-    print(
-        f"Analysed {noise_res.ary_signal.shape[0]} regional spectra; "
-        f"mean noise sigma={noise_res.bundle.df_meta['gp_noise_sigma'].mean():.4g}, "
-        f"mean SNR={noise_res.bundle.df_meta['gp_snr'].mean():.4g}"
-    )
+    apply_noise = bool(noise_cfg.get("apply_noise_analysis", True))
+    noise_res: NoiseAnalysisResult | None = None
+    active_in = bundle_in
+    if apply_noise:
+        seed_random_generators(noise_cfg.get("seed"))
+        noise_res = perform_spectral_noise_analysis(bundle_in, noise_cfg)
+        validate_stage_transition(
+            "stage_4a_noise_analysis",
+            bundle_in.df_meta.columns,
+            noise_res.bundle.df_meta.columns,
+        )
+        print(
+            f"Analysed {noise_res.ary_signal.shape[0]} regional spectra; "
+            f"mean noise sigma={noise_res.bundle.df_meta['gp_noise_sigma'].mean():.4g}, "
+            f"mean SNR={noise_res.bundle.df_meta['gp_snr'].mean():.4g}"
+        )
+        active_in = noise_res.bundle
+    else:
+        print("Skipping spectral noise analysis (apply_noise_analysis=False).")
 
     apply_denoise = bool(den_cfg["apply_denoise"])
     if not apply_denoise:
         print("Skipping regional de-noising (apply_denoise=False).")
         return Stage4NoiseDenoiseSummary(
-            bundle_active=noise_res.bundle,
+            bundle_active=active_in,
             noise_res=noise_res,
             denoise_res=None,
             df_denoise_atomic_samples=pd.DataFrame(),
             df_denoise_atomic_summary=pd.DataFrame(),
         )
 
-    denoise_res = denoise_regional_spectra(noise_res.bundle, den_cfg)
-    selected_den = select_denoise_rows(
-        denoise_res.bundle_denoised.df_meta, den_cfg
-    )
+    denoise_res = denoise_regional_spectra(active_in, den_cfg)
+    selected_den = select_denoise_rows(denoise_res.bundle_denoised.df_meta, den_cfg)
     modified_mask = np.asarray(
         denoise_res.bundle_denoised.df_meta.index.isin(selected_den.index),
         dtype=bool,
@@ -603,7 +592,7 @@ def run_stage4_noise_and_denoise(
     )
     validate_stage_transition(
         "stage_4b_denoise",
-        noise_res.bundle.df_meta.columns,
+        active_in.df_meta.columns,
         bundle_denoised_q.df_meta.columns,
     )
     bundle_active = SpectralDataBundle(
@@ -621,10 +610,7 @@ def run_stage4_noise_and_denoise(
         denoise_res.bundle_denoised,
         den_cfg,
     )
-    print(
-        f"Denoised regions={den_cfg['regions']} "
-        f"(method={den_cfg['method']}, apply_denoise={apply_denoise})"
-    )
+    print(f"Denoised regions={den_cfg['regions']} (method={den_cfg['method']}, apply_denoise={apply_denoise})")
     if not df_den_summary.empty:
         print(
             "\nDenoised vs. Non-Denoised Atomic % Comparison:\n",
@@ -652,9 +638,9 @@ def prepare_stage14_denoise_payloads(
     """Populate Stage 14 denoise plot payloads and warn if denoise disabled."""
     if not plots_active:
         return
-    wants_raw_vs_den = is_plot_active(
-        plots_cfg["denoise_spectrum_comparison"]
-    ) or is_plot_active(plots_cfg["denoise_atomic_percentage_mae"])
+    wants_raw_vs_den = is_plot_active(plots_cfg["denoise_spectrum_comparison"]) or is_plot_active(
+        plots_cfg["denoise_atomic_percentage_mae"]
+    )
     if not apply_denoise and wants_raw_vs_den:
         warnings.warn(
             "apply_denoise is False while raw-vs-denoised plot toggle(s) are "
@@ -664,24 +650,20 @@ def prepare_stage14_denoise_payloads(
         )
     if is_plot_active(plots_cfg["gp_hyperparameter_convergence"]):
         base_noise_cfg = thaw_config_copy(noise_analysis_config or {})
-        gp_conv_cfg = {**base_noise_cfg, "die": die, "regions": None}
-        viz_inputs.gp_hyperparameter_convergence = (
-            compute_gp_hyperparameter_convergence_data(
+        if not bool(base_noise_cfg.get("apply_noise_analysis", True)):
+            warnings.warn(
+                "apply_noise_analysis is False while "
+                "gp_hyperparameter_convergence plot toggle is active; "
+                "skipping GP convergence trace.",
+                UserWarning,
+                stacklevel=2,
+            )
+        else:
+            gp_conv_cfg = {**base_noise_cfg, "die": die, "regions": None}
+            viz_inputs.gp_hyperparameter_convergence = compute_gp_hyperparameter_convergence_data(
                 viz_inputs.data_original,
                 config=gp_conv_cfg,
             )
-        )
-    comp_cfg = (
-        thaw_config_copy(denoise_comparison_config)
-        if denoise_comparison_config
-        else None
-    )
-    if (
-        is_plot_active(plots_cfg["denoise_comparison"])
-        and isinstance(comp_cfg, dict)
-        and comp_cfg
-    ):
-        viz_inputs.denoise_comparison = compute_denoise_comparison_data(
-            viz_inputs.data_original, comp_cfg
-        )
-
+    comp_cfg = thaw_config_copy(denoise_comparison_config) if denoise_comparison_config else None
+    if is_plot_active(plots_cfg["denoise_comparison"]) and isinstance(comp_cfg, dict) and comp_cfg:
+        viz_inputs.denoise_comparison = compute_denoise_comparison_data(viz_inputs.data_original, comp_cfg)

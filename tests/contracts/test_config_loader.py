@@ -72,10 +72,23 @@ class TestConfigLoader(unittest.TestCase):
         """Verify config.yaml loads with all required stages and isolated film copies."""
         cfg = self.base_cfg
         for stage in (
-            "global", "data_generation", "pairing", "normalization",
-            "standardization", "splitting", "gp_flux", "dataset", "cost",
-            "noise_analysis", "denoise", "noise_plot", "film", "bayesian_opt",
-            "training", "prediction", "metrics_report",
+            "global",
+            "data_generation",
+            "pairing",
+            "normalization",
+            "standardization",
+            "splitting",
+            "gp_flux",
+            "dataset",
+            "cost",
+            "noise_analysis",
+            "denoise",
+            "noise_plot",
+            "film",
+            "bayesian_opt",
+            "training",
+            "prediction",
+            "metrics_report",
         ):
             self.assertIn(stage, cfg)
         self.assertEqual(cfg["pairing"]["source_tool"], cfg["global"]["source_tool"])
@@ -90,9 +103,13 @@ class TestConfigLoader(unittest.TestCase):
         """Verify global defaults propagate and explicit overrides persist."""
         raw_cfg = {
             "global": {
-                "source_tool": "ToolA", "target_tool": "ToolB",
-                "model_type": "unet", "use_sliding_window": True,
-                "use_film": True, "unified_model": False, "example_region": "Ti2p",
+                "source_tool": "ToolA",
+                "target_tool": "ToolB",
+                "model_type": "unet",
+                "use_sliding_window": True,
+                "use_film": True,
+                "unified_model": False,
+                "example_region": "Ti2p",
             },
             "data_generation": {
                 "subjects": {"TiAlC": {"regions": ["Ti2p", "O1s"]}},
@@ -124,15 +141,17 @@ class TestConfigLoader(unittest.TestCase):
         """Forward nondefault quantification settings and preserve overrides."""
         raw = copy.deepcopy(self.base_raw)
         raw["global"]["subject"] = "PMG_QC"
-        raw["quantification"].update({
-            "default_endpoint_strategy": "direct",
-            "default_endpoint_average_ev": 0.5,
-            "max_iter": 7,
-            "tol": 0.02,
-            "region_endpoint_config": {
-                "Ti2p": {"strategy": "direct", "energy_endpoints": [450, 470]},
-            },
-        })
+        raw["quantification"].update(
+            {
+                "default_endpoint_strategy": "direct",
+                "default_endpoint_average_ev": 0.5,
+                "max_iter": 7,
+                "tol": 0.02,
+                "region_endpoint_config": {
+                    "Ti2p": {"strategy": "direct", "energy_endpoints": [450, 470]},
+                },
+            }
+        )
         resolved = resolve_pipeline_config(raw)
         self.assertEqual(
             resolved["metrics_report"]["quantification_config"],
@@ -223,17 +242,13 @@ class TestConfigLoader(unittest.TestCase):
                     expected,
                 )
         with self.assertRaises(FileNotFoundError):
-            resolve_experiment_path(
-                "experiments/pmg_pmg_e.yaml", cli_args=["--experiment", "nonexistent_exp"]
-            )
+            resolve_experiment_path("experiments/pmg_pmg_e.yaml", cli_args=["--experiment", "nonexistent_exp"])
 
     def test_standalone_temp_yaml_does_not_backfill_base_config(self) -> None:
         """Temp YAML outside experiments/ must not silently load base config."""
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir) / "incomplete.yaml"
-            tmp_path.write_text(
-                yaml.safe_dump({"global": {"model_type": "1homo"}}), encoding="utf-8"
-            )
+            tmp_path.write_text(yaml.safe_dump({"global": {"model_type": "1homo"}}), encoding="utf-8")
             with self.assertRaises(ValidationError):
                 load_config(tmp_path, validate=True)
 
@@ -255,9 +270,7 @@ class TestConfigLoader(unittest.TestCase):
             "O",
         ]
         resolved = resolve_pipeline_config(raw_cfg)
-        self.assertEqual(
-            resolved["film"]["subject_elements"]["UNKNOWN_COHORT"], ["O", "Ti"]
-        )
+        self.assertEqual(resolved["film"]["subject_elements"]["UNKNOWN_COHORT"], ["O", "Ti"])
         self.assertIsNone(resolved["dataset"].get("regions"))
 
 
@@ -302,9 +315,7 @@ class TestConfigCliAndRunOutputs(unittest.TestCase):
             self.assertEqual(cfg["global"]["output_directory"], str(run_dir))
             self.assertEqual(cfg["bayesian_opt"]["output_directory"], str(run_dir))
             self.assertEqual(cfg["visualization"]["output_directory"], str(run_dir))
-            self.assertEqual(
-                cfg["denoise"]["denoise_comparison"]["output_directory"], str(run_dir)
-            )
+            self.assertEqual(cfg["denoise"]["denoise_comparison"]["output_directory"], str(run_dir))
 
             with patch("utility.run_output.subprocess.run") as mock_git:
                 mock_git.return_value.returncode = 0
@@ -318,9 +329,7 @@ class TestConfigCliAndRunOutputs(unittest.TestCase):
             self.assertEqual(loaded_snap["run_metadata"]["experiment"], "nmg")
             self.assertIn("version_label", loaded_snap["run_metadata"])
 
-            written = save_run_metric_tables(
-                run_dir, {"summary": pd.DataFrame([{"a": 1}]), "empty": pd.DataFrame()}
-            )
+            written = save_run_metric_tables(run_dir, {"summary": pd.DataFrame([{"a": 1}]), "empty": pd.DataFrame()})
             self.assertEqual([p.name for p in written], ["summary.csv"])
 
             with TeeTerminalLogger(run_dir / "terminal_output.log"):

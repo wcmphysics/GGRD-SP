@@ -4,6 +4,7 @@ Kept strictly independent of other ``models.*`` modules so every CNN
 architecture can import these helpers without introducing import cycles.
 """
 
+from collections import OrderedDict
 from collections.abc import Sequence
 
 import torch
@@ -12,10 +13,14 @@ import torch.nn.functional as F
 
 HaloBounds = tuple[torch.Tensor, torch.Tensor]
 
+_REFLECT_INDEX_CACHE_MAX = 256
+_REFLECT_INDEX_CACHE: OrderedDict[
+    tuple[int, int, str, tuple[int, ...], tuple[int, ...]],
+    tuple[torch.Tensor, torch.Tensor | None],
+] = OrderedDict()
 
-def resolve_effective_halo_radius(
-    model: nn.Module, use_context_halo: bool
-) -> int:
+
+def resolve_effective_halo_radius(model: nn.Module, use_context_halo: bool) -> int:
     """Return model context halo radius when enabled, else 0."""
     if not use_context_halo:
         return 0
@@ -40,10 +45,7 @@ def unwrap_conv1d(conv_module: nn.Module) -> nn.Conv1d:
         for child in conv_module:
             if isinstance(child, nn.Conv1d):
                 return child
-    raise TypeError(
-        "Expected nn.Conv1d or nn.Sequential containing nn.Conv1d, "
-        f"got {type(conv_module).__name__}."
-    )
+    raise TypeError(f"Expected nn.Conv1d or nn.Sequential containing nn.Conv1d, got {type(conv_module).__name__}.")
 
 
 def extract_batched_halo_patches(
@@ -60,78 +62,77 @@ def extract_batched_halo_patches(
     boundary reflection or zeros.
     """
     n_samples, n_channels, seq_len = x_dev.shape
-    starts = torch.tensor(
-        list(start_indices), dtype=torch.long, device=x_dev.device
-    )
-    offsets = torch.arange(
-        -halo, window_size + halo, dtype=torch.long, device=x_dev.device
-    )
+    starts = torch.tensor(list(start_indices), dtype=torch.long, device=x_dev.device)
+    offsets = torch.arange(-halo, window_size + halo, dtype=torch.long, device=x_dev.device)
     idx = (starts.unsqueeze(1) + offsets.unsqueeze(0)).clamp(0, seq_len - 1)
-    gathered = x_dev[:, :, idx.reshape(-1)].view(
-        n_samples, n_channels, len(start_indices), window_size + 2 * halo
-    )
-    patches = gathered.permute(0, 2, 1, 3).reshape(
-        n_samples * len(start_indices), n_channels, window_size + 2 * halo
-    )
+    gathered = x_dev[:, :, idx.reshape(-1)].view(n_samples, n_channels, len(start_indices), window_size + 2 * halo)
+    patches = gathered.permute(0, 2, 1, 3).reshape(n_samples * len(start_indices), n_channels, window_size + 2 * halo)
     b_left = (halo - starts).repeat(n_samples)
     b_right = (halo + (seq_len - 1) - starts).repeat(n_samples)
     return patches, (b_left, b_right)
 
 
-def _fill_left_boundary(
-    out: torch.Tensor,
-    src: torch.Tensor,
-    bl_int: int,
+def _build_reflect_gather_map(
+    seq_len: int,
     pad: int,
-    br_t: torch.Tensor,
-    mask: torch.Tensor,
     padding_mode: str,
-) -> None:
-    """Populate out-of-range slots strictly to the left of true index ``bl``."""
-    k = min(pad, bl_int)
-    if k <= 0:
-        return
-    if padding_mode != "reflect":
-        out[mask, :, bl_int - k : bl_int] = 0.0
-        return
-    seq_len = src.shape[-1]
-    can_reflect = (bl_int + k < seq_len) & ((br_t - bl_int) >= pad)
-    ref_mask = mask & can_reflect
-    zero_mask = mask & (~can_reflect)
-    if bool(ref_mask.any()):
-        out[ref_mask, :, bl_int - k : bl_int] = src[
-            ref_mask, :, bl_int + 1 : bl_int + 1 + k
-        ].flip(-1)
-    if bool(zero_mask.any()):
-        out[zero_mask, :, bl_int - k : bl_int] = 0.0
+    b_left_vals: tuple[int, ...],
+    b_right_vals: tuple[int, ...],
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Build cached (index_map, valid_mask) for vectorized boundary padding."""
+    cache_key = (seq_len, pad, padding_mode, b_left_vals, b_right_vals)
+    if device.type == "cpu":
+        cached = _REFLECT_INDEX_CACHE.get(cache_key)
+        if cached is not None:
+            _REFLECT_INDEX_CACHE.move_to_end(cache_key)
+            return cached
 
+    # Disable inference_mode so cached tensors stay valid for autograd training.
+    with torch.inference_mode(False), torch.no_grad():
+        n_batch = len(b_left_vals)
+        base = torch.arange(seq_len, dtype=torch.long, device=device).unsqueeze(0).expand(n_batch, seq_len)
+        b_left = torch.tensor(b_left_vals, dtype=torch.long, device=device).unsqueeze(1)
+        b_right = torch.tensor(b_right_vals, dtype=torch.long, device=device).unsqueeze(1)
+        idx = base.clone()
+        zero_mask = torch.zeros((n_batch, seq_len), dtype=torch.bool, device=device)
 
-def _fill_right_boundary(
-    out: torch.Tensor,
-    src: torch.Tensor,
-    br_int: int,
-    pad: int,
-    bl_t: torch.Tensor,
-    mask: torch.Tensor,
-    padding_mode: str,
-) -> None:
-    """Populate out-of-range slots strictly to the right of index ``br``."""
-    seq_len = src.shape[-1]
-    k = min(pad, seq_len - 1 - br_int)
-    if k <= 0:
-        return
-    if padding_mode != "reflect":
-        out[mask, :, br_int + 1 : br_int + 1 + k] = 0.0
-        return
-    can_reflect = (br_int - k >= 0) & ((br_int - bl_t) >= pad)
-    ref_mask = mask & can_reflect
-    zero_mask = mask & (~can_reflect)
-    if bool(ref_mask.any()):
-        out[ref_mask, :, br_int + 1 : br_int + 1 + k] = src[
-            ref_mask, :, br_int - k : br_int
-        ].flip(-1)
-    if bool(zero_mask.any()):
-        out[zero_mask, :, br_int + 1 : br_int + 1 + k] = 0.0
+        left_oob = (base < b_left) & (b_left > 0) & (b_left < seq_len)
+        left_in_pad = left_oob & (base >= (b_left - pad))
+        if bool(left_in_pad.any()):
+            if padding_mode != "reflect":
+                zero_mask |= left_in_pad
+            else:
+                ref_idx = 2 * b_left - base
+                k = torch.minimum(torch.full_like(b_left, pad), b_left)
+                can_ref = (b_left + k < seq_len) & ((b_right - b_left) >= pad)
+                use_ref = left_in_pad & can_ref
+                use_zero = left_in_pad & (~can_ref)
+                idx = torch.where(use_ref, ref_idx.clamp(0, seq_len - 1), idx)
+                zero_mask |= use_zero
+
+        right_oob = (base > b_right) & (b_right >= 0) & (b_right < seq_len - 1)
+        right_in_pad = right_oob & (base <= (b_right + pad))
+        if bool(right_in_pad.any()):
+            if padding_mode != "reflect":
+                zero_mask |= right_in_pad
+            else:
+                ref_idx = 2 * b_right - base
+                k = torch.minimum(torch.full_like(b_right, pad), seq_len - 1 - b_right)
+                can_ref = (b_right - k >= 0) & ((b_right - b_left) >= pad)
+                use_ref = right_in_pad & can_ref
+                use_zero = right_in_pad & (~can_ref)
+                idx = torch.where(use_ref, ref_idx.clamp(0, seq_len - 1), idx)
+                zero_mask |= use_zero
+
+        mask_out: torch.Tensor | None = zero_mask if bool(zero_mask.any()) else None
+    result = (idx, mask_out)
+    if device.type == "cpu":
+        _REFLECT_INDEX_CACHE[cache_key] = result
+        _REFLECT_INDEX_CACHE.move_to_end(cache_key)
+        while len(_REFLECT_INDEX_CACHE) > _REFLECT_INDEX_CACHE_MAX:
+            _REFLECT_INDEX_CACHE.popitem(last=False)
+    return result
 
 
 def enforce_true_boundary_padding(
@@ -140,7 +141,7 @@ def enforce_true_boundary_padding(
     bounds: HaloBounds,
     padding_mode: str,
 ) -> torch.Tensor:
-    """Overwrite slots outside true boundaries with reflect or zero padding."""
+    """Overwrite slots outside true boundaries via cached gather/mask maps."""
     if pad <= 0:
         return h
     b_left, b_right = bounds
@@ -150,21 +151,12 @@ def enforce_true_boundary_padding(
     if not bool(left_active.any()) and not bool(right_active.any()):
         return h
 
-    out = h.clone()
-    if bool(left_active.any()):
-        for bl_val in torch.unique(b_left[left_active]).tolist():
-            bl_int = int(bl_val)
-            mask = b_left == bl_val
-            _fill_left_boundary(
-                out, h, bl_int, pad, b_right, mask, padding_mode
-            )
-    if bool(right_active.any()):
-        for br_val in torch.unique(b_right[right_active]).tolist():
-            br_int = int(br_val)
-            mask = b_right == br_val
-            _fill_right_boundary(
-                out, h, br_int, pad, b_left, mask, padding_mode
-            )
+    b_left_vals = tuple(int(v) for v in b_left.detach().tolist())
+    b_right_vals = tuple(int(v) for v in b_right.detach().tolist())
+    idx_map, zero_mask = _build_reflect_gather_map(seq_len, pad, padding_mode, b_left_vals, b_right_vals, h.device)
+    out = torch.gather(h, 2, idx_map.unsqueeze(1).expand(-1, h.shape[1], -1))
+    if zero_mask is not None:
+        out = out.masked_fill(zero_mask.unsqueeze(1), 0.0)
     return out
 
 

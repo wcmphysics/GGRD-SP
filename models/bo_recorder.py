@@ -5,9 +5,12 @@ import json
 import math
 import os
 import re
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from schemas.protocols import TrialRecord
 
 
 def _sanitize_filename_token(value: str) -> str:
@@ -38,9 +41,7 @@ def _csv_cell_value(value: Any) -> str:
     return str(value)
 
 
-def _allocate_run_paths(
-    output_dir: Path, model_token: str, region_token: str
-) -> tuple[str, Path, Path]:
+def _allocate_run_paths(output_dir: Path, model_token: str, region_token: str) -> tuple[str, Path, Path]:
     """Allocate non-colliding BO JSON/CSV paths without filename timestamp."""
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     suffix_name = f"{model_token}_{region_token}"
@@ -74,28 +75,18 @@ class BayesianOptTrialRecorder:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.model_type = str(model_type)
         self.region = str(region)
-        self.fixed_parameters: dict[str, Any] = dict(
-            cfg.get("fixed_parameters") or {}
-        )
-        self.search_space: dict[str, list[Any]] = dict(
-            cfg.get("search_space") or {}
-        )
+        self.fixed_parameters: dict[str, Any] = dict(cfg.get("fixed_parameters") or {})
+        self.search_space: dict[str, list[Any]] = dict(cfg.get("search_space") or {})
         self.num_trials_requested = int(cfg.get("num_trials_requested", 0))
-        self.total_valid_combinations = int(
-            cfg.get("total_valid_combinations", 0)
-        )
+        self.total_valid_combinations = int(cfg.get("total_valid_combinations", 0))
         self.epochs_per_trial = int(cfg.get("epochs_per_trial", 0))
 
         # Allocate non-colliding timestamped output paths and state.
         model_tok = _sanitize_filename_token(self.model_type)
         region_tok = _sanitize_filename_token(self.region)
-        self.timestamp, self.json_path, self.csv_path = _allocate_run_paths(
-            self.output_dir, model_tok, region_tok
-        )
+        self.timestamp, self.json_path, self.csv_path = _allocate_run_paths(self.output_dir, model_tok, region_tok)
 
-        self.param_columns = sorted(
-            set(self.fixed_parameters.keys()) | set(self.search_space.keys())
-        )
+        self.param_columns = sorted(set(self.fixed_parameters.keys()) | set(self.search_space.keys()))
         self.trials: list[dict[str, Any]] = []
         self.status = "running"
         self.best_parameters: dict[str, Any] = dict(self.fixed_parameters)
@@ -106,6 +97,45 @@ class BayesianOptTrialRecorder:
         self._write_json()
         self._write_csv_header()
 
+    def on_search_start(self, meta: Mapping[str, Any]) -> None:
+        """TrialObserver hook invoked before the first BO trial executes."""
+        if "fixed_parameters" in meta:
+            self.fixed_parameters = dict(meta["fixed_parameters"])
+            self.best_parameters = dict(self.fixed_parameters)
+        if "search_space" in meta:
+            self.search_space = dict(meta["search_space"])
+        if "fixed_parameters" in meta or "search_space" in meta:
+            self.param_columns = sorted(set(self.fixed_parameters.keys()) | set(self.search_space.keys()))
+        if "num_trials_requested" in meta:
+            self.num_trials_requested = int(meta["num_trials_requested"])
+        if "total_valid_combinations" in meta:
+            self.total_valid_combinations = int(meta["total_valid_combinations"])
+        if "epochs_per_trial" in meta:
+            self.epochs_per_trial = int(meta["epochs_per_trial"])
+        self.write_initial()
+
+    def on_trial_complete(self, record: TrialRecord) -> None:
+        """TrialObserver hook persisting one completed or failed TrialRecord."""
+        raw_entry: dict[str, Any] = {
+            "trial_number": record.trial_index + 1,
+            "trial_id": record.trial_index,
+            "status": record.status,
+            "parameters": dict(record.parameters),
+            "train_loss": None,
+            "val_loss": record.val_loss if math.isfinite(record.val_loss) else None,
+            "best_epoch": record.best_epoch,
+            "is_best_so_far": False,
+            "elapsed_seconds": None,
+            "error": record.error_message,
+        }
+        cur_best = self.best_val_loss if self.best_val_loss is not None else float("inf")
+        if record.status == "completed" and math.isfinite(record.val_loss) and record.val_loss < cur_best:
+            raw_entry["is_best_so_far"] = True
+            self.best_val_loss = float(record.val_loss)
+            self.best_parameters = dict(record.parameters)
+        best_loss = self.best_val_loss if self.best_val_loss is not None else float("inf")
+        self.record_trial(raw_entry, self.best_parameters, best_loss)
+
     def record_trial(
         self,
         trial_record: dict[str, Any],
@@ -115,11 +145,7 @@ class BayesianOptTrialRecorder:
         """Append one trial record and flush JSON and CSV files to disk."""
         self.trials.append(dict(trial_record))
         self.best_parameters = dict(best_parameters)
-        self.best_val_loss = (
-            float(best_val_loss)
-            if math.isfinite(float(best_val_loss))
-            else None
-        )
+        self.best_val_loss = float(best_val_loss) if math.isfinite(float(best_val_loss)) else None
         self._write_json()
         self._append_csv_row(trial_record)
 
@@ -132,11 +158,7 @@ class BayesianOptTrialRecorder:
         """Update final run status and best result on disk."""
         self.status = status
         self.best_parameters = dict(best_parameters)
-        self.best_val_loss = (
-            float(best_val_loss)
-            if math.isfinite(float(best_val_loss))
-            else None
-        )
+        self.best_val_loss = float(best_val_loss) if math.isfinite(float(best_val_loss)) else None
         self._write_json()
 
     def _csv_fieldnames(self) -> list[str]:
@@ -177,9 +199,7 @@ class BayesianOptTrialRecorder:
             "error": _csv_cell_value(trial.get("error")),
         }
         for col in self.param_columns:
-            row[col] = _csv_cell_value(
-                params.get(col, self.fixed_parameters.get(col))
-            )
+            row[col] = _csv_cell_value(params.get(col, self.fixed_parameters.get(col)))
         return row
 
     def _write_csv_header(self) -> None:
@@ -202,15 +222,11 @@ class BayesianOptTrialRecorder:
 
     def _write_json(self) -> None:
         """Atomically write full BO state to the JSON summary file."""
-        executed_count = sum(
-            1 for t in self.trials if t.get("status") != "invalid_combination"
-        )
+        executed_count = sum(1 for t in self.trials if t.get("status") != "invalid_combination")
         if self.status == "skipped_all_fixed" and self.total_valid_combinations > 0:
             explored_pct: float | None = 100.0
         elif self.total_valid_combinations > 0:
-            explored_pct = round(
-                100.0 * executed_count / self.total_valid_combinations, 4
-            )
+            explored_pct = round(100.0 * executed_count / self.total_valid_combinations, 4)
         else:
             explored_pct = None
 

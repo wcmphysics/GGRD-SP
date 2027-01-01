@@ -22,29 +22,18 @@ __all__ = [
 ]
 
 
-def _apply_metadata_filters(
-    df_meta: pd.DataFrame, comb: dict[str, Any]
-) -> pd.DataFrame:
+def _apply_metadata_filters(df_meta: pd.DataFrame, comb: dict[str, Any]) -> pd.DataFrame:
     """Validate and apply metadata equality filters, matching int/str dies."""
     df = df_meta.copy()
     for key, val in comb.items():
         if key not in df.columns:
-            raise KeyError(
-                f"Filter key '{key}' not found in df_meta columns: "
-                f"{list(df.columns)}"
-            )
-        mask = (
-            (df["die"] == val) | (df["die"] == str(val))
-            if key == "die" and str(val).isdigit()
-            else (df[key] == val)
-        )
+            raise KeyError(f"Filter key '{key}' not found in df_meta columns: {list(df.columns)}")
+        mask = (df["die"] == val) | (df["die"] == str(val)) if key == "die" and str(val).isdigit() else (df[key] == val)
         df = df[mask]
     return df
 
 
-def _resolve_die_filter_value(
-    cfg: dict[str, Any], filts: dict[str, Any]
-) -> Any:
+def _resolve_die_filter_value(cfg: dict[str, Any], filts: dict[str, Any]) -> Any:
     """Resolve die filter preserving explicit None in cfg over filts."""
     val = cfg["die"] if "die" in cfg else filts.get("die")
     return int(val) if val is not None and str(val).isdigit() else val
@@ -67,27 +56,21 @@ def _filter_intensity_time_df(
         comb["die"] = t_die
     df = _apply_metadata_filters(df_meta, comb)
     if df.empty:
-        raise ValueError(
-            f"No spectra match filters (region={t_reg!r}, die={t_die!r}, "
-            f"filters={comb})."
-        )
+        raise ValueError(f"No spectra match filters (region={t_reg!r}, die={t_die!r}, filters={comb}).")
     return df, t_reg, t_die, filts
 
 
-def _resolve_intensity_hue(
-    df: pd.DataFrame, hue: str
-) -> tuple[str, list[Any] | None]:
+def _resolve_intensity_hue(df: pd.DataFrame, hue: str) -> tuple[str, list[Any] | None]:
     """Prepare hue column and deterministic category order for scatter plots."""
     if hue == "die":
+
         def fmt(x: Any) -> str:
             return f"Die {int(x)}" if str(x).isdigit() else f"Die {x}"
 
         df["_hue"] = df["die"].apply(fmt)
         order = [fmt(x) for x in sorted(df["die"].dropna().unique())]
         return "_hue", order
-    cat_order: list[Any] | None = (
-        sorted(df[hue].dropna().unique()) if hue in ("tool", "region") else None
-    )
+    cat_order: list[Any] | None = sorted(df[hue].dropna().unique()) if hue in ("tool", "region") else None
     return hue, cat_order
 
 
@@ -104,11 +87,7 @@ def _build_intensity_title(
     tags = [f"Region: {t_reg}"] if t_reg else []
     if t_die is not None:
         tags.append(f"Die: {t_die}")
-    tags.extend(
-        f"{str(k).capitalize()}: {v}"
-        for k, v in filts.items()
-        if k not in ("region", "die")
-    )
+    tags.extend(f"{str(k).capitalize()}: {v}" for k, v in filts.items() if k not in ("region", "die"))
     return f"{d_title} ({', '.join(tags)})" if tags else d_title
 
 
@@ -124,9 +103,7 @@ def _render_intensity_time_series(
     df["time"] = pd.to_datetime(df["time"])
     df["_y"] = y_calc(df)
     p_hue, h_order = _resolve_intensity_hue(df, str(cfg.get("hue", "tool")))
-    fig, ax = prepare_canvas(
-        cfg.get("ax"), figsize=tuple(cfg.get("figsize", (10, 5.5)))
-    )
+    fig, ax = prepare_canvas(cfg.get("ax"), figsize=tuple(cfg.get("figsize", (10, 5.5))))
     sns.scatterplot(
         data=df,
         x="time",
@@ -165,9 +142,7 @@ def plot_max_intensity_vs_time(
     check_meta(df_meta, {"time", "spectrum_index", hue})
     return _render_intensity_time_series(
         df_meta,
-        lambda df: np.nanmax(
-            ary_intensity[df["spectrum_index"].astype(int).values], axis=1
-        ),
+        lambda df: np.nanmax(ary_intensity[df["spectrum_index"].astype(int).values], axis=1),
         cfg,
         f"Maximum Intensity vs. Time (hue={hue})",
         "Maximum Intensity (counts)",
@@ -197,9 +172,7 @@ def _compute_die_flux_series(
 ) -> list[float]:
     """Compute max/die_total_flux from precomputed Stage 5 metadata."""
     _require_stage5_columns(df, ("total_flux_single_die",))
-    maxes = np.nanmax(
-        ary_intensity[df["spectrum_index"].astype(int).values], axis=1
-    )
+    maxes = np.nanmax(ary_intensity[df["spectrum_index"].astype(int).values], axis=1)
     fluxes = df["total_flux_single_die"].astype(float).to_numpy()
     return [float(m) / max(float(f), 1e-4) for m, f in zip(maxes, fluxes, strict=True)]
 
@@ -211,9 +184,7 @@ def _compute_spectrum_area_series(
     """Compute max/spectrum_area from precomputed Stage 5 metadata."""
     _require_stage5_columns(df, ("total_flux_single_region",))
     idx = df["spectrum_index"].astype(int).values
-    areas = np.maximum(
-        df["total_flux_single_region"].astype(float).to_numpy(), 1e-4
-    )
+    areas = np.maximum(df["total_flux_single_region"].astype(float).to_numpy(), 1e-4)
     return np.nanmax(ary_intensity[idx], axis=1) / areas
 
 
@@ -228,10 +199,7 @@ def plot_normalized_max_intensity_vs_time(
     norm_mode = str(cfg.get("normalization_mode", "die_total_flux")).lower()
     check_meta(df_meta, {"time", "spectrum_index", hue})
     if norm_mode not in ("die_total_flux", "spectrum_area"):
-        raise ValueError(
-            f"Unsupported normalization_mode '{norm_mode}'. "
-            "Must be 'die_total_flux' or 'spectrum_area'."
-        )
+        raise ValueError(f"Unsupported normalization_mode '{norm_mode}'. Must be 'die_total_flux' or 'spectrum_area'.")
     if norm_mode == "die_total_flux":
         check_meta(df_meta, {"measurement_id", "die"})
 
@@ -277,9 +245,7 @@ def _aggregate_flux_and_intensity(
     work_df = df_meta.copy()
     if t_reg is not None:
         if "region" not in df_meta.columns:
-            raise KeyError(
-                "df_meta must contain 'region' column when region is specified."
-            )
+            raise KeyError("df_meta must contain 'region' column when region is specified.")
         work_df = work_df[work_df["region"] == t_reg]
         if work_df.empty:
             raise ValueError(f"No spectra match region='{t_reg}' in df_meta.")
@@ -289,56 +255,30 @@ def _aggregate_flux_and_intensity(
 
     # Aggregate strictly from precomputed Stage 5 flux and intensity columns.
     if t_reg is None:
-        _require_stage5_columns(
-            work_df, ("total_flux_single_die", "mean_intensity_single_die")
-        )
-        agg = (
-            work_df.groupby(
-                ["measurement_id", "die", "tool", "time"], as_index=False
-            )
-            .agg(
-                total_flux=("total_flux_single_die", "first"),
-                avg_intensity=("mean_intensity_single_die", "first"),
-            )
+        _require_stage5_columns(work_df, ("total_flux_single_die", "mean_intensity_single_die"))
+        agg = work_df.groupby(["measurement_id", "die", "tool", "time"], as_index=False).agg(
+            total_flux=("total_flux_single_die", "first"),
+            avg_intensity=("mean_intensity_single_die", "first"),
         )
     else:
         _require_stage5_columns(
             work_df,
             ("total_flux_single_region", "mean_intensity_single_region"),
         )
-        agg = (
-            work_df.groupby(
-                ["measurement_id", "die", "tool", "time"], as_index=False
-            )
-            .agg(
-                total_flux=("total_flux_single_region", "sum"),
-                avg_intensity=("mean_intensity_single_region", "mean"),
-            )
+        agg = work_df.groupby(["measurement_id", "die", "tool", "time"], as_index=False).agg(
+            total_flux=("total_flux_single_region", "sum"),
+            avg_intensity=("mean_intensity_single_region", "mean"),
         )
 
     agg["die_group"] = agg["die"].map(lambda d: die_to_group.get(d, "donut"))
     return agg, t_reg
 
 
-def _infer_paired_tools(
-    df_meta: pd.DataFrame, u_tools: list[Any], cfg: dict[str, Any]
-) -> tuple[Any, Any]:
+def _infer_paired_tools(df_meta: pd.DataFrame, u_tools: list[Any], cfg: dict[str, Any]) -> tuple[Any, Any]:
     """Infer source and target tool names from config, metadata, or list."""
-    paired = (
-        df_meta.dropna(subset=["target_tool"])
-        if "target_tool" in df_meta
-        else pd.DataFrame()
-    )
-    fallback_src = (
-        paired["tool"].iloc[0]
-        if not paired.empty
-        else (u_tools[0] if u_tools else None)
-    )
-    fallback_tgt = (
-        paired["target_tool"].iloc[0]
-        if not paired.empty
-        else (u_tools[1] if len(u_tools) > 1 else None)
-    )
+    paired = df_meta.dropna(subset=["target_tool"]) if "target_tool" in df_meta else pd.DataFrame()
+    fallback_src = paired["tool"].iloc[0] if not paired.empty else (u_tools[0] if u_tools else None)
+    fallback_tgt = paired["target_tool"].iloc[0] if not paired.empty else (u_tools[1] if len(u_tools) > 1 else None)
     return (
         cfg.get("source_tool") or fallback_src,
         cfg.get("target_tool") or fallback_tgt,
@@ -352,9 +292,7 @@ def _resolve_tool_die_shades(
     s_tool, t_tool = _infer_paired_tools(df_meta, u_tools, cfg)
     custom_colors = cfg.get("tool_base_colors") or {}
     palette = {
-        **dict(
-            zip(u_tools, ["tab:blue", "tab:green", "tab:purple", "tab:orange"], strict=False)
-        ),
+        **dict(zip(u_tools, ["tab:blue", "tab:green", "tab:purple", "tab:orange"], strict=False)),
         **custom_colors,
     }
     for tool, color in ((s_tool, "black"), (t_tool, "red")):
@@ -496,9 +434,7 @@ def plot_flux_and_averaged_intensity_vs_time(
     agg, t_reg = _aggregate_flux_and_intensity(df_meta, cfg)
     u_tools = list(pd.Series(agg["tool"].dropna().unique()))
     tool_shades = _resolve_tool_die_shades(df_meta, u_tools, cfg)
-    fig, (ax_flux, ax_int) = prepare_canvas(
-        cfg.get("axes"), cfg.get("figsize", (10, 7)), 2, 1, sharex=True
-    )
+    fig, (ax_flux, ax_int) = prepare_canvas(cfg.get("axes"), cfg.get("figsize", (10, 7)), 2, 1, sharex=True)
     _plot_flux_intensity_traces(
         [(ax_flux, "total_flux"), (ax_int, "avg_intensity")],
         agg,
@@ -506,7 +442,5 @@ def plot_flux_and_averaged_intensity_vs_time(
         tool_shades,
         bool(cfg.get("connect_lines", False)),
     )
-    _finalize_flux_intensity_panels(
-        fig, ax_flux, ax_int, u_tools, tool_shades, t_reg, cfg
-    )
+    _finalize_flux_intensity_panels(fig, ax_flux, ax_int, u_tools, tool_shades, t_reg, cfg)
     return fig, (ax_flux, ax_int)

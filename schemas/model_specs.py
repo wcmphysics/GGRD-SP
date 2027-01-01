@@ -18,8 +18,13 @@ SHARED_BO_SEARCH_KEYS: frozenset[str] = frozenset(
         "film_internal_layers",
     }
 )
-SLIDING_WINDOW_BO_SEARCH_KEYS: frozenset[str] = frozenset(
-    {"window_size", "stride"}
+SLIDING_WINDOW_BO_SEARCH_KEYS: frozenset[str] = frozenset({"window_size", "stride"})
+INTENSITY_COUPLED_FILM_KEYS: frozenset[str] = frozenset(
+    {
+        "encode_flux",
+        "encode_relative_intensity",
+        "encode_chemical_composition",
+    }
 )
 
 _RESNET_BO_KEYS = frozenset(
@@ -31,9 +36,7 @@ _RESNET_BO_KEYS = frozenset(
         "shortcut",
     }
 )
-_UNET_BO_KEYS = frozenset(
-    {*SHARED_BO_SEARCH_KEYS, "kernel_size", "unet_channel", "depth", "shortcut"}
-)
+_UNET_BO_KEYS = frozenset({*SHARED_BO_SEARCH_KEYS, "kernel_size", "unet_channel", "depth", "shortcut"})
 _ASPP_BO_KEYS = frozenset(
     {
         *SHARED_BO_SEARCH_KEYS,
@@ -211,29 +214,19 @@ MODEL_SPECS: dict[str, ModelSpec] = {
     ),
 }
 
-MODEL_CONFIG_MAP: dict[str, str] = {
-    name: spec.config_file for name, spec in MODEL_SPECS.items()
-}
+MODEL_CONFIG_MAP: dict[str, str] = {name: spec.config_file for name, spec in MODEL_SPECS.items()}
 NO_SLIDING_WINDOW_MODEL_TYPES: frozenset[str] = frozenset(
     name for name, spec in MODEL_SPECS.items() if not spec.supports_sliding_window
 )
 NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES: frozenset[str] = frozenset(
-    name
-    for name, spec in MODEL_SPECS.items()
-    if not spec.supports_energy_input_channels
+    name for name, spec in MODEL_SPECS.items() if not spec.supports_energy_input_channels
 )
-ONE_HOMO_MODEL_TYPES: frozenset[str] = frozenset(
-    name for name, spec in MODEL_SPECS.items() if spec.is_1homo
-)
+ONE_HOMO_MODEL_TYPES: frozenset[str] = frozenset(name for name, spec in MODEL_SPECS.items() if spec.is_1homo)
 CNN_1HOMO_MODEL_TYPES: frozenset[str] = frozenset(
-    name
-    for name, spec in MODEL_SPECS.items()
-    if spec.is_1homo and spec.uses_conv_batch_norm_flag
+    name for name, spec in MODEL_SPECS.items() if spec.is_1homo and spec.uses_conv_batch_norm_flag
 )
 FIXED_LENGTH_MODEL_TYPES: frozenset[str] = frozenset(
-    name
-    for name, spec in MODEL_SPECS.items()
-    if spec.requires_fixed_input_length
+    name for name, spec in MODEL_SPECS.items() if spec.requires_fixed_input_length
 )
 
 
@@ -241,10 +234,7 @@ def any_region_flag_enabled(region_configs: Any, key: str) -> bool:
     """Return True if any per-region override dict sets key to True."""
     if not isinstance(region_configs, dict):
         return False
-    return any(
-        isinstance(rc, dict) and rc.get(key) is True
-        for rc in region_configs.values()
-    )
+    return any(isinstance(rc, dict) and rc.get(key) is True for rc in region_configs.values())
 
 
 def validate_model_capabilities(
@@ -257,10 +247,7 @@ def validate_model_capabilities(
     norm_type = model_type.lower()
     if norm_type not in MODEL_SPECS:
         valid = ", ".join(repr(k) for k in MODEL_SPECS)
-        raise ValueError(
-            f"Unknown global.model_type {model_type!r}. "
-            f"Expected one of: {valid}."
-        )
+        raise ValueError(f"Unknown global.model_type {model_type!r}. Expected one of: {valid}.")
     if use_sliding_window and norm_type in NO_SLIDING_WINDOW_MODEL_TYPES:
         raise ValueError(
             f"Sliding window mode (use_sliding_window=True) is not supported "
@@ -268,10 +255,7 @@ def validate_model_capabilities(
             "architectures process full regional spectra directly. "
             "Please set 'global.use_sliding_window: false'."
         )
-    if (
-        use_energy_input_channels
-        and norm_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES
-    ):
+    if use_energy_input_channels and norm_type in NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES:
         raise ValueError(
             f"Early coordinate input (use_energy_input_channels=True) is not "
             f"supported for model_type={model_type!r}. "

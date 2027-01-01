@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from schemas.contracts import GPFluxResult
+from schemas.contracts import GPFluxGroupDataset, GPFluxResult
 from visualization.common import (
     finish_fig,
     format_gp_group_label,
@@ -43,10 +43,7 @@ def _group_gp_result_keys(
     for key in datasets:
         if isinstance(key, tuple) and len(key) == 3:
             _, mat_v, rcp_v = key
-            if not (
-                _matches_gp_filter(mat_v, mat_filter)
-                and _matches_gp_filter(rcp_v, rcp_filter)
-            ):
+            if not (_matches_gp_filter(mat_v, mat_filter) and _matches_gp_filter(rcp_v, rcp_filter)):
                 continue
             grouped.setdefault((mat_v, rcp_v), []).append(key)
         else:
@@ -75,14 +72,9 @@ def _lookup_gp_plot_cache(
         )
     die_cache = gp_result.plot_data[die_key] or {}
     cached = die_cache.get(cache_key)
-    if isinstance(cached, dict) and all(
-        key in cached for key in gp_result.datasets
-    ):
+    if isinstance(cached, dict) and all(key in cached for key in gp_result.datasets):
         return cached
-    missing_keys = [
-        key for key in gp_result.datasets
-        if not isinstance(cached, dict) or key not in cached
-    ]
+    missing_keys = [key for key in gp_result.datasets if not isinstance(cached, dict) or key not in cached]
     raise ValueError(
         f"Incomplete precomputed GP {label} cache for plot_die={die_key} "
         f"(missing keys: {missing_keys}). Precompute via "
@@ -91,18 +83,12 @@ def _lookup_gp_plot_cache(
     )
 
 
-def _resolve_gp_timeline_data(
-    gp_result: GPFluxResult, plot_die: int
-) -> dict[Any, dict[str, Any] | None]:
+def _resolve_gp_timeline_data(gp_result: GPFluxResult, plot_die: int) -> dict[Any, dict[str, Any] | None]:
     """Return cached GP timeline arrays or fail fast when uncomputed."""
-    return _lookup_gp_plot_cache(
-        gp_result, plot_die, "timeline", "timeline", "precompute_timeline"
-    )
+    return _lookup_gp_plot_cache(gp_result, plot_die, "timeline", "timeline", "precompute_timeline")
 
 
-def _resolve_gp_kernel_contributions(
-    gp_result: GPFluxResult, die: int
-) -> dict[Any, dict[str, Any] | None]:
+def _resolve_gp_kernel_contributions(gp_result: GPFluxResult, die: int) -> dict[Any, dict[str, Any] | None]:
     """Return cached kernel contributions or fail fast when uncomputed."""
     return _lookup_gp_plot_cache(
         gp_result,
@@ -154,16 +140,14 @@ def _scatter_gp_split_observations(
 def _render_gp_timeline_panel(
     ax: plt.Axes,
     key: Any,
-    ds: dict[str, Any],
+    ds: GPFluxGroupDataset,
     timeline_entry: dict[str, Any] | None,
     panel_cfg: dict[str, Any],
 ) -> None:
     """Render one tool panel of the GP die-flux prediction timeline."""
     plot_die = int(panel_cfg["plot_die"])
     label = f"Tool {format_gp_group_label(key)}"
-    d_sub = ds["die_df"][ds["die_df"]["die_idx"] == plot_die].sort_values(
-        "time_days"
-    )
+    d_sub = ds.die_df[ds.die_df["die_idx"] == plot_die].sort_values("time_days")
     if d_sub.empty or timeline_entry is None:
         ax.set_title(f"{label} (Die {plot_die} - No Data)")
         return
@@ -191,22 +175,18 @@ def _render_gp_timeline_panel(
     _scatter_gp_split_observations(
         ax,
         d_sub,
-        ds["target_column"],
+        ds.target_column,
         timeline_entry["pts_pred"],
         panel_cfg["split_colors"],
     )
     ax.set_title(f"{label} (Die {plot_die})", fontsize=11, fontweight="bold")
-    ax.set_xlabel(
-        f"Elapsed Time from {panel_cfg['ref_date']} (days)", fontsize=9.5
-    )
+    ax.set_xlabel(f"Elapsed Time from {panel_cfg['ref_date']} (days)", fontsize=9.5)
     ax.set_ylabel("Total Die Flux (counts · eV)", fontsize=9.5)
     ax.grid(True, linestyle="--", alpha=0.5)
     ax.legend(loc="best", fontsize=8.5, framealpha=0.9)
 
 
-def _resolve_gp_timeline_layout(
-    datasets: dict[Any, Any], grouped_keys: dict[Any, list[Any]]
-) -> tuple[int, int]:
+def _resolve_gp_timeline_layout(datasets: dict[Any, Any], grouped_keys: dict[Any, list[Any]]) -> tuple[int, int]:
     """Validate GP timeline group counts and return (n_rows, n_cols)."""
     if not grouped_keys:
         raise ValueError("No GP die-flux datasets match the requested filter.")
@@ -214,15 +194,11 @@ def _resolve_gp_timeline_layout(
     max_cols = max(len(v) for v in grouped_keys.values())
     has_tuple_keys = any(isinstance(k, tuple) for k in datasets)
     if n_rows == 1 and max_cols < 2 and not has_tuple_keys:
-        raise ValueError(
-            f"Expected at least 2 tools in gp_result, got {max_cols}."
-        )
+        raise ValueError(f"Expected at least 2 tools in gp_result, got {max_cols}.")
     return n_rows, max(2, max_cols)
 
 
-def _build_gp_timeline_panel_cfg(
-    cfg: dict[str, Any], plot_die: int
-) -> dict[str, Any]:
+def _build_gp_timeline_panel_cfg(cfg: dict[str, Any], plot_die: int) -> dict[str, Any]:
     """Build panel display config with default split colors."""
     return {
         "plot_die": plot_die,
@@ -239,10 +215,7 @@ def _build_gp_timeline_panel_cfg(
 def _validate_gp_result(gp_result: Any, caller: str) -> GPFluxResult:
     """Require a GPFluxResult instance for GP plotting entrypoints."""
     if not isinstance(gp_result, GPFluxResult):
-        raise TypeError(
-            f"{caller} requires a GPFluxResult instance, "
-            f"got {type(gp_result).__name__}."
-        )
+        raise TypeError(f"{caller} requires a GPFluxResult instance, got {type(gp_result).__name__}.")
     return gp_result
 
 
@@ -276,9 +249,7 @@ def plot_gp_die_flux_timeline(
                 ax.set_visible(False)
                 continue
             key = keys[col_idx]
-            _render_gp_timeline_panel(
-                ax, key, datasets[key], timeline_data.get(key), panel_cfg
-            )
+            _render_gp_timeline_panel(ax, key, datasets[key], timeline_data.get(key), panel_cfg)
 
     fig_title = cfg.get(
         "title",
@@ -333,15 +304,11 @@ def plot_gp_flux_kernel_contributions(
     die = resolve_gp_plot_die(base_cfg, override_cfg)
     datasets = gp_res.datasets
     contributions = _resolve_gp_kernel_contributions(gp_res, die)
-    fig, _, axes_flat = setup_subplot_grid(
-        len(datasets), max_cols=2, col_w=7.0, row_h=5.0
-    )
+    fig, _, axes_flat = setup_subplot_grid(len(datasets), max_cols=2, col_w=7.0, row_h=5.0)
     axes = tuple(axes_flat[: len(datasets)])
     reference_date = str(config.get("reference_date", _DEFAULT_REFERENCE_DATE))
     for axis, key in zip(axes, datasets, strict=True):
-        _render_gp_kernel_panel(
-            axis, key, contributions.get(key), die, reference_date
-        )
+        _render_gp_kernel_panel(axis, key, contributions.get(key), die, reference_date)
     fig.suptitle("GP posterior mean kernel contributions")
     fig.tight_layout()
     save_figure(fig, config, default_dpi=150)

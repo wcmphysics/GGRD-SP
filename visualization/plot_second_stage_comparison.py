@@ -61,17 +61,11 @@ _SPLIT_COLORS: dict[str, str] = {
 }
 
 
-def _filter_valid_splits(
-    df: pd.DataFrame, requested_splits: list[str] | None
-) -> tuple[pd.DataFrame, list[str]]:
+def _filter_valid_splits(df: pd.DataFrame, requested_splits: list[str] | None) -> tuple[pd.DataFrame, list[str]]:
     """Filter out unassigned splits and return ordered active split names."""
     work = df.copy()
     work["split_lower"] = work["split"].astype(str).str.lower()
-    allowed = (
-        {str(s).lower() for s in requested_splits}
-        if requested_splits is not None
-        else set(_SPLIT_ORDER)
-    )
+    allowed = {str(s).lower() for s in requested_splits} if requested_splits is not None else set(_SPLIT_ORDER)
     work = work[work["split_lower"].isin(allowed)]
     present = [s for s in _SPLIT_ORDER if s in set(work["split_lower"])]
     return work, present
@@ -93,12 +87,8 @@ def _compute_category_pair_stats(
         vals_second = sub_second[value_col].to_numpy(dtype=np.float64)
         base_src = sub_second
     else:
-        vals_first = sub_first[sub_first[category_col].astype(str) == cat][
-            value_col
-        ].to_numpy(dtype=np.float64)
-        vals_second = sub_second[sub_second[category_col].astype(str) == cat][
-            value_col
-        ].to_numpy(dtype=np.float64)
+        vals_first = sub_first[sub_first[category_col].astype(str) == cat][value_col].to_numpy(dtype=np.float64)
+        vals_second = sub_second[sub_second[category_col].astype(str) == cat][value_col].to_numpy(dtype=np.float64)
         base_src = sub_second[sub_second[category_col].astype(str) == cat]
     vals_first = vals_first[np.isfinite(vals_first)]
     vals_second = vals_second[np.isfinite(vals_second)]
@@ -125,9 +115,7 @@ def _compute_category_pair_stats(
     }
 
 
-def _shade_rgb_for_split(
-    base_hex: str, split_name: str
-) -> tuple[float, float, float]:
+def _shade_rgb_for_split(base_hex: str, split_name: str) -> tuple[float, float, float]:
     """Return light (train), medium (val), or dark (test) RGB shade."""
     rgb = np.asarray(to_rgb(base_hex), dtype=np.float64)
     key = split_name.lower()
@@ -148,9 +136,7 @@ def _build_category_color_map(categories: list[str]) -> dict[str, str]:
         if cat == "Overall":
             color_map[cat] = _OVERALL_BASE_COLOR
         elif cat not in color_map:
-            color_map[cat] = _CATEGORY_PALETTE[
-                palette_idx % len(_CATEGORY_PALETTE)
-            ]
+            color_map[cat] = _CATEGORY_PALETTE[palette_idx % len(_CATEGORY_PALETTE)]
             palette_idx += 1
     return color_map
 
@@ -177,9 +163,7 @@ def _compute_cluster_positions(
     return pos_arr, dividers, centers
 
 
-def _build_grouped_bar_legend_handles(
-    present_splits: list[str], show_base: bool
-) -> list[Any]:
+def _build_grouped_bar_legend_handles(present_splits: list[str], show_base: bool) -> list[Any]:
     """Create legend handles for 1st/2nd fill style and split shading."""
     handles: list[Any] = [
         Patch(
@@ -232,10 +216,7 @@ def _build_grouped_metric_summary(
     base_value_col: str | None = None,
 ) -> pd.DataFrame:
     """Compute per-(category, split) and Overall stats grouped by category."""
-    categories = sorted(
-        set(df_first[category_col].astype(str))
-        & set(df_second[category_col].astype(str))
-    )
+    categories = sorted(set(df_first[category_col].astype(str)) & set(df_second[category_col].astype(str)))
     rows: list[dict[str, Any]] = []
     for cat in [*categories, "Overall"]:
         for split_name in splits:
@@ -336,10 +317,7 @@ def _render_grouped_bar_panel(
         )
     for div_x in dividers:
         ax.axvline(div_x, color="#718096", ls="--", lw=0.9, alpha=0.55)
-    split_labels = [
-        _SPLIT_SHORT_LABELS.get(str(s).lower(), str(s))
-        for s in summary_df["split"]
-    ]
+    split_labels = [_SPLIT_SHORT_LABELS.get(str(s).lower(), str(s)) for s in summary_df["split"]]
     ax.set_xticks(positions)
     ax.set_xticklabels(split_labels, fontsize=7.5)
     for cat, center_x in cluster_centers:
@@ -391,11 +369,7 @@ def _render_stage_ecdf_panel(
             ("1st", df_first, "--"),
             ("2nd", df_second, "-"),
         ):
-            vals = np.sort(
-                frame[frame["split_lower"] == split_name][value_col].to_numpy(
-                    dtype=np.float64
-                )
-            )
+            vals = np.sort(frame[frame["split_lower"] == split_name][value_col].to_numpy(dtype=np.float64))
             vals = vals[np.isfinite(vals)]
             if vals.size == 0:
                 continue
@@ -435,18 +409,11 @@ def _prepare_comparison_frames(
     """Validate and split-filter paired 1st and 2nd evaluation DataFrames."""
     check_meta(df_first, required_cols, label_first)
     check_meta(df_second, required_cols, label_second)
-    first_filtered, splits_first = _filter_valid_splits(
-        df_first, requested_splits
-    )
-    second_filtered, splits_second = _filter_valid_splits(
-        df_second, requested_splits
-    )
+    first_filtered, splits_first = _filter_valid_splits(df_first, requested_splits)
+    second_filtered, splits_second = _filter_valid_splits(df_second, requested_splits)
     splits = [s for s in splits_second if s in splits_first]
     if not splits:
-        raise ValueError(
-            f"No overlapping valid train/val/test splits found between "
-            f"{label_first} and {label_second}."
-        )
+        raise ValueError(f"No overlapping valid train/val/test splits found between {label_first} and {label_second}.")
     return first_filtered, second_filtered, splits
 
 
@@ -475,12 +442,9 @@ def plot_second_stage_atomic_comparison(
     )
     if summary_df.empty:
         raise ValueError(
-            "No finite matching element/split records available for 1st vs "
-            "2nd atomic percentage comparison."
+            "No finite matching element/split records available for 1st vs 2nd atomic percentage comparison."
         )
-    fig, (ax_bar, ax_ecdf) = prepare_canvas(
-        cfg.get("ax"), cfg.get("figsize", (15.0, 5.8)), 1, 2
-    )
+    fig, (ax_bar, ax_ecdf) = prepare_canvas(cfg.get("ax"), cfg.get("figsize", (15.0, 5.8)), 1, 2)
     _render_grouped_bar_panel(
         ax_bar,
         summary_df,
@@ -531,13 +495,8 @@ def plot_second_stage_chebyshev_comparison(
         splits=splits,
     )
     if summary_df.empty:
-        raise ValueError(
-            "No finite matching region/split records available for 1st vs "
-            "2nd Chebyshev error comparison."
-        )
-    fig, (ax_bar, ax_ecdf) = prepare_canvas(
-        cfg.get("ax"), cfg.get("figsize", (15.0, 5.8)), 1, 2
-    )
+        raise ValueError("No finite matching region/split records available for 1st vs 2nd Chebyshev error comparison.")
+    fig, (ax_bar, ax_ecdf) = prepare_canvas(cfg.get("ax"), cfg.get("figsize", (15.0, 5.8)), 1, 2)
     _render_grouped_bar_panel(
         ax_bar,
         summary_df,
@@ -563,20 +522,13 @@ def plot_second_stage_chebyshev_comparison(
     return fig, (ax_bar, ax_ecdf)
 
 
-def _compute_relative_error_percentage(
-    target_arr: np.ndarray, predicted_arr: np.ndarray
-) -> tuple[np.ndarray, float]:
+def _compute_relative_error_percentage(target_arr: np.ndarray, predicted_arr: np.ndarray) -> tuple[np.ndarray, float]:
     """Return pointwise |predicted - target| / max(target) (%) and Chebyshev %."""
     if target_arr.size == 0 or not np.all(np.isfinite(target_arr)):
-        raise ValueError(
-            "Target spectrum must be non-empty and finite to compute "
-            "peak-normalized error percentages."
-        )
+        raise ValueError("Target spectrum must be non-empty and finite to compute peak-normalized error percentages.")
     target_max = float(np.max(target_arr))
     if target_max <= 0.0:
-        raise ValueError(
-            f"Target spectrum peak intensity must be > 0, got {target_max}."
-        )
+        raise ValueError(f"Target spectrum peak intensity must be > 0, got {target_max}.")
     abs_err_percentage = (np.abs(predicted_arr - target_arr) / target_max) * 100.0
     return abs_err_percentage, float(np.max(abs_err_percentage))
 
@@ -595,33 +547,15 @@ def _extract_rescaled_pair(
     n_p = int(np.sum(np.isfinite(data_predicted.ary_energy[idx_p])))
     if n_t != n_p:
         raise ValueError(
-            f"Target and prediction length mismatch (target_idx={idx_t}, "
-            f"predicted_idx={idx_p}): {n_t} vs {n_p}."
+            f"Target and prediction length mismatch (target_idx={idx_t}, predicted_idx={idx_p}): {n_t} vs {n_p}."
         )
-    src_scale = (
-        _row_norm_scale(orig_by_idx.get(idx_s)) if use_raw_counts else 1.0
-    )
-    tgt_scale = (
-        _row_norm_scale(orig_by_idx.get(idx_t)) if use_raw_counts else 1.0
-    )
-    source_energy = np.asarray(
-        data_original.ary_energy[idx_s, :n_s], dtype=np.float64
-    )
-    source = (
-        np.asarray(data_original.ary_intensity[idx_s, :n_s], dtype=np.float64)
-        * src_scale
-    )
-    target_energy = np.asarray(
-        data_original.ary_energy[idx_t, :n_t], dtype=np.float64
-    )
-    target = (
-        np.asarray(data_original.ary_intensity[idx_t, :n_t], dtype=np.float64)
-        * tgt_scale
-    )
-    predicted = (
-        np.asarray(data_predicted.ary_intensity[idx_p, :n_p], dtype=np.float64)
-        * tgt_scale
-    )
+    src_scale = _row_norm_scale(orig_by_idx.get(idx_s)) if use_raw_counts else 1.0
+    tgt_scale = _row_norm_scale(orig_by_idx.get(idx_t)) if use_raw_counts else 1.0
+    source_energy = np.asarray(data_original.ary_energy[idx_s, :n_s], dtype=np.float64)
+    source = np.asarray(data_original.ary_intensity[idx_s, :n_s], dtype=np.float64) * src_scale
+    target_energy = np.asarray(data_original.ary_energy[idx_t, :n_t], dtype=np.float64)
+    target = np.asarray(data_original.ary_intensity[idx_t, :n_t], dtype=np.float64) * tgt_scale
+    predicted = np.asarray(data_predicted.ary_intensity[idx_p, :n_p], dtype=np.float64) * tgt_scale
     return source_energy, source, target_energy, target, predicted
 
 
@@ -629,9 +563,7 @@ def _render_region_spectrum_and_error(
     ax_spec: plt.Axes,
     ax_err: plt.Axes,
     region: str,
-    arrays: tuple[
-        np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray
-    ],
+    arrays: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray],
     *,
     ylabel: str,
     invert_x: bool,
@@ -640,9 +572,7 @@ def _render_region_spectrum_and_error(
     src_e, src_i, tgt_e, tgt_i, first_i, second_i = arrays
     ax_spec.plot(src_e, src_i, color=_COLOR_SOURCE, lw=1.3, label="Source")
     ax_spec.plot(tgt_e, tgt_i, color=_COLOR_TARGET, lw=1.7, label="Target")
-    ax_spec.plot(
-        tgt_e, first_i, color=_COLOR_FIRST, ls="--", lw=1.6, label="1st Model"
-    )
+    ax_spec.plot(tgt_e, first_i, color=_COLOR_FIRST, ls="--", lw=1.6, label="1st Model")
     ax_spec.plot(
         tgt_e,
         second_i,
@@ -680,17 +610,12 @@ def _render_region_spectrum_and_error(
         lw=1.6,
         label=f"2nd Error (Cheb {cheb_second:.2f}%)",
     )
-    ax_err.fill_between(
-        tgt_e, 0.0, err_second, color=_COLOR_SECOND_SPECTRUM, alpha=0.18
-    )
+    ax_err.fill_between(tgt_e, 0.0, err_second, color=_COLOR_SECOND_SPECTRUM, alpha=0.18)
     ax_err.set_ylim(bottom=0.0)
     ax_err.legend(loc="upper right", fontsize=7.5)
     finalize_plot(
         ax_err,
-        title=(
-            f"{region} — Error |Predicted − Target| "
-            f"(ΔCheb: {cheb_second - cheb_first:+.2f}%)"
-        ),
+        title=(f"{region} — Error |Predicted − Target| (ΔCheb: {cheb_second - cheb_first:+.2f}%)"),
         xlabel="Binding Energy (eV)",
         ylabel="Abs Error (% of Target Max)",
         invert_x=invert_x,
@@ -708,27 +633,20 @@ def _find_aligned_region_pairs(
     """Align 1st and 2nd matched triplets strictly on (source_idx, target_idx)."""
     aligned: list[tuple[str, tuple[int, int, int], tuple[int, int, int]]] = []
     for region in regions:
-        first_by_pair = {
-            (t[0], t[1]): t for t in matched_first.get(region, [])
-        }
-        second_by_pair = {
-            (t[0], t[1]): t for t in matched_second.get(region, [])
-        }
+        first_by_pair = {(t[0], t[1]): t for t in matched_first.get(region, [])}
+        second_by_pair = {(t[0], t[1]): t for t in matched_second.get(region, [])}
         common = sorted(set(first_by_pair) & set(second_by_pair))
         if common:
             key = common[0]
             aligned.append((region, first_by_pair[key], second_by_pair[key]))
     if not aligned:
         raise ValueError(
-            f"No overlapping (source_idx, target_idx) 1st/2nd pairs for "
-            f"source session '{meas_id}', die={die}."
+            f"No overlapping (source_idx, target_idx) 1st/2nd pairs for source session '{meas_id}', die={die}."
         )
     return aligned
 
 
-def _resolve_raw_intensity_mode(
-    data_original: SpectralDataBundle, cfg: dict[str, Any]
-) -> tuple[bool, str]:
+def _resolve_raw_intensity_mode(data_original: SpectralDataBundle, cfg: dict[str, Any]) -> tuple[bool, str]:
     """Resolve raw-count rescaling flag and y-axis label with warning check."""
     use_raw = bool(cfg.get("use_original_intensity", True))
     if use_raw and "normalization_scale" not in data_original.df_meta.columns:
@@ -757,9 +675,7 @@ def _resolve_dual_matched_indices(
     """Validate and filter matched triplets for both 1st and 2nd predictions."""
     matched_first_all = cfg.get("matched_indices_1st")
     matched_second_all = cfg.get("matched_indices_2nd")
-    if not isinstance(matched_first_all, dict) or not isinstance(
-        matched_second_all, dict
-    ):
+    if not isinstance(matched_first_all, dict) or not isinstance(matched_second_all, dict):
         raise ValueError(
             "plot_second_stage_spectrum_comparison requires "
             "config['matched_indices_1st'] and config['matched_indices_2nd']."
@@ -794,20 +710,13 @@ def plot_second_stage_spectrum_comparison(
     meas_id, die, src_rows, tgt_m = _resolve_comparison_session_data(
         data_original.df_meta, data_predicted_2nd.df_meta, cfg
     )
-    regions, _ = _resolve_comparison_regions(
-        src_rows, cfg.get("region"), meas_id, die
-    )
+    regions, _ = _resolve_comparison_regions(src_rows, cfg.get("region"), meas_id, die)
     matched_first, matched_second = _resolve_dual_matched_indices(
         cfg, data_predicted_1st, data_predicted_2nd, meas_id, die, regions
     )
-    aligned = _find_aligned_region_pairs(
-        matched_first, matched_second, regions, meas_id, die
-    )
+    aligned = _find_aligned_region_pairs(matched_first, matched_second, regions, meas_id, die)
     use_raw, ylabel = _resolve_raw_intensity_mode(data_original, cfg)
-    orig_by_idx = {
-        int(row.spectrum_index): row
-        for row in data_original.df_meta.itertuples()
-    }
+    orig_by_idx = {int(row.spectrum_index): row for row in data_original.df_meta.itertuples()}
     n_rows = len(aligned)
     fig, axes = plt.subplots(
         n_rows,
@@ -835,8 +744,7 @@ def plot_second_stage_spectrum_comparison(
         fig.suptitle(
             cfg.get(
                 "title",
-                f"1st vs 2nd Model — Raw Spectrum & Error | {split_tag}Die {die}\n"
-                f"Source: {meas_id} -> Target: {tgt_m}",
+                f"1st vs 2nd Model — Raw Spectrum & Error | {split_tag}Die {die}\nSource: {meas_id} -> Target: {tgt_m}",
             ),
             fontsize=11.5,
         )

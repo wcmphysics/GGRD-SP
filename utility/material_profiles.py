@@ -310,19 +310,11 @@ def resolve_material_region_profile(
     ValueError
         If neither a custom override nor a built-in profile exists.
     """
-    base_profile = (
-        BUILTIN_MATERIAL_PROFILES.get(material, {}).get(region)
-    )
-    override = (
-        custom_profiles.get(region)
-        if isinstance(custom_profiles, dict)
-        else None
-    )
+    base_profile = BUILTIN_MATERIAL_PROFILES.get(material, {}).get(region)
+    override = custom_profiles.get(region) if isinstance(custom_profiles, dict) else None
 
     if base_profile is None and override is None:
-        supported_regions = sorted(
-            BUILTIN_MATERIAL_PROFILES.get(material, {}).keys()
-        )
+        supported_regions = sorted(BUILTIN_MATERIAL_PROFILES.get(material, {}).keys())
         raise ValueError(
             f"No spectral profile defined for material='{material}', "
             f"region='{region}'. Built-in regions for '{material}': "
@@ -336,10 +328,7 @@ def resolve_material_region_profile(
         merged.update(copy.deepcopy(override))
 
     if "peaks" not in merged or not isinstance(merged["peaks"], list):
-        raise ValueError(
-            f"Resolved profile for material='{material}', region='{region}' "
-            "must define a 'peaks' list."
-        )
+        raise ValueError(f"Resolved profile for material='{material}', region='{region}' must define a 'peaks' list.")
     return merged
 
 
@@ -409,11 +398,7 @@ def compute_intrinsic_profile_max(profile: dict[str, Any]) -> float:
     max_fwhm = max(float(p["fwhm"]) for p in peaks)
     e_min = min(centers) - 4.0 * max_fwhm
     e_max = max(centers) + 4.0 * max_fwhm
-    e_dense = np.unique(
-        np.concatenate(
-            [np.linspace(e_min, e_max, 500, dtype=np.float64), np.array(centers)]
-        )
-    )
+    e_dense = np.unique(np.concatenate([np.linspace(e_min, e_max, 500, dtype=np.float64), np.array(centers)]))
 
     intensity = np.full_like(e_dense, baseline)
     for peak in peaks:

@@ -68,9 +68,7 @@ def _calculate_endpoint_intensity(
     padded_e = np.concatenate([e_left, energy, e_right])
 
     target_e = float(energy[idx])
-    mask = (padded_e >= target_e - half_w - 1e-9) & (
-        padded_e <= target_e + half_w + 1e-9
-    )
+    mask = (padded_e >= target_e - half_w - 1e-9) & (padded_e <= target_e + half_w + 1e-9)
     if not np.any(mask):
         return float(intensity[idx])
     return float(np.mean(padded_i[mask]))
@@ -147,9 +145,7 @@ def _extract_direct_endpoint_pair(
     strategy: str,
 ) -> tuple[float, float]:
     """Extract and validate finite (e_start, e_end) direct endpoints."""
-    direct_pts = region_cfg.get(
-        "energy_endpoints", cfg.get("energy_endpoints")
-    )
+    direct_pts = region_cfg.get("energy_endpoints", cfg.get("energy_endpoints"))
     if isinstance(direct_pts, dict):
         direct_pts = direct_pts.get(region)
 
@@ -167,10 +163,7 @@ def _extract_direct_endpoint_pair(
 
     p1, p2 = float(direct_pts[0]), float(direct_pts[1])
     if not (np.isfinite(p1) and np.isfinite(p2)):
-        raise ValueError(
-            f"Invalid non-finite energy_endpoints coordinates for region "
-            f"'{region}': got ({p1}, {p2})"
-        )
+        raise ValueError(f"Invalid non-finite energy_endpoints coordinates for region '{region}': got ({p1}, {p2})")
     return p1, p2
 
 
@@ -215,16 +208,10 @@ def _resolve_direct_endpoints(
     return idx_1, idx_2
 
 
-def _resolve_region_endpoint_options(
-    cfg: dict[str, Any], region: str
-) -> tuple[dict[str, Any], Any, Any, bool]:
+def _resolve_region_endpoint_options(cfg: dict[str, Any], region: str) -> tuple[dict[str, Any], Any, Any, bool]:
     """Resolve per-region Shirley endpoint strategy, width, and smoothing."""
     per_region_map = cfg.get("region_endpoint_config") or {}
-    region_cfg = (
-        per_region_map.get(region, {})
-        if isinstance(per_region_map, dict)
-        else {}
-    )
+    region_cfg = per_region_map.get(region, {}) if isinstance(per_region_map, dict) else {}
     strategy = region_cfg.get(
         "strategy",
         cfg.get("strategy", cfg.get("default_endpoint_strategy", "minima")),
@@ -235,9 +222,7 @@ def _resolve_region_endpoint_options(
         avg_ev = cfg["average_width_ev"]
     else:
         avg_ev = cfg.get("default_endpoint_average_ev", 1.0)
-    smooth_search = bool(
-        region_cfg.get("smooth_search", cfg.get("smooth_search", False))
-    )
+    smooth_search = bool(region_cfg.get("smooth_search", cfg.get("smooth_search", False)))
     return region_cfg, strategy, avg_ev, smooth_search
 
 
@@ -289,34 +274,24 @@ def determine_shirley_endpoints(
         return 0, max(0, n_pts - 1), val, val
 
     # Resolve per-region endpoint strategy and averaging width options.
-    region_cfg, strategy, avg_ev, smooth_search = (
-        _resolve_region_endpoint_options(cfg, region)
-    )
+    region_cfg, strategy, avg_ev, smooth_search = _resolve_region_endpoint_options(cfg, region)
 
     # Locate endpoint indices via strategy and average boundary intensities.
     norm_strategy = str(strategy).lower().strip()
     if norm_strategy == "minima":
-        idx_1, idx_2 = _find_minima_endpoints(
-            intensity, energy, smooth_search=smooth_search, region=region
-        )
+        idx_1, idx_2 = _find_minima_endpoints(intensity, energy, smooth_search=smooth_search, region=region)
     elif norm_strategy == "edge":
         idx_1, idx_2 = 0, n_pts - 1
     elif norm_strategy == "direct":
-        idx_1, idx_2 = _resolve_direct_endpoints(
-            energy, cfg, region_cfg, str(strategy)
-        )
+        idx_1, idx_2 = _resolve_direct_endpoints(energy, cfg, region_cfg, str(strategy))
     else:
         raise ValueError(
             f"Unknown endpoint strategy '{strategy}' for region '{region}'. "
             "Supported strategies are: 'minima', 'edge', 'direct'."
         )
 
-    i_1 = _calculate_endpoint_intensity(
-        intensity, energy, idx_1, average_width_ev=avg_ev
-    )
-    i_2 = _calculate_endpoint_intensity(
-        intensity, energy, idx_2, average_width_ev=avg_ev
-    )
+    i_1 = _calculate_endpoint_intensity(intensity, energy, idx_1, average_width_ev=avg_ev)
+    i_2 = _calculate_endpoint_intensity(intensity, energy, idx_2, average_width_ev=avg_ev)
     return idx_1, idx_2, i_1, i_2
 
 
@@ -405,9 +380,7 @@ def _compute_batch_endpoint_intensities(
         e_right = e_sel[:, -1:] + right_steps * de_sel
         padded_e = np.concatenate([e_left, e_sel, e_right], axis=1)
         target_e = e_sel[np.arange(len(sel)), idx_vec[sel]][:, None]
-        mask = (padded_e >= target_e - half_w - 1e-9) & (
-            padded_e <= target_e + half_w + 1e-9
-        )
+        mask = (padded_e >= target_e - half_w - 1e-9) & (padded_e <= target_e + half_w + 1e-9)
         counts = np.sum(mask, axis=1)
         sums = np.sum(np.where(mask, padded_i, 0.0), axis=1)
         has_pts = counts > 0
@@ -423,25 +396,19 @@ def _compute_batch_endpoints(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Resolve vectorized Shirley endpoints and intensities for a 2D batch."""
     n_rows, n_pts = i_mat.shape
-    region_cfg, strategy, avg_ev, smooth_search = (
-        _resolve_region_endpoint_options(cfg, region)
-    )
+    region_cfg, strategy, avg_ev, smooth_search = _resolve_region_endpoint_options(cfg, region)
     norm_strategy = str(strategy).lower().strip()
     if norm_strategy == "edge":
         idx_1 = np.zeros(n_rows, dtype=np.int64)
         idx_2 = np.full(n_rows, n_pts - 1, dtype=np.int64)
     elif norm_strategy == "minima":
-        idx_1, idx_2 = _find_batch_minima_endpoints(
-            i_mat, smooth_search=smooth_search, region=region
-        )
+        idx_1, idx_2 = _find_batch_minima_endpoints(i_mat, smooth_search=smooth_search, region=region)
     elif norm_strategy == "direct":
         r_cfg = dict(cfg, region=region)
         idx_1 = np.empty(n_rows, dtype=np.int64)
         idx_2 = np.empty(n_rows, dtype=np.int64)
         for r_i in range(n_rows):
-            a, b = _resolve_direct_endpoints(
-                e_mat[r_i], r_cfg, region_cfg, str(strategy)
-            )
+            a, b = _resolve_direct_endpoints(e_mat[r_i], r_cfg, region_cfg, str(strategy))
             idx_1[r_i], idx_2[r_i] = a, b
     else:
         raise ValueError(
@@ -548,9 +515,7 @@ def _solve_shirley_batch_core(
             break
         pa = active[pos]
         frac = cum[pos] / total[pos, None]
-        b_new = np.where(
-            wm[pos], i_1[pa, None] + delta_i[pa] * frac, i_mat[pa]
-        )
+        b_new = np.where(wm[pos], i_1[pa, None] + delta_i[pa] * frac, i_mat[pa])
         chg = np.max(np.abs(b_new - ba[pos]), axis=1)
         b_cur[pa] = b_new
         max_change[pa] = chg
@@ -568,9 +533,7 @@ def _solve_shirley_batch_core(
 
     b_final = np.minimum(b_cur, i_mat)
     peak_final = np.where(win_mask, np.maximum(0.0, i_mat - b_final), 0.0)
-    trap_final = np.where(
-        step_mask, 0.5 * (peak_final[:, :-1] + peak_final[:, 1:]) * dx, 0.0
-    )
+    trap_final = np.where(step_mask, 0.5 * (peak_final[:, :-1] + peak_final[:, 1:]) * dx, 0.0)
     areas[valid] = np.maximum(0.0, np.sum(trap_final[valid], axis=1))
     return areas
 
@@ -589,13 +552,10 @@ def calculate_shirley_backgrounds_batch(
     e_arr = np.asarray(ary_energy, dtype=np.float64)
     if i_arr.ndim != 2 or e_arr.ndim != 2 or i_arr.shape != e_arr.shape:
         raise ValueError(
-            "ary_intensity and ary_energy must be matching 2D arrays, "
-            f"got {i_arr.shape} vs {e_arr.shape}."
+            f"ary_intensity and ary_energy must be matching 2D arrays, got {i_arr.shape} vs {e_arr.shape}."
         )
     if not np.all(np.isfinite(e_arr)) or not np.all(np.isfinite(i_arr)):
-        raise ValueError(
-            "ary_energy and ary_intensity arrays must contain only finite values."
-        )
+        raise ValueError("ary_energy and ary_intensity arrays must contain only finite values.")
     n_rows, n_pts = i_arr.shape
     if n_rows == 0 or n_pts < 2:
         return np.zeros(n_rows, dtype=np.float64)
@@ -613,12 +573,8 @@ def calculate_shirley_backgrounds_batch(
     else:
         e_work, i_work = e_arr, i_arr
 
-    idx_1, idx_2, i_1, i_2 = _compute_batch_endpoints(
-        i_work, e_work, cfg, region
-    )
-    return _solve_shirley_batch_core(
-        i_work, e_work, idx_1, idx_2, (i_1, i_2), (max_iter, tol)
-    )
+    idx_1, idx_2, i_1, i_2 = _compute_batch_endpoints(i_work, e_work, cfg, region)
+    return _solve_shirley_batch_core(i_work, e_work, idx_1, idx_2, (i_1, i_2), (max_iter, tol))
 
 
 def calculate_shirley_background(
@@ -659,8 +615,7 @@ def calculate_shirley_background(
     """
     if len(energy) != len(intensity):
         raise ValueError(
-            f"energy and intensity arrays must have matching lengths, "
-            f"got {len(energy)} vs {len(intensity)}"
+            f"energy and intensity arrays must have matching lengths, got {len(energy)} vs {len(intensity)}"
         )
     if not np.all(np.isfinite(energy)) or not np.all(np.isfinite(intensity)):
         raise ValueError("energy and intensity arrays must contain only finite values.")
@@ -677,14 +632,10 @@ def calculate_shirley_background(
     e_work = energy[::-1] if is_descending else energy
     i_work = intensity[::-1] if is_descending else intensity
 
-    idx_1, idx_2, i_1, i_2 = determine_shirley_endpoints(
-        i_work, e_work, config=cfg
-    )
+    idx_1, idx_2, i_1, i_2 = determine_shirley_endpoints(i_work, e_work, config=cfg)
     e_sub = e_work[idx_1 : idx_2 + 1]
     i_sub = i_work[idx_1 : idx_2 + 1]
-    b_sub, net_area = _solve_shirley_subwindow(
-        e_sub, i_sub, i_1, i_2, max_iter, tol
-    )
+    b_sub, net_area = _solve_shirley_subwindow(e_sub, i_sub, i_1, i_2, max_iter, tol)
 
     # Construct full background array: B(E) = I(E) outside [E1, E2]
     b_work = i_work.copy()

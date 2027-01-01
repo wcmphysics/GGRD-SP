@@ -1,6 +1,6 @@
 # Dedicated network structure and training setup for 1D ASPP
 train_config:
-  kernel_size: 5
+  kernel_size: 3
   aspp_backbone_channel: 32
   aspp_channel: 32
   multi_grid: [1, 2, 4]

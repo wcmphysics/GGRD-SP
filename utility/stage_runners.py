@@ -20,6 +20,7 @@ from schemas.contracts import (
     Stage11ResidualSummary,
     Stage12EvaluationSummary,
     Stage13QuantificationSummary,
+    Stage14Plan,
     TrainingResult,
     VisualizationInputs,
 )
@@ -58,6 +59,8 @@ from utility.standardize import standardize_spectral_intensity
 
 __all__ = [
     "SPECTRAL_COMPARISON_METRIC_COLS",
+    "build_stage14_plan",
+    "compute_stage13_quantification",
     "merge_stage_comparison_tables",
     "prepare_stage14_utility_payloads",
     "rebind_bundle_split_column",
@@ -71,6 +74,7 @@ __all__ = [
     "run_stage5_preprocessing",
     "run_stage12_evaluation",
     "run_stage13_quantification",
+    "save_stage13_metric_tables",
 ]
 
 SPECTRAL_COMPARISON_METRIC_COLS: tuple[str, ...] = (
@@ -80,15 +84,11 @@ SPECTRAL_COMPARISON_METRIC_COLS: tuple[str, ...] = (
 )
 
 
-def rebind_bundle_split_column(
-    bundle: SpectralDataBundle, split_column: str
-) -> SpectralDataBundle:
+def rebind_bundle_split_column(bundle: SpectralDataBundle, split_column: str) -> SpectralDataBundle:
     """Return a validated bundle view with 'split' replaced by split_column."""
     df_copy = bundle.df_meta.copy()
     df_copy["split"] = df_copy[split_column]
-    return SpectralDataBundle(
-        bundle.ary_intensity, bundle.ary_energy, df_copy
-    ).validate()
+    return SpectralDataBundle(bundle.ary_intensity, bundle.ary_energy, df_copy).validate()
 
 
 def merge_stage_comparison_tables(
@@ -102,13 +102,9 @@ def merge_stage_comparison_tables(
         return pd.DataFrame()
     left = df_first[group_cols + metric_cols].copy()
     right = df_second[group_cols + metric_cols].copy()
-    merged = left.merge(
-        right, on=group_cols, suffixes=("_1st_model", "_2_layer")
-    )
+    merged = left.merge(right, on=group_cols, suffixes=("_1st_model", "_2_layer"))
     for col in metric_cols:
-        merged[f"{col}_delta"] = (
-            merged[f"{col}_2_layer"] - merged[f"{col}_1st_model"]
-        )
+        merged[f"{col}_delta"] = merged[f"{col}_2_layer"] - merged[f"{col}_1st_model"]
     return merged
 
 
@@ -130,10 +126,7 @@ def run_stage1_recipe_region_metadata(
     plan = build_pseudo_measurement_metadata(thaw_config_copy(data_gen_config))
     validate_stage_transition("stage_1_generation", (), plan.df_meta.columns)
     uniq_raw = sorted(int(v) for v in plan.df_meta["n_points"].unique())
-    print(
-        f"Planned {len(plan.df_meta)} regional scans "
-        f"(raw recipe-region n_points={uniq_raw})"
-    )
+    print(f"Planned {len(plan.df_meta)} regional scans (raw recipe-region n_points={uniq_raw})")
     if plan.tool_shift_coefficients:
         cal_summary = ", ".join(
             f"{tool}=[{', '.join(f'{c:+.4f}' for c in coeffs)}]"
@@ -155,13 +148,9 @@ def run_stage1_fluctuated_raw_spectra(
         plan.df_meta.columns,
         fluctuated.df_meta.columns,
     )
-    default_fluct = float(
-        DataGenerationConfig.model_fields["boundary_fluctuation_ev"].default
-    )
+    default_fluct = float(DataGenerationConfig.model_fields["boundary_fluctuation_ev"].default)
     fluct_ev = float(cfg.get("boundary_fluctuation_ev", default_fluct))
-    print(
-        f"Synthesized raw 1D spectra with boundary_fluctuation_ev={fluct_ev:.2f} eV"
-    )
+    print(f"Synthesized raw 1D spectra with boundary_fluctuation_ev={fluct_ev:.2f} eV")
     return fluctuated
 
 
@@ -174,12 +163,8 @@ def run_stage1_raw_ingestion(
 ) -> RaggedSpectralData:
     """Execute Stage 1 production raw ingestion into RaggedSpectralData."""
     print("=== Stage 1: Raw Production Data Ingestion ===")
-    ingested = ingest_raw_ragged_spectra(
-        intensities, energies, df_meta, subjects=subjects
-    )
-    validate_stage_transition(
-        "stage_1_raw_ingestion", (), ingested.df_meta.columns
-    )
+    ingested = ingest_raw_ragged_spectra(intensities, energies, df_meta, subjects=subjects)
+    validate_stage_transition("stage_1_raw_ingestion", (), ingested.df_meta.columns)
     uniq_pts = sorted(int(v) for v in ingested.df_meta["n_points"].unique())
     n_subjects = int(ingested.df_meta["subject"].nunique())
     n_recipes = int(ingested.df_meta["recipe"].nunique())
@@ -195,21 +180,14 @@ def run_stage1_spline_grid_interpolation(
     data_gen_config: Mapping[str, Any],
 ) -> RaggedSpectralData:
     """Execute Stage 1 step 3: overlap-range canonical grid spline alignment."""
-    interpolated = interpolate_ragged_spectra_to_common_grids(
-        fluctuated, thaw_config_copy(data_gen_config)
-    )
+    interpolated = interpolate_ragged_spectra_to_common_grids(fluctuated, thaw_config_copy(data_gen_config))
     validate_stage_transition(
         "stage_1_spline_interpolation",
         fluctuated.df_meta.columns,
         interpolated.df_meta.columns,
     )
-    uniq_aligned = sorted(
-        int(v) for v in interpolated.df_meta["n_points"].unique()
-    )
-    print(
-        f"Spline-interpolated spectra onto common recipe-region grids "
-        f"(n_points={uniq_aligned})"
-    )
+    uniq_aligned = sorted(int(v) for v in interpolated.df_meta["n_points"].unique())
+    print(f"Spline-interpolated spectra onto common recipe-region grids (n_points={uniq_aligned})")
     return interpolated
 
 
@@ -224,9 +202,7 @@ def run_stage1_nan_padding(
         bundle_raw.df_meta.columns,
     )
     if bundle_raw.df_meta["n_points"].nunique() > 1:
-        uniq_pts = sorted(
-            int(v) for v in bundle_raw.df_meta["n_points"].dropna().unique()
-        )
+        uniq_pts = sorted(int(v) for v in bundle_raw.df_meta["n_points"].dropna().unique())
         print(
             f"Padded raw spectra bundle: {bundle_raw.ary_intensity.shape[0]} rows, "
             f"max {bundle_raw.ary_intensity.shape[1]} points "
@@ -255,11 +231,7 @@ def run_stage2_pairing(
     )
     source_tool = str(cfg["source_tool"])
     df_src = bundle_paired.df_meta[bundle_paired.df_meta["tool"] == source_tool]
-    print(
-        f"Paired sessions: "
-        f"{df_src['target_measurement_id'].dropna().nunique()}"
-        f"/{df_src['measurement_id'].nunique()}"
-    )
+    print(f"Paired sessions: {df_src['target_measurement_id'].dropna().nunique()}/{df_src['measurement_id'].nunique()}")
     return bundle_paired
 
 
@@ -291,9 +263,7 @@ def run_stage3_splitting(
             "split_column": "split_2nd_model",
             "allow_unassigned": True,
         }
-        split_second_stage = split_measurement_sessions(
-            active_bundle, split_2nd_cfg
-        )
+        split_second_stage = split_measurement_sessions(active_bundle, split_2nd_cfg)
         active_bundle = split_second_stage.bundle
         print(
             f"2nd-stage session splits: "
@@ -307,9 +277,7 @@ def run_stage3_splitting(
         bundle_paired.df_meta.columns,
         active_bundle.df_meta.columns,
     )
-    bundle_raw_quant = populate_bundle_quantification_columns(
-        active_bundle, quant_cfg, tier="raw"
-    )
+    bundle_raw_quant = populate_bundle_quantification_columns(active_bundle, quant_cfg, tier="raw")
     validate_stage_transition(
         "stage_3_raw_quantification",
         active_bundle.df_meta.columns,
@@ -353,9 +321,7 @@ def run_stage5_preprocessing(
         prep_res.bundle.df_meta.columns,
         norm_res.bundle.df_meta.columns,
     )
-    std_res = standardize_spectral_intensity(
-        norm_res.bundle, cfg["standardization"]
-    )
+    std_res = standardize_spectral_intensity(norm_res.bundle, cfg["standardization"])
     validate_stage_transition(
         "stage_5c_standardization",
         norm_res.bundle.df_meta.columns,
@@ -399,31 +365,17 @@ def _evaluate_second_stage_metrics(
         **dict(second_stage_cfg["metrics_report"]),
         "group_by": ["split", "region"],
     }
-    eval_target = rebind_bundle_split_column(
-        bundle_normalized, "split_2nd_model"
-    )
+    eval_target = rebind_bundle_split_column(bundle_normalized, "split_2nd_model")
     eval_1st = rebind_bundle_split_column(bundle_pred_1st, "split_2nd_model")
     eval_2nd = rebind_bundle_split_column(bundle_pred_2nd, "split_2nd_model")
 
-    df_metrics_1st_on_2nd, summary_1st = calculate_prediction_metrics(
-        eval_target, eval_1st, config=report_cfg
-    )
-    df_metrics_2nd, summary_2nd = calculate_prediction_metrics(
-        eval_target, eval_2nd, config=report_cfg
-    )
-    metric_cols = [
-        c
-        for c in SPECTRAL_COMPARISON_METRIC_COLS
-        if c in summary_1st.columns and c in summary_2nd.columns
-    ]
-    df_cmp = merge_stage_comparison_tables(
-        summary_1st, summary_2nd, ["split", "region"], metric_cols
-    )
+    df_metrics_1st_on_2nd, summary_1st = calculate_prediction_metrics(eval_target, eval_1st, config=report_cfg)
+    df_metrics_2nd, summary_2nd = calculate_prediction_metrics(eval_target, eval_2nd, config=report_cfg)
+    metric_cols = [c for c in SPECTRAL_COMPARISON_METRIC_COLS if c in summary_1st.columns and c in summary_2nd.columns]
+    df_cmp = merge_stage_comparison_tables(summary_1st, summary_2nd, ["split", "region"], metric_cols)
     print(
         "\nMetrics - 2nd Model:\n",
-        format_side_by_side_metrics(
-            df_metrics_2nd, config=second_stage_cfg["metrics_report"]
-        ).to_string(index=False),
+        format_side_by_side_metrics(df_metrics_2nd, config=second_stage_cfg["metrics_report"]).to_string(index=False),
     )
     if not df_cmp.empty:
         print(
@@ -457,22 +409,18 @@ def run_stage12_evaluation(
     )
     print(
         "\nMetrics (Train vs. Test):\n",
-        format_side_by_side_metrics(
-            df_metrics_1st, config=metrics_cfg
-        ).to_string(index=False),
+        format_side_by_side_metrics(df_metrics_1st, config=metrics_cfg).to_string(index=False),
     )
     if not stage11.enabled or stage11.bundle_predicted_2nd is None:
         return Stage12EvaluationSummary(
             df_metrics_1st=df_metrics_1st,
             df_summary_1st=df_summary_1st,
         )
-    df_m1_2nd, df_m2, df_s2, df_cmp, eval_tgt, eval_p2 = (
-        _evaluate_second_stage_metrics(
-            bundle_normalized,
-            bundle_pred_1st,
-            stage11.bundle_predicted_2nd,
-            second_cfg,
-        )
+    df_m1_2nd, df_m2, df_s2, df_cmp, eval_tgt, eval_p2 = _evaluate_second_stage_metrics(
+        bundle_normalized,
+        bundle_pred_1st,
+        stage11.bundle_predicted_2nd,
+        second_cfg,
     )
     return Stage12EvaluationSummary(
         df_metrics_1st=df_metrics_1st,
@@ -498,10 +446,7 @@ def _quantify_second_stage_atomic(
         "normalization_mode": stage5.normalization_mode,
     }
     eval_1st = rebind_bundle_split_column(bundle_pred_1st, "split_2nd_model")
-    assert (
-        stage12.bundle_target_2nd_eval is not None
-        and stage12.bundle_pred_2nd_eval is not None
-    )
+    assert stage12.bundle_target_2nd_eval is not None and stage12.bundle_pred_2nd_eval is not None
     df_samples_1st_on_2nd, sum_1st = calculate_atomic_percentage_split_statistics(
         stage12.bundle_target_2nd_eval, eval_1st, config=report_cfg
     )
@@ -511,23 +456,13 @@ def _quantify_second_stage_atomic(
         config=report_cfg,
     )
     group_cols = [
-        c
-        for c in ("split", "subject", "recipe", "element")
-        if c in sum_1st.columns and c in df_sum_2nd.columns
+        c for c in ("split", "subject", "recipe", "element") if c in sum_1st.columns and c in df_sum_2nd.columns
     ]
-    atomic_cols = [
-        c
-        for c in ("mae", "base_mae")
-        if c in sum_1st.columns and c in df_sum_2nd.columns
-    ]
-    df_cmp = merge_stage_comparison_tables(
-        sum_1st, df_sum_2nd, group_cols, atomic_cols
-    )
+    atomic_cols = [c for c in ("mae", "base_mae") if c in sum_1st.columns and c in df_sum_2nd.columns]
+    df_cmp = merge_stage_comparison_tables(sum_1st, df_sum_2nd, group_cols, atomic_cols)
     print(
         "\nAtomic % - 2nd Model:\n",
-        format_side_by_side_atomic_percentages(
-            df_sum_2nd, config=second_cfg["metrics_report"]
-        ).to_string(index=False),
+        format_side_by_side_atomic_percentages(df_sum_2nd, config=second_cfg["metrics_report"]).to_string(index=False),
     )
     if not df_cmp.empty:
         print(
@@ -537,19 +472,17 @@ def _quantify_second_stage_atomic(
     return df_samples_1st_on_2nd, df_samples_2nd, df_sum_2nd, df_cmp
 
 
-def run_stage13_quantification(
+def compute_stage13_quantification(
     stage5: Stage5PreprocessSummary,
     stage4: Stage4NoiseDenoiseSummary,
-    stage6: GPFluxResult,
+    stage6: GPFluxResult | None,
     bundle_pred_1st: SpectralDataBundle,
     stage11: Stage11ResidualSummary,
     stage12: Stage12EvaluationSummary,
     *,
     config: Mapping[str, Any],
-    run_dir: Path,
-) -> Stage13QuantificationSummary:
-    """Execute Stage 13 atomic-% quantification, peak shifts, and CSV save."""
-    print("\n=== Stage 13: Atomic % Quantification ===")
+) -> tuple[Stage13QuantificationSummary, dict[str, pd.DataFrame | None]]:
+    """Pure Stage 13 computation returning summary and CSV tables mapping."""
     cfg = thaw_config_copy(config)
     metrics_cfg = cfg["metrics_report"]
     quant_report_cfg = {
@@ -561,14 +494,12 @@ def run_stage13_quantification(
     )
     print(
         "\nAtomic % (Train vs. Test):\n",
-        format_side_by_side_atomic_percentages(
-            df_ap_summary, config=metrics_cfg
-        ).to_string(index=False),
+        format_side_by_side_atomic_percentages(df_ap_summary, config=metrics_cfg).to_string(index=False),
     )
 
     tables_to_save: dict[str, pd.DataFrame | None] = {
         "denoise_atomic_summary": stage4.df_denoise_atomic_summary,
-        "gp_flux_metrics": stage6.df_metrics,
+        "gp_flux_metrics": stage6.df_metrics if stage6 is not None else None,
         "prediction_metrics": stage12.df_metrics_1st,
         "atomic_percentage_samples": df_ap_samples,
         "atomic_percentage_summary": df_ap_summary,
@@ -577,26 +508,18 @@ def run_stage13_quantification(
     df_ap_samples_2nd: pd.DataFrame | None = None
     df_ap_summary_2nd: pd.DataFrame | None = None
     df_ap_cmp_2nd: pd.DataFrame | None = None
-    if (
-        stage11.enabled
-        and stage12.bundle_target_2nd_eval is not None
-        and stage12.bundle_pred_2nd_eval is not None
-    ):
+    if stage11.enabled and stage12.bundle_target_2nd_eval is not None and stage12.bundle_pred_2nd_eval is not None:
         (
             df_ap_samples_1st_on_2nd,
             df_ap_samples_2nd,
             df_ap_summary_2nd,
             df_ap_cmp_2nd,
-        ) = _quantify_second_stage_atomic(
-            stage5, bundle_pred_1st, stage12, cfg["second_stage"]
-        )
+        ) = _quantify_second_stage_atomic(stage5, bundle_pred_1st, stage12, cfg["second_stage"])
         tables_to_save.update(
             {
                 "prediction_metrics_2nd_model": stage12.df_metrics_2nd,
                 "prediction_metrics_summary_2nd_model": stage12.df_summary_2nd,
-                "spectral_comparison_2nd_model": (
-                    stage12.df_spectral_comparison_2nd
-                ),
+                "spectral_comparison_2nd_model": (stage12.df_spectral_comparison_2nd),
                 "atomic_percentage_samples_2nd_model": df_ap_samples_2nd,
                 "atomic_percentage_summary_2nd_model": df_ap_summary_2nd,
                 "atomic_comparison_2nd_model": df_ap_cmp_2nd,
@@ -604,26 +527,65 @@ def run_stage13_quantification(
         )
 
     source_tool = str(cfg["pairing"]["source_tool"])
-    df_peak_energy_shifts = compute_paired_energy_shifts(
-        stage5.bundle_normalized, config={"source_tool": source_tool}
-    )
+    df_peak_energy_shifts = compute_paired_energy_shifts(stage5.bundle_normalized, config={"source_tool": source_tool})
     tables_to_save["peak_energy_shifts"] = df_peak_energy_shifts
-    written = tuple(save_run_metric_tables(run_dir, tables_to_save))
-    return Stage13QuantificationSummary(
+    summary = Stage13QuantificationSummary(
         df_atomic_samples_1st=df_ap_samples,
         df_atomic_summary_1st=df_ap_summary,
         df_peak_energy_shifts=df_peak_energy_shifts,
-        saved_csv_paths=written,
+        saved_csv_paths=(),
         df_atomic_samples_1st_on_2nd=df_ap_samples_1st_on_2nd,
         df_atomic_samples_2nd=df_ap_samples_2nd,
         df_atomic_summary_2nd=df_ap_summary_2nd,
         df_atomic_comparison_2nd=df_ap_cmp_2nd,
     )
+    return summary, tables_to_save
 
 
-def _populate_matched_prediction_indices(
-    viz_inputs: VisualizationInputs, plots_cfg: dict[str, PlotMode]
-) -> None:
+def save_stage13_metric_tables(
+    tables_to_save: Mapping[str, pd.DataFrame | None],
+    run_dir: Path,
+) -> tuple[Path, ...]:
+    """Persist Stage 13 metric summary DataFrames as CSV files."""
+    return tuple(save_run_metric_tables(run_dir, dict(tables_to_save)))
+
+
+def run_stage13_quantification(
+    stage5: Stage5PreprocessSummary,
+    stage4: Stage4NoiseDenoiseSummary,
+    stage6: GPFluxResult | None,
+    bundle_pred_1st: SpectralDataBundle,
+    stage11: Stage11ResidualSummary,
+    stage12: Stage12EvaluationSummary,
+    *,
+    config: Mapping[str, Any],
+    run_dir: Path,
+) -> Stage13QuantificationSummary:
+    """Execute Stage 13 atomic-% quantification, peak shifts, and CSV save."""
+    print("\n=== Stage 13: Atomic % Quantification ===")
+    summary, tables_to_save = compute_stage13_quantification(
+        stage5,
+        stage4,
+        stage6,
+        bundle_pred_1st,
+        stage11,
+        stage12,
+        config=config,
+    )
+    written = save_stage13_metric_tables(tables_to_save, run_dir)
+    return Stage13QuantificationSummary(
+        df_atomic_samples_1st=summary.df_atomic_samples_1st,
+        df_atomic_summary_1st=summary.df_atomic_summary_1st,
+        df_peak_energy_shifts=summary.df_peak_energy_shifts,
+        saved_csv_paths=written,
+        df_atomic_samples_1st_on_2nd=summary.df_atomic_samples_1st_on_2nd,
+        df_atomic_samples_2nd=summary.df_atomic_samples_2nd,
+        df_atomic_summary_2nd=summary.df_atomic_summary_2nd,
+        df_atomic_comparison_2nd=summary.df_atomic_comparison_2nd,
+    )
+
+
+def _populate_matched_prediction_indices(viz_inputs: VisualizationInputs, plots_cfg: dict[str, PlotMode]) -> None:
     """Populate 1st- and 2nd-stage matched source/target/predicted indices."""
     wants_match = (
         is_plot_active(plots_cfg["prediction_comparison"])
@@ -634,19 +596,15 @@ def _populate_matched_prediction_indices(
     if not wants_match:
         return
     if viz_inputs.data_predicted is not None:
-        viz_inputs.matched_prediction_indices = (
-            match_prediction_source_target_indices(
-                viz_inputs.data_original.df_meta,
-                viz_inputs.data_predicted.df_meta,
-            )
+        viz_inputs.matched_prediction_indices = match_prediction_source_target_indices(
+            viz_inputs.data_original.df_meta,
+            viz_inputs.data_predicted.df_meta,
         )
     if viz_inputs.data_predicted_2nd is not None:
         orig_2nd = viz_inputs.data_original_2nd or viz_inputs.data_original
-        viz_inputs.matched_prediction_indices_2nd = (
-            match_prediction_source_target_indices(
-                orig_2nd.df_meta,
-                viz_inputs.data_predicted_2nd.df_meta,
-            )
+        viz_inputs.matched_prediction_indices_2nd = match_prediction_source_target_indices(
+            orig_2nd.df_meta,
+            viz_inputs.data_predicted_2nd.df_meta,
         )
 
 
@@ -662,27 +620,16 @@ def _populate_utility_plot_precomputes(
             **(dispatch_cfg.get("quantification_config") or {}),
             "die": dispatch_cfg["die"],
         }
-        viz_inputs.shirley_background_plot = (
-            compute_shirley_background_plot_data(
-                viz_inputs.data_original, shirley_cfg
-            )
-        )
-    if bool(cfg["global"]["use_sliding_window"]) and is_plot_active(
-        plots_cfg["sliding_window_slices"]
-    ):
-        viz_inputs.sliding_window_plot = (
-            compute_sliding_window_plot_data_for_bundle(
-                viz_inputs.data_original,
-                dispatch_cfg.get("dataset_config") or {},
-                source_tool=cfg["global"]["source_tool"],
-                region=cfg["global"]["example_region"],
-            )
+        viz_inputs.shirley_background_plot = compute_shirley_background_plot_data(viz_inputs.data_original, shirley_cfg)
+    if bool(cfg["global"]["use_sliding_window"]) and is_plot_active(plots_cfg["sliding_window_slices"]):
+        viz_inputs.sliding_window_plot = compute_sliding_window_plot_data_for_bundle(
+            viz_inputs.data_original,
+            dispatch_cfg.get("dataset_config") or {},
+            source_tool=cfg["global"]["source_tool"],
+            region=cfg["global"]["example_region"],
         )
     _populate_matched_prediction_indices(viz_inputs, plots_cfg)
-    if (
-        is_plot_active(plots_cfg["exploded_spectrum_view"])
-        and viz_inputs.data_standardized is not None
-    ):
+    if is_plot_active(plots_cfg["exploded_spectrum_view"]) and viz_inputs.data_standardized is not None:
         exp_sec = dict(dispatch_cfg.get("exploded_spectrum_view") or {})
         meta_cols = set(viz_inputs.data_standardized.df_meta.columns)
         has_precomputed_peaks = (
@@ -705,7 +652,7 @@ def prepare_stage14_utility_payloads(
     stage3: Stage3SplitSummary,
     stage4: Stage4NoiseDenoiseSummary,
     stage5: Stage5PreprocessSummary,
-    stage6: GPFluxResult,
+    stage6: GPFluxResult | None,
     stage9: TrainingResult,
     stage10_pred: SpectralDataBundle,
     stage11: Stage11ResidualSummary,
@@ -721,12 +668,8 @@ def prepare_stage14_utility_payloads(
         **(viz_cfg.get("plots") or {}),
     }
     plots_active = is_plot_active(run_ctx.show_plots)
-    run_ratio = plots_active and is_plot_active(
-        plots_cfg["intensity_ratio_diagnostics"]
-    )
-    run_overlap = plots_active and is_plot_active(
-        plots_cfg["spot_overlap_diagnostics"]
-    )
+    run_ratio = plots_active and is_plot_active(plots_cfg["intensity_ratio_diagnostics"])
+    run_overlap = plots_active and is_plot_active(plots_cfg["spot_overlap_diagnostics"])
 
     denoise_pair = (
         (
@@ -736,6 +679,7 @@ def prepare_stage14_utility_payloads(
         if stage4.denoise_res is not None
         else None
     )
+    noise_pair = (stage4.noise_res.ary_signal, stage4.noise_res.ary_noise) if stage4.noise_res is not None else None
     viz_inputs = VisualizationInputs(
         data_original=stage5.bundle_normalized,
         data_predicted=stage10_pred,
@@ -743,20 +687,14 @@ def prepare_stage14_utility_payloads(
         data_predicted_2nd=stage12.bundle_pred_2nd_eval,
         data_standardized=stage5.bundle_standardized,
         data_standardized_2nd=(
-            rebind_bundle_split_column(
-                stage5.bundle_standardized, "split_2nd_model"
-            )
-            if plots_active
-            and is_plot_active(plots_cfg["exploded_spectrum_view"])
-            and stage11.enabled
+            rebind_bundle_split_column(stage5.bundle_standardized, "split_2nd_model")
+            if plots_active and is_plot_active(plots_cfg["exploded_spectrum_view"]) and stage11.enabled
             else None
         ),
         training_results=stage9,
         training_results_2nd=stage11.training_results_2nd,
         df_atomic_percentage_samples=stage13.df_atomic_samples_1st,
-        df_atomic_percentage_samples_1st_on_2nd=(
-            stage13.df_atomic_samples_1st_on_2nd
-        ),
+        df_atomic_percentage_samples_1st_on_2nd=(stage13.df_atomic_samples_1st_on_2nd),
         df_atomic_percentage_samples_2nd=stage13.df_atomic_samples_2nd,
         df_atomic_comparison_2nd=stage13.df_atomic_comparison_2nd,
         df_metrics_1st=stage12.df_metrics_1st,
@@ -764,10 +702,7 @@ def prepare_stage14_utility_payloads(
         df_metrics_2nd=stage12.df_metrics_2nd,
         df_spectral_comparison_2nd=stage12.df_spectral_comparison_2nd,
         gp_result=stage6,
-        noise_analysis=(
-            stage4.noise_res.ary_signal,
-            stage4.noise_res.ary_noise,
-        ),
+        noise_analysis=noise_pair,
         denoise_intensity_pair=denoise_pair,
         df_denoise_atomic_samples=stage4.df_denoise_atomic_samples,
         df_peak_energy_shifts=stage13.df_peak_energy_shifts,
@@ -777,22 +712,62 @@ def prepare_stage14_utility_payloads(
         "die": _resolve_visualization_die(viz_cfg),
         "output_directory": str(run_ctx.run_dir),
         "show_plots": run_ctx.show_plots,
+        "seed": cfg.get("global", {}).get("seed"),
         "session_splits": stage3.split_primary.session_splits,
         "session_splits_2nd": (
-            stage3.split_second_stage.session_splits
-            if stage3.split_second_stage is not None
-            else None
+            stage3.split_second_stage.session_splits if stage3.split_second_stage is not None else None
         ),
         "dataset_config": cfg.get("dataset"),
         "gp_flux_config": cfg.get("gp_flux"),
         "noise_analysis_config": cfg.get("noise_analysis"),
         "quantification_config": cfg.get("quantification"),
-        "denoise_comparison_config": cfg.get("denoise", {}).get(
-            "denoise_comparison"
-        ),
+        "denoise_comparison_config": cfg.get("denoise", {}).get("denoise_comparison"),
+        "apply_denoise": bool(cfg.get("global", {}).get("apply_denoise", False)),
+        "apply_noise_analysis": bool(cfg.get("global", {}).get("apply_noise_analysis", False)),
+        "apply_gp_flux": bool(cfg.get("global", {}).get("apply_gp_flux", False)),
+        "second_stage_enabled": bool(stage11.enabled),
     }
     if plots_active:
-        _populate_utility_plot_precomputes(
-            viz_inputs, cfg, dispatch_cfg, plots_cfg
-        )
+        _populate_utility_plot_precomputes(viz_inputs, cfg, dispatch_cfg, plots_cfg)
     return viz_inputs, dispatch_cfg, plots_cfg, run_ratio, run_overlap
+
+
+def build_stage14_plan(
+    *,
+    config: Mapping[str, Any],
+    run_ctx: RunContext,
+    stage3: Stage3SplitSummary,
+    stage4: Stage4NoiseDenoiseSummary,
+    stage5: Stage5PreprocessSummary,
+    stage6: GPFluxResult | None,
+    stage9: TrainingResult,
+    stage10_pred: SpectralDataBundle,
+    stage11: Stage11ResidualSummary,
+    stage12: Stage12EvaluationSummary,
+    stage13: Stage13QuantificationSummary,
+    default_plot_toggles: Mapping[str, PlotMode],
+) -> Stage14Plan:
+    """Build typed Stage14Plan wrapping VisualizationInputs and active flags."""
+    viz_inputs, dispatch_cfg, plots_cfg, _run_ratio, _run_overlap = prepare_stage14_utility_payloads(
+        config=config,
+        run_ctx=run_ctx,
+        stage3=stage3,
+        stage4=stage4,
+        stage5=stage5,
+        stage6=stage6,
+        stage9=stage9,
+        stage10_pred=stage10_pred,
+        stage11=stage11,
+        stage12=stage12,
+        stage13=stage13,
+        default_plot_toggles=default_plot_toggles,
+    )
+    plots_active = is_plot_active(run_ctx.show_plots)
+    active = (
+        frozenset(name for name, mode in plots_cfg.items() if is_plot_active(mode)) if plots_active else frozenset()
+    )
+    return Stage14Plan(
+        visualization_inputs=viz_inputs,
+        dispatch_config=dispatch_cfg,
+        active_plots=active,
+    )

@@ -1,3 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ggrd-sp"
+version = "0.1.0"
+description = "Cross-tool XPS spectrum transfer ML pipeline (CPU-only)."
+requires-python = ">=3.12"
+# Note: torch==2.9.1 is CPU-only. Install via:
+#   pip install --extra-index-url https://download.pytorch.org/whl/cpu "torch==2.9.1"
+dependencies = [
+    "pandas==3.0.5",
+    "numpy==2.5.3",
+    "seaborn==0.13.2",
+    "torch==2.9.1",
+    "ax-platform==1.3.1",
+    "PyQt6==6.11.0",
+    "gpytorch==1.15.2",
+    "tqdm==4.70.1",
+    "matplotlib==3.11.2",
+    "scipy==1.18.1",
+    "pydantic==2.13.0",
+    "PyYAML==6.0.3",
+    "PyWavelets==1.9.0",
+    "linear-operator==0.6.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.9.0,<1.0.0",
+    "mypy>=1.14.0,<2.0.0",
+    "types-PyYAML>=6.0.12",
+]
+
+[tool.setuptools]
+py-modules = ["main"]
+packages = [
+    "schemas",
+    "utility",
+    "models",
+    "denoise",
+    "diagnostics",
+    "visualization",
+]
+
 [tool.ruff]
 target-version = "py312"
 line-length = 120
@@ -12,6 +58,11 @@ max-complexity = 10
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "torch.cuda".msg = "Execution is strictly CPU-only; do not use torch.cuda."
 "torch.Tensor.cuda".msg = "Execution is strictly CPU-only; do not use .cuda()."
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "auto"
 
 [tool.mypy]
 python_version = "3.12"
@@ -29,6 +80,12 @@ files = [
     "diagnostics",
     "visualization",
     "skills/audit-all",
+    "skills/audit-package-dependency",
+    "skills/audit-test-suite",
     "skills/visualize-model-architecture",
     "tests",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]

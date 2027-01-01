@@ -32,9 +32,7 @@ __all__ = [
 
 def _code_color_map(codes: list[str]) -> dict[str, Any]:
     """Assign distinct tab10/tab20 colors to sorted measurement codes."""
-    return build_category_color_map(
-        codes, cmap_name="tab10" if len(codes) <= 10 else "tab20"
-    )
+    return build_category_color_map(codes, cmap_name="tab10" if len(codes) <= 10 else "tab20")
 
 
 def _add_shared_code_legend(
@@ -64,9 +62,7 @@ def _add_shared_code_legend(
     )
 
 
-def _apply_delta_e_ylim_and_zero_line(
-    ax: plt.Axes, delta_e: pd.Series
-) -> None:
+def _apply_delta_e_ylim_and_zero_line(ax: plt.Axes, delta_e: pd.Series) -> None:
     """Scale y-axis to data range and draw y=0 only if within limits."""
     vals = delta_e.to_numpy(dtype=float)
     finite = vals[np.isfinite(vals)]
@@ -85,9 +81,7 @@ def plot_energy_shift_vs_time(
     plot_config: dict[str, Any] | None = None,
 ) -> plt.Figure:
     """Plot peak energy shift (target - source) vs. time per region."""
-    check_meta(
-        df_shifts, {"region", "time", "delta_e", "subject"}, name="df_shifts"
-    )
+    check_meta(df_shifts, {"region", "time", "delta_e", "subject"}, name="df_shifts")
     cfg = plot_config or {}
     regions = sorted(df_shifts["region"].astype(str).unique())
     codes = sorted(df_shifts["subject"].astype(str).unique())
@@ -130,9 +124,7 @@ def plot_energy_shift_vs_die(
     plot_config: dict[str, Any] | None = None,
 ) -> plt.Figure:
     """Plot peak energy shift (target - source) vs. die index per region."""
-    check_meta(
-        df_shifts, {"region", "die", "delta_e", "subject"}, name="df_shifts"
-    )
+    check_meta(df_shifts, {"region", "die", "delta_e", "subject"}, name="df_shifts")
     cfg = plot_config or {}
     regions = sorted(df_shifts["region"].astype(str).unique())
     codes = sorted(df_shifts["subject"].astype(str).unique())
@@ -248,9 +240,7 @@ def _annotate_region_shift_clusters(
     df_shifts: pd.DataFrame,
 ) -> None:
     """Place each region label near its mean (source_peak_energy, delta_e)."""
-    grouped = df_shifts.groupby("region", observed=True)[
-        ["source_peak_energy", "delta_e"]
-    ].mean()
+    grouped = df_shifts.groupby("region", observed=True)[["source_peak_energy", "delta_e"]].mean()
     for region_name, row in grouped.iterrows():
         x_val = float(row["source_peak_energy"])
         y_val = float(row["delta_e"])
@@ -296,9 +286,7 @@ def plot_energy_shift_vs_binding_energy(
             edgecolors="none",
         )
         means = (
-            c_sub.groupby("region", observed=True)[
-                ["source_peak_energy", "delta_e"]
-            ]
+            c_sub.groupby("region", observed=True)[["source_peak_energy", "delta_e"]]
             .mean()
             .sort_values("source_peak_energy")
         )
@@ -335,8 +323,7 @@ def plot_energy_shift_diagnostics(
     """Render all four binding-energy shift diagnostic figures."""
     if not isinstance(df_shifts, pd.DataFrame):
         raise TypeError(
-            "plot_energy_shift_diagnostics requires df_shifts to be a "
-            f"DataFrame, got {type(df_shifts).__name__}."
+            f"plot_energy_shift_diagnostics requires df_shifts to be a DataFrame, got {type(df_shifts).__name__}."
         )
     if df_shifts.empty:
         return []

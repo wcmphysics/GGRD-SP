@@ -18,6 +18,8 @@ from models.dataset import (
 )
 from models.epoch_runner import (
     build_optimizer_and_scheduler,
+    can_use_tensor_epoch_cache,
+    fold_conv_l2_for_adam,
     run_training_loop,
 )
 from models.factory import (
@@ -56,19 +58,11 @@ def _validate_scheduler_bounds(
 ) -> None:
     """Validate ReduceLROnPlateau bounds and learning-rate floor."""
     if not (0.0 < reduce_factor < 1.0):
-        raise ValueError(
-            "learning_rate_reduce_factor must be strictly between 0 and 1, "
-            f"got {reduce_factor}"
-        )
+        raise ValueError(f"learning_rate_reduce_factor must be strictly between 0 and 1, got {reduce_factor}")
     if sched_patience < 1:
-        raise ValueError(
-            "learning_rate_scheduler_patience must be an integer >= 1, "
-            f"got {sched_patience}"
-        )
+        raise ValueError(f"learning_rate_scheduler_patience must be an integer >= 1, got {sched_patience}")
     if min_learning_rate < 0.0:
-        raise ValueError(
-            f"min_learning_rate cannot be negative, got {min_learning_rate}"
-        )
+        raise ValueError(f"min_learning_rate cannot be negative, got {min_learning_rate}")
     if learning_rate < min_learning_rate:
         raise ValueError(
             f"Base learning_rate ({learning_rate:.2e}) is lower than the floor "
@@ -77,9 +71,7 @@ def _validate_scheduler_bounds(
         )
 
 
-def _validate_training_hyperparameters(
-    cfg: dict[str, Any], epochs: int
-) -> dict[str, Any]:
+def _validate_training_hyperparameters(cfg: dict[str, Any], epochs: int) -> dict[str, Any]:
     """Validate learning rate, scheduler, and early-stopping settings."""
     train_defaults = TrainConfig()
     learning_rate = float(cfg.get("learning_rate", train_defaults.learning_rate))
@@ -88,13 +80,9 @@ def _validate_training_hyperparameters(
         cfg.get("film_l2_weight", CostConfig().film_l2_weight),
         "film_l2_weight",
     )
-    rel_lr = float(
-        cfg.get("relative_learning_rate", FiLMConfig().relative_learning_rate)
-    )
+    rel_lr = float(cfg.get("relative_learning_rate", FiLMConfig().relative_learning_rate))
     if rel_lr <= 0.0:
-        raise ValueError(
-            f"relative_learning_rate must be strictly positive, got {rel_lr}"
-        )
+        raise ValueError(f"relative_learning_rate must be strictly positive, got {rel_lr}")
 
     use_lr_sched = bool(
         cfg.get(
@@ -115,17 +103,11 @@ def _validate_training_hyperparameters(
         )
     )
     min_lr = float(cfg.get("min_learning_rate", learning_rate / 10000.0))
-    _validate_scheduler_bounds(
-        learning_rate, min_lr, reduce_factor, sched_patience
-    )
+    _validate_scheduler_bounds(learning_rate, min_lr, reduce_factor, sched_patience)
 
     default_pat = (sched_patience * 2) if use_lr_sched else 10
     patience = int(cfg.get("early_stopping_patience", default_pat))
-    if (
-        use_lr_sched
-        and "early_stopping_patience" in cfg
-        and patience <= sched_patience < epochs
-    ):
+    if use_lr_sched and "early_stopping_patience" in cfg and patience <= sched_patience < epochs:
         warnings.warn(
             f"early_stopping_patience ({patience}) <= "
             f"learning_rate_scheduler_patience ({sched_patience}) "
@@ -146,9 +128,7 @@ def _validate_training_hyperparameters(
     }
 
 
-def _setup_loss_criterion(
-    cfg: dict[str, Any], l2_weight: float, film_l2_weight: float
-) -> SpectralLoss:
+def _setup_loss_criterion(cfg: dict[str, Any], l2_weight: float, film_l2_weight: float) -> SpectralLoss:
     """Instantiate or configure the SpectralLoss criterion."""
     passed_criterion = cfg.get("criterion")
     if passed_criterion is not None:
@@ -157,36 +137,23 @@ def _setup_loss_criterion(
             criterion.l2_weight = l2_weight
         if "film_l2_weight" in cfg and hasattr(criterion, "film_l2_weight"):
             criterion.film_l2_weight = film_l2_weight
-        if "balance_sliding_window_loss" in cfg and hasattr(
-            criterion, "balance_sliding_window_loss"
-        ):
-            criterion.balance_sliding_window_loss = bool(
-                cfg["balance_sliding_window_loss"]
-            )
+        if "balance_sliding_window_loss" in cfg and hasattr(criterion, "balance_sliding_window_loss"):
+            criterion.balance_sliding_window_loss = bool(cfg["balance_sliding_window_loss"])
         return criterion
-    return SpectralLoss(
-        config={**cfg, "l2_weight": l2_weight, "film_l2_weight": film_l2_weight}
-    )
+    return SpectralLoss(config={**cfg, "l2_weight": l2_weight, "film_l2_weight": film_l2_weight})
 
 
 def _build_sliding_window_train_loader(
-    train_dataset: (
-        SpectrumPairDataset
-        | MultiLengthSpectrumPairDataset
-        | SpectrumPatchDataset
-    ),
+    train_dataset: (SpectrumPairDataset | MultiLengthSpectrumPairDataset | SpectrumPatchDataset),
     full_len: int,
     batch_size: int,
     explicit_ws: int | None,
     cfg: dict[str, Any],
-) -> tuple[DataLoader, int, int]:
-    """Build shuffled patch DataLoader and resolved (window_size, stride)."""
+) -> tuple[DataLoader | None, Any, int, int]:
+    """Build optional shuffled patch DataLoader, resolved dataset, and window geometry."""
     ws_cfg_val = explicit_ws if explicit_ws is not None else 15
     if ws_cfg_val < 3:
-        raise ValueError(
-            "window_size must be >= 3 when sliding window is active, "
-            f"got {ws_cfg_val}"
-        )
+        raise ValueError(f"window_size must be >= 3 when sliding window is active, got {ws_cfg_val}")
     if isinstance(train_dataset, SpectrumPatchDataset):
         w_size = train_dataset.window_size
         s_step = train_dataset.stride
@@ -194,9 +161,9 @@ def _build_sliding_window_train_loader(
     else:
         w_size = min(full_len, ws_cfg_val)
         s_step = max(1, min(w_size, int(cfg.get("stride", max(1, w_size // 2)))))
-        train_ds = SpectrumPatchDataset(
-            train_dataset, window_size=w_size, stride=s_step
-        )
+        train_ds = SpectrumPatchDataset(train_dataset, window_size=w_size, stride=s_step)
+    if can_use_tensor_epoch_cache(train_ds):
+        return None, train_ds, w_size, s_step
     loader = DataLoader(
         train_ds,
         batch_size=batch_size,
@@ -204,65 +171,59 @@ def _build_sliding_window_train_loader(
         collate_fn=default_spectrum_collate,
         generator=make_torch_generator(cfg.get("seed")),
     )
-    return loader, w_size, s_step
+    return loader, train_ds, w_size, s_step
 
 
 def _setup_training_dataloaders(
-    train_dataset: (
-        SpectrumPairDataset
-        | MultiLengthSpectrumPairDataset
-        | SpectrumPatchDataset
-    ),
+    train_dataset: (SpectrumPairDataset | MultiLengthSpectrumPairDataset | SpectrumPatchDataset),
     val_dataset: SpectrumPairDataset | MultiLengthSpectrumPairDataset | None,
     use_sw: bool,
     cfg: dict[str, Any],
-) -> tuple[DataLoader, DataLoader | None, int, int, int]:
-    """Configure training and validation DataLoaders and spatial lengths."""
+) -> tuple[DataLoader | None, DataLoader | None, Any, int, int, int]:
+    """Configure optional train/val DataLoaders, train dataset, and spatial lengths."""
     has_val = val_dataset is not None and len(val_dataset) > 0
     batch_size = validate_positive_int(cfg.get("batch_size", 16), "batch_size")
-    full_len = int(
-        getattr(train_dataset, "min_length", train_dataset[0]["x"].shape[-1])
-    )
+    full_len = int(getattr(train_dataset, "min_length", train_dataset[0]["x"].shape[-1]))
     explicit_ws = cfg.get("window_size_choice", cfg.get("window_size"))
     if explicit_ws is not None:
         explicit_ws = validate_positive_int(explicit_ws, "window_size")
 
-    val_ds_eff: (
-        SpectrumPairDataset
-        | MultiLengthSpectrumPairDataset
-        | SpectrumPatchDataset
-    ) = val_dataset if val_dataset is not None and has_val else train_dataset
+    val_ds_eff: SpectrumPairDataset | MultiLengthSpectrumPairDataset | SpectrumPatchDataset = (
+        val_dataset if val_dataset is not None and has_val else train_dataset
+    )
     if use_sw:
-        train_loader, w_size, s_step = _build_sliding_window_train_loader(
+        train_loader, train_ds, w_size, s_step = _build_sliding_window_train_loader(
             train_dataset, full_len, batch_size, explicit_ws, cfg
         )
         seq_len, val_loader = w_size, None
     else:
         seq_len = w_size = s_step = full_len
-        train_loader, val_loader = create_dataloaders(
-            train_dataset,
-            val_ds_eff,
-            config={
-                "batch_size": batch_size,
-                "shuffle_train": True,
-                "seed": cfg.get("seed"),
-            },
-        )
-        if not has_val:
-            val_loader = None
+        train_ds = train_dataset
+        skip_train = can_use_tensor_epoch_cache(train_dataset)
+        skip_val = (not has_val) or can_use_tensor_epoch_cache(val_ds_eff)
+        if skip_train and skip_val:
+            train_loader, val_loader = None, None
+        else:
+            raw_train_loader, raw_val_loader = create_dataloaders(
+                train_dataset,
+                val_ds_eff,
+                config={
+                    "batch_size": batch_size,
+                    "shuffle_train": True,
+                    "seed": cfg.get("seed"),
+                },
+            )
+            train_loader = None if skip_train else raw_train_loader
+            val_loader = None if skip_val else raw_val_loader
 
-    effective_max_k = (
-        min(seq_len, explicit_ws) if explicit_ws is not None else seq_len
-    )
+    effective_max_k = min(seq_len, explicit_ws) if explicit_ws is not None else seq_len
     if "kernel_size" in cfg:
         validate_odd_kernel_size(cfg["kernel_size"], max_allowed=effective_max_k)
 
-    return train_loader, val_loader, seq_len, w_size, s_step
+    return train_loader, val_loader, train_ds, seq_len, w_size, s_step
 
 
-def _validate_training_model_mode(
-    cfg: dict[str, Any], model_type: str, use_sw: bool
-) -> None:
+def _validate_training_model_mode(cfg: dict[str, Any], model_type: str, use_sw: bool) -> None:
     """Validate sliding-window and energy-channel support for training."""
     use_e_ch = bool(cfg.get("use_energy_input_channels", False))
     prebuilt = cfg.get("model")
@@ -272,9 +233,7 @@ def _validate_training_model_mode(
                 "Sliding window mode (use_sliding_window=True) is not "
                 f"supported by pre-built model {type(prebuilt).__name__}."
             )
-        if use_e_ch and not getattr(
-            prebuilt, "supports_energy_input_channels", True
-        ):
+        if use_e_ch and not getattr(prebuilt, "supports_energy_input_channels", True):
             raise ValueError(
                 "Early coordinate input (use_energy_input_channels=True) is "
                 f"not supported by pre-built model {type(prebuilt).__name__}."
@@ -330,21 +289,13 @@ def _init_training_config(
     has_val = val_dataset is not None and len(val_dataset) > 0
     cfg = dict(config or {})
     model_type = str(cfg.get("model_type", "")).lower()
-    use_sw = bool(cfg.get("use_sliding_window", False)) or isinstance(
-        train_dataset, SpectrumPatchDataset
-    )
-    _validate_fixed_length_compat(
-        model_type, use_sw, train_dataset, val_dataset, "train"
-    )
+    use_sw = bool(cfg.get("use_sliding_window", False)) or isinstance(train_dataset, SpectrumPatchDataset)
+    _validate_fixed_length_compat(model_type, use_sw, train_dataset, val_dataset, "train")
     _validate_training_model_mode(cfg, model_type, use_sw)
 
-    epochs = validate_positive_int(
-        cfg.get("epochs", TrainConfig().epochs), "epochs"
-    )
+    epochs = validate_positive_int(cfg.get("epochs", TrainConfig().epochs), "epochs")
     lr_params = _validate_training_hyperparameters(cfg, epochs)
-    device = resolve_model_device(
-        config=cfg, enforce_cpu=True, context_label="Training"
-    )
+    device = resolve_model_device(config=cfg, enforce_cpu=True, context_label="Training")
     return cfg, lr_params, device, has_val, use_sw
 
 
@@ -360,12 +311,8 @@ def _build_sw_val_eval_fn(
         return None
     sw_cache = prepare_sw_val_cache(model, val_dataset, criterion, eval_cfg)
     if sw_cache is not None:
-        return lambda m: evaluate_sw_from_cache(
-            m, sw_cache, criterion, eval_cfg
-        )
-    return lambda m: evaluate_sliding_window(
-        m, val_dataset, criterion, config=eval_cfg
-    )
+        return lambda m: evaluate_sw_from_cache(m, sw_cache, criterion, eval_cfg)
+    return lambda m: evaluate_sliding_window(m, val_dataset, criterion, config=eval_cfg)
 
 
 def _package_training_result(
@@ -416,23 +363,16 @@ def train_model_region(
 ) -> RegionTrainResult:
     """Train a neural network model for a single spectral region."""
     # Validate datasets, determine consistent SW flag, and build loaders.
-    cfg, lr_params, device, has_val, use_sw = _init_training_config(
-        train_dataset, val_dataset, config
-    )
+    cfg, lr_params, device, has_val, use_sw = _init_training_config(train_dataset, val_dataset, config)
     seed_random_generators(cfg.get("seed"))
-    train_loader, val_loader, seq_len, w_size, s_step = (
-        _setup_training_dataloaders(train_dataset, val_dataset, use_sw, cfg)
+    train_loader, val_loader, train_ds, seq_len, w_size, s_step = _setup_training_dataloaders(
+        train_dataset, val_dataset, use_sw, cfg
     )
 
     # Build model, criterion, optimizer, and LR scheduler.
     model_type = str(cfg.get("model_type", GlobalConfig().model_type)).lower()
-    model = (
-        cfg.get("model")
-        or instantiate_model(model_type, seq_len=seq_len, config=cfg)
-    ).to(device)
-    criterion = _setup_loss_criterion(
-        cfg, lr_params["l2_weight"], lr_params["film_l2_weight"]
-    )
+    model = (cfg.get("model") or instantiate_model(model_type, seq_len=seq_len, config=cfg)).to(device)
+    criterion = _setup_loss_criterion(cfg, lr_params["l2_weight"], lr_params["film_l2_weight"])
     opt_cfg = {
         **cfg,
         "learning_rate": lr_params["lr"],
@@ -440,21 +380,17 @@ def train_model_region(
         "use_learning_rate_scheduler": lr_params["use_sched"],
         "learning_rate_reduce_factor": lr_params["reduce_factor"],
         "learning_rate_scheduler_patience": lr_params["sched_patience"],
-        "scaled_film_lr_attr": "shortcut_film_gen",
     }
+    criterion, opt_cfg = fold_conv_l2_for_adam(model, criterion, opt_cfg)
     optimizer, scheduler = build_optimizer_and_scheduler(model, opt_cfg)
 
     # Configure and execute the shared epoch training loop.
     train_defaults = TrainConfig()
     epochs = int(cfg.get("epochs", train_defaults.epochs))
     batch_size = int(cfg.get("batch_size", train_defaults.batch_size))
-    use_context_halo = resolve_sw_context_halo(
-        cfg, default=train_defaults.use_sliding_window_context_halo
-    )
-    if use_sw and isinstance(train_loader.dataset, SpectrumPatchDataset):
-        train_loader.dataset.set_context_halo(
-            resolve_effective_halo_radius(model, use_context_halo)
-        )
+    use_context_halo = resolve_sw_context_halo(cfg, default=train_defaults.use_sliding_window_context_halo)
+    if use_sw and isinstance(train_ds, SpectrumPatchDataset):
+        train_ds.set_context_halo(resolve_effective_halo_radius(model, use_context_halo))
     eval_cfg = {
         "device": device,
         "window_size": w_size,
@@ -464,11 +400,7 @@ def train_model_region(
         "use_sliding_window_context_halo": use_context_halo,
         "batch_size": max(batch_size, 256),
     }
-    val_eval_fn = (
-        _build_sw_val_eval_fn(model, val_dataset, criterion, eval_cfg, has_val)
-        if use_sw
-        else None
-    )
+    val_eval_fn = _build_sw_val_eval_fn(model, val_dataset, criterion, eval_cfg, has_val) if use_sw else None
     loop_cfg = {
         "criterion": criterion,
         "epochs": epochs,
@@ -477,21 +409,16 @@ def train_model_region(
         "device": device,
         "verbose": bool(cfg.get("verbose", train_defaults.verbose)),
         "batch_size": batch_size,
-        "sw_patch_cache_max_mb": float(
-            cfg.get(
-                "sw_patch_cache_max_mb", train_defaults.sw_patch_cache_max_mb
-            )
-        ),
+        "sw_patch_cache_max_mb": float(cfg.get("sw_patch_cache_max_mb", train_defaults.sw_patch_cache_max_mb)),
         "use_sliding_window_context_halo": use_context_halo,
-        "train_dataset": train_loader.dataset,
+        "train_dataset": train_ds,
         "val_dataset": val_dataset,
         "val_eval_fn": val_eval_fn,
+        "seed": cfg.get("seed"),
         "include_l2_in_val": False,
         "reset_patience_on_lr_drop": True,
     }
-    best_loss, best_epoch, history = run_training_loop(
-        model, train_loader, val_loader, optimizer, scheduler, loop_cfg
-    )
+    best_loss, best_epoch, history = run_training_loop(model, train_loader, val_loader, optimizer, scheduler, loop_cfg)
     exec_meta = {
         "epochs": epochs,
         "batch_size": batch_size,
@@ -502,6 +429,4 @@ def train_model_region(
         "seq_len": seq_len,
         "use_context_halo": use_context_halo,
     }
-    return _package_training_result(
-        model, best_loss, best_epoch, history, cfg, lr_params, exec_meta
-    )
+    return _package_training_result(model, best_loss, best_epoch, history, cfg, lr_params, exec_meta)

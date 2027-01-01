@@ -38,26 +38,20 @@ def _apply_dct_lowpass(
     """Apply type-II Discrete Cosine Transform low-pass frequency filtering."""
     num_points = intensity_arr.size
     dct_coeffs = dct(intensity_arr, type=2, norm="ortho")
-    normalized_freqs = np.arange(num_points, dtype=np.float64) / float(
-        max(num_points - 1, 1)
-    )
+    normalized_freqs = np.arange(num_points, dtype=np.float64) / float(max(num_points - 1, 1))
     cutoff_ratio = float(cfg["cutoff_ratio"])
     rolloff_type = cfg["rolloff_type"]
 
     if rolloff_type == "butterworth":
         filter_order = int(cfg["filter_order"])
-        freq_mask = 1.0 / (
-            1.0 + (normalized_freqs / cutoff_ratio) ** (2 * filter_order)
-        )
+        freq_mask = 1.0 / (1.0 + (normalized_freqs / cutoff_ratio) ** (2 * filter_order))
     elif rolloff_type == "gaussian":
         freq_mask = np.exp(-0.5 * (normalized_freqs / cutoff_ratio) ** 2)
     else:
         freq_mask = (normalized_freqs <= cutoff_ratio).astype(np.float64)
 
     filtered_coeffs = dct_coeffs * freq_mask
-    return np.asarray(
-        idct(filtered_coeffs, type=2, norm="ortho"), dtype=np.float64
-    )
+    return np.asarray(idct(filtered_coeffs, type=2, norm="ortho"), dtype=np.float64)
 
 
 def _apply_butterworth_filtfilt(
@@ -72,9 +66,7 @@ def _apply_butterworth_filtfilt(
         analog=False,
         output="sos",
     )
-    pad_length = min(
-        intensity_arr.size - 1, 3 * (2 * len(sos) + 1)
-    )
+    pad_length = min(intensity_arr.size - 1, 3 * (2 * len(sos) + 1))
     return np.asarray(
         sosfiltfilt(
             sos,
@@ -121,9 +113,7 @@ def denoise_spectrum_fourier(
     if cfg.get("cutoff_ev") is not None:
         cutoff_ev = float(cfg["cutoff_ev"])
         if not np.isfinite(cutoff_ev) or cutoff_ev <= 0.0:
-            raise ValueError(
-                f"cutoff_ev must be finite and > 0.0, got {cutoff_ev!r}."
-            )
+            raise ValueError(f"cutoff_ev must be finite and > 0.0, got {cutoff_ev!r}.")
         computed_ratio = (2.0 * point_spacing) / cutoff_ev
         if not np.isfinite(computed_ratio) or not (0.0 < computed_ratio < 1.0):
             raise ValueError(
@@ -139,16 +129,10 @@ def denoise_spectrum_fourier(
         denoised_signal = _apply_butterworth_filtfilt(intensity_arr, effective_cfg)
 
     if not np.all(np.isfinite(denoised_signal)):
-        raise ValueError(
-            f"Fourier denoising produced non-finite values for {label}."
-        )
+        raise ValueError(f"Fourier denoising produced non-finite values for {label}.")
 
-    confidence_curve, noise_sigma, snr = summarize_denoised_spectrum(
-        intensity_arr, denoised_signal, effective_cfg
-    )
-    cutoff_wavelength_ev = float(
-        (2.0 * point_spacing) / float(effective_cfg["cutoff_ratio"])
-    )
+    confidence_curve, noise_sigma, snr = summarize_denoised_spectrum(intensity_arr, denoised_signal, effective_cfg)
+    cutoff_wavelength_ev = float((2.0 * point_spacing) / float(effective_cfg["cutoff_ratio"]))
     return (
         denoised_signal,
         confidence_curve,
@@ -182,6 +166,4 @@ def denoise_batch_fourier(
         summary_metrics (B, 3)).
     """
     cfg = resolve_fourier_config(config)
-    return run_batch_denoise(
-        denoise_spectrum_fourier, intensities, energies, metas, cfg
-    )
+    return run_batch_denoise(denoise_spectrum_fourier, intensities, energies, metas, cfg)

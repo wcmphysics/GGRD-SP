@@ -18,9 +18,7 @@ __all__ = [
 ]
 
 
-def make_film_config(
-    *, hardware_only: bool = False, **overrides: Any
-) -> dict[str, Any]:
+def make_film_config(*, hardware_only: bool = False, **overrides: Any) -> dict[str, Any]:
     """Return a canonical FiLM conditioning config dict for unit tests."""
     if hardware_only:
         cfg: dict[str, Any] = {
@@ -75,17 +73,13 @@ def make_film_cond(
         "source_tool_one_hot": torch.eye(num_tools)[:1].repeat(batch_size, 1),
         "target_tool_one_hot": torch.eye(num_tools)[1:2].repeat(batch_size, 1),
         "time_standardized": torch.linspace(-0.5, 0.5, batch_size).unsqueeze(-1),
-        "total_flux_single_die_standardized": torch.linspace(
-            0.1, 0.9, batch_size
-        ).unsqueeze(-1),
+        "total_flux_single_die_standardized": torch.linspace(0.1, 0.9, batch_size).unsqueeze(-1),
         "region_one_hot": torch.eye(num_regions)[:batch_size],
         "relative_intensity_single_region": torch.full((batch_size, 1), 0.75),
         "element_multi_hot": torch.ones(batch_size, num_elements),
     }
     if include_energy:
-        cond["energy_bounds"] = torch.tensor(
-            [[0.45, 0.47]], dtype=torch.float32
-        ).repeat(batch_size, 1)
+        cond["energy_bounds"] = torch.tensor([[0.45, 0.47]], dtype=torch.float32).repeat(batch_size, 1)
     return cond
 
 
@@ -124,9 +118,7 @@ def make_gaussian_peak(
     return 10.0 + amp * np.exp(-0.5 * ((energy - center) / sigma) ** 2)
 
 
-def wrap_meta_as_bundle(
-    df_meta: pd.DataFrame, n_points: int = 8
-) -> SpectralDataBundle:
+def wrap_meta_as_bundle(df_meta: pd.DataFrame, n_points: int = 8) -> SpectralDataBundle:
     """Wrap a metadata DataFrame with dummy intensity/energy arrays."""
     df = df_meta.copy()
     n_rows = len(df)

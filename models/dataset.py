@@ -25,15 +25,12 @@ def _compute_window_starts(n_points: int, window_size: int, stride: int) -> list
     if window_size < 1:
         raise ValueError(f"window_size must be >= 1, got {window_size}")
     if window_size > n_points:
-        raise ValueError(
-            f"window_size ({window_size}) cannot exceed spectrum length ({n_points})"
-        )
+        raise ValueError(f"window_size ({window_size}) cannot exceed spectrum length ({n_points})")
     if stride < 1:
         raise ValueError(f"stride must be >= 1, got {stride}")
     if stride > window_size:
         raise ValueError(
-            f"stride ({stride}) cannot exceed window_size ({window_size}) "
-            "as it creates reconstruction gaps."
+            f"stride ({stride}) cannot exceed window_size ({window_size}) as it creates reconstruction gaps."
         )
     starts = list(range(0, n_points - window_size + 1, stride))
     last_possible = n_points - window_size
@@ -120,8 +117,7 @@ class MultiLengthSpectrumPairDataset(Dataset):
         non_empty = [b for b in buckets if len(b) > 0]
         if not non_empty:
             raise ValueError(
-                "MultiLengthSpectrumPairDataset requires at least one "
-                "non-empty SpectrumPairDataset bucket."
+                "MultiLengthSpectrumPairDataset requires at least one non-empty SpectrumPairDataset bucket."
             )
         grouped: dict[int, list[SpectrumPairDataset]] = {}
         for ds in non_empty:
@@ -135,9 +131,7 @@ class MultiLengthSpectrumPairDataset(Dataset):
                 merged_buckets.append(parts[0])
             else:
                 all_have_e = _validate_pair_merge_compat(parts)
-                merged_buckets.append(
-                    _concat_present_pair_datasets(parts, all_have_e)
-                )
+                merged_buckets.append(_concat_present_pair_datasets(parts, all_have_e))
             lengths.append(seq_len)
 
         has_energy = [ds.energy is not None for ds in merged_buckets]
@@ -177,9 +171,7 @@ class MultiLengthSpectrumPairDataset(Dataset):
         if idx < 0:
             idx += len(self)
         if idx < 0 or idx >= len(self):
-            raise IndexError(
-                f"Index {idx} out of range for dataset of length {len(self)}."
-            )
+            raise IndexError(f"Index {idx} out of range for dataset of length {len(self)}.")
         b_idx = bisect.bisect_right(self.cum_sizes, idx)
         prev = self.cum_sizes[b_idx - 1] if b_idx > 0 else 0
         return self.buckets[b_idx][idx - prev]
@@ -195,14 +187,8 @@ class LengthBucketBatchSampler(Sampler[list[int]]):
         shuffle: bool = True,
         generator: torch.Generator | None = None,
     ) -> None:
-        if (
-            isinstance(batch_size, bool)
-            or not isinstance(batch_size, (int, np.integer))
-            or batch_size < 1
-        ):
-            raise ValueError(
-                f"batch_size must be a positive integer, got {batch_size!r}."
-            )
+        if isinstance(batch_size, bool) or not isinstance(batch_size, (int, np.integer)) or batch_size < 1:
+            raise ValueError(f"batch_size must be a positive integer, got {batch_size!r}.")
         self.bucket_ranges = [(int(s), int(e)) for s, e in bucket_ranges if e > s]
         self.batch_size = int(batch_size)
         self.shuffle = bool(shuffle)
@@ -213,24 +199,17 @@ class LengthBucketBatchSampler(Sampler[list[int]]):
         for start, stop in self.bucket_ranges:
             indices = list(range(start, stop))
             if self.shuffle:
-                perm = torch.randperm(
-                    len(indices), generator=self.generator
-                ).tolist()
+                perm = torch.randperm(len(indices), generator=self.generator).tolist()
                 indices = [indices[p] for p in perm]
             for pos in range(0, len(indices), self.batch_size):
                 batches.append(indices[pos : pos + self.batch_size])
         if self.shuffle and len(batches) > 1:
-            order = torch.randperm(
-                len(batches), generator=self.generator
-            ).tolist()
+            order = torch.randperm(len(batches), generator=self.generator).tolist()
             batches = [batches[i] for i in order]
         yield from batches
 
     def __len__(self) -> int:
-        return sum(
-            math.ceil((stop - start) / self.batch_size)
-            for start, stop in self.bucket_ranges
-        )
+        return sum(math.ceil((stop - start) / self.batch_size) for start, stop in self.bucket_ranges)
 
 
 def _iter_source_pair_datasets(
@@ -288,19 +267,13 @@ class SpectrumPatchDataset(Dataset):
             x_t = item["x"]
             y_t = item["y"]
             spec_len = int(x_t.shape[-1])
-            start_indices = _compute_window_starts(
-                spec_len, window_size, stride
-            )
+            start_indices = _compute_window_starts(spec_len, window_size, stride)
             n_win = len(start_indices)
-            counts = compute_window_overlap_counts(
-                spec_len, start_indices, window_size
-            )
+            counts = compute_window_overlap_counts(spec_len, start_indices, window_size)
 
             for s in start_indices:
                 patch_indices.append((idx, s, s + window_size))
-                raw_weights_list.append(
-                    1.0 / (float(spec_len) * counts[s : s + window_size])
-                )
+                raw_weights_list.append(1.0 / (float(spec_len) * counts[s : s + window_size]))
                 spec_lengths_list.append(spec_len)
 
             scale_ref = float(torch.amax(torch.abs(y_t)).item())
@@ -321,9 +294,7 @@ class SpectrumPatchDataset(Dataset):
                 region_energy_bounds_list.extend([reg_b] * n_win)
                 for s in start_indices:
                     end_idx = min(s + window_size - 1, len(e_arr) - 1)
-                    energy_bounds_list.append(
-                        [float(e_arr[s]), float(e_arr[end_idx])]
-                    )
+                    energy_bounds_list.append([float(e_arr[s]), float(e_arr[end_idx])])
             else:
                 region_energy_bounds_list.extend([[0.0, 0.0]] * n_win)
                 energy_bounds_list.extend([[0.0, 0.0]] * n_win)
@@ -334,24 +305,14 @@ class SpectrumPatchDataset(Dataset):
         self.patch_indices = patch_indices
         self.num_source_spectra = running
         self.context_halo = 0
-        self.spectrum_lengths = torch.tensor(
-            spec_lengths_list, dtype=torch.long
-        )
-        self._raw_point_weights = torch.as_tensor(
-            np.stack(raw_weights_list, axis=0), dtype=torch.float32
-        ).unsqueeze(1)
+        self.spectrum_lengths = torch.tensor(spec_lengths_list, dtype=torch.long)
+        self._raw_point_weights = torch.as_tensor(np.stack(raw_weights_list, axis=0), dtype=torch.float32).unsqueeze(1)
         scale = float(len(patch_indices)) / float(max(running, 1))
         self.point_weights = self._raw_point_weights * scale
-        self.max_vals = torch.tensor(
-            max_vals_list, dtype=torch.float32
-        ).view(-1, 1, 1)
+        self.max_vals = torch.tensor(max_vals_list, dtype=torch.float32).view(-1, 1, 1)
         self.meta_list = meta_list
-        self.energy_bounds = torch.tensor(
-            energy_bounds_list, dtype=torch.float32
-        )
-        self.region_energy_bounds = torch.tensor(
-            region_energy_bounds_list, dtype=torch.float32
-        )
+        self.energy_bounds = torch.tensor(energy_bounds_list, dtype=torch.float32)
+        self.region_energy_bounds = torch.tensor(region_energy_bounds_list, dtype=torch.float32)
 
     def __len__(self) -> int:
         return len(self.patch_indices)
@@ -359,9 +320,7 @@ class SpectrumPatchDataset(Dataset):
     def set_context_halo(self, halo: int) -> None:
         """Configure true-context halo points fetched per patch side."""
         if isinstance(halo, bool) or not isinstance(halo, int) or halo < 0:
-            raise ValueError(
-                f"context_halo must be a non-negative integer, got {halo!r}."
-            )
+            raise ValueError(f"context_halo must be a non-negative integer, got {halo!r}.")
         self.context_halo = halo
 
     def _get_full_spectrum_item(self, global_spec_idx: int) -> dict[str, Any]:
@@ -394,10 +353,7 @@ class SpectrumPatchDataset(Dataset):
                 "Cannot concatenate patch datasets where only some carry "
                 f"per-patch metadata (has_meta per dataset: {has_meta})."
             )
-        has_energy = [
-            all(fd.energy is not None for fd in d.full_datasets)
-            for d in datasets
-        ]
+        has_energy = [all(fd.energy is not None for fd in d.full_datasets) for d in datasets]
         if any(has_energy) and not all(has_energy):
             raise ValueError(
                 "Cannot concatenate patch datasets where only some carry "
@@ -415,8 +371,7 @@ class SpectrumPatchDataset(Dataset):
         geometries = {(d.window_size, d.stride) for d in datasets}
         if len(geometries) > 1:
             raise ValueError(
-                "Patch datasets must share (window_size, stride) to be "
-                f"concatenated, got {sorted(geometries)}."
+                f"Patch datasets must share (window_size, stride) to be concatenated, got {sorted(geometries)}."
             )
         cls._validate_concatenate_aux_fields(datasets)
         return geometries.pop()
@@ -454,23 +409,17 @@ class SpectrumPatchDataset(Dataset):
             else None
         )
         merged_m = [m for fd in full_datasets for m in fd.metadata]
-        return SpectrumPairDataset(
-            merged_x, merged_y, energy=merged_e, metadata=merged_m
-        )
+        return SpectrumPairDataset(merged_x, merged_y, energy=merged_e, metadata=merged_m)
 
     @classmethod
-    def concatenate(
-        cls, datasets: list[Self]
-    ) -> Self:
+    def concatenate(cls, datasets: list[Self]) -> Self:
         """Merge patch datasets that share one window size and stride."""
         window_size, stride = cls._validate_concatenate_inputs(datasets)
         merged = cls.__new__(cls)
         merged.window_size = window_size
         merged.stride = stride
 
-        merged.full_datasets = [
-            fd for d in datasets for fd in d.full_datasets
-        ]
+        merged.full_datasets = [fd for d in datasets for fd in d.full_datasets]
         cum_sizes: list[int] = []
         total = 0
         for fd in merged.full_datasets:
@@ -480,27 +429,15 @@ class SpectrumPatchDataset(Dataset):
         merged.full_dataset = cls._build_merged_full_dataset(merged.full_datasets)
 
         merged.patch_indices = cls._offset_patch_indices(datasets)
-        merged.num_source_spectra = sum(
-            d.num_source_spectra for d in datasets
-        )
+        merged.num_source_spectra = sum(d.num_source_spectra for d in datasets)
         merged.context_halo = datasets[0].context_halo
-        merged.spectrum_lengths = torch.cat(
-            [d.spectrum_lengths for d in datasets], dim=0
-        )
-        merged._raw_point_weights = torch.cat(
-            [d._raw_point_weights for d in datasets], dim=0
-        )
-        scale = float(len(merged.patch_indices)) / float(
-            max(merged.num_source_spectra, 1)
-        )
+        merged.spectrum_lengths = torch.cat([d.spectrum_lengths for d in datasets], dim=0)
+        merged._raw_point_weights = torch.cat([d._raw_point_weights for d in datasets], dim=0)
+        scale = float(len(merged.patch_indices)) / float(max(merged.num_source_spectra, 1))
         merged.point_weights = merged._raw_point_weights * scale
         merged.max_vals = torch.cat([d.max_vals for d in datasets], dim=0)
-        merged.energy_bounds = torch.cat(
-            [d.energy_bounds for d in datasets], dim=0
-        )
-        merged.region_energy_bounds = torch.cat(
-            [d.region_energy_bounds for d in datasets], dim=0
-        )
+        merged.energy_bounds = torch.cat([d.energy_bounds for d in datasets], dim=0)
+        merged.region_energy_bounds = torch.cat([d.region_energy_bounds for d in datasets], dim=0)
         merged.meta_list = [m for d in datasets for m in d.meta_list]
         return merged
 
@@ -513,20 +450,14 @@ class SpectrumPatchDataset(Dataset):
     ) -> torch.Tensor:
         """Slice tensor with clamped halo neighbors on both ends."""
         seq_len = int(tensor.shape[-1])
-        idx = torch.arange(
-            start - halo, end + halo, dtype=torch.long, device=tensor.device
-        ).clamp(0, seq_len - 1)
+        idx = torch.arange(start - halo, end + halo, dtype=torch.long, device=tensor.device).clamp(0, seq_len - 1)
         return tensor[..., idx]
 
     def __getitem__(self, idx: int) -> dict[str, Any]:
         spec_idx, s, e = self.patch_indices[idx]
         item = self._get_full_spectrum_item(spec_idx)
         halo = self.context_halo
-        x_slice = (
-            self._slice_with_halo(item["x"], s, e, halo)
-            if halo > 0
-            else item["x"][..., s:e]
-        )
+        x_slice = self._slice_with_halo(item["x"], s, e, halo) if halo > 0 else item["x"][..., s:e]
         ret: dict[str, Any] = {
             "x": x_slice,
             "y": item["y"][..., s:e],
@@ -537,15 +468,9 @@ class SpectrumPatchDataset(Dataset):
         }
         if halo > 0:
             spec_len = int(item["x"].shape[-1])
-            ret["halo_bounds"] = torch.tensor(
-                [halo - s, halo + (spec_len - 1) - s], dtype=torch.long
-            )
+            ret["halo_bounds"] = torch.tensor([halo - s, halo + (spec_len - 1) - s], dtype=torch.long)
         if item.get("energy") is not None:
-            ret["energy"] = (
-                self._slice_with_halo(item["energy"], s, e, halo)
-                if halo > 0
-                else item["energy"][..., s:e]
-            )
+            ret["energy"] = self._slice_with_halo(item["energy"], s, e, halo) if halo > 0 else item["energy"][..., s:e]
         if self.meta_list and idx < len(self.meta_list):
             ret["meta"] = self.meta_list[idx]
         return ret
@@ -696,14 +621,10 @@ def _build_pair_dataset_from_indices(
             energy=np.empty((0, ary_energy.shape[1]), dtype=np.float32),
             metadata=[],
         )
-    return _build_bucketed_pair_dataset(
-        df_split, ary_intensity, ary_intensity, ary_energy, x_idx, y_idx
-    )
+    return _build_bucketed_pair_dataset(df_split, ary_intensity, ary_intensity, ary_energy, x_idx, y_idx)
 
 
-def _collect_split_lengths(
-    datasets: Sequence[Any], fallback_len: int
-) -> tuple[int, ...]:
+def _collect_split_lengths(datasets: Sequence[Any], fallback_len: int) -> tuple[int, ...]:
     """Return sorted distinct sequence lengths across all non-empty splits."""
     lengths: set[int] = set()
     for dataset in datasets:
@@ -729,9 +650,7 @@ def _build_split_dataset_bundle(
         df_split = df_subset[df_subset["split"] == split_name]
         x_idx = df_split["spectrum_index"].astype(int).to_numpy()
         y_idx = df_split["target_spectrum_index"].astype(int).to_numpy()
-        return _build_pair_dataset_from_indices(
-            df_split, ary_intensity, ary_energy, x_idx, y_idx
-        )
+        return _build_pair_dataset_from_indices(df_split, ary_intensity, ary_energy, x_idx, y_idx)
 
     dataset_train_full = _make_pair_ds("train")
     dataset_val_full = _make_pair_ds("val")
@@ -809,10 +728,7 @@ def _resolve_active_regions(
         raw_regs = df_meta.loc[paired_mask, "region"].dropna().tolist()
         regions = list(dict.fromkeys(str(r) for r in raw_regs))
     if not regions:
-        raise ValueError(
-            f"No valid spectral regions found in df_meta for "
-            f"{source_tool=}, {target_tool=}."
-        )
+        raise ValueError(f"No valid spectral regions found in df_meta for {source_tool=}, {target_tool=}.")
     return regions
 
 
@@ -824,12 +740,7 @@ def _filter_regions_with_train_rows(
     """Return regions having >= 1 row in train split (preserving order)."""
     if split_col not in df_paired.columns or df_paired.empty:
         return regions
-    train_regs = set(
-        df_paired.loc[df_paired[split_col] == "train", "region"]
-        .dropna()
-        .astype(str)
-        .unique()
-    )
+    train_regs = set(df_paired.loc[df_paired[split_col] == "train", "region"].dropna().astype(str).unique())
     if not train_regs:
         return regions
     kept = [r for r in regions if r in train_regs]
@@ -877,16 +788,11 @@ def _warn_unified_window_spans(
     )
 
 
-def _extract_region_override(
-    region_configs: dict[str, Any], region: str
-) -> dict[str, Any]:
+def _extract_region_override(region_configs: dict[str, Any], region: str) -> dict[str, Any]:
     """Validate and copy a per-region override dictionary."""
     raw_ov = region_configs.get(region)
     if raw_ov is not None and not isinstance(raw_ov, dict):
-        raise TypeError(
-            f"region_configs[{region!r}] must be a dict or None, "
-            f"got {type(raw_ov).__name__}."
-        )
+        raise TypeError(f"region_configs[{region!r}] must be a dict or None, got {type(raw_ov).__name__}.")
     return dict(raw_ov or {})
 
 
@@ -905,25 +811,15 @@ def create_regional_datasets(
     region_configs = raw_reg_cfgs if isinstance(raw_reg_cfgs, dict) else {}
 
     # Resolve active regions and dispatch unified layout when enabled.
-    discovery_mask = _build_paired_tool_mask(
-        df_meta, source_tool, target_tool, filter_target_tool=False
-    )
-    regions = _resolve_active_regions(
-        df_meta, discovery_mask, cfg.get("regions"), source_tool, target_tool
-    )
+    discovery_mask = _build_paired_tool_mask(df_meta, source_tool, target_tool, filter_target_tool=False)
+    regions = _resolve_active_regions(df_meta, discovery_mask, cfg.get("regions"), source_tool, target_tool)
     if bool(cfg.get("unified_model", False)):
-        return {
-            "all": _create_unified_dataset_impl(
-                df_meta, ary_intensity, ary_energy, cfg, warn_stacklevel=4
-            )
-        }
+        return {"all": _create_unified_dataset_impl(df_meta, ary_intensity, ary_energy, cfg, warn_stacklevel=4)}
 
     if "region_index" not in df_meta.columns:
         unique_regs = sorted(df_meta["region"].dropna().astype(str).unique())
         df_meta = df_meta.copy()
-        df_meta["region_index"] = df_meta["region"].map(
-            {r: i for i, r in enumerate(unique_regs)}
-        )
+        df_meta["region_index"] = df_meta["region"].map({r: i for i, r in enumerate(unique_regs)})
 
     # Build train/val/test dataset bundles independently per region.
     base_mask = _build_paired_tool_mask(df_meta, source_tool, target_tool)
@@ -937,18 +833,12 @@ def create_regional_datasets(
         reg_ov = _extract_region_override(region_configs, region)
         use_sw = bool(reg_ov.get("use_sliding_window", default_use_sw))
         sw_cfg = {
-            "window_size_ev": reg_ov.get(
-                "window_size_ev", cfg.get("window_size_ev", 6.0)
-            ),
-            "sliding_stride_ev": reg_ov.get(
-                "sliding_stride_ev", cfg.get("sliding_stride_ev", 2.0)
-            ),
+            "window_size_ev": reg_ov.get("window_size_ev", cfg.get("window_size_ev", 6.0)),
+            "sliding_stride_ev": reg_ov.get("sliding_stride_ev", cfg.get("sliding_stride_ev", 2.0)),
             "window_size": reg_ov.get("window_size", cfg.get("window_size")),
             "stride": reg_ov.get("stride", cfg.get("stride")),
         }
-        regional_datasets[region] = _build_split_dataset_bundle(
-            df_region, ary_intensity, ary_energy, use_sw, sw_cfg
-        )
+        regional_datasets[region] = _build_split_dataset_bundle(df_region, ary_intensity, ary_energy, use_sw, sw_cfg)
     return regional_datasets
 
 
@@ -967,12 +857,8 @@ def _create_unified_dataset_impl(
 
     # Filter paired multi-region records and attach canonical region_index.
     paired_mask = _build_paired_tool_mask(df_meta, source_tool, target_tool)
-    regions = _resolve_active_regions(
-        df_meta, paired_mask, cfg.get("regions"), source_tool, target_tool
-    )
-    region_index_mapping = cfg.get("region_index_mapping") or {
-        r: i for i, r in enumerate(regions)
-    }
+    regions = _resolve_active_regions(df_meta, paired_mask, cfg.get("regions"), source_tool, target_tool)
+    region_index_mapping = cfg.get("region_index_mapping") or {r: i for i, r in enumerate(regions)}
     df_candidate = df_meta[paired_mask & df_meta["region"].isin(regions)].copy()
     trained_regions = _filter_regions_with_train_rows(df_candidate, regions)
     df_paired = df_candidate[df_candidate["region"].isin(trained_regions)].copy()
@@ -980,24 +866,16 @@ def _create_unified_dataset_impl(
     if "region_index" not in df_paired.columns:
         df_paired["region_index"] = mapped_idx
     else:
-        df_paired["region_index"] = (
-            df_paired["region_index"].fillna(mapped_idx).astype(int)
-        )
+        df_paired["region_index"] = df_paired["region_index"].fillna(mapped_idx).astype(int)
 
     # Slice unified dataset bundle and report physical eV spans when SW is on.
     sw_cfg = {
-        "window_size_ev": cfg.get(
-            "unified_window_size_ev", cfg.get("window_size_ev", 6.0)
-        ),
-        "sliding_stride_ev": cfg.get(
-            "unified_window_stride_ev", cfg.get("sliding_stride_ev", 2.0)
-        ),
+        "window_size_ev": cfg.get("unified_window_size_ev", cfg.get("window_size_ev", 6.0)),
+        "sliding_stride_ev": cfg.get("unified_window_stride_ev", cfg.get("sliding_stride_ev", 2.0)),
         "window_size": cfg.get("window_size"),
         "stride": cfg.get("stride"),
     }
-    bundle = _build_split_dataset_bundle(
-        df_paired, ary_intensity, ary_energy, use_sw, sw_cfg
-    )
+    bundle = _build_split_dataset_bundle(df_paired, ary_intensity, ary_energy, use_sw, sw_cfg)
     if use_sw:
         _warn_unified_window_spans(
             df_paired,
@@ -1027,9 +905,7 @@ def create_unified_dataset(
     config: dict[str, Any] | None = None,
 ) -> DatasetBundle:
     """Create a unified multi-region dataset partitioned by train/val/test."""
-    return _create_unified_dataset_impl(
-        df_meta, ary_intensity, ary_energy, config or {}, warn_stacklevel=4
-    )
+    return _create_unified_dataset_impl(df_meta, ary_intensity, ary_energy, config or {}, warn_stacklevel=4)
 
 
 def _validate_pair_merge_compat(
@@ -1038,36 +914,24 @@ def _validate_pair_merge_compat(
     """Validate sequence length and energy presence; return all_have_energy."""
     lengths = {int(ds.x.shape[-1]) for ds in present}
     if len(lengths) > 1:
-        raise ValueError(
-            "SpectrumPairDatasets must share sequence length to merge, "
-            f"got {sorted(lengths)}."
-        )
+        raise ValueError(f"SpectrumPairDatasets must share sequence length to merge, got {sorted(lengths)}.")
     has_energy = [ds.energy is not None for ds in present]
     if any(has_energy) and not all(has_energy):
         raise ValueError(
-            "Cannot merge SpectrumPairDatasets where only some carry energy "
-            f"grids (has_energy={has_energy})."
+            f"Cannot merge SpectrumPairDatasets where only some carry energy grids (has_energy={has_energy})."
         )
     return all(has_energy)
 
 
-def _concat_present_pair_datasets(
-    present: list[SpectrumPairDataset], all_have_energy: bool
-) -> SpectrumPairDataset:
+def _concat_present_pair_datasets(present: list[SpectrumPairDataset], all_have_energy: bool) -> SpectrumPairDataset:
     """Concatenate validated non-empty SpectrumPairDatasets."""
     merged_x = torch.cat([ds.x for ds in present], dim=0)
     merged_y = torch.cat([ds.y for ds in present], dim=0)
-    merged_e = (
-        torch.cat([ds.energy for ds in present if ds.energy is not None], dim=0)
-        if all_have_energy
-        else None
-    )
+    merged_e = torch.cat([ds.energy for ds in present if ds.energy is not None], dim=0) if all_have_energy else None
     merged_meta: list[dict[str, Any]] = []
     for ds in present:
         merged_meta.extend(ds.metadata)
-    return SpectrumPairDataset(
-        merged_x, merged_y, energy=merged_e, metadata=merged_meta
-    )
+    return SpectrumPairDataset(merged_x, merged_y, energy=merged_e, metadata=merged_meta)
 
 
 def _merge_pair_datasets(
@@ -1100,21 +964,13 @@ def _merge_regional_train_patches(
     train_sets = [b.dataset_train for b in bundles]
     is_patch = [isinstance(ds, SpectrumPatchDataset) for ds in train_sets]
     if any(is_patch) and not all(is_patch):
-        raise ValueError(
-            "Cannot merge mixed sliding-window and full-spectrum train "
-            f"datasets (is_patch={is_patch})."
-        )
+        raise ValueError(f"Cannot merge mixed sliding-window and full-spectrum train datasets (is_patch={is_patch}).")
     if all(is_patch):
-        patch_sets = [
-            ds for ds in train_sets if isinstance(ds, SpectrumPatchDataset)
-        ]
+        patch_sets = [ds for ds in train_sets if isinstance(ds, SpectrumPatchDataset)]
         merged_patch = SpectrumPatchDataset.concatenate(patch_sets)
         return merged_patch, merged_patch.window_size, merged_patch.stride
     pair_sets = [
-        ds
-        if isinstance(ds, (SpectrumPairDataset, MultiLengthSpectrumPairDataset))
-        else None
-        for ds in train_sets
+        ds if isinstance(ds, (SpectrumPairDataset, MultiLengthSpectrumPairDataset)) else None for ds in train_sets
     ]
     merged_train = _merge_pair_datasets(pair_sets)
     if merged_train is None:
@@ -1151,28 +1007,18 @@ def combine_regional_bundles(
         )
 
     merged_train, w_pts, s_pts = _merge_regional_train_patches(bundles)
-    merged_train_full = _merge_pair_datasets(
-        [b.dataset_train_full for b in bundles]
-    )
+    merged_train_full = _merge_pair_datasets([b.dataset_train_full for b in bundles])
     merged_val = _merge_pair_datasets([b.dataset_val for b in bundles])
     merged_test = _merge_pair_datasets([b.dataset_test for b in bundles])
     all_lengths = tuple(
-        sorted(
-            {
-                length
-                for b in bundles
-                for length in (b.spectrum_lengths or (int(b.full_spectrum_length),))
-            }
-        )
+        sorted({length for b in bundles for length in (b.spectrum_lengths or (int(b.full_spectrum_length),))})
     )
     full_len = min(all_lengths)
     return DatasetBundle(
         dataset_train=merged_train,
         dataset_val=merged_val,
         dataset_test=merged_test,
-        dataset_train_full=(
-            merged_train_full if merged_train_full is not None else merged_train
-        ),
+        dataset_train_full=(merged_train_full if merged_train_full is not None else merged_train),
         window_size_points=w_pts,
         sliding_stride_points=s_pts,
         full_spectrum_length=full_len,
@@ -1185,10 +1031,7 @@ def _build_target_row_lookup(df_target: pd.DataFrame) -> dict[int, int]:
     """Map target spectrum_index values to row positions in ary_intensity."""
     if "spectrum_index" not in df_target.columns:
         return {idx: idx for idx in range(len(df_target))}
-    return {
-        int(spec_idx): row_pos
-        for row_pos, spec_idx in enumerate(df_target["spectrum_index"])
-    }
+    return {int(spec_idx): row_pos for row_pos, spec_idx in enumerate(df_target["spectrum_index"])}
 
 
 def _make_bundle_pair_dataset(
@@ -1238,26 +1081,16 @@ def build_pair_datasets_for_split_column(
     """Build DatasetBundles pairing bundle_x to bundle_y by split_col."""
     df_x = bundle_x.df_meta
     if split_col not in df_x.columns:
-        raise KeyError(
-            f"bundle_x.df_meta is missing split column {split_col!r}."
-        )
-    valid_mask = (
-        df_x[split_col].isin(["train", "val", "test"])
-        & df_x["target_spectrum_index"].notna()
-    )
+        raise KeyError(f"bundle_x.df_meta is missing split column {split_col!r}.")
+    valid_mask = df_x[split_col].isin(["train", "val", "test"]) & df_x["target_spectrum_index"].notna()
     df_active = df_x[valid_mask].copy()
     if df_active.empty:
-        raise ValueError(
-            f"No paired rows found with {split_col!r} in "
-            "['train', 'val', 'test']."
-        )
+        raise ValueError(f"No paired rows found with {split_col!r} in ['train', 'val', 'test'].")
     df_active, reg_map = _ensure_pair_region_index(df_active, df_x)
 
     target_lookup = _build_target_row_lookup(bundle_y.df_meta)
     groups = (
-        [("all", df_active)]
-        if unified_model
-        else sorted(df_active.groupby("region"), key=lambda item: str(item[0]))
+        [("all", df_active)] if unified_model else sorted(df_active.groupby("region"), key=lambda item: str(item[0]))
     )
     bundles: dict[str, DatasetBundle] = {}
     for key, df_group in groups:
@@ -1265,8 +1098,7 @@ def build_pair_datasets_for_split_column(
         df_train_grp = df_group[df_group[split_col] == "train"]
         if not unified_model and df_train_grp.empty:
             warnings.warn(
-                f"Skipping Stage 11 region {key_str!r} with 0 training pairs "
-                f"({split_col} == 'train').",
+                f"Skipping Stage 11 region {key_str!r} with 0 training pairs ({split_col} == 'train').",
                 UserWarning,
                 stacklevel=2,
             )
@@ -1278,10 +1110,7 @@ def build_pair_datasets_for_split_column(
             target_lookup,
         )
         if ds_train is None or len(ds_train) == 0:
-            raise ValueError(
-                f"Dataset group {key_str!r} has 0 training samples "
-                f"({split_col} == 'train')."
-            )
+            raise ValueError(f"Dataset group {key_str!r} has 0 training samples ({split_col} == 'train').")
         regions = (
             tuple(sorted(df_train_grp["region"].dropna().astype(str).unique()))
             if "region" in df_train_grp.columns
@@ -1304,9 +1133,7 @@ def build_pair_datasets_for_split_column(
             bundle_y,
             target_lookup,
         )
-        spectrum_lengths = _collect_split_lengths(
-            (ds_train, ds_val, ds_test), bundle_x.ary_intensity.shape[1]
-        )
+        spectrum_lengths = _collect_split_lengths((ds_train, ds_val, ds_test), bundle_x.ary_intensity.shape[1])
         seq_len = min(spectrum_lengths)
         bundles[key_str] = DatasetBundle(
             dataset_train=ds_train,
@@ -1321,10 +1148,7 @@ def build_pair_datasets_for_split_column(
             spectrum_lengths=spectrum_lengths,
         )
     if not bundles:
-        raise ValueError(
-            f"No Stage 11 dataset group had >= 1 training sample "
-            f"({split_col} == 'train')."
-        )
+        raise ValueError(f"No Stage 11 dataset group had >= 1 training sample ({split_col} == 'train').")
     return bundles
 
 

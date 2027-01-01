@@ -1,10 +1,51 @@
 """Evaluation, quantification, and visualization schemas (Stages 12-14)."""
 
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 PlotMode = StrictBool | Literal["save_only"]
+
+
+@dataclass(frozen=True)
+class PlotCatalogEntry:
+    """Single source-of-truth metadata entry for a toggleable plot."""
+
+    name: str
+    order: int
+    default_mode: PlotMode = False
+
+
+PLOT_CATALOG: tuple[PlotCatalogEntry, ...] = (
+    PlotCatalogEntry("pairing_timeline", 10, False),
+    PlotCatalogEntry("flux_and_averaged_intensity", 20, False),
+    PlotCatalogEntry("max_intensity", 30, False),
+    PlotCatalogEntry("normalized_max_intensity", 40, False),
+    PlotCatalogEntry("gp_die_flux_timeline", 50, False),
+    PlotCatalogEntry("gp_die_flux_kernel_contributions", 60, False),
+    PlotCatalogEntry("energy_shift_diagnostics", 70, True),
+    PlotCatalogEntry("intensity_ratio_diagnostics", 80, True),
+    PlotCatalogEntry("spot_overlap_diagnostics", 90, True),
+    PlotCatalogEntry("exploded_spectrum_view", 95, True),
+    PlotCatalogEntry("tool_comparison", 100, False),
+    PlotCatalogEntry("shirley_background", 110, False),
+    PlotCatalogEntry("spectral_noise_analysis", 120, False),
+    PlotCatalogEntry("gp_hyperparameter_convergence", 130, False),
+    PlotCatalogEntry("sliding_window_slices", 140, True),
+    PlotCatalogEntry("denoise_spectrum_comparison", 150, False),
+    PlotCatalogEntry("denoise_atomic_percentage_mae", 160, False),
+    PlotCatalogEntry("denoise_comparison", 170, False),
+    PlotCatalogEntry("training_history", 200, True),
+    PlotCatalogEntry("prediction_comparison", 210, True),
+    PlotCatalogEntry("regional_spectrum_distribution", 220, False),
+    PlotCatalogEntry("split_spectrum_distribution", 230, False),
+    PlotCatalogEntry("atomic_percentage_distributions", 240, False),
+    PlotCatalogEntry("atomic_percentage_mae", 250, True),
+    PlotCatalogEntry("second_stage_comparison", 260, False),
+    PlotCatalogEntry("ranked_spectrum_comparison", 265, False),
+)
+PLOT_ORDER_MAP: dict[str, int] = {e.name: e.order for e in PLOT_CATALOG}
 
 
 def is_plot_active(mode: Any) -> bool:
@@ -13,9 +54,7 @@ def is_plot_active(mode: Any) -> bool:
         return mode
     if mode == "save_only":
         return True
-    raise ValueError(
-        f"Invalid plot mode {mode!r}. Expected True, False, or 'save_only'."
-    )
+    raise ValueError(f"Invalid plot mode {mode!r}. Expected True, False, or 'save_only'.")
 
 
 def is_save_only_mode(global_mode: Any, plot_mode: Any) -> bool:
@@ -96,9 +135,7 @@ class PredictionComparisonPlotConfig(BaseModel):
     die: int = Field(0, ge=0)
     error_ylim_min: float = Field(10.0, gt=0.0)
     measurement_id: str | None = None
-    measurement_ids: dict[str, str | None] = Field(
-        default_factory=_default_measurement_ids
-    )
+    measurement_ids: dict[str, str | None] = Field(default_factory=_default_measurement_ids)
     use_original_intensity: bool = False
     model_config = ConfigDict(extra="allow")
 
@@ -117,9 +154,7 @@ class RankedSpectrumComparisonPlotConfig(BaseModel):
 
     die: int = Field(0, ge=0)
     major_element: str | None = None
-    measurement_ids: RankedMeasurementIdsConfig = Field(
-        default_factory=RankedMeasurementIdsConfig
-    )
+    measurement_ids: RankedMeasurementIdsConfig = Field(default_factory=RankedMeasurementIdsConfig)
     use_original_intensity: bool = False
     model_config = ConfigDict(extra="allow")
 
@@ -150,15 +185,9 @@ class VisualizationConfig(BaseModel):
 
     show_plots: PlotMode = True
     plots: PlotTogglesConfig = Field(default_factory=PlotTogglesConfig)
-    atomic_percentage: AtomicPercentagePlotConfig = Field(
-        default_factory=AtomicPercentagePlotConfig
-    )
-    exploded_spectrum_view: ExplodedSpectrumViewPlotConfig = Field(
-        default_factory=ExplodedSpectrumViewPlotConfig
-    )
-    prediction_comparison: PredictionComparisonPlotConfig = Field(
-        default_factory=PredictionComparisonPlotConfig
-    )
+    atomic_percentage: AtomicPercentagePlotConfig = Field(default_factory=AtomicPercentagePlotConfig)
+    exploded_spectrum_view: ExplodedSpectrumViewPlotConfig = Field(default_factory=ExplodedSpectrumViewPlotConfig)
+    prediction_comparison: PredictionComparisonPlotConfig = Field(default_factory=PredictionComparisonPlotConfig)
     ranked_spectrum_comparison: RankedSpectrumComparisonPlotConfig = Field(
         default_factory=RankedSpectrumComparisonPlotConfig
     )

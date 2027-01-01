@@ -54,6 +54,8 @@ film:
   thickness_scale_nm: 10.0
 global:
   apply_denoise: false
+  apply_noise_analysis: false
+  apply_gp_flux: false
   example_region: Ti2p
   subject: all
   model_type: resnet

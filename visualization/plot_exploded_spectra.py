@@ -104,30 +104,20 @@ class _LayoutGeometry:
 def _validate_int_option(val: Any, name: str, *, min_value: int) -> int:
     """Validate an integer option is not a boolean and meets min_value."""
     if isinstance(val, bool) or not isinstance(val, (int, np.integer)):
-        raise ValueError(
-            f"{name} must be an integer >= {min_value}, got {val!r}."
-        )
+        raise ValueError(f"{name} must be an integer >= {min_value}, got {val!r}.")
     parsed = int(val)
     if parsed < min_value:
-        raise ValueError(
-            f"{name} must be an integer >= {min_value}, got {parsed}."
-        )
+        raise ValueError(f"{name} must be an integer >= {min_value}, got {parsed}.")
     return parsed
 
 
 def _validate_positive_float_option(val: Any, name: str) -> float:
     """Validate a finite strictly positive real number option."""
-    if isinstance(val, bool) or not isinstance(
-        val, (int, float, np.integer, np.floating)
-    ):
-        raise ValueError(
-            f"{name} must be a finite positive float, got {val!r}."
-        )
+    if isinstance(val, bool) or not isinstance(val, (int, float, np.integer, np.floating)):
+        raise ValueError(f"{name} must be a finite positive float, got {val!r}.")
     parsed = float(val)
     if not math.isfinite(parsed) or parsed <= 0.0:
-        raise ValueError(
-            f"{name} must be a finite positive float, got {val!r}."
-        )
+        raise ValueError(f"{name} must be a finite positive float, got {val!r}.")
     return parsed
 
 
@@ -141,28 +131,19 @@ def _validate_bool_option(val: Any, name: str) -> bool:
 def _validate_mode_option(val: Any) -> str:
     """Validate exploded view mode ('spectrum', 'difference', or 'both')."""
     if not isinstance(val, str):
-        raise ValueError(
-            f"mode must be one of {list(_VALID_MODES)}, got {val!r}."
-        )
+        raise ValueError(f"mode must be one of {list(_VALID_MODES)}, got {val!r}.")
     mode = val.strip().lower()
     if mode not in _VALID_MODES:
-        raise ValueError(
-            f"Invalid mode {val!r}; expected one of {list(_VALID_MODES)}."
-        )
+        raise ValueError(f"Invalid mode {val!r}; expected one of {list(_VALID_MODES)}.")
     return mode
 
 
-def _validate_str_seq_option(
-    val: Any, name: str, *, lowercase: bool = False
-) -> tuple[str, ...] | None:
+def _validate_str_seq_option(val: Any, name: str, *, lowercase: bool = False) -> tuple[str, ...] | None:
     """Validate an optional sequence of strings, rejecting bare str/bytes."""
     if val is None:
         return None
     if isinstance(val, (str, bytes)) or not isinstance(val, Sequence):
-        raise ValueError(
-            f"{name} must be a sequence of non-empty strings or None, "
-            f"got {val!r}."
-        )
+        raise ValueError(f"{name} must be a sequence of non-empty strings or None, got {val!r}.")
     items: list[str] = []
     for entry in val:
         text = str(entry).strip()
@@ -182,17 +163,10 @@ def _validate_peak_energies_option(
         return val
     if isinstance(val, np.ndarray):
         if val.ndim != 1:
-            raise ValueError(
-                f"peak_energies_ev array must be 1D, got shape {val.shape}."
-            )
+            raise ValueError(f"peak_energies_ev array must be 1D, got shape {val.shape}.")
         return val
-    if isinstance(val, (str, bytes, bytearray, memoryview)) or not isinstance(
-        val, Sequence
-    ):
-        raise ValueError(
-            "peak_energies_ev must be a mapping, 1D array/sequence, or None, "
-            f"got {type(val).__name__}."
-        )
+    if isinstance(val, (str, bytes, bytearray, memoryview)) or not isinstance(val, Sequence):
+        raise ValueError(f"peak_energies_ev must be a mapping, 1D array/sequence, or None, got {type(val).__name__}.")
     return val
 
 
@@ -201,20 +175,13 @@ def _resolve_options(plot_config: dict[str, Any] | None) -> _ExplodedPlotOptions
     cfg = plot_config or {}
     die_val = _validate_int_option(cfg.get("die", 0), "die", min_value=0)
     mode = _validate_mode_option(cfg.get("mode", "difference"))
-    difference_scale = _validate_positive_float_option(
-        cfg.get("difference_scale", 1.0), "difference_scale"
-    )
-    offset_ratio = _validate_positive_float_option(
-        cfg.get("offset_ratio", 0.45), "offset_ratio"
-    )
+    difference_scale = _validate_positive_float_option(cfg.get("difference_scale", 1.0), "difference_scale")
+    offset_ratio = _validate_positive_float_option(cfg.get("offset_ratio", 0.45), "offset_ratio")
     dpi_val = _validate_int_option(cfg.get("dpi", 200), "dpi", min_value=1)
     invert_x = _validate_bool_option(cfg.get("invert_x", True), "invert_x")
     show = _validate_bool_option(cfg.get("show", False), "show")
     tools = _validate_str_seq_option(cfg.get("tools"), "tools")
-    splits = (
-        _validate_str_seq_option(cfg.get("splits"), "splits", lowercase=True)
-        or _SPLIT_ORDER
-    )
+    splits = _validate_str_seq_option(cfg.get("splits"), "splits", lowercase=True) or _SPLIT_ORDER
     out_dir_raw = cfg.get("output_dir")
     output_dir = str(out_dir_raw) if out_dir_raw is not None else None
     peak_energies = _validate_peak_energies_option(cfg.get("peak_energies_ev"))
@@ -251,9 +218,7 @@ def _build_readable_t7_colors(t7_codes: Sequence[str]) -> dict[str, str]:
             hue, light, sat = colorsys.rgb_to_hls(*mcolors.to_rgb(rgba))
             light_adj = min(light, 0.46)
             sat_adj = max(sat, 0.55) if sat > 0.08 else sat
-            colors[code] = mcolors.to_hex(
-                colorsys.hls_to_rgb(hue, light_adj, sat_adj)
-            )
+            colors[code] = mcolors.to_hex(colorsys.hls_to_rgb(hue, light_adj, sat_adj))
         return colors
 
     # Golden-ratio hue + 3-tier lightness keeps 100+ adjacent codes distinct.
@@ -270,9 +235,7 @@ def _build_readable_t7_colors(t7_codes: Sequence[str]) -> dict[str, str]:
     }
 
 
-def _filter_exploded_df(
-    df_meta: pd.DataFrame, opts: _ExplodedPlotOptions
-) -> pd.DataFrame:
+def _filter_exploded_df(df_meta: pd.DataFrame, opts: _ExplodedPlotOptions) -> pd.DataFrame:
     """Filter metadata rows to target die, active splits, and allowed tools."""
     check_meta(df_meta, _REQUIRED_META_COLS, name="df_meta")
     df = df_meta.copy()
@@ -297,9 +260,7 @@ def _filter_exploded_df(
 
 def _order_sessions_chronologically(df_group: pd.DataFrame) -> list[str]:
     """Return unique measurement_ids sorted ascending by (time, measurement_id)."""
-    time_by_id = df_group.groupby("measurement_id", sort=False)[
-        "time_parsed"
-    ].min()
+    time_by_id = df_group.groupby("measurement_id", sort=False)["time_parsed"].min()
     ordered = sorted(
         ((ts, str(mid)) for mid, ts in time_by_id.items()),
         key=lambda item: (item[0], item[1]),
@@ -317,8 +278,7 @@ def _extract_from_peak_source(
     if isinstance(peak_source, Mapping):
         if spec_idx not in peak_source:
             raise KeyError(
-                f"peak_energies_ev missing spectrum_index={spec_idx} "
-                f"(region='{region}', measurement_id='{meas_id}')."
+                f"peak_energies_ev missing spectrum_index={spec_idx} (region='{region}', measurement_id='{meas_id}')."
             )
         return peak_source[spec_idx]
     if spec_idx < 0 or spec_idx >= len(peak_source):
@@ -342,9 +302,7 @@ def _resolve_row_peak_energy_ev(
     has_die_peaks, has_peak_col = sources
     raw_val: Any
     if peak_override is not None:
-        raw_val = _extract_from_peak_source(
-            peak_override, spec_idx, region, meas_id
-        )
+        raw_val = _extract_from_peak_source(peak_override, spec_idx, region, meas_id)
     elif has_die_peaks:
         die_peaks = row.die_peak_positions
         reg_idx = _validate_int_option(
@@ -352,11 +310,8 @@ def _resolve_row_peak_energy_ev(
             f"df_meta['region_index'] (region='{region}', measurement_id='{meas_id}')",
             min_value=0,
         )
-        is_1d_seq = (
-            isinstance(die_peaks, np.ndarray) and die_peaks.ndim == 1
-        ) or (
-            isinstance(die_peaks, Sequence)
-            and not isinstance(die_peaks, (str, bytes, bytearray, memoryview))
+        is_1d_seq = (isinstance(die_peaks, np.ndarray) and die_peaks.ndim == 1) or (
+            isinstance(die_peaks, Sequence) and not isinstance(die_peaks, (str, bytes, bytearray, memoryview))
         )
         if not is_1d_seq or reg_idx >= len(die_peaks):
             raise ValueError(
@@ -374,9 +329,7 @@ def _resolve_row_peak_energy_ev(
             "via Stage 5 df_meta['die_peak_positions'] + df_meta['region_index'], "
             "df_meta['peak_energy_ev'], or plot_config['peak_energies_ev']."
         )
-    if isinstance(raw_val, bool) or not isinstance(
-        raw_val, (int, float, np.integer, np.floating)
-    ):
+    if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float, np.integer, np.floating)):
         raise ValueError(
             f"Peak energy must be a finite real number for region='{region}', "
             f"measurement_id='{meas_id}', spectrum_index={spec_idx}; "
@@ -403,12 +356,7 @@ def _collect_region_curves(
     if df_reg.empty:
         return []
     dup_ids = sorted(
-        df_reg.loc[
-            df_reg["measurement_id"].duplicated(keep=False), "measurement_id"
-        ]
-        .astype(str)
-        .unique()
-        .tolist()
+        df_reg.loc[df_reg["measurement_id"].duplicated(keep=False), "measurement_id"].astype(str).unique().tolist()
     )
     if dup_ids:
         raise ValueError(
@@ -416,13 +364,9 @@ def _collect_region_curves(
             f"die for measurement_id(s): {dup_ids}. Expected at most one "
             "spectrum per (measurement_id, die, region)."
         )
-    has_die_peaks = {"die_peak_positions", "region_index"}.issubset(
-        df_reg.columns
-    )
+    has_die_peaks = {"die_peak_positions", "region_index"}.issubset(df_reg.columns)
     has_peak_col = "peak_energy_ev" in df_reg.columns
-    row_by_id = {
-        str(row.measurement_id): row for row in df_reg.itertuples(index=False)
-    }
+    row_by_id = {str(row.measurement_id): row for row in df_reg.itertuples(index=False)}
     curves: list[_RegionCurve] = []
     for meas_id in ordered_sessions:
         row = row_by_id.get(meas_id)
@@ -454,9 +398,7 @@ def _collect_region_curves(
     return curves
 
 
-def _format_relative_peak_metrics(
-    curve: _RegionCurve, ref: _RegionCurve
-) -> str:
+def _format_relative_peak_metrics(curve: _RegionCurve, ref: _RegionCurve) -> str:
     """Format peak energy shift (eV) and max-intensity ratio vs reference."""
     delta_e = curve.peak_energy_ev - ref.peak_energy_ev
     if not math.isfinite(delta_e):
@@ -474,9 +416,7 @@ def _format_relative_peak_metrics(
     return f"{delta_e:+.2f}eV, {ratio_str}"
 
 
-def _prepare_spectrum_curves(
-    curves: list[_RegionCurve], region: str
-) -> list[_DisplayCurve]:
+def _prepare_spectrum_curves(curves: list[_RegionCurve], region: str) -> list[_DisplayCurve]:
     """Tag first scan of each t7_code and append peak shift/ratio on the rest."""
     ref_by_t7: dict[str, _RegionCurve] = {}
     output: list[_DisplayCurve] = []
@@ -514,9 +454,7 @@ def _build_difference_entry(
     scale_tag: str,
 ) -> _DisplayCurve:
     """Validate grid alignment and compute scaled difference vs reference."""
-    if len(curve.energy) != len(ref.energy) or not np.allclose(
-        curve.energy, ref.energy, rtol=0.0, atol=1e-6
-    ):
+    if len(curve.energy) != len(ref.energy) or not np.allclose(curve.energy, ref.energy, rtol=0.0, atol=1e-6):
         raise ValueError(
             f"Energy grid mismatch in difference mode for region "
             f"'{region}', t7_code='{curve.t7_code}' between reference "
@@ -546,19 +484,12 @@ def _prepare_difference_curves(
     difference_scale: float,
 ) -> list[_DisplayCurve]:
     """Keep first scan per t7_code as reference and subtract it from the rest."""
-    scale_tag = (
-        "Δ"
-        if math.isclose(difference_scale, 1.0, rel_tol=1e-9, abs_tol=1e-12)
-        else f"Δ×{difference_scale:g}"
-    )
+    scale_tag = "Δ" if math.isclose(difference_scale, 1.0, rel_tol=1e-9, abs_tol=1e-12) else f"Δ×{difference_scale:g}"
     ref_by_t7: dict[str, _RegionCurve] = {}
     output: list[_DisplayCurve] = []
     for curve in curves:
         if not bool(np.all(np.isfinite(curve.intensity))):
-            raise ValueError(
-                f"Non-finite intensity in region '{region}', "
-                f"measurement_id='{curve.measurement_id}'."
-            )
+            raise ValueError(f"Non-finite intensity in region '{region}', measurement_id='{curve.measurement_id}'.")
         ref = ref_by_t7.get(curve.t7_code)
         if ref is None:
             ref_by_t7[curve.t7_code] = curve
@@ -573,11 +504,7 @@ def _prepare_difference_curves(
                 )
             )
         else:
-            output.append(
-                _build_difference_entry(
-                    curve, ref, region, difference_scale, scale_tag
-                )
-            )
+            output.append(_build_difference_entry(curve, ref, region, difference_scale, scale_tag))
     return output
 
 
@@ -593,30 +520,19 @@ def _prepare_display_curves(
     return _prepare_difference_curves(curves, region, difference_scale)
 
 
-def _compute_panel_offset_step(
-    curves: list[_DisplayCurve], offset_ratio: float
-) -> float:
+def _compute_panel_offset_step(curves: list[_DisplayCurve], offset_ratio: float) -> float:
     """Compute uniform vertical waterfall spacing from panel intensity range."""
     spans = [float(np.ptp(c.display_y)) for c in curves]
     max_span = max(spans, default=0.0)
-    fallback = max(
-        (float(np.max(np.abs(c.display_y))) for c in curves), default=1.0
-    )
-    base_span = (
-        max_span if max_span > 1e-9 else (fallback if fallback > 1e-9 else 1.0)
-    )
+    fallback = max((float(np.max(np.abs(c.display_y))) for c in curves), default=1.0)
+    base_span = max_span if max_span > 1e-9 else (fallback if fallback > 1e-9 else 1.0)
     step_y = offset_ratio * base_span
     if not math.isfinite(step_y):
-        raise ValueError(
-            f"offset_ratio={offset_ratio!r} overflowed vertical offset step "
-            f"with base_span={base_span!r}."
-        )
+        raise ValueError(f"offset_ratio={offset_ratio!r} overflowed vertical offset step with base_span={base_span!r}.")
     return step_y
 
 
-def _compute_pairwise_clearance(
-    prev_curve: _DisplayCurve, curr_curve: _DisplayCurve
-) -> float:
+def _compute_pairwise_clearance(prev_curve: _DisplayCurve, curr_curve: _DisplayCurve) -> float:
     """Compute exact clearance on matched energy grids, conservative otherwise."""
     same_grid = len(prev_curve.energy) == len(curr_curve.energy) and np.allclose(
         prev_curve.energy, curr_curve.energy, rtol=0.0, atol=1e-6
@@ -629,14 +545,10 @@ def _compute_pairwise_clearance(
     )
 
 
-def _compute_difference_offsets(
-    curves: list[_DisplayCurve], opts: _ExplodedPlotOptions
-) -> tuple[list[float], str]:
+def _compute_difference_offsets(curves: list[_DisplayCurve], opts: _ExplodedPlotOptions) -> tuple[list[float], str]:
     """Compute 1:1 adaptive envelope-clearance offsets for difference mode."""
     ref_spans = [float(np.ptp(c.display_y)) for c in curves if c.is_reference]
-    ref_abs = [
-        float(np.max(np.abs(c.display_y))) for c in curves if c.is_reference
-    ]
+    ref_abs = [float(np.max(np.abs(c.display_y))) for c in curves if c.is_reference]
     ref_span = max(ref_spans, default=0.0)
     if ref_span <= 1e-9:
         ref_span = max(ref_abs, default=1.0)
@@ -661,9 +573,7 @@ def _compute_difference_offsets(
         either_ref = curves[idx - 1].is_reference or curves[idx].is_reference
         next_offset = offsets[-1] + clearance + (ref_gap if either_ref else diff_gap)
         if not math.isfinite(next_offset):
-            raise ValueError(
-                f"Adaptive vertical offset overflowed at curve index {idx}."
-            )
+            raise ValueError(f"Adaptive vertical offset overflowed at curve index {idx}.")
         offsets.append(next_offset)
 
     if not has_diffs:
@@ -741,9 +651,7 @@ def _compute_multicolumn_label_positions(
     max_col_len = math.ceil(n_labels / geom.n_label_cols)
     gap_frac = (geom.min_gap_pt / 72.0) / max(geom.panel_height_in, 1.0)
     if (max_col_len - 1) * gap_frac > 0.88:
-        extra_span = ((max_col_len - 1) * gap_frac / 0.88 - 1.0) * (
-            y_high - y_low
-        )
+        extra_span = ((max_col_len - 1) * gap_frac / 0.88 - 1.0) * (y_high - y_low)
         y_high += extra_span
     min_gap = gap_frac * (y_high - y_low)
 
@@ -752,9 +660,7 @@ def _compute_multicolumn_label_positions(
         col_indices = order[col :: geom.n_label_cols]
         if len(col_indices) == 0:
             continue
-        solved, y_high = _solve_1d_min_gap(
-            anchors[col_indices], y_low, y_high, min_gap
-        )
+        solved, y_high = _solve_1d_min_gap(anchors[col_indices], y_low, y_high, min_gap)
         y_labels[col_indices] = solved
     return y_labels, col_assign, (y_low, y_high)
 
@@ -798,12 +704,7 @@ def _compute_layout_geometry(
     col_width_in = max(1.8, (max_label_chars * 0.65 * label_fontsize / 72.0) + 0.34)
     gutter_in = n_label_cols * col_width_in + 0.35
     fig_width_in = _LEFT_MARGIN_IN + _AXES_WIDTH_IN + gutter_in
-    fig_height_in = (
-        header_in
-        + bottom_in
-        + n_regions * panel_height_in
-        + max(0, n_regions - 1) * row_gap_in
-    )
+    fig_height_in = header_in + bottom_in + n_regions * panel_height_in + max(0, n_regions - 1) * row_gap_in
     return _LayoutGeometry(
         n_label_cols=n_label_cols,
         label_fontsize=label_fontsize,
@@ -822,9 +723,7 @@ def _compute_layout_geometry(
     )
 
 
-def _compute_safe_dpi(
-    requested_dpi: int, fig_width_in: float, fig_height_in: float
-) -> int:
+def _compute_safe_dpi(requested_dpi: int, fig_width_in: float, fig_height_in: float) -> int:
     """Clamp DPI so Agg output stays safely under Matplotlib's 2^16 px limit."""
     max_dim_in = max(fig_width_in, fig_height_in, 1.0)
     if max_dim_in * requested_dpi <= _MAX_AGG_DIMENSION_PX:
@@ -855,11 +754,7 @@ def _draw_gutter_labels_and_leaders(
         curves, e_anchors, y_anchors, y_labels.tolist(), col_assign, strict=True
     ):
         color = t7_colors[curve.t7_code]
-        x_anc_axes = (
-            (e_panel_max - e_anc) / e_span
-            if opts.invert_x
-            else (e_anc - e_panel_min) / e_span
-        )
+        x_anc_axes = (e_panel_max - e_anc) / e_span if opts.invert_x else (e_anc - e_panel_min) / e_span
         col_x = col_idx * geom.col_step_axes
         ax.plot(
             [x_anc_axes],
@@ -917,19 +812,13 @@ def _render_region_panel(
     right_idx = 0 if opts.invert_x else -1
 
     # Plot oldest curve at bottom through newest at top.
-    for pos_idx, (curve, offset_y) in enumerate(
-        zip(curves, offsets, strict=True)
-    ):
+    for pos_idx, (curve, offset_y) in enumerate(zip(curves, offsets, strict=True)):
         shifted_y = curve.display_y + offset_y
         color = t7_colors[curve.t7_code]
         if not curve.is_reference:
-            ax.axhline(
-                offset_y, color=color, ls="--", lw=0.6, alpha=0.38, zorder=1
-            )
+            ax.axhline(offset_y, color=color, ls="--", lw=0.6, alpha=0.38, zorder=1)
         line_w = (
-            1.65
-            if (active_mode == "difference" and curve.is_reference)
-            else (1.20 if not curve.is_reference else 1.35)
+            1.65 if (active_mode == "difference" and curve.is_reference) else (1.20 if not curve.is_reference else 1.35)
         )
         ax.plot(
             curve.energy,
@@ -954,11 +843,7 @@ def _render_region_panel(
         e_panel_min = min(e_panel_min, float(curve.energy[0]))
         e_panel_max = max(e_panel_max, float(curve.energy[-1]))
 
-    ax.set_xlim(
-        (e_panel_max, e_panel_min)
-        if opts.invert_x
-        else (e_panel_min, e_panel_max)
-    )
+    ax.set_xlim((e_panel_max, e_panel_min) if opts.invert_x else (e_panel_min, e_panel_max))
     y_labels, col_assign, (y_low, y_high) = _compute_multicolumn_label_positions(
         y_anchors, y_min_data, y_max_data, geom
     )
@@ -981,9 +866,7 @@ def _render_region_panel(
         loc="left",
     )
     y_axis_label = (
-        "Standardized Intensity / Δ + Offset"
-        if active_mode == "difference"
-        else "Standardized Intensity + Offset"
+        "Standardized Intensity / Δ + Offset" if active_mode == "difference" else "Standardized Intensity + Offset"
     )
     ax.set_ylabel(y_axis_label, fontsize=8.5)
     ax.set_xlabel("Binding Energy (eV)", fontsize=8.5)
@@ -1002,11 +885,7 @@ def _attach_figure_header(
 ) -> None:
     """Attach suptitle and adaptive t7_code legend or compact summary note."""
     subject, recipe, split_name, tool_name = group_key
-    mode_label = (
-        "Difference vs First per t7_code"
-        if active_mode == "difference"
-        else "Standardized Spectra"
-    )
+    mode_label = "Difference vs First per t7_code" if active_mode == "difference" else "Standardized Spectra"
     fig.suptitle(
         f"Exploded {mode_label} — {subject} | {recipe} | "
         f"Split: {split_name.upper()} | Tool: {tool_name} | "
@@ -1018,10 +897,7 @@ def _attach_figure_header(
     if len(fig_t7_codes) <= _MAX_HEADER_LEGEND_CODES:
         legend_cols = max(1, min(8, len(fig_t7_codes)))
         legend_fs = 8.0 if len(fig_t7_codes) <= 16 else 7.0
-        handles = [
-            plt.Line2D([], [], color=t7_colors[code], lw=2.2, label=code)
-            for code in fig_t7_codes
-        ]
+        handles = [plt.Line2D([], [], color=t7_colors[code], lw=2.2, label=code) for code in fig_t7_codes]
         if handles:
             legend_top_y = 1.0 - (geom.title_in + 0.04) / geom.fig_height_in
             fig.legend(
@@ -1068,12 +944,8 @@ def _render_single_group_figure(
     display_by_region: dict[str, list[_DisplayCurve]] = {}
     max_label_chars = 16
     for region in regions:
-        raw_curves = _collect_region_curves(
-            data, df_group, ordered_sessions, region, opts.peak_energies_ev
-        )
-        disp_curves = _prepare_display_curves(
-            raw_curves, region, active_mode, opts.difference_scale
-        )
+        raw_curves = _collect_region_curves(data, df_group, ordered_sessions, region, opts.peak_energies_ev)
+        disp_curves = _prepare_display_curves(raw_curves, region, active_mode, opts.difference_scale)
         display_by_region[region] = disp_curves
         for dc in disp_curves:
             max_label_chars = max(max_label_chars, len(dc.label_text))
@@ -1101,9 +973,7 @@ def _render_single_group_figure(
             geom,
         )
 
-    _attach_figure_header(
-        fig, group_key, active_mode, fig_t7_codes, t7_colors, opts, geom
-    )
+    _attach_figure_header(fig, group_key, active_mode, fig_t7_codes, t7_colors, opts, geom)
     fig.subplots_adjust(
         left=geom.left_frac,
         right=geom.right_frac,
@@ -1117,18 +987,11 @@ def _render_single_group_figure(
         safe_rcp = _sanitize_filename_token(recipe)
         safe_split = _sanitize_filename_token(split_name)
         safe_tool = _sanitize_filename_token(tool_name)
-        prefix = (
-            "exploded_spectra_difference"
-            if active_mode == "difference"
-            else "exploded_spectra"
-        )
+        prefix = "exploded_spectra_difference" if active_mode == "difference" else "exploded_spectra"
         save_path = (
-            f"{opts.output_dir}/{prefix}_{safe_subj}_{safe_rcp}_"
-            f"{safe_split}_{safe_tool}{opts.filename_suffix}.png"
+            f"{opts.output_dir}/{prefix}_{safe_subj}_{safe_rcp}_{safe_split}_{safe_tool}{opts.filename_suffix}.png"
         )
-        safe_dpi = _compute_safe_dpi(
-            opts.dpi, geom.fig_width_in, geom.fig_height_in
-        )
+        safe_dpi = _compute_safe_dpi(opts.dpi, geom.fig_width_in, geom.fig_height_in)
         save_figure(
             fig,
             {"save_path": save_path, "dpi": safe_dpi},
@@ -1151,9 +1014,7 @@ def _render_pair_figures(
     """Render all split, tool, and mode figures for one (subject, recipe)."""
     subject, recipe = pair_key
     # Share t7_code colors across all modes, splits, and tools in the pair.
-    t7_colors = _build_readable_t7_colors(
-        df_pair["t7_code"].astype(str).tolist()
-    )
+    t7_colors = _build_readable_t7_colors(df_pair["t7_code"].astype(str).tolist())
     figures: list[plt.Figure] = []
     for split_name in opts.splits:
         df_split = df_pair[df_pair["split_norm"] == split_name]
@@ -1198,31 +1059,18 @@ def plot_exploded_spectra(
         )
         return []
 
-    active_modes: tuple[str, ...] = (
-        ("spectrum", "difference") if opts.mode == "both" else (opts.mode,)
-    )
+    active_modes: tuple[str, ...] = ("spectrum", "difference") if opts.mode == "both" else (opts.mode,)
     pair_keys = sorted(
         {
             (str(row.subject), str(row.recipe))
-            for row in df[["subject", "recipe"]]
-            .drop_duplicates()
-            .itertuples(index=False)
+            for row in df[["subject", "recipe"]].drop_duplicates().itertuples(index=False)
         }
     )
     tool_order: tuple[str, ...] = (
-        opts.tools
-        if opts.tools is not None
-        else tuple(sorted(df["tool"].astype(str).unique()))
+        opts.tools if opts.tools is not None else tuple(sorted(df["tool"].astype(str).unique()))
     )
     figures: list[plt.Figure] = []
     for subject, recipe in pair_keys:
-        df_pair = df[
-            (df["subject"].astype(str) == subject)
-            & (df["recipe"].astype(str) == recipe)
-        ]
-        figures.extend(
-            _render_pair_figures(
-                data, df_pair, (subject, recipe), tool_order, active_modes, opts
-            )
-        )
+        df_pair = df[(df["subject"].astype(str) == subject) & (df["recipe"].astype(str) == recipe)]
+        figures.extend(_render_pair_figures(data, df_pair, (subject, recipe), tool_order, active_modes, opts))
     return figures

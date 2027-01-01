@@ -19,39 +19,45 @@ class TestEvaluationMetrics(unittest.TestCase):
     def setUp(self) -> None:
         # Create minimal paired dataset
         self.n_points = 50
-        self.meta_orig = pd.DataFrame([
-            {
-                "spectrum_index": 0,
-                "measurement_id": "M_SRC",
-                "tool": "J4",
-                "region": "Al2p",
-                "die": 0,
-                "target_measurement_id": "M_TGT",
-            },
-            {
-                "spectrum_index": 1,
-                "measurement_id": "M_TGT",
-                "tool": "H1",
-                "region": "Al2p",
-                "die": 0,
-                "target_measurement_id": np.nan,
-            },
-        ])
-        self.meta_pred = pd.DataFrame([
-            {
-                "spectrum_index": 0,
-                "measurement_id": "P_M_SRC",
-                "tool": "H1",
-                "region": "Al2p",
-                "die": 0,
-                "source_measurement_id": "M_SRC",
-                "split": "test",
-            }
-        ])
-        self.intensity_orig = np.array([
-            np.ones(self.n_points) * 10.0,
-            np.ones(self.n_points) * 20.0,
-        ])
+        self.meta_orig = pd.DataFrame(
+            [
+                {
+                    "spectrum_index": 0,
+                    "measurement_id": "M_SRC",
+                    "tool": "J4",
+                    "region": "Al2p",
+                    "die": 0,
+                    "target_measurement_id": "M_TGT",
+                },
+                {
+                    "spectrum_index": 1,
+                    "measurement_id": "M_TGT",
+                    "tool": "H1",
+                    "region": "Al2p",
+                    "die": 0,
+                    "target_measurement_id": np.nan,
+                },
+            ]
+        )
+        self.meta_pred = pd.DataFrame(
+            [
+                {
+                    "spectrum_index": 0,
+                    "measurement_id": "P_M_SRC",
+                    "tool": "H1",
+                    "region": "Al2p",
+                    "die": 0,
+                    "source_measurement_id": "M_SRC",
+                    "split": "test",
+                }
+            ]
+        )
+        self.intensity_orig = np.array(
+            [
+                np.ones(self.n_points) * 10.0,
+                np.ones(self.n_points) * 20.0,
+            ]
+        )
         self.energy_orig = np.tile(np.linspace(0, 10, self.n_points), (2, 1))
 
     def test_perfect_prediction_zero_error(self) -> None:
@@ -69,14 +75,10 @@ class TestEvaluationMetrics(unittest.TestCase):
         self.assertAlmostEqual(df_per_sample["MSE_normalized_by_target"].iloc[0], 0.0)
         self.assertAlmostEqual(df_per_sample["rmse"].iloc[0], 0.0)
         self.assertAlmostEqual(df_per_sample["peak_error_percentage"].iloc[0], 0.0)
-        self.assertAlmostEqual(
-            df_per_sample["chebyshev_error_peak_normalized_percentage"].iloc[0], 0.0
-        )
+        self.assertAlmostEqual(df_per_sample["chebyshev_error_peak_normalized_percentage"].iloc[0], 0.0)
         self.assertEqual(len(df_summary), 1)
         self.assertIn("MSE_normalized_by_target_mean", df_summary.columns)
-        self.assertIn(
-            "chebyshev_error_peak_normalized_percentage_mean", df_summary.columns
-        )
+        self.assertIn("chebyshev_error_peak_normalized_percentage_mean", df_summary.columns)
 
     def test_imperfect_prediction_metrics(self) -> None:
         """Verify metric calculation under a known constant offset."""
@@ -95,9 +97,7 @@ class TestEvaluationMetrics(unittest.TestCase):
         self.assertAlmostEqual(df_per_sample["MSE_normalized_by_target"].iloc[0], 0.25)
         self.assertAlmostEqual(df_per_sample["rmse"].iloc[0], 10.0)
         self.assertAlmostEqual(df_per_sample["peak_error_percentage"].iloc[0], 50.0)
-        self.assertAlmostEqual(
-            df_per_sample["chebyshev_error_peak_normalized_percentage"].iloc[0], 50.0
-        )
+        self.assertAlmostEqual(df_per_sample["chebyshev_error_peak_normalized_percentage"].iloc[0], 50.0)
 
     def test_unnormalized_mse_metric(self) -> None:
         """Verify unnormalized MSE metric computation when
@@ -139,9 +139,7 @@ class TestEvaluationMetrics(unittest.TestCase):
         # Peak error is 0% because peak heights both equal 20.0
         self.assertAlmostEqual(df_per_sample["peak_error_percentage"].iloc[0], 0.0)
         # Chebyshev error is |15.0 - 10.0| / 20.0 * 100 = 25.0%
-        self.assertAlmostEqual(
-            df_per_sample["chebyshev_error_peak_normalized_percentage"].iloc[0], 25.0
-        )
+        self.assertAlmostEqual(df_per_sample["chebyshev_error_peak_normalized_percentage"].iloc[0], 25.0)
 
     def test_region_filtering_and_empty_results(self) -> None:
         """Filter for non-matching region should yield empty DataFrames gracefully."""
@@ -157,44 +155,62 @@ class TestEvaluationMetrics(unittest.TestCase):
         self.assertTrue(df_per_sample.empty)
         self.assertTrue(df_summary.empty)
         self.assertIn("MSE_normalized_by_target_mean", df_summary.columns)
-        self.assertIn(
-            "chebyshev_error_peak_normalized_percentage_mean", df_summary.columns
-        )
+        self.assertIn("chebyshev_error_peak_normalized_percentage_mean", df_summary.columns)
 
     def test_format_side_by_side_metrics_structure(self) -> None:
         """Verify format_side_by_side_metrics produces multi-split columns."""
-        df_samples = pd.DataFrame([
-            {
-                "region": "Al2p", "split": "train", "MSE_normalized_by_target": 0.001,
-                "rmse": 10.0, "peak_error_percentage": 2.0,
-                "chebyshev_error_peak_normalized_percentage": 4.0,
-            },
-            {
-                "region": "Al2p", "split": "val", "MSE_normalized_by_target": 0.002,
-                "rmse": 12.0, "peak_error_percentage": 2.5,
-                "chebyshev_error_peak_normalized_percentage": 5.0,
-            },
-            {
-                "region": "Al2p", "split": "test", "MSE_normalized_by_target": 0.003,
-                "rmse": 14.0, "peak_error_percentage": 3.0,
-                "chebyshev_error_peak_normalized_percentage": 6.0,
-            },
-            {
-                "region": "O1s", "split": "train", "MSE_normalized_by_target": 0.004,
-                "rmse": 20.0, "peak_error_percentage": 1.5,
-                "chebyshev_error_peak_normalized_percentage": 3.0,
-            },
-            {
-                "region": "O1s", "split": "val", "MSE_normalized_by_target": 0.005,
-                "rmse": 22.0, "peak_error_percentage": 1.8,
-                "chebyshev_error_peak_normalized_percentage": 3.5,
-            },
-            {
-                "region": "O1s", "split": "test", "MSE_normalized_by_target": 0.006,
-                "rmse": 25.0, "peak_error_percentage": 2.2,
-                "chebyshev_error_peak_normalized_percentage": 4.5,
-            },
-        ])
+        df_samples = pd.DataFrame(
+            [
+                {
+                    "region": "Al2p",
+                    "split": "train",
+                    "MSE_normalized_by_target": 0.001,
+                    "rmse": 10.0,
+                    "peak_error_percentage": 2.0,
+                    "chebyshev_error_peak_normalized_percentage": 4.0,
+                },
+                {
+                    "region": "Al2p",
+                    "split": "val",
+                    "MSE_normalized_by_target": 0.002,
+                    "rmse": 12.0,
+                    "peak_error_percentage": 2.5,
+                    "chebyshev_error_peak_normalized_percentage": 5.0,
+                },
+                {
+                    "region": "Al2p",
+                    "split": "test",
+                    "MSE_normalized_by_target": 0.003,
+                    "rmse": 14.0,
+                    "peak_error_percentage": 3.0,
+                    "chebyshev_error_peak_normalized_percentage": 6.0,
+                },
+                {
+                    "region": "O1s",
+                    "split": "train",
+                    "MSE_normalized_by_target": 0.004,
+                    "rmse": 20.0,
+                    "peak_error_percentage": 1.5,
+                    "chebyshev_error_peak_normalized_percentage": 3.0,
+                },
+                {
+                    "region": "O1s",
+                    "split": "val",
+                    "MSE_normalized_by_target": 0.005,
+                    "rmse": 22.0,
+                    "peak_error_percentage": 1.8,
+                    "chebyshev_error_peak_normalized_percentage": 3.5,
+                },
+                {
+                    "region": "O1s",
+                    "split": "test",
+                    "MSE_normalized_by_target": 0.006,
+                    "rmse": 25.0,
+                    "peak_error_percentage": 2.2,
+                    "chebyshev_error_peak_normalized_percentage": 4.5,
+                },
+            ]
+        )
 
         # 1. Default output: splits=["train", "test"]
         df_default = format_side_by_side_metrics(df_samples)
@@ -254,19 +270,13 @@ class TestEvaluationMetrics(unittest.TestCase):
         )
         al2p_row = df_numeric[df_numeric["region"] == "Al2p"].iloc[0]
         self.assertAlmostEqual(al2p_row["norm_mse_train_mean"], 0.001)
-        self.assertAlmostEqual(
-            al2p_row["chebyshev_error_peak_normalized_percentage_train_mean"], 4.0
-        )
+        self.assertAlmostEqual(al2p_row["chebyshev_error_peak_normalized_percentage_train_mean"], 4.0)
         self.assertAlmostEqual(al2p_row["norm_mse_test_mean"], 0.003)
-        self.assertAlmostEqual(
-            al2p_row["chebyshev_error_peak_normalized_percentage_test_mean"], 6.0
-        )
+        self.assertAlmostEqual(al2p_row["chebyshev_error_peak_normalized_percentage_test_mean"], 6.0)
 
         # 4. Error on unknown metric
         with self.assertRaises(ValueError):
-            format_side_by_side_metrics(
-                df_samples, config={"metrics": ["unknown_metric"]}
-            )
+            format_side_by_side_metrics(df_samples, config={"metrics": ["unknown_metric"]})
 
     def test_format_side_by_side_metrics_empty(self) -> None:
         """Verify format_side_by_side_metrics gracefully returns empty DataFrame on empty/invalid inputs."""
@@ -290,22 +300,24 @@ class TestEvaluationMetrics(unittest.TestCase):
         """Verify format_side_by_side_metrics uses MSE prefix
         when unnormalized.
         """
-        df_samples = pd.DataFrame([
-            {
-                "region": "Al2p",
-                "split": "train",
-                "MSE": 0.05,
-                "peak_error_percentage": 2.0,
-                "chebyshev_error_peak_normalized_percentage": 4.0,
-            },
-            {
-                "region": "Al2p",
-                "split": "test",
-                "MSE": 0.06,
-                "peak_error_percentage": 2.5,
-                "chebyshev_error_peak_normalized_percentage": 4.5,
-            },
-        ])
+        df_samples = pd.DataFrame(
+            [
+                {
+                    "region": "Al2p",
+                    "split": "train",
+                    "MSE": 0.05,
+                    "peak_error_percentage": 2.0,
+                    "chebyshev_error_peak_normalized_percentage": 4.0,
+                },
+                {
+                    "region": "Al2p",
+                    "split": "test",
+                    "MSE": 0.06,
+                    "peak_error_percentage": 2.5,
+                    "chebyshev_error_peak_normalized_percentage": 4.5,
+                },
+            ]
+        )
         df_res = format_side_by_side_metrics(df_samples)
         expected_cols = [
             "region",
@@ -322,13 +334,9 @@ class TestEvaluationMetrics(unittest.TestCase):
         """Verify missing MSE column raises ValueError instead of falling back."""
         df_unnorm = pd.DataFrame([{"region": "Al2p", "split": "train", "MSE": 0.05}])
         with self.assertRaisesRegex(ValueError, "MSE_normalized_by_target"):
-            format_side_by_side_metrics(
-                df_unnorm, config={"metrics": ["mse_normalized_by_target"]}
-            )
+            format_side_by_side_metrics(df_unnorm, config={"metrics": ["mse_normalized_by_target"]})
 
-        df_norm = pd.DataFrame(
-            [{"region": "Al2p", "split": "train", "MSE_normalized_by_target": 0.05}]
-        )
+        df_norm = pd.DataFrame([{"region": "Al2p", "split": "train", "MSE_normalized_by_target": 0.05}])
         with self.assertRaisesRegex(ValueError, "'MSE'"):
             format_side_by_side_metrics(df_norm, config={"metrics": ["mse"]})
 
@@ -344,94 +352,96 @@ class TestEvaluationMetrics(unittest.TestCase):
                 SpectralDataBundle(intensity_pred, energy_pred, self.meta_pred),
             )
         self.assertEqual(len(df_per_sample), 1)
-        self.assertAlmostEqual(
-            df_per_sample["chebyshev_error_peak_normalized_percentage"].iloc[0], 0.0
-        )
+        self.assertAlmostEqual(df_per_sample["chebyshev_error_peak_normalized_percentage"].iloc[0], 0.0)
 
 
 class TestMatchPredictionSourceTargetIndices(unittest.TestCase):
     """Test suite for match_prediction_source_target_indices helper."""
 
     def setUp(self) -> None:
-        self.df_orig = pd.DataFrame([
-            {
-                "spectrum_index": 0,
-                "measurement_id": "SRC_1",
-                "tool": "J4",
-                "region": "Al2p",
-                "die": 0,
-                "target_measurement_id": "TGT_1",
-                "target_spectrum_index": 2,
-            },
-            {
-                "spectrum_index": 1,
-                "measurement_id": "SRC_1",
-                "tool": "J4",
-                "region": "O1s",
-                "die": 0,
-                "target_measurement_id": "TGT_1",
-                "target_spectrum_index": 3,
-            },
-            {
-                "spectrum_index": 2,
-                "measurement_id": "TGT_1",
-                "tool": "H1",
-                "region": "Al2p",
-                "die": 0,
-                "target_measurement_id": np.nan,
-                "target_spectrum_index": np.nan,
-            },
-            {
-                "spectrum_index": 3,
-                "measurement_id": "TGT_1",
-                "tool": "H1",
-                "region": "O1s",
-                "die": 0,
-                "target_measurement_id": np.nan,
-                "target_spectrum_index": np.nan,
-            },
-            {
-                "spectrum_index": 4,
-                "measurement_id": "SRC_2",
-                "tool": "J4",
-                "region": "Al2p",
-                "die": 1,
-                "target_measurement_id": "TGT_2",
-                "target_spectrum_index": 5,
-            },
-            {
-                "spectrum_index": 5,
-                "measurement_id": "TGT_2",
-                "tool": "H1",
-                "region": "Al2p",
-                "die": 1,
-                "target_measurement_id": np.nan,
-                "target_spectrum_index": np.nan,
-            },
-        ])
-        self.df_pred = pd.DataFrame([
-            {
-                "spectrum_index": 10,
-                "region": "Al2p",
-                "die": 0,
-                "source_measurement_id": "SRC_1",
-                "source_spectrum_index": 0,
-            },
-            {
-                "spectrum_index": 11,
-                "region": "O1s",
-                "die": 0,
-                "source_measurement_id": "SRC_1",
-                "source_spectrum_index": 1,
-            },
-            {
-                "spectrum_index": 12,
-                "region": "Al2p",
-                "die": 1,
-                "source_measurement_id": "SRC_2",
-                "source_spectrum_index": 4,
-            },
-        ])
+        self.df_orig = pd.DataFrame(
+            [
+                {
+                    "spectrum_index": 0,
+                    "measurement_id": "SRC_1",
+                    "tool": "J4",
+                    "region": "Al2p",
+                    "die": 0,
+                    "target_measurement_id": "TGT_1",
+                    "target_spectrum_index": 2,
+                },
+                {
+                    "spectrum_index": 1,
+                    "measurement_id": "SRC_1",
+                    "tool": "J4",
+                    "region": "O1s",
+                    "die": 0,
+                    "target_measurement_id": "TGT_1",
+                    "target_spectrum_index": 3,
+                },
+                {
+                    "spectrum_index": 2,
+                    "measurement_id": "TGT_1",
+                    "tool": "H1",
+                    "region": "Al2p",
+                    "die": 0,
+                    "target_measurement_id": np.nan,
+                    "target_spectrum_index": np.nan,
+                },
+                {
+                    "spectrum_index": 3,
+                    "measurement_id": "TGT_1",
+                    "tool": "H1",
+                    "region": "O1s",
+                    "die": 0,
+                    "target_measurement_id": np.nan,
+                    "target_spectrum_index": np.nan,
+                },
+                {
+                    "spectrum_index": 4,
+                    "measurement_id": "SRC_2",
+                    "tool": "J4",
+                    "region": "Al2p",
+                    "die": 1,
+                    "target_measurement_id": "TGT_2",
+                    "target_spectrum_index": 5,
+                },
+                {
+                    "spectrum_index": 5,
+                    "measurement_id": "TGT_2",
+                    "tool": "H1",
+                    "region": "Al2p",
+                    "die": 1,
+                    "target_measurement_id": np.nan,
+                    "target_spectrum_index": np.nan,
+                },
+            ]
+        )
+        self.df_pred = pd.DataFrame(
+            [
+                {
+                    "spectrum_index": 10,
+                    "region": "Al2p",
+                    "die": 0,
+                    "source_measurement_id": "SRC_1",
+                    "source_spectrum_index": 0,
+                },
+                {
+                    "spectrum_index": 11,
+                    "region": "O1s",
+                    "die": 0,
+                    "source_measurement_id": "SRC_1",
+                    "source_spectrum_index": 1,
+                },
+                {
+                    "spectrum_index": 12,
+                    "region": "Al2p",
+                    "die": 1,
+                    "source_measurement_id": "SRC_2",
+                    "source_spectrum_index": 4,
+                },
+            ]
+        )
 
     def test_match_all(self) -> None:
         """Verify matching all regions and dies."""
@@ -442,22 +452,16 @@ class TestMatchPredictionSourceTargetIndices(unittest.TestCase):
 
     def test_filter_region(self) -> None:
         """Verify region filter."""
-        res = match_prediction_source_target_indices(
-            self.df_orig, self.df_pred, regions_filter=["Al2p"]
-        )
+        res = match_prediction_source_target_indices(self.df_orig, self.df_pred, regions_filter=["Al2p"])
         self.assertEqual(list(res.keys()), ["Al2p"])
         self.assertEqual(len(res["Al2p"]), 2)
 
     def test_filter_die(self) -> None:
         """Verify die filter with int and string values."""
-        res_int = match_prediction_source_target_indices(
-            self.df_orig, self.df_pred, die_filter=[0]
-        )
+        res_int = match_prediction_source_target_indices(self.df_orig, self.df_pred, die_filter=[0])
         self.assertEqual(res_int["Al2p"], [(0, 2, 10)])
 
-        res_str = match_prediction_source_target_indices(
-            self.df_orig, self.df_pred, die_filter=["1"]
-        )
+        res_str = match_prediction_source_target_indices(self.df_orig, self.df_pred, die_filter=["1"])
         self.assertEqual(res_str["Al2p"], [(4, 5, 12)])
         self.assertNotIn("O1s", res_str)
 
@@ -465,108 +469,112 @@ class TestMatchPredictionSourceTargetIndices(unittest.TestCase):
         """Verify resolution when target_spectrum_index is missing from source."""
         df_orig_no_tgt_idx = self.df_orig.copy()
         df_orig_no_tgt_idx["target_spectrum_index"] = np.nan
-        res = match_prediction_source_target_indices(
-            df_orig_no_tgt_idx, self.df_pred
-        )
+        res = match_prediction_source_target_indices(df_orig_no_tgt_idx, self.df_pred)
         self.assertEqual(res["Al2p"], [(0, 2, 10), (4, 5, 12)])
         self.assertEqual(res["O1s"], [(1, 3, 11)])
 
     def test_non_integer_and_float_string_die(self) -> None:
         """Verify matching with non-integer die and float-string representation."""
-        df_orig = pd.DataFrame([
-            {
-                "spectrum_index": 0,
-                "measurement_id": "SRC_1",
-                "tool": "J4",
-                "region": "Al2p",
-                "die": "die_0",
-                "target_measurement_id": "TGT_1",
-                "target_spectrum_index": 1,
-            },
-            {
-                "spectrum_index": 1,
-                "measurement_id": "TGT_1",
-                "tool": "H1",
-                "region": "Al2p",
-                "die": "die_0",
-                "target_measurement_id": np.nan,
-                "target_spectrum_index": np.nan,
-            },
-            {
-                "spectrum_index": 2,
-                "measurement_id": "SRC_2",
-                "tool": "J4",
-                "region": "Al2p",
-                "die": 0,
-                "target_measurement_id": "TGT_2",
-                "target_spectrum_index": 3,
-            },
-            {
-                "spectrum_index": 3,
-                "measurement_id": "TGT_2",
-                "tool": "H1",
-                "region": "Al2p",
-                "die": 0,
-                "target_measurement_id": np.nan,
-                "target_spectrum_index": np.nan,
-            },
-        ])
-        df_pred = pd.DataFrame([
-            {
-                "spectrum_index": 10,
-                "region": "Al2p",
-                "die": "die_0",
-                "source_measurement_id": "SRC_1",
-                "source_spectrum_index": 0,
-            },
-            {
-                "spectrum_index": 11,
-                "region": "Al2p",
-                "die": "0.0",
-                "source_measurement_id": "SRC_2",
-                "source_spectrum_index": 2,
-            },
-        ])
+        df_orig = pd.DataFrame(
+            [
+                {
+                    "spectrum_index": 0,
+                    "measurement_id": "SRC_1",
+                    "tool": "J4",
+                    "region": "Al2p",
+                    "die": "die_0",
+                    "target_measurement_id": "TGT_1",
+                    "target_spectrum_index": 1,
+                },
+                {
+                    "spectrum_index": 1,
+                    "measurement_id": "TGT_1",
+                    "tool": "H1",
+                    "region": "Al2p",
+                    "die": "die_0",
+                    "target_measurement_id": np.nan,
+                    "target_spectrum_index": np.nan,
+                },
+                {
+                    "spectrum_index": 2,
+                    "measurement_id": "SRC_2",
+                    "tool": "J4",
+                    "region": "Al2p",
+                    "die": 0,
+                    "target_measurement_id": "TGT_2",
+                    "target_spectrum_index": 3,
+                },
+                {
+                    "spectrum_index": 3,
+                    "measurement_id": "TGT_2",
+                    "tool": "H1",
+                    "region": "Al2p",
+                    "die": 0,
+                    "target_measurement_id": np.nan,
+                    "target_spectrum_index": np.nan,
+                },
+            ]
+        )
+        df_pred = pd.DataFrame(
+            [
+                {
+                    "spectrum_index": 10,
+                    "region": "Al2p",
+                    "die": "die_0",
+                    "source_measurement_id": "SRC_1",
+                    "source_spectrum_index": 0,
+                },
+                {
+                    "spectrum_index": 11,
+                    "region": "Al2p",
+                    "die": "0.0",
+                    "source_measurement_id": "SRC_2",
+                    "source_spectrum_index": 2,
+                },
+            ]
+        )
         res = match_prediction_source_target_indices(df_orig, df_pred)
         self.assertEqual(res["Al2p"], [(0, 1, 10), (2, 3, 11)])
 
         # Filter by string die
-        res_filtered = match_prediction_source_target_indices(
-            df_orig, df_pred, die_filter=["die_0"]
-        )
+        res_filtered = match_prediction_source_target_indices(df_orig, df_pred, die_filter=["die_0"])
         self.assertEqual(res_filtered["Al2p"], [(0, 1, 10)])
 
     def test_dangling_target_spectrum_index_safety(self) -> None:
         """Verify dangling target_spectrum_index falls back or is safely skipped."""
-        df_orig = pd.DataFrame([
-            {
-                "spectrum_index": 0,
-                "measurement_id": "SRC_1",
-                "tool": "J4",
-                "region": "Al2p",
-                "die": 0,
-                "target_measurement_id": "TGT_1",
-                "target_spectrum_index": 999,  # Dangling index
-            },
-            {
-                "spectrum_index": 1,
-                "measurement_id": "TGT_1",
-                "tool": "H1",
-                "region": "Al2p",
-                "die": 0,
-                "target_measurement_id": np.nan,
-                "target_spectrum_index": np.nan,
-            },
-        ])
-        df_pred = pd.DataFrame([
-            {
-                "spectrum_index": 10,
-                "region": "Al2p",
-                "die": 0,
-                "source_measurement_id": "SRC_1",
-                "source_spectrum_index": 0,
-            },
-        ])
+        df_orig = pd.DataFrame(
+            [
+                {
+                    "spectrum_index": 0,
+                    "measurement_id": "SRC_1",
+                    "tool": "J4",
+                    "region": "Al2p",
+                    "die": 0,
+                    "target_measurement_id": "TGT_1",
+                    "target_spectrum_index": 999,  # Dangling index
+                },
+                {
+                    "spectrum_index": 1,
+                    "measurement_id": "TGT_1",
+                    "tool": "H1",
+                    "region": "Al2p",
+                    "die": 0,
+                    "target_measurement_id": np.nan,
+                    "target_spectrum_index": np.nan,
+                },
+            ]
+        )
+        df_pred = pd.DataFrame(
+            [
+                {
+                    "spectrum_index": 10,
+                    "region": "Al2p",
+                    "die": 0,
+                    "source_measurement_id": "SRC_1",
+                    "source_spectrum_index": 0,
+                },
+            ]
+        )
         res = match_prediction_source_target_indices(df_orig, df_pred)
         # Should safely fall back to target index 1 via measurement lookup
         self.assertEqual(res["Al2p"], [(0, 1, 10)])

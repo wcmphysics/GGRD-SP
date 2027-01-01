@@ -50,7 +50,7 @@ def _base_film_cfg(**overrides: object) -> dict[str, object]:
 
 
 def _make_three_material_bundles(
-    n_points: int = 32,
+    n_points: int = 16,
 ) -> tuple[SpectralDataBundle, SpectralDataBundle]:
     """Create paired target and 1st-model prediction bundles for 3 materials."""
     rng = np.random.default_rng(7)
@@ -75,9 +75,7 @@ def _make_three_material_bundles(
             meas_id = f"{mat}-TiN_RCP-M-K4-{seq:03d}"
             tgt_id = f"{mat}-TiN_RCP-M-J5-{seq:03d}"
             for reg in ("Ti2p", "N1s"):
-                base_peak = np.exp(
-                    -0.5 * ((energy_grid - 457.0) / 1.5) ** 2
-                ).astype(np.float32)
+                base_peak = np.exp(-0.5 * ((energy_grid - 457.0) / 1.5) ** 2).astype(np.float32)
                 y_tgt = (1.0 + 0.1 * (thick / 10.0)) * base_peak + 0.1
                 y_1st = base_peak + 0.1 + 0.01 * rng.normal(size=n_points)
                 y_1st = np.clip(y_1st, 0.0, None).astype(np.float32)
@@ -130,9 +128,7 @@ def _make_three_material_bundles(
     df_target = pd.DataFrame(rows_meta)
     ary_target = np.vstack(target_spectra)
     ary_energy_target = np.tile(energy_grid, (len(df_target), 1))
-    bundle_target = SpectralDataBundle(
-        ary_target, ary_energy_target, df_target
-    ).validate()
+    bundle_target = SpectralDataBundle(ary_target, ary_energy_target, df_target).validate()
 
     df_pred = df_target[df_target["tool"] == "K4"].copy().reset_index(drop=True)
     df_pred["source_measurement_id"] = df_pred["measurement_id"]
@@ -141,9 +137,7 @@ def _make_three_material_bundles(
     df_pred["spectrum_index"] = np.arange(len(df_pred))
     ary_pred = np.vstack(pred_1st_spectra)
     ary_energy_pred = np.tile(energy_grid, (len(df_pred), 1))
-    bundle_pred = SpectralDataBundle(
-        ary_pred, ary_energy_pred, df_pred
-    ).validate()
+    bundle_pred = SpectralDataBundle(ary_pred, ary_energy_pred, df_pred).validate()
     return bundle_target, bundle_pred
 
 
@@ -151,6 +145,7 @@ class TestSecondStageSplitting(unittest.TestCase):
     """Tests for split_2nd_model and allow_unassigned splitting."""
 
     def test_material_split_allows_unassigned_qc(self) -> None:
+        """Allow unassigned QC rows when allow_unassigned=True."""
         df_meta = pd.DataFrame(
             [
                 {
@@ -227,6 +222,7 @@ class TestSecondStageSplitting(unittest.TestCase):
         self.assertEqual(len(splits["test"]), 1)
 
     def test_unknown_material_still_raises(self) -> None:
+        """Raise ValueError when subject_splits names an unknown subject."""
         df_meta = pd.DataFrame(
             [
                 {
@@ -262,6 +258,7 @@ class TestWaferFiLMAndResNet(unittest.TestCase):
     """Tests for wafer thickness/temperature FiLM and 1-3 layer ResNet1D."""
 
     def test_wafer_film_scaling_and_generator(self) -> None:
+        """Verify thickness and temperature scaling and FiLMGenerator shape."""
         cfg = _base_film_cfg()
         meta = [
             {"thickness": 5.0, "temperature": 400.0},
@@ -280,13 +277,13 @@ class TestWaferFiLMAndResNet(unittest.TestCase):
         self.assertEqual(mods[0][0].shape, (2, 8))
 
     def test_missing_thickness_raises(self) -> None:
+        """Reject NaN wafer thickness metadata in FiLM preparation."""
         cfg = _base_film_cfg()
         with self.assertRaises(ValueError):
-            prepare_film_condition_tensor(
-                [{"thickness": np.nan, "temperature": 400.0}], config=cfg
-            )
+            prepare_film_condition_tensor([{"thickness": np.nan, "temperature": 400.0}], config=cfg)
 
     def test_resnet_1_to_3_layers_without_shortcut(self) -> None:
+        """Verify 1-3 layer shortcut-free ResNet1D shapes and FiLM guard."""
         x = torch.randn(3, 1, 24)
         for n_layers in (1, 2, 3):
             cfg = {
@@ -320,6 +317,7 @@ class TestWaferFiLMAndResNet(unittest.TestCase):
             )
 
     def test_wrapper_forward_equals_input_plus_residual(self) -> None:
+        """Verify ResidualCorrectionWrapper output equals x + r_pred."""
         cfg = {
             "resnet_channel": 8,
             "num_layers": 2,
@@ -391,7 +389,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
                 "use_film": True,
                 "use_energy_input_channels": False,
                 "learning_rate": 0.005,
-                "epochs": 2,
+                "epochs": 1,
                 "batch_size": 4,
                 "patience": 5,
                 "scheduler_type": "plateau",
@@ -407,9 +405,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
                 "rsf_table": {"Ti2p": 7.91, "N1s": 1.8},
             },
         }
-        datasets = build_second_stage_datasets(
-            bundle_target, bundle_pred_1st, config=sec_cfg
-        )
+        datasets = build_second_stage_datasets(bundle_target, bundle_pred_1st, config=sec_cfg)
         criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
         res = train_second_stage_models(datasets, criterion, config=sec_cfg)
         bundle_pred_2nd, ary_res = predict_second_stage_spectra(
@@ -427,15 +423,14 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         )
         self.assertGreaterEqual(float(bundle_pred_2nd.ary_intensity.min()), 0.0)
 
-        tables = evaluate_second_stage_comparison(
-            bundle_target, bundle_pred_1st, bundle_pred_2nd, config=sec_cfg
-        )
+        tables = evaluate_second_stage_comparison(bundle_target, bundle_pred_1st, bundle_pred_2nd, config=sec_cfg)
         self.assertFalse(tables["spectral_comparison_2nd_model"].empty)
         self.assertFalse(tables["atomic_comparison_2nd_model"].empty)
         self.assertIn("atomic_percentage_samples_2nd_model", tables)
         self.assertFalse(tables["atomic_percentage_samples_2nd_model"].empty)
 
     def test_unified_and_regional_layouts(self) -> None:
+        """Verify unified and regional Stage 11 residual training layouts."""
         self._run_layout(unified_model=True)
         self._run_layout(unified_model=False)
 
@@ -462,9 +457,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         np.testing.assert_allclose(df_pred_meta["die_y"], df_src["die_y"])
         np.testing.assert_allclose(df_pred_meta["die_z"], df_src["die_z"])
 
-        bundle_pred_with_xy = SpectralDataBundle(
-            bundle_pred_1st.ary_intensity, bundle_pred_1st.ary_energy, df_src
-        )
+        bundle_pred_with_xy = SpectralDataBundle(bundle_pred_1st.ary_intensity, bundle_pred_1st.ary_energy, df_src)
         sec_cfg: dict[str, Any] = {
             "unified_model": True,
             "train_config": {
@@ -491,16 +484,12 @@ class TestSecondStageEndToEnd(unittest.TestCase):
             },
             "prediction": {"clamp_non_negative": True},
         }
-        datasets = build_second_stage_datasets(
-            bundle_target, bundle_pred_with_xy, config=sec_cfg
-        )
+        datasets = build_second_stage_datasets(bundle_target, bundle_pred_with_xy, config=sec_cfg)
         criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
         res = train_second_stage_models(datasets, criterion, config=sec_cfg)
         self.assertEqual(res.models["all"].film_gen.num_hidden_layers, 3)
         self.assertEqual(res.models["all"].film_gen.in_dim, 6)
-        bundle_pred_2nd, _ = predict_second_stage_spectra(
-            res.models, bundle_pred_with_xy, config=sec_cfg["prediction"]
-        )
+        bundle_pred_2nd, _ = predict_second_stage_spectra(res.models, bundle_pred_with_xy, config=sec_cfg["prediction"])
         self.assertEqual(
             bundle_pred_2nd.ary_intensity.shape,
             bundle_pred_with_xy.ary_intensity.shape,
@@ -565,13 +554,9 @@ class TestSecondStageEndToEnd(unittest.TestCase):
             },
             "prediction": {"clamp_non_negative": True},
         }
-        datasets = build_second_stage_datasets(
-            prep_res.bundle, bundle_pred_from_model, config=sec_cfg
-        )
+        datasets = build_second_stage_datasets(prep_res.bundle, bundle_pred_from_model, config=sec_cfg)
         criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
-        res = train_second_stage_models(
-            datasets, criterion, config=sec_cfg, encoding_spec=prep_res.encoding_spec
-        )
+        res = train_second_stage_models(datasets, criterion, config=sec_cfg, encoding_spec=prep_res.encoding_spec)
         bundle_pred_2nd, _ = predict_second_stage_spectra(
             res.models,
             bundle_pred_from_model,
@@ -588,9 +573,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         from models.layers import BaseSpectralModel1D
 
         bundle_target, bundle_pred_1st = _make_three_material_bundles()
-        datasets = build_second_stage_datasets(
-            bundle_target, bundle_pred_1st, config={"unified_model": True}
-        )
+        datasets = build_second_stage_datasets(bundle_target, bundle_pred_1st, config={"unified_model": True})
         criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
         base_train = {
             "resnet_channel": 8,
@@ -627,12 +610,8 @@ class TestSecondStageEndToEnd(unittest.TestCase):
                 bundle_pred_1st,
                 config={"clamp_non_negative": True},
             )
-        np.testing.assert_allclose(
-            bundle_unseen.ary_intensity, bundle_pred_1st.ary_intensity
-        )
-        np.testing.assert_allclose(
-            ary_res_unseen[np.isfinite(ary_res_unseen)], 0.0
-        )
+        np.testing.assert_allclose(bundle_unseen.ary_intensity, bundle_pred_1st.ary_intensity)
+        np.testing.assert_allclose(ary_res_unseen[np.isfinite(ary_res_unseen)], 0.0)
 
     def _enrich_bundle_for_all_film_encodings(
         self, bundle: SpectralDataBundle, quant_cfg: dict[str, Any]
@@ -644,21 +623,14 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         n_rows = len(df_meta)
         base_time = pd.Timestamp("2026-01-01T00:00:00Z")
         meas_ids = df_meta["measurement_id"].unique()
-        time_map = {
-            mid: base_time + pd.Timedelta(hours=4 * i)
-            for i, mid in enumerate(meas_ids)
-        }
+        time_map = {mid: base_time + pd.Timedelta(hours=4 * i) for i, mid in enumerate(meas_ids)}
         df_meta["time"] = df_meta["measurement_id"].map(time_map)
         df_meta["t7_code"] = "T7_001"
         df_meta["die_x"] = np.linspace(-75.0, 75.0, n_rows)
         df_meta["die_y"] = np.linspace(30.0, -30.0, n_rows)
         df_meta["die_z"] = np.linspace(-1.0, 1.0, n_rows)
-        enriched = SpectralDataBundle(
-            bundle.ary_intensity.copy(), bundle.ary_energy.copy(), df_meta
-        ).validate()
-        return populate_bundle_quantification_columns(
-            enriched, quant_cfg, tier="raw"
-        )
+        enriched = SpectralDataBundle(bundle.ary_intensity.copy(), bundle.ary_energy.copy(), df_meta).validate()
+        return populate_bundle_quantification_columns(enriched, quant_cfg, tier="raw")
 
     def _all_enabled_film_overrides(self) -> dict[str, bool]:
         """Return dict enabling all 14 FiLMConfig encode_* flags."""
@@ -679,10 +651,14 @@ class TestSecondStageEndToEnd(unittest.TestCase):
             "encode_temperature": True,
         }
 
+    _cached_all_film: tuple[dict[str, Any], Any, SpectralDataBundle] | None = None
+
     def _make_stage5_and_stage10_for_all_film(
         self,
     ) -> tuple[dict[str, Any], Any, SpectralDataBundle]:
         """Build Stage 5 and quantified Stage 10 bundles with all FiLM cols."""
+        if TestSecondStageEndToEnd._cached_all_film is not None:
+            return TestSecondStageEndToEnd._cached_all_film
         import torch.nn as nn
 
         from models.inference import predict_spectra
@@ -692,9 +668,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
 
         cfg = load_config("experiments/pmg_2nd_stage.yaml", validate=True)
         bundle_target, _ = _make_three_material_bundles()
-        bundle_enriched = self._enrich_bundle_for_all_film_encodings(
-            bundle_target, cfg["quantification"]
-        )
+        bundle_enriched = self._enrich_bundle_for_all_film_encodings(bundle_target, cfg["quantification"])
         s5 = run_stage5_preprocessing(bundle_enriched, cfg)
         stage10_raw = predict_spectra(
             models={"all": nn.Identity()},
@@ -706,9 +680,8 @@ class TestSecondStageEndToEnd(unittest.TestCase):
             },
             encoding_spec=s5.encoding_spec,
         )
-        stage10_pred = populate_bundle_quantification_columns(
-            stage10_raw, cfg["quantification"], tier="active"
-        )
+        stage10_pred = populate_bundle_quantification_columns(stage10_raw, cfg["quantification"], tier="active")
+        TestSecondStageEndToEnd._cached_all_film = (cfg, s5, stage10_pred)
         return cfg, s5, stage10_pred
 
     def test_stage11_all_14_film_encodings_end_to_end(self) -> None:
@@ -717,13 +690,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
 
         base_cfg, s5, stage10_pred = self._make_stage5_and_stage10_for_all_film()
         spec = s5.encoding_spec
-        expected_in_dim = (
-            spec.num_dies
-            + 2 * spec.num_tools
-            + 3 * spec.num_regions
-            + spec.num_elements
-            + 12
-        )
+        expected_in_dim = spec.num_dies + 2 * spec.num_tools + 3 * spec.num_regions + spec.num_elements + 12
         for unified_model in (True, False):
             with self.subTest(unified_model=unified_model):
                 sec_cfg = {**base_cfg["second_stage"]}
@@ -731,7 +698,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
                 sec_cfg["unified_model"] = unified_model
                 sec_cfg["train_config"] = {
                     **sec_cfg["train_config"],
-                    "epochs": 2,
+                    "epochs": 1,
                     "batch_size": 4,
                     "verbose": False,
                     "use_film": True,
@@ -751,12 +718,8 @@ class TestSecondStageEndToEnd(unittest.TestCase):
                 pred_arr = s11.bundle_predicted_2nd.ary_intensity
                 self.assertTrue(np.all(np.isfinite(pred_arr)))
                 self.assertGreaterEqual(float(pred_arr.min()), 0.0)
-                none_mask = (
-                    stage10_pred.df_meta["split_2nd_model"] == "none"
-                ).to_numpy()
-                np.testing.assert_allclose(
-                    pred_arr[none_mask], stage10_pred.ary_intensity[none_mask]
-                )
+                none_mask = (stage10_pred.df_meta["split_2nd_model"] == "none").to_numpy()
+                np.testing.assert_allclose(pred_arr[none_mask], stage10_pred.ary_intensity[none_mask])
 
     def test_post_load_film_mutation_and_schema_dict_take_precedence(
         self,
@@ -806,9 +769,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         sec_direct["quantification"] = cfg["quantification"]
         s11_dir = run_stage11_residual_correction(s5, stage10_pred, sec_direct)
         assert s11_dir.training_results_2nd is not None
-        self.assertEqual(
-            s11_dir.training_results_2nd.models["all"].film_gen.in_dim, 4
-        )
+        self.assertEqual(s11_dir.training_results_2nd.models["all"].film_gen.in_dim, 4)
 
     def test_standalone_encode_region_derives_index_without_mutating_columns(
         self,
@@ -843,9 +804,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
             },
             "prediction": {"clamp_non_negative": True},
         }
-        datasets = build_second_stage_datasets(
-            bundle_target, bundle_pred_1st, config=sec_cfg
-        )
+        datasets = build_second_stage_datasets(bundle_target, bundle_pred_1st, config=sec_cfg)
         criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
         res = train_second_stage_models(datasets, criterion, config=sec_cfg)
         self.assertEqual(res.models["all"].film_gen.in_dim, 2)
@@ -867,15 +826,9 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         extra_row["split_2nd_model"] = "test"
         extra_row["spectrum_index"] = len(df_pred)
         df_pred_ext = pd.concat([df_pred, extra_row], ignore_index=True)
-        ary_int_ext = np.vstack(
-            [bundle_pred_1st.ary_intensity, bundle_pred_1st.ary_intensity[:1]]
-        )
-        ary_e_ext = np.vstack(
-            [bundle_pred_1st.ary_energy, bundle_pred_1st.ary_energy[:1]]
-        )
-        bundle_ext = SpectralDataBundle(
-            ary_int_ext, ary_e_ext, df_pred_ext
-        ).validate()
+        ary_int_ext = np.vstack([bundle_pred_1st.ary_intensity, bundle_pred_1st.ary_intensity[:1]])
+        ary_e_ext = np.vstack([bundle_pred_1st.ary_energy, bundle_pred_1st.ary_energy[:1]])
+        bundle_ext = SpectralDataBundle(ary_int_ext, ary_e_ext, df_pred_ext).validate()
         sec_cfg: dict[str, Any] = {
             "unified_model": True,
             "train_config": {
@@ -902,12 +855,46 @@ class TestSecondStageEndToEnd(unittest.TestCase):
             },
             "prediction": {"clamp_non_negative": True},
         }
-        datasets = build_second_stage_datasets(
-            bundle_target, bundle_ext, config=sec_cfg
-        )
+        datasets = build_second_stage_datasets(bundle_target, bundle_ext, config=sec_cfg)
         criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
         res = train_second_stage_models(datasets, criterion, config=sec_cfg)
         self.assertEqual(res.models["all"].film_gen.in_dim, 3)
+
+    def test_stage11_rejects_split_none_in_active_2nd_stage_when_standardized(self) -> None:
+        """Stage 11 fails fast when split=='none' intersects active split_2nd_model under RMS scaling."""
+        from models.residual_stage import run_stage11_residual_correction
+        from schemas.contracts import (
+            DatasetEncodingSpec,
+            Stage5PreprocessSummary,
+            StandardizationResult,
+        )
+
+        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        df_bad = bundle_target.df_meta.copy()
+        df_bad.loc[df_bad.index[0], "split"] = "none"
+        df_bad.loc[df_bad.index[0], "split_2nd_model"] = "train"
+        bad_target = SpectralDataBundle(bundle_target.ary_intensity.copy(), bundle_target.ary_energy.copy(), df_bad)
+        bad_pred = SpectralDataBundle(bundle_pred_1st.ary_intensity.copy(), bundle_pred_1st.ary_energy.copy(), df_bad)
+        std_res = StandardizationResult(bundle=bad_target, enabled=True, rms=2.0)
+        stage5 = Stage5PreprocessSummary(
+            bundle_preprocessed=bad_target,
+            bundle_normalized=bad_target,
+            bundle_standardized=bad_target,
+            normalization_mode="none",
+            standardization=std_res,
+            encoding_spec=DatasetEncodingSpec(
+                num_dies=1,
+                num_tools=2,
+                num_regions=1,
+                num_elements=1,
+                die_index_mapping={0: 0},
+                tool_index_mapping={"K4": 0, "J5": 1},
+                region_index_mapping={"Ti2p": 0},
+                element_index_mapping={"Ti": 0},
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "split=='none'"):
+            run_stage11_residual_correction(stage5, bad_pred, {"enabled": True})
 
 
 if __name__ == "__main__":

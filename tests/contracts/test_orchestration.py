@@ -34,9 +34,7 @@ class TestOrchestrationPipeline(unittest.TestCase):
         """Generate, normalize, pair, and split lightweight synthetic data."""
         pseudo_cfg = {
             "subjects": {"TiAlC": {"regions": ["Al2p", "Ti2p"]}},
-            "recipes": {
-                "RCP_NMG_A": {"Al2p": (70.0, 78.0), "Ti2p": (452.0, 470.0)}
-            },
+            "recipes": {"RCP_NMG_A": {"Al2p": (70.0, 78.0), "Ti2p": (452.0, 470.0)}},
             "subject_recipes": {"TiAlC": {"RCP_NMG_A": {"J4": 3, "H1": 3}}},
             "n_die": 2,
             "n_points": 24,
@@ -113,8 +111,7 @@ class TestOrchestrationPipeline(unittest.TestCase):
         self.assertIsNot(res_dual.models["Al2p"], res_dual.models["Ti2p"])
 
     def test_training_orchestration_pipelines(self) -> None:
-        """Verify model training orchestration in full and sliding window modes.
-        """
+        """Verify model training orchestration in full and sliding window modes."""
         criterion = SpectralLoss()
 
         # 1. Full spectrum ResNet orchestration
@@ -163,9 +160,7 @@ class TestOrchestrationPipeline(unittest.TestCase):
         df_al2p = self.df_meta[self.df_meta["region"] == "Al2p"]
         pred_i, pred_e, pred_df = predict_spectra(
             models=models,
-            data=SpectralDataBundle(
-                self.ary_intensity, self.ary_energy, df_al2p
-            ),
+            data=SpectralDataBundle(self.ary_intensity, self.ary_energy, df_al2p),
             config={"source_tool": "J4", "target_tool": "H1"},
         )
         self.assertEqual(pred_i.shape[0], 6)
@@ -206,25 +201,34 @@ class TestOrchestrationPipeline(unittest.TestCase):
             with self.subTest(stride=stride, selected_window=selected_window):
                 # Exercise both preserved and window-clamped trial strides.
                 datasets = create_regional_datasets(
-                    self.df_meta, self.ary_intensity, self.ary_energy,
+                    self.df_meta,
+                    self.ary_intensity,
+                    self.ary_energy,
                     config={
-                        "source_tool": "J4", "target_tool": "H1",
-                        "regions": ["Al2p"], "use_sliding_window": True,
-                        "window_size": 9, "stride": stride,
+                        "source_tool": "J4",
+                        "target_tool": "H1",
+                        "regions": ["Al2p"],
+                        "use_sliding_window": True,
+                        "window_size": 9,
+                        "stride": stride,
                     },
                 )
-                best = {"best_parameters": {"window_size": selected_window}}
+                from schemas.contracts import BayesianOptResult
+
+                best = BayesianOptResult(best_params={"window_size": selected_window}, best_val_loss=0.1)
                 with patch(
                     "models.orchestration.optimize_model_hyperparameters",
                     return_value=best,
                 ) as search:
                     result = perform_model_training_and_bayesian_optimization(
-                        datasets, SpectralLoss(),
+                        datasets,
+                        SpectralLoss(),
                         config={
                             "model_type": "resnet",
                             "train_config": {
                                 **_DEFAULT_RESNET_TEST_CONFIG,
-                                "epochs": 1, "batch_size": 4,
+                                "epochs": 1,
+                                "batch_size": 4,
                             },
                         },
                         bayesian_opt_config={"use_bayesian_opt": True},

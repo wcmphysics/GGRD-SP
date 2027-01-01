@@ -4,7 +4,7 @@ Consolidates physical flux and intensity integration, train-split continuous
 feature standardization, and canonical scalar categorical index/bitmask mapping.
 """
 
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
 import pandas as pd
@@ -22,9 +22,7 @@ from utility.flux_and_intensity import (
 def _compute_die_mappings(df_res: pd.DataFrame) -> tuple[dict[int, int], int]:
     """Establish fixed global die index mapping."""
     unique_dies = sorted(df_res["die"].dropna().unique())
-    die_index_mapping = {
-        die_val: idx for idx, die_val in enumerate(unique_dies)
-    }
+    die_index_mapping = {die_val: idx for idx, die_val in enumerate(unique_dies)}
     df_res["die_index"] = df_res["die"].map(die_index_mapping)
     return die_index_mapping, len(die_index_mapping)
 
@@ -35,14 +33,10 @@ def _compute_tool_mappings(df_res: pd.DataFrame) -> tuple[dict[str, int], int]:
     if "target_tool" in df_res.columns:
         tools_set.update(df_res["target_tool"].dropna().astype(str).unique())
     unique_tools = sorted(tools_set)
-    tool_index_mapping = {
-        tool_name: idx for idx, tool_name in enumerate(unique_tools)
-    }
+    tool_index_mapping = {tool_name: idx for idx, tool_name in enumerate(unique_tools)}
     df_res["source_tool_index"] = df_res["tool"].map(tool_index_mapping)
     if "target_tool" in df_res.columns:
-        df_res["target_tool_index"] = df_res["target_tool"].map(
-            tool_index_mapping
-        )
+        df_res["target_tool_index"] = df_res["target_tool"].map(tool_index_mapping)
     return tool_index_mapping, len(tool_index_mapping)
 
 
@@ -51,9 +45,7 @@ def _compute_region_mappings(
 ) -> tuple[dict[str, int], int, list[str]]:
     """Establish fixed global region index mapping."""
     unique_regions = sorted(df_res["region"].dropna().astype(str).unique())
-    region_index_mapping = {
-        region_name: idx for idx, region_name in enumerate(unique_regions)
-    }
+    region_index_mapping = {region_name: idx for idx, region_name in enumerate(unique_regions)}
     df_res["region_index"] = df_res["region"].map(region_index_mapping)
     return region_index_mapping, len(region_index_mapping), unique_regions
 
@@ -79,9 +71,7 @@ def _build_per_die_region_tuples(
     dies = df_res["die"].tolist()
     die_vecs: dict[tuple[Any, Any], list[float]] = {}
     seen_slots: set[tuple[Any, Any, int]] = set()
-    for meas_id, die_val, reg_idx, val in zip(
-        meas_ids, dies, reg_indices.tolist(), values.tolist(), strict=True
-    ):
+    for meas_id, die_val, reg_idx, val in zip(meas_ids, dies, reg_indices.tolist(), values.tolist(), strict=True):
         key = (meas_id, die_val)
         slot = (meas_id, die_val, reg_idx)
         if slot in seen_slots:
@@ -108,9 +98,7 @@ def _build_per_die_region_tuples(
 def _resolve_fit_split_name(cfg: dict[str, Any]) -> str:
     """Resolve training split name used for leak-free reference statistics."""
     raw_prep = cfg.get("preprocessing")
-    prep_split = (
-        raw_prep.get("fit_split") if isinstance(raw_prep, dict) else None
-    )
+    prep_split = raw_prep.get("fit_split") if isinstance(raw_prep, dict) else None
     return str(cfg.get("fit_split") or prep_split or "train")
 
 
@@ -157,10 +145,7 @@ def _compute_single_region_peak_ref(
     """Compute leak-free peak reference (eV) for one region index."""
     reg_mask = reg_indices == reg_idx
     if not reg_mask.any():
-        raise ValueError(
-            f"Cannot compute peak reference for region_index={reg_idx}: "
-            "no rows found in df_meta."
-        )
+        raise ValueError(f"Cannot compute peak reference for region_index={reg_idx}: no rows found in df_meta.")
     if split_vals is not None:
         ref_mask = reg_mask & (split_vals == fit_split)
     else:
@@ -169,9 +154,7 @@ def _compute_single_region_peak_ref(
         ref_mask = ref_mask & (tool_vals == source_tool)
     if ref_mask.any():
         return float(np.mean(peak_ev[ref_mask]))
-    return _compute_energy_window_midpoint_fallback(
-        ary_energy, spec_indices, reg_mask
-    )
+    return _compute_energy_window_midpoint_fallback(ary_energy, spec_indices, reg_mask)
 
 
 def _compute_region_peak_references(
@@ -190,11 +173,7 @@ def _compute_region_peak_references(
     fit_split = _resolve_fit_split_name(cfg) if has_split else ""
     split_vals = df_res["split"].to_numpy() if has_split else None
     source_tool = _resolve_optional_source_tool(cfg)
-    tool_vals = (
-        df_res["tool"].astype(str).to_numpy()
-        if "tool" in df_res.columns
-        else None
-    )
+    tool_vals = df_res["tool"].astype(str).to_numpy() if "tool" in df_res.columns else None
     return tuple(
         _compute_single_region_peak_ref(
             reg_idx,
@@ -223,9 +202,7 @@ def _compute_die_peak_positions(
         df_res["die_peak_positions"] = pd.Series(dtype=object)
         return ()
     spec_indices = df_res["spectrum_index"].astype(int).to_numpy()
-    peak_ev = estimate_peak_energies_batch(
-        ary_intensity[spec_indices], ary_energy[spec_indices]
-    )
+    peak_ev = estimate_peak_energies_batch(ary_intensity[spec_indices], ary_energy[spec_indices])
     bad_rows = np.flatnonzero(~np.isfinite(peak_ev))
     if bad_rows.size > 0:
         first_bad = int(bad_rows[0])
@@ -237,9 +214,7 @@ def _compute_die_peak_positions(
     df_res["die_peak_positions"] = _build_per_die_region_tuples(
         df_res, peak_ev, num_regions, field_label="die_peak_positions"
     )
-    return _compute_region_peak_references(
-        df_res, peak_ev, ary_energy, num_regions, cfg or {}
-    )
+    return _compute_region_peak_references(df_res, peak_ev, ary_energy, num_regions, cfg or {})
 
 
 def _compute_die_chemical_composition(
@@ -253,9 +228,7 @@ def _compute_die_chemical_composition(
         df_res["die_chemical_composition"] = pd.Series(dtype=object)
         return
     at_pct = df_res["atomic_percentage"].to_numpy(dtype=np.float64)
-    bad_rows = np.flatnonzero(
-        ~np.isfinite(at_pct) | (at_pct < 0.0) | (at_pct > 100.0 + 1e-3)
-    )
+    bad_rows = np.flatnonzero(~np.isfinite(at_pct) | (at_pct < 0.0) | (at_pct > 100.0 + 1e-3))
     if bad_rows.size > 0:
         first_bad = int(bad_rows[0])
         raise ValueError(
@@ -272,16 +245,12 @@ def _compute_die_chemical_composition(
 def _clean_element_set(subj_name: str, raw_elems: Any) -> set[str]:
     """Validate and normalize a non-empty element symbol collection."""
     if not isinstance(raw_elems, (list, tuple, set)) or not raw_elems:
-        raise ValueError(
-            f"Subject '{subj_name}' must specify a non-empty element list, "
-            f"got {raw_elems!r}."
-        )
+        raise ValueError(f"Subject '{subj_name}' must specify a non-empty element list, got {raw_elems!r}.")
     cleaned: set[str] = set()
     for elem in raw_elems:
         if not isinstance(elem, str) or not elem.strip():
             raise ValueError(
-                f"Subject '{subj_name}' contains invalid element symbol "
-                f"{elem!r}; expected non-empty strings."
+                f"Subject '{subj_name}' contains invalid element symbol {elem!r}; expected non-empty strings."
             )
         cleaned.add(elem.strip())
     return cleaned
@@ -299,10 +268,7 @@ def _extract_film_subject_elements(cfg: dict[str, Any]) -> dict[str, set[str]]:
             "film.subject_elements must be a non-empty dict mapping "
             f"subject names to element lists, got {raw_subj_elems!r}."
         )
-    return {
-        str(subj): _clean_element_set(str(subj), elems)
-        for subj, elems in raw_subj_elems.items()
-    }
+    return {str(subj): _clean_element_set(str(subj), elems) for subj, elems in raw_subj_elems.items()}
 
 
 def _extract_subject_element_map(cfg: dict[str, Any]) -> dict[str, set[str]]:
@@ -319,10 +285,7 @@ def _extract_subject_element_map(cfg: dict[str, Any]) -> dict[str, set[str]]:
     for subj, spec in raw_subjs.items():
         name = str(subj)
         if not isinstance(spec, dict):
-            raise ValueError(
-                f"data_generation.subjects['{name}'] must be a dict, "
-                f"got {type(spec).__name__}: {spec!r}."
-            )
+            raise ValueError(f"data_generation.subjects['{name}'] must be a dict, got {type(spec).__name__}: {spec!r}.")
         if spec.get("elements") is not None:
             result[name] = _clean_element_set(name, spec["elements"])
         else:
@@ -337,9 +300,7 @@ def _resolve_measurement_elements(
 ) -> set[str]:
     """Strictly resolve element set for one measurement session by subject."""
     if "subject" not in group.columns:
-        raise ValueError(
-            "df_meta missing required 'subject' column for element mapping."
-        )
+        raise ValueError("df_meta missing required 'subject' column for element mapping.")
     if group["subject"].isna().any():
         raise ValueError(
             f"Measurement '{meas_id}' contains missing (NaN) 'subject' values; "
@@ -382,13 +343,10 @@ def _compute_element_mappings(
             "53-element limit required for lossless IEEE-754 float64 "
             "representation of element_bitmask."
         )
-    element_index_mapping = {
-        elem_name: idx for idx, elem_name in enumerate(unique_elements)
-    }
+    element_index_mapping = {elem_name: idx for idx, elem_name in enumerate(unique_elements)}
 
     meas_bitmasks = {
-        meas_id: sum(1 << element_index_mapping[elem] for elem in m_elems)
-        for meas_id, m_elems in meas_elements.items()
+        meas_id: sum(1 << element_index_mapping[elem] for elem in m_elems) for meas_id, m_elems in meas_elements.items()
     }
     df_res["element_bitmask"] = df_res["measurement_id"].map(meas_bitmasks)
     return element_index_mapping, len(element_index_mapping)
@@ -399,9 +357,7 @@ def _parse_t7_timestamps(time_series: pd.Series) -> pd.Series:
     try:
         return pd.to_datetime(time_series, utc=True)
     except (ValueError, TypeError):
-        return pd.to_datetime(
-            time_series, format="mixed", utc=True, errors="coerce"
-        )
+        return pd.to_datetime(time_series, format="mixed", utc=True, errors="coerce")
 
 
 def _extract_clean_t7_tool_keys(
@@ -409,22 +365,16 @@ def _extract_clean_t7_tool_keys(
 ) -> list[tuple[str, str] | None]:
     """Build normalized (t7_code, tool) keys, keeping uncoded rows as None."""
     clean_keys: list[tuple[str, str] | None] = []
-    for pos, (t7_val, tool_val) in enumerate(
-        zip(df_res["t7_code"].tolist(), df_res["tool"].tolist(), strict=True)
-    ):
+    for pos, (t7_val, tool_val) in enumerate(zip(df_res["t7_code"].tolist(), df_res["tool"].tolist(), strict=True)):
         if isinstance(t7_val, (bool, np.bool_)):
             raise ValueError(
-                f"df_meta['t7_code'] must be a string identifier, got bool "
-                f"{t7_val!r} at row position {pos}."
+                f"df_meta['t7_code'] must be a string identifier, got bool {t7_val!r} at row position {pos}."
             )
         if t7_val is None or pd.isna(t7_val) or not str(t7_val).strip():
             clean_keys.append(None)
             continue
         if tool_val is None or pd.isna(tool_val) or not str(tool_val).strip():
-            raise ValueError(
-                f"df_meta['tool'] is missing or blank at row position {pos} "
-                f"for t7_code={t7_val!r}."
-            )
+            raise ValueError(f"df_meta['tool'] is missing or blank at row position {pos} for t7_code={t7_val!r}.")
         clean_keys.append((str(t7_val).strip(), str(tool_val).strip()))
     return clean_keys
 
@@ -455,17 +405,13 @@ def _compute_t7_elapsed_hours(df_res: pd.DataFrame) -> None:
     if not {"t7_code", "time", "tool"}.issubset(df_res.columns):
         return
     if df_res.empty:
-        df_res["t7_elapsed_hours"] = pd.Series(
-            index=df_res.index, dtype=np.float64
-        )
+        df_res["t7_elapsed_hours"] = pd.Series(index=df_res.index, dtype=np.float64)
         return
     clean_keys = _extract_clean_t7_tool_keys(df_res)
     out = np.full(len(df_res), np.nan, dtype=np.float64)
     valid_positions = [i for i, k in enumerate(clean_keys) if k is not None]
     if not valid_positions:
-        df_res["t7_elapsed_hours"] = pd.Series(
-            out, index=df_res.index, dtype=np.float64
-        )
+        df_res["t7_elapsed_hours"] = pd.Series(out, index=df_res.index, dtype=np.float64)
         return
 
     valid_times = _parse_t7_timestamps(df_res["time"].iloc[valid_positions])
@@ -477,26 +423,18 @@ def _compute_t7_elapsed_hours(df_res: pd.DataFrame) -> None:
             f"{bad_pos} (value={df_res['time'].iloc[bad_pos]!r})."
         )
 
-    elapsed_map = _elapsed_hours_from_first_scan(
-        clean_keys, valid_positions, valid_times.tolist()
-    )
+    elapsed_map = _elapsed_hours_from_first_scan(clean_keys, valid_positions, valid_times.tolist())
     for pos, hours in elapsed_map.items():
         out[pos] = hours
-    df_res["t7_elapsed_hours"] = pd.Series(
-        out, index=df_res.index, dtype=np.float64
-    )
+    df_res["t7_elapsed_hours"] = pd.Series(out, index=df_res.index, dtype=np.float64)
 
 
-def _standardize_if_split_present(
-    df_res: pd.DataFrame, cfg: dict[str, Any]
-) -> pd.DataFrame:
+def _standardize_if_split_present(df_res: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
     """Standardize continuous metadata features if split column is valid."""
     if "split" not in df_res.columns or not df_res["split"].notna().any():
         return df_res
     fit_split = _resolve_fit_split_name(cfg)
-    return standardize_metadata_features(
-        df_res, config={"fit_split": fit_split}, copy=False
-    )
+    return standardize_metadata_features(df_res, config={"fit_split": fit_split}, copy=False)
 
 
 def preprocess(
@@ -521,9 +459,7 @@ def preprocess(
     ]
     missing_cols = [c for c in required_cols if c not in data.df_meta.columns]
     if missing_cols:
-        raise ValueError(
-            f"df_meta missing required columns for preprocessing: {missing_cols}"
-        )
+        raise ValueError(f"df_meta missing required columns for preprocessing: {missing_cols}")
 
     # Calculate physical flux and intensity metrics on a single metadata copy.
     df_res = calculate_flux_and_intensity(
@@ -538,13 +474,9 @@ def preprocess(
     die_index_mapping, num_dies = _compute_die_mappings(df_res)
     tool_index_mapping, num_tools = _compute_tool_mappings(df_res)
     region_index_mapping, num_regions, _ = _compute_region_mappings(df_res)
-    region_peak_refs = _compute_die_peak_positions(
-        df_res, data.ary_intensity, data.ary_energy, num_regions, cfg
-    )
+    region_peak_refs = _compute_die_peak_positions(df_res, data.ary_intensity, data.ary_energy, num_regions, cfg)
     _compute_die_chemical_composition(df_res, num_regions)
-    element_index_mapping, num_elements = _compute_element_mappings(
-        df_res, cfg
-    )
+    element_index_mapping, num_elements = _compute_element_mappings(df_res, cfg)
     _compute_t7_elapsed_hours(df_res)
 
     # Standardize continuous metadata features on train split when available.
@@ -561,7 +493,26 @@ def preprocess(
         element_index_mapping=element_index_mapping,
         region_peak_reference_ev=region_peak_refs,
     )
-    bundle_out = SpectralDataBundle(
-        data.ary_intensity, data.ary_energy, df_res
-    ).validate()
+    bundle_out = SpectralDataBundle(data.ary_intensity, data.ary_energy, df_res).validate()
     return PreprocessResult(bundle=bundle_out, encoding_spec=encoding_spec)
+
+
+class MetadataFeatureTransformer:
+    """Stage 5a metadata preprocessing wrapper implementing BundleTransformer."""
+
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
+        """Store preprocessing configuration."""
+        self.config = dict(config or {})
+        self.encoding_spec: DatasetEncodingSpec | None = None
+
+    def fit(self, bundle: SpectralDataBundle) -> Self:
+        """Fit categorical encodings and reference stats via preprocess."""
+        res = preprocess(bundle, config=self.config)
+        self.encoding_spec = res.encoding_spec
+        return self
+
+    def transform(self, bundle: SpectralDataBundle) -> SpectralDataBundle:
+        """Transform bundle metadata and record encoding_spec."""
+        res = preprocess(bundle, config=self.config)
+        self.encoding_spec = res.encoding_spec
+        return res.bundle

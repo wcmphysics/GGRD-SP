@@ -40,9 +40,9 @@
     ".test_tmp"
   ],
   "profile_budgets": {
-    "max_test_seconds": 2.0,
-    "max_file_seconds": 3.0,
-    "max_total_seconds": 15.0,
-    "exempt_files": ["tests/scientific/test_scientific_fitness.py"]
+    "max_test_seconds": 0.5,
+    "max_file_seconds": 1.5,
+    "max_total_seconds": 5.0,
+    "exempt_files": []
   }
 }

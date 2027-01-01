@@ -36,12 +36,8 @@ class GPFluxDie(BaseModel):
 class GPFluxKernel(BaseModel):
     """Composite covariance kernel specification for die flux."""
 
-    time_continuous: list[GPFluxTimeContinuous] = Field(
-        default_factory=lambda: [GPFluxTimeContinuous()], min_length=1
-    )
-    time_jump: list[GPFluxTimeJump] = Field(
-        default_factory=lambda: [GPFluxTimeJump()]
-    )
+    time_continuous: list[GPFluxTimeContinuous] = Field(default_factory=lambda: [GPFluxTimeContinuous()], min_length=1)
+    time_jump: list[GPFluxTimeJump] = Field(default_factory=lambda: [GPFluxTimeJump()])
     die: GPFluxDie = Field(default_factory=GPFluxDie)
     composition: str = "product_with_jump"
     model_config = ConfigDict(extra="allow")
@@ -67,6 +63,7 @@ class GPFluxPlot(BaseModel):
 class GPFluxConfig(BaseModel):
     """Gaussian Process die flux drift and aging modeling parameters."""
 
+    apply_gp_flux: bool | None = None
     reference_date: str = "2026-01-01"
     unpaired_split: str = "train"
     target_column: str = "total_flux_single_die"
@@ -75,6 +72,16 @@ class GPFluxConfig(BaseModel):
     plot: GPFluxPlot = Field(default_factory=GPFluxPlot)
     seed: int | None = Field(None, ge=0)
     model_config = ConfigDict(extra="allow")
+
+    @field_validator("apply_gp_flux", mode="before")
+    @classmethod
+    def validate_strict_apply_gp_flux(cls, val: Any) -> bool | None:
+        """Require None or explicit boolean for apply_gp_flux."""
+        if val is None:
+            return None
+        if not isinstance(val, bool):
+            raise ValueError(f"apply_gp_flux must be None or a boolean, got {val!r}.")
+        return val
 
     @field_validator("seed", mode="before")
     @classmethod

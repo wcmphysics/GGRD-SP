@@ -22,8 +22,7 @@ class TestCostFunctions(unittest.TestCase):
             criterion(y_3d, y_2d)
 
     def test_loss_components_and_weighting(self) -> None:
-        """Verify MSE, Cosine Shape, Gradient MSE, and normalization options.
-        """
+        """Verify MSE, Cosine Shape, Gradient MSE, and normalization options."""
         # Test 1: Standard Normalized MSE
         y_true = torch.tensor([[[10.0, 20.0, 10.0]]])
         y_pred = torch.tensor([[[5.0, 20.0, 10.0]]])
@@ -45,26 +44,21 @@ class TestCostFunctions(unittest.TestCase):
         # unnormalized)
         y_ramp_true = torch.tensor([[[0.0, 4.0, 8.0, 12.0]]])
         y_ramp_pred = torch.tensor([[[0.0, 2.0, 4.0, 6.0]]])
-        crit_grad_norm = SpectralLoss(
-            {"w_mse": 0.0, "w_gradient": 1.0, "normalized_by_target_max": True}
-        )
+        crit_grad_norm = SpectralLoss({"w_mse": 0.0, "w_gradient": 1.0, "normalized_by_target_max": True})
         self.assertAlmostEqual(crit_grad_norm(y_ramp_pred, y_ramp_true).item(), 1.0 / 36.0, places=5)
 
-        crit_grad_unnorm = SpectralLoss(
-            {"w_mse": 0.0, "w_gradient": 1.0, "normalized_by_target_max": False}
-        )
+        crit_grad_unnorm = SpectralLoss({"w_mse": 0.0, "w_gradient": 1.0, "normalized_by_target_max": False})
         self.assertAlmostEqual(crit_grad_unnorm(y_ramp_pred, y_ramp_true).item(), 4.0, places=5)
 
         # Test 5: Composite weights and regional context weighting
-        crit_composite = SpectralLoss(
-            {"w_mse": 0.5, "w_shape": 0.5, "region_weights": {"Al2p": 2.0}}
-        )
+        crit_composite = SpectralLoss({"w_mse": 0.5, "w_shape": 0.5, "region_weights": {"Al2p": 2.0}})
         base_loss = crit_composite(y_pred, y_true, loss_context={"region": "Al2p"})
         unweighted_loss = crit_composite(y_pred, y_true)
         self.assertAlmostEqual(base_loss.item(), 2.0 * unweighted_loss.item(), places=5)
 
     def test_l2_regularization(self) -> None:
         """Verify L2 parameter penalty calculation for models."""
+
         class SimpleNet(nn.Module):
             def __init__(self) -> None:
                 super().__init__()

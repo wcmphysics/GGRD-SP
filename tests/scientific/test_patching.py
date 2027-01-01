@@ -141,9 +141,7 @@ class TestSpectralPatching(unittest.TestCase):
         with self.assertRaisesRegex(KeyError, "window_size"):
             compute_sliding_window_plot_data(self.spectrum, energy=None, config={})
         with self.assertRaisesRegex(KeyError, "stride"):
-            compute_sliding_window_plot_data(
-                self.spectrum, energy=None, config={"window_size": 10}
-            )
+            compute_sliding_window_plot_data(self.spectrum, energy=None, config={"window_size": 10})
         plot_data = compute_sliding_window_plot_data(
             self.spectrum,
             energy=None,

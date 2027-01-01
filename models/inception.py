@@ -29,16 +29,10 @@ class InceptionModule1D(nn.Module):
     ) -> None:
         super().__init__()
         self.in_channels = int(in_channels)
-        self.inception_channel = validate_positive_int(
-            config.get("inception_channel", 16), "inception_channel"
-        )
-        self.bottleneck_channels = validate_positive_int(
-            config.get("bottleneck_channels", 16), "bottleneck_channels"
-        )
+        self.inception_channel = validate_positive_int(config.get("inception_channel", 16), "inception_channel")
+        self.bottleneck_channels = validate_positive_int(config.get("bottleneck_channels", 16), "bottleneck_channels")
         raw_kernel_sizes = config.get("kernel_sizes", [3, 7, 15, 31])
-        self.kernel_sizes: list[int] = [
-            validate_odd_kernel_size(k) for k in raw_kernel_sizes
-        ]
+        self.kernel_sizes: list[int] = [validate_odd_kernel_size(k) for k in raw_kernel_sizes]
         if not self.kernel_sizes:
             raise ValueError("kernel_sizes must not be empty.")
         self.use_bottleneck = bool(config.get("use_bottleneck", True))
@@ -73,9 +67,7 @@ class InceptionModule1D(nn.Module):
 
         # Build parallel max-pooling branch with padding to preserve length.
         self.pool_pad: nn.Module = (
-            SafeReflectionPad1d(1)
-            if self.padding_mode == "reflect"
-            else nn.ConstantPad1d((1, 1), 0.0)
+            SafeReflectionPad1d(1) if self.padding_mode == "reflect" else nn.ConstantPad1d((1, 1), 0.0)
         )
         self.max_pool = nn.MaxPool1d(kernel_size=3, stride=1)
         self.pool_conv = nn.Conv1d(
@@ -87,19 +79,11 @@ class InceptionModule1D(nn.Module):
 
         total_out = self.inception_channel * (len(self.kernel_sizes) + 1)
         self.out_channels = total_out
-        self.norm: nn.Module | None = (
-            SafeBatchNorm1d(total_out) if self.use_batch_norm else None
-        )
-        self.act: nn.Module = (
-            nn.LeakyReLU(0.2, inplace=True)
-            if act_name == "leaky_relu"
-            else nn.ReLU(inplace=True)
-        )
-        self.drop: nn.Module | None = (
-            nn.Dropout(self.dropout) if self.dropout > 0.0 else None
-        )
+        self.norm: nn.Module | None = SafeBatchNorm1d(total_out) if self.use_batch_norm else None
+        self.act: nn.Module = nn.LeakyReLU(0.2, inplace=True) if act_name == "leaky_relu" else nn.ReLU(inplace=True)
+        self.drop: nn.Module | None = nn.Dropout(self.dropout) if self.dropout > 0.0 else None
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, *, apply_activation: bool = True) -> torch.Tensor:
         """Process input tensor across all multi-scale parallel branches."""
         x_conv = self.bottleneck(x) if self.bottleneck is not None else x
         branch_feats = [branch(x_conv) for branch in self.conv_branches]
@@ -110,7 +94,8 @@ class InceptionModule1D(nn.Module):
         out = torch.cat(branch_feats, dim=1)
         if self.norm is not None:
             out = self.norm(out)
-        out = self.act(out)
+        if apply_activation:
+            out = self.act(out)
         if self.drop is not None:
             out = self.drop(out)
         return out
@@ -125,16 +110,10 @@ class InceptionResidualBlock1D(nn.Module):
         config: dict[str, Any],
     ) -> None:
         super().__init__()
-        self.modules_per_block = validate_positive_int(
-            config.get("modules_per_block", 2), "modules_per_block"
-        )
+        self.modules_per_block = validate_positive_int(config.get("modules_per_block", 2), "modules_per_block")
         self.use_batch_norm = bool(config.get("use_batch_norm", True))
         act_name = str(config.get("activation", "relu")).lower()
-        self.act: nn.Module = (
-            nn.LeakyReLU(0.2, inplace=True)
-            if act_name == "leaky_relu"
-            else nn.ReLU(inplace=True)
-        )
+        self.act: nn.Module = nn.LeakyReLU(0.2, inplace=True) if act_name == "leaky_relu" else nn.ReLU(inplace=True)
 
         self.modules_list = nn.ModuleList()
         current_in = in_channels
@@ -146,11 +125,7 @@ class InceptionResidualBlock1D(nn.Module):
 
         # Shortcut projection to match channel dimensions if needed.
         if in_channels != self.out_channels:
-            shortcut_layers: list[nn.Module] = [
-                nn.Conv1d(
-                    in_channels, self.out_channels, kernel_size=1, bias=False
-                )
-            ]
+            shortcut_layers: list[nn.Module] = [nn.Conv1d(in_channels, self.out_channels, kernel_size=1, bias=False)]
             if self.use_batch_norm:
                 shortcut_layers.append(SafeBatchNorm1d(self.out_channels))
             self.shortcut: nn.Module = nn.Sequential(*shortcut_layers)
@@ -160,8 +135,9 @@ class InceptionResidualBlock1D(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Forward pass through stacked Inception modules with shortcut."""
         h = x
-        for module in self.modules_list:
-            h = module(h)
+        last_idx = len(self.modules_list) - 1
+        for idx, module in enumerate(self.modules_list):
+            h = module(h, apply_activation=(idx < last_idx))
         return self.act(h + self.shortcut(x))
 
 
@@ -187,18 +163,11 @@ class InceptionTime1D(BaseSpectralModel1D):
 
         self.n_points = int(n_points)
         max_allowed_k = validate_common_model_config(cfg, self.n_points)
-        raw_kernel_sizes: Sequence[int] = cfg.get(
-            "kernel_sizes", (3, 7, 15, 31)
-        )
-        self.kernel_sizes = [
-            validate_odd_kernel_size(k, max_allowed=max_allowed_k)
-            for k in raw_kernel_sizes
-        ]
+        raw_kernel_sizes: Sequence[int] = cfg.get("kernel_sizes", (3, 7, 15, 31))
+        self.kernel_sizes = [validate_odd_kernel_size(k, max_allowed=max_allowed_k) for k in raw_kernel_sizes]
         if not self.kernel_sizes:
             raise ValueError("kernel_sizes must not be empty.")
-        self.num_blocks = validate_positive_int(
-            cfg.get("num_blocks", 3), "num_blocks"
-        )
+        self.num_blocks = validate_positive_int(cfg.get("num_blocks", 3), "num_blocks")
         self.shortcut = bool(cfg.get("shortcut", True))
         self.use_film = bool(cfg.get("use_film", False))
         self.energy_scale_ev = float(cfg.get("energy_scale_ev", 1000.0))
@@ -212,11 +181,7 @@ class InceptionTime1D(BaseSpectralModel1D):
             current_ch = block.out_channels
 
         self.final_channels = current_ch
-        self.film_gen = (
-            FiLMGenerator(channels_list=[self.final_channels], config=cfg)
-            if self.use_film
-            else None
-        )
+        self.film_gen = FiLMGenerator(channels_list=[self.final_channels], config=cfg) if self.use_film else None
         self.head = nn.Conv1d(self.final_channels, 1, kernel_size=1)
         self._init_film_shortcut(cfg)
 
@@ -239,9 +204,7 @@ class InceptionTime1D(BaseSpectralModel1D):
             h = gamma.unsqueeze(-1) * h + beta.unsqueeze(-1)
 
         delta = self.head(h)
-        return self._apply_shortcut(
-            x, delta, cond=cond, shortcut_cond=shortcut_cond
-        )
+        return self._apply_shortcut(x, delta, cond=cond, shortcut_cond=shortcut_cond)
 
 
 __all__ = [

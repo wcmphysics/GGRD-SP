@@ -75,9 +75,7 @@ def estimate_peak_energy(
     y = np.asarray(intensity, dtype=np.float64)
     e = np.asarray(energy, dtype=np.float64)
     if y.ndim != 1 or e.ndim != 1 or y.size != e.size or y.size == 0:
-        raise ValueError(
-            "intensity and energy must be non-empty 1D arrays of equal length."
-        )
+        raise ValueError("intensity and energy must be non-empty 1D arrays of equal length.")
     valid = np.isfinite(y) & np.isfinite(e)
     if not np.any(valid):
         return float("nan")
@@ -105,9 +103,7 @@ def estimate_peak_energy(
     return float(np.sum(e[peak_slice] * weights) / w_sum)
 
 
-def _extract_optional_shift_metadata(
-    row: Any, columns: set[str]
-) -> dict[str, Any]:
+def _extract_optional_shift_metadata(row: Any, columns: set[str]) -> dict[str, Any]:
     """Extract optional trace metadata columns from a paired row."""
     extra: dict[str, Any] = {"path": getattr(row, "path", None)}
     col_mapping = (
@@ -123,9 +119,7 @@ def _extract_optional_shift_metadata(
     return extra
 
 
-def _peak_centroid_from_smoothed(
-    y_smooth: np.ndarray, e_work: np.ndarray, top_fraction: float
-) -> float:
+def _peak_centroid_from_smoothed(y_smooth: np.ndarray, e_work: np.ndarray, top_fraction: float) -> float:
     """Compute weighted centroid around max of a smoothed 1D spectrum."""
     y_min = float(np.min(y_smooth))
     peak_idx = int(np.argmax(y_smooth))
@@ -141,9 +135,7 @@ def _peak_centroid_from_smoothed(
     return float(np.sum(e_work[peak_slice] * weights) / w_sum)
 
 
-def _compute_savgol_window_lengths(
-    e_work: np.ndarray, smooth_window_ev: float
-) -> np.ndarray:
+def _compute_savgol_window_lengths(e_work: np.ndarray, smooth_window_ev: float) -> np.ndarray:
     """Compute per-row odd Savitzky-Golay window lengths (0 = skip)."""
     n_rows, n_pts = e_work.shape
     if n_pts < 5 or smooth_window_ev <= 0.0:
@@ -158,9 +150,7 @@ def _compute_savgol_window_lengths(
     return np.where(valid_de & (wins >= 5), wins, 0)
 
 
-def _partition_trailing_nan_lengths(
-    y_arr: np.ndarray, e_arr: np.ndarray
-) -> np.ndarray | None:
+def _partition_trailing_nan_lengths(y_arr: np.ndarray, e_arr: np.ndarray) -> np.ndarray | None:
     """Return valid prefix lengths when rows use pure trailing-NaN padding."""
     n_pts = y_arr.shape[1]
     both_fin = np.isfinite(y_arr) & np.isfinite(e_arr)
@@ -227,9 +217,7 @@ def _estimate_peak_energies_batch(
         )
 
     # Route non-finite, short, or non-monotonic rows to scalar estimator.
-    finite = np.all(np.isfinite(y_arr), axis=1) & np.all(
-        np.isfinite(e_arr), axis=1
-    )
+    finite = np.all(np.isfinite(y_arr), axis=1) & np.all(np.isfinite(e_arr), axis=1)
     if n_pts >= 5:
         diffs = np.diff(e_arr, axis=1)
         asc = np.all(diffs >= 0.0, axis=1)
@@ -273,9 +261,7 @@ def _estimate_peak_energies_batch(
         )
 
     for local_i, global_i in enumerate(f_idx):
-        out[global_i] = _peak_centroid_from_smoothed(
-            y_smooth[local_i], e_work[local_i], top_fraction
-        )
+        out[global_i] = _peak_centroid_from_smoothed(y_smooth[local_i], e_work[local_i], top_fraction)
     return out
 
 

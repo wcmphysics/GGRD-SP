@@ -26,9 +26,7 @@ def _resolve_step_points(
     if pts_val is not None:
         points = int(pts_val)
         if points <= 0:
-            raise ValueError(
-                f"{pts_key} must be strictly positive, got {points}."
-            )
+            raise ValueError(f"{pts_key} must be strictly positive, got {points}.")
         return points
 
     ev_key, default_ev = ev_spec
@@ -75,24 +73,40 @@ def calculate_window_points(
     if delta_e <= 0.0:
         raise ValueError("Energy spacing delta_e must be strictly positive.")
 
-    window_size = _resolve_step_points(
-        cfg, delta_e, "window_size", ("window_size_ev", 6.0)
-    )
+    window_size = _resolve_step_points(cfg, delta_e, "window_size", ("window_size_ev", 6.0))
     force_odd = bool(cfg.get("force_odd_window", True))
     window_size = min(n_total, window_size)
     if force_odd and window_size % 2 == 0:
-        window_size = (
-            window_size - 1 if window_size == n_total else window_size + 1
-        )
+        window_size = window_size - 1 if window_size == n_total else window_size + 1
     window_size = max(3, window_size)
 
-    stride = _resolve_step_points(
-        cfg, delta_e, "stride", ("sliding_stride_ev", 2.0)
-    )
+    stride = _resolve_step_points(cfg, delta_e, "stride", ("sliding_stride_ev", 2.0))
     stride = max(1, min(window_size, stride))
 
     return window_size, stride
 
+
+def compute_right_anchored_window_starts(
+    seq_len: int,
+    window_size: int,
+    stride: int,
+) -> list[int]:
+    """Return right-anchored window start indices covering [0, seq_len)."""
+    if window_size < 1:
+        raise ValueError(f"window_size must be >= 1, got {window_size}")
+    if window_size > seq_len:
+        raise ValueError(f"window_size ({window_size}) cannot exceed spectrum length ({seq_len})")
+    if stride < 1:
+        raise ValueError(f"stride must be >= 1, got {stride}")
+    if stride > window_size:
+        raise ValueError(
+            f"stride ({stride}) cannot exceed window_size ({window_size}) as it creates reconstruction gaps."
+        )
+    start_indices = list(range(0, seq_len - window_size + 1, stride))
+    last_possible = seq_len - window_size
+    if start_indices and start_indices[-1] < last_possible:
+        start_indices.append(last_possible)
+    return start_indices
 
 
 def extract_sliding_windows(
@@ -134,15 +148,12 @@ def extract_sliding_windows(
     if window_size < 1:
         raise ValueError(f"window_size must be >= 1, got {window_size}")
     if window_size > n_points:
-        raise ValueError(
-            f"window_size ({window_size}) cannot exceed spectrum length ({n_points})"
-        )
+        raise ValueError(f"window_size ({window_size}) cannot exceed spectrum length ({n_points})")
     if stride < 1:
         raise ValueError(f"stride must be >= 1, got {stride}")
     if stride > window_size:
         raise ValueError(
-            f"stride ({stride}) cannot exceed window_size ({window_size}) "
-            "as it creates reconstruction gaps."
+            f"stride ({stride}) cannot exceed window_size ({window_size}) as it creates reconstruction gaps."
         )
 
     start_indices = list(range(0, n_points - window_size + 1, stride))
@@ -166,18 +177,13 @@ def resolve_window_weight_mode(cfg: dict[str, Any] | None) -> str:
     return str(raw).lower()
 
 
-def resolve_sw_context_halo(
-    cfg: Mapping[str, Any] | None, default: bool = True
-) -> bool:
+def resolve_sw_context_halo(cfg: Mapping[str, Any] | None, default: bool = True) -> bool:
     """Return validated boolean use_sliding_window_context_halo flag."""
     raw = (cfg or {}).get("use_sliding_window_context_halo")
     if raw is None:
         return default
     if not isinstance(raw, bool):
-        raise ValueError(
-            "use_sliding_window_context_halo must be a boolean or None, "
-            f"got {raw!r}."
-        )
+        raise ValueError(f"use_sliding_window_context_halo must be a boolean or None, got {raw!r}.")
     return raw
 
 
@@ -190,9 +196,7 @@ def compute_window_overlap_counts(
     if seq_len < 1:
         raise ValueError(f"seq_len must be >= 1, got {seq_len}.")
     if window_size < 1 or window_size > seq_len:
-        raise ValueError(
-            f"window_size must be in [1, {seq_len}], got {window_size}."
-        )
+        raise ValueError(f"window_size must be in [1, {seq_len}], got {window_size}.")
     counts = np.zeros(seq_len, dtype=np.float32)
     max_start = seq_len - window_size
     for start in start_indices:
@@ -205,8 +209,7 @@ def compute_window_overlap_counts(
     if np.any(counts <= 0.0):
         missing = int(np.argmax(counts <= 0.0))
         raise ValueError(
-            f"Sliding windows leave uncovered index {missing} in length "
-            f"{seq_len} (window_size={window_size})."
+            f"Sliding windows leave uncovered index {missing} in length {seq_len} (window_size={window_size})."
         )
     return counts
 
@@ -244,20 +247,14 @@ def build_patch_blend_weights(
 ) -> np.ndarray:
     """Build strictly positive 1D overlap-add blending weights for patches."""
     if isinstance(window_size, bool) or window_size < 1:
-        raise ValueError(
-            f"window_size must be a positive integer, got {window_size!r}."
-        )
+        raise ValueError(f"window_size must be a positive integer, got {window_size!r}.")
     norm_mode = str(mode).lower()
     if norm_mode == "uniform":
         return np.ones(window_size, dtype=np.float32)
     if norm_mode == "hann":
         k = np.arange(1, window_size + 1, dtype=np.float64)
-        return (np.sin(np.pi * k / float(window_size + 1)) ** 2).astype(
-            np.float32
-        )
-    raise ValueError(
-        f"window_weight_mode must be 'uniform' or 'hann', got {mode!r}."
-    )
+        return (np.sin(np.pi * k / float(window_size + 1)) ** 2).astype(np.float32)
+    raise ValueError(f"window_weight_mode must be 'uniform' or 'hann', got {mode!r}.")
 
 
 def reconstruct_from_patches(
@@ -301,9 +298,7 @@ def reconstruct_from_patches(
     raw_w = cfg.get("window_size")
     w_size = int(patches_np.shape[1] if raw_w is None else raw_w)
     if w_size != patches_np.shape[1]:
-        raise ValueError(
-            f"window_size ({w_size}) does not match patch width ({patches_np.shape[1]})."
-        )
+        raise ValueError(f"window_size ({w_size}) does not match patch width ({patches_np.shape[1]}).")
     clamp_non_negative = bool(cfg.get("clamp_non_negative", False))
     weight_mode = resolve_window_weight_mode(cfg)
     weights = build_patch_blend_weights(w_size, mode=weight_mode)
@@ -318,8 +313,7 @@ def reconstruct_from_patches(
     if original_length > 0 and np.any(counts <= 0.0):
         missing = np.where(counts <= 0.0)[0]
         warnings.warn(
-            f"Patch reconstruction left {len(missing)} uncovered points in "
-            f"spectrum (e.g. index {missing[0]}).",
+            f"Patch reconstruction left {len(missing)} uncovered points in spectrum (e.g. index {missing[0]}).",
             stacklevel=2,
         )
 
@@ -330,18 +324,14 @@ def reconstruct_from_patches(
     return reconstructed
 
 
-def _build_sliding_window_config(
-    dataset_config: dict[str, Any], region: str
-) -> dict[str, Any]:
+def _build_sliding_window_config(dataset_config: dict[str, Any], region: str) -> dict[str, Any]:
     """Extract window/stride settings for one region from dataset config."""
     sw_cfg: dict[str, Any] = {"region": region}
     if dataset_config.get("unified_model"):
         if "unified_window_size_ev" in dataset_config:
             sw_cfg["window_size_ev"] = dataset_config["unified_window_size_ev"]
         if "unified_window_stride_ev" in dataset_config:
-            sw_cfg["sliding_stride_ev"] = dataset_config[
-                "unified_window_stride_ev"
-            ]
+            sw_cfg["sliding_stride_ev"] = dataset_config["unified_window_stride_ev"]
         return sw_cfg
     reg_cfg = (dataset_config.get("region_configs") or {}).get(region) or {}
     for key in ("window_size_ev", "sliding_stride_ev"):
@@ -362,17 +352,12 @@ def compute_sliding_window_plot_data(
     cfg = config or {}
     s1d = np.asarray(spectrum).ravel()
     if len(s1d) == 0:
-        raise ValueError(
-            "Cannot compute sliding window slices for an empty spectrum."
-        )
+        raise ValueError("Cannot compute sliding window slices for an empty spectrum.")
     if energy is None:
-        missing = [
-            k for k in ("window_size", "stride") if cfg.get(k) is None
-        ]
+        missing = [k for k in ("window_size", "stride") if cfg.get(k) is None]
         if missing:
             raise KeyError(
-                f"Missing required key(s) {missing} when energy is None in "
-                "compute_sliding_window_plot_data."
+                f"Missing required key(s) {missing} when energy is None in compute_sliding_window_plot_data."
             )
         w_size = cfg["window_size"]
         s_step = cfg["stride"]
@@ -382,22 +367,13 @@ def compute_sliding_window_plot_data(
     else:
         e1d = np.asarray(energy).ravel()
         if len(e1d) != len(s1d):
-            raise ValueError(
-                f"Length mismatch: spectrum has {len(s1d)} points "
-                f"but energy has {len(e1d)} points."
-            )
+            raise ValueError(f"Length mismatch: spectrum has {len(s1d)} points but energy has {len(e1d)} points.")
         w_size, s_step = calculate_window_points(e1d, config=cfg)
         x_vals = e1d
         x_label = "Binding Energy (eV)"
     # Extract patch windows and detect right-edge anchoring.
-    windows, starts = extract_sliding_windows(
-        s1d, window_size=w_size, stride=s_step
-    )
-    has_anch = (
-        ((len(s1d) - w_size) % s_step != 0)
-        and len(windows) > 1
-        and starts[-1] == len(s1d) - w_size
-    )
+    windows, starts = extract_sliding_windows(s1d, window_size=w_size, stride=s_step)
+    has_anch = ((len(s1d) - w_size) % s_step != 0) and len(windows) > 1 and starts[-1] == len(s1d) - w_size
     return SlidingWindowPlotData(
         spectrum=s1d,
         energy=e1d,
@@ -422,13 +398,10 @@ def compute_sliding_window_plot_data_for_bundle(
     """Precompute sliding-window slice payload for one region/tool row."""
     if not isinstance(data, SpectralDataBundle):
         raise TypeError(
-            "compute_sliding_window_plot_data_for_bundle requires a "
-            f"SpectralDataBundle, got {type(data).__name__}."
+            f"compute_sliding_window_plot_data_for_bundle requires a SpectralDataBundle, got {type(data).__name__}."
         )
     df_meta = data.df_meta
-    ex_row = df_meta[
-        (df_meta["region"] == region) & (df_meta["tool"] == source_tool)
-    ]
+    ex_row = df_meta[(df_meta["region"] == region) & (df_meta["tool"] == source_tool)]
     if ex_row.empty:
         return None
     spec_idx = int(ex_row.iloc[0]["spectrum_index"])
@@ -439,4 +412,3 @@ def compute_sliding_window_plot_data_for_bundle(
         energy,
         config=sw_cfg,
     )
-

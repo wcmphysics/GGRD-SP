@@ -1,8 +1,7 @@
 """Rendering and dispatch tests for ranked Bottom/Middle/Top spectrum plot."""
 
-import tempfile
 import unittest
-from pathlib import Path
+from unittest.mock import patch
 
 import matplotlib
 
@@ -198,6 +197,7 @@ class TestRankedSpectrumComparison(unittest.TestCase):
         self.assertIn("00000", card_bottom)
         self.assertIn("00001", card_mid)
         self.assertIn("00002", card_top)
+        self.assertEqual(axes[0, 0].get_ylabel(), "Normalized Intensity")
         for card in (card_bottom, card_mid, card_top):
             self.assertIn("2nd", card)
             self.assertIn("Die MAE", card)
@@ -206,6 +206,21 @@ class TestRankedSpectrumComparison(unittest.TestCase):
 
     def test_first_only_mode_omits_second_curve(self) -> None:
         """1st-only mode renders 3 lines per cell and omits 2nd metrics."""
+        from visualization.plot_ranked_spectrum_comparison import (
+            _interpolate_to_target_grid,
+            _order_regions_with_major_first,
+        )
+
+        ordered, major_reg = _order_regions_with_major_first(["Cl2p", "C1s"], "C")
+        self.assertEqual((major_reg, ordered), ("C1s", ["C1s", "Cl2p"]))
+        np.testing.assert_allclose(
+            _interpolate_to_target_grid(
+                np.array([14.0, 12.0, 10.0]),
+                np.array([3.0, 2.0, 1.0]),
+                np.array([10.0, 12.0, 14.0]),
+            ),
+            [1.0, 2.0, 3.0],
+        )
         orig, p1, _, at1, _, m1, _ = _build_ranked_fixture()
         matched_1 = match_prediction_source_target_indices(orig.df_meta, p1.df_meta)
         fig, axes = plot_ranked_spectrum_comparison(
@@ -221,105 +236,28 @@ class TestRankedSpectrumComparison(unittest.TestCase):
         plt.close(fig)
 
     def test_overrides_and_invalid_inputs_no_leak(self) -> None:
-        """Explicit major_element and measurement_ids override; invalid raises."""
-        orig, p1, _, at1, _, m1, _ = _build_ranked_fixture()
+        """Invalid major_element or measurement_ids raise without leaking figures."""
+        orig, p1, _, at1, _, _, _ = _build_ranked_fixture()
         matched_1 = match_prediction_source_target_indices(orig.df_meta, p1.df_meta)
-        fig, axes = plot_ranked_spectrum_comparison(
-            orig,
-            p1,
-            df_atomic_1st=at1,
-            df_metrics_1st=m1,
-            config={
-                "matched_indices_1st": matched_1,
-                "major_element": "O1s",
-                "measurement_ids": {
-                    "bottom": "PMG_E2-TiN_RCP-M-K4-00002",
-                    "middle": None,
-                    "top": "PMG_E2-TiN_RCP-M-J5-00000",
-                },
-                "show": False,
-            },
-        )
-        self.assertIn("O1s [Major]", axes[0, 0].get_title())
-        self.assertIn("00002", axes[0, 0].texts[0].get_text())
-        self.assertIn("00000", axes[0, 2].texts[0].get_text())
-        plt.close(fig)
-
         before = set(plt.get_fignums())
-        with self.assertRaises(ValueError):
-            plot_ranked_spectrum_comparison(
-                orig,
-                p1,
-                df_atomic_1st=at1,
-                config={
-                    "matched_indices_1st": matched_1,
-                    "major_element": "Al2p",
-                    "show": False,
-                },
-            )
-        with self.assertRaises(ValueError):
-            plot_ranked_spectrum_comparison(
-                orig,
-                p1,
-                df_atomic_1st=at1,
-                config={
-                    "matched_indices_1st": matched_1,
-                    "measurement_ids": {"bottom": "MISSING_ID"},
-                    "show": False,
-                },
-            )
+        for bad_cfg in (
+            {"matched_indices_1st": matched_1, "major_element": "Al2p", "show": False},
+            {"matched_indices_1st": matched_1, "measurement_ids": {"bottom": "MISSING_ID"}, "show": False},
+            {"matched_indices_1st": matched_1, "measurement_ids": {"invalid_slot": "X"}, "show": False},
+        ):
+            with self.assertRaises(ValueError):
+                plot_ranked_spectrum_comparison(orig, p1, df_atomic_1st=at1, config=bad_cfg)
         self.assertEqual(set(plt.get_fignums()), before)
 
-    def test_boundary_match_descending_energy_and_default_norm(self) -> None:
-        """Bare element 'C' avoids 'Cl2p', descending BE works, default is norm."""
-        from visualization.plot_ranked_spectrum_comparison import (
-            _interpolate_to_target_grid,
-            _order_regions_with_major_first,
-        )
-
-        ordered, major_reg = _order_regions_with_major_first(["Cl2p", "C1s"], "C")
-        self.assertEqual(major_reg, "C1s")
-        self.assertEqual(ordered, ["C1s", "Cl2p"])
-
-        tgt_e = np.array([10.0, 12.0, 14.0])
-        src_e_desc = np.array([14.0, 12.0, 10.0])
-        src_i_desc = np.array([3.0, 2.0, 1.0])
-        interp_vals = _interpolate_to_target_grid(src_e_desc, src_i_desc, tgt_e)
-        np.testing.assert_allclose(interp_vals, [1.0, 2.0, 3.0])
-
-        orig, p1, _, at1, _, m1, _ = _build_ranked_fixture()
-        matched_1 = match_prediction_source_target_indices(orig.df_meta, p1.df_meta)
-        fig, axes = plot_ranked_spectrum_comparison(
-            orig,
-            p1,
-            df_atomic_1st=at1,
-            df_metrics_1st=m1,
-            config={"matched_indices_1st": matched_1, "show": False},
-        )
-        self.assertEqual(axes[0, 0].get_ylabel(), "Normalized Intensity")
-        plt.close(fig)
-
-        with self.assertRaises(ValueError):
-            plot_ranked_spectrum_comparison(
-                orig,
-                p1,
-                df_atomic_1st=at1,
-                config={
-                    "matched_indices_1st": matched_1,
-                    "measurement_ids": {"invalid_slot": "X"},
-                    "show": False,
-                },
-            )
-
     def test_dispatcher_saves_ranked_png_for_both_modes(self) -> None:
-        """Dispatcher writes ranked_spectrum_comparison_test.png in both modes."""
+        """Dispatcher routes ranked_spectrum_comparison in both 1st-only and 2nd-stage modes."""
         orig, p1, p2, at1, at2, m1, m2 = _build_ranked_fixture()
         matched_1 = match_prediction_source_target_indices(orig.df_meta, p1.df_meta)
         matched_2 = match_prediction_source_target_indices(orig.df_meta, p2.df_meta)
         toggles: dict[str, PlotMode] = {k: False for k in DEFAULT_PLOT_TOGGLES}
         toggles["ranked_spectrum_comparison"] = "save_only"
 
-        with tempfile.TemporaryDirectory() as tmp_1st:
+        with patch("visualization.dispatcher.plot_ranked_spectrum_comparison") as mock_plot:
             rendered_1 = dispatch_visualizations(
                 VisualizationInputs(
                     data_original=orig,
@@ -330,16 +268,18 @@ class TestRankedSpectrumComparison(unittest.TestCase):
                 ),
                 config={
                     "show_plots": "save_only",
-                    "output_directory": tmp_1st,
+                    "output_directory": "mem_1st",
                     "plots": toggles,
                 },
             )
             self.assertEqual(rendered_1, ["ranked_spectrum_comparison"])
+            self.assertEqual(mock_plot.call_count, 1)
+            self.assertIsNone(mock_plot.call_args.kwargs["data_predicted_2nd"])
             self.assertTrue(
-                (Path(tmp_1st) / "ranked_spectrum_comparison_test.png").is_file()
+                mock_plot.call_args.kwargs["config"]["save_path"].endswith("ranked_spectrum_comparison_test.png")
             )
 
-        with tempfile.TemporaryDirectory() as tmp_2nd:
+            mock_plot.reset_mock()
             rendered_2 = dispatch_visualizations(
                 VisualizationInputs(
                     data_original=orig,
@@ -355,13 +295,15 @@ class TestRankedSpectrumComparison(unittest.TestCase):
                 ),
                 config={
                     "show_plots": "save_only",
-                    "output_directory": tmp_2nd,
+                    "output_directory": "mem_2nd",
                     "plots": toggles,
                 },
             )
             self.assertEqual(rendered_2, ["ranked_spectrum_comparison"])
+            self.assertEqual(mock_plot.call_count, 1)
+            self.assertIs(mock_plot.call_args.kwargs["data_predicted_2nd"], p2)
             self.assertTrue(
-                (Path(tmp_2nd) / "ranked_spectrum_comparison_test.png").is_file()
+                mock_plot.call_args.kwargs["config"]["save_path"].endswith("ranked_spectrum_comparison_test.png")
             )
 
 

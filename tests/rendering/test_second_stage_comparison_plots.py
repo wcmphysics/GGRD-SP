@@ -1,9 +1,8 @@
 """Rendering and dispatcher tests for Stage 14 1st-vs-2nd comparison plots."""
 
-import tempfile
 import unittest
 import warnings
-from pathlib import Path
+from unittest.mock import patch
 
 import matplotlib
 
@@ -196,12 +195,8 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
     def test_atomic_and_chebyshev_comparison_figures(self) -> None:
         """AT% and Chebyshev comparison plotters return valid two-panel figures."""
         _, _, _, at_1st, at_2nd, m_1st, m_2nd = _make_comparison_bundles()
-        fig_at, axes_at = plot_second_stage_atomic_comparison(
-            at_1st, at_2nd, plot_config={"show": False}
-        )
-        fig_ch, axes_ch = plot_second_stage_chebyshev_comparison(
-            m_1st, m_2nd, plot_config={"show": False}
-        )
+        fig_at, axes_at = plot_second_stage_atomic_comparison(at_1st, at_2nd, plot_config={"show": False})
+        fig_ch, axes_ch = plot_second_stage_chebyshev_comparison(m_1st, m_2nd, plot_config={"show": False})
         self.assertEqual(len(axes_at), 2)
         self.assertEqual(len(axes_ch), 2)
         plt.close(fig_at)
@@ -210,12 +205,8 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
     def test_raw_spectrum_comparison_rescales_and_plots_errors(self) -> None:
         """Spectrum comparison rescales counts and draws 4 spectrum + 2 error lines."""
         orig, pred_1st, pred_2nd, _, _, _, _ = _make_comparison_bundles()
-        matched_1st = match_prediction_source_target_indices(
-            orig.df_meta, pred_1st.df_meta
-        )
-        matched_2nd = match_prediction_source_target_indices(
-            orig.df_meta, pred_2nd.df_meta
-        )
+        matched_1st = match_prediction_source_target_indices(orig.df_meta, pred_1st.df_meta)
+        matched_2nd = match_prediction_source_target_indices(orig.df_meta, pred_2nd.df_meta)
         fig, axes = plot_second_stage_spectrum_comparison(
             orig,
             pred_1st,
@@ -269,10 +260,7 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
             ["Tr", "Val", "Te", "Tr", "Val", "Te", "Tr", "Val", "Te"],
         )
         group_labels = [
-            t.get_text()
-            for t in ax_bar.texts
-            if t.get_rotation() == 0
-            and t.get_text() in ("Si2p", "Ti2p", "Overall")
+            t.get_text() for t in ax_bar.texts if t.get_rotation() == 0 and t.get_text() in ("Si2p", "Ti2p", "Overall")
         ]
         self.assertEqual(group_labels, ["Si2p", "Ti2p", "Overall"])
         plt.close(fig)
@@ -290,16 +278,12 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
                 config={"show_plots": "save_only", "plots": toggles},
             )
         self.assertEqual(rendered, [])
-        self.assertTrue(
-            any("no 2nd-stage predictions are available" in str(w.message) for w in caught)
-        )
+        self.assertTrue(any("no 2nd-stage predictions are available" in str(w.message) for w in caught))
 
     def test_mismatched_triplets_raise_without_leaking_figure(self) -> None:
         """Non-overlapping (source_idx, target_idx) pairs raise ValueError cleanly."""
         orig, pred_1st, pred_2nd, _, _, _, _ = _make_comparison_bundles()
-        matched_1st = match_prediction_source_target_indices(
-            orig.df_meta, pred_1st.df_meta
-        )
+        matched_1st = match_prediction_source_target_indices(orig.df_meta, pred_1st.df_meta)
         matched_bad = {"Ti2p": [(99, 98, 1)]}
         before = set(plt.get_fignums())
         with self.assertRaises(ValueError):
@@ -319,19 +303,11 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
 
     def test_missing_normalization_scale_warns_and_all_nan_raises(self) -> None:
         """Missing normalization_scale warns; all-NaN metrics raise ValueError."""
-        orig, pred_1st, pred_2nd, at_1st, at_2nd, _, _ = (
-            _make_comparison_bundles()
-        )
+        orig, pred_1st, pred_2nd, at_1st, at_2nd, _, _ = _make_comparison_bundles()
         meta_no_scale = orig.df_meta.drop(columns=["normalization_scale"])
-        orig_no_scale = SpectralDataBundle(
-            orig.ary_intensity, orig.ary_energy, meta_no_scale
-        )
-        matched_1st = match_prediction_source_target_indices(
-            orig_no_scale.df_meta, pred_1st.df_meta
-        )
-        matched_2nd = match_prediction_source_target_indices(
-            orig_no_scale.df_meta, pred_2nd.df_meta
-        )
+        orig_no_scale = SpectralDataBundle(orig.ary_intensity, orig.ary_energy, meta_no_scale)
+        matched_1st = match_prediction_source_target_indices(orig_no_scale.df_meta, pred_1st.df_meta)
+        matched_2nd = match_prediction_source_target_indices(orig_no_scale.df_meta, pred_2nd.df_meta)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             fig, _ = plot_second_stage_spectrum_comparison(
@@ -348,27 +324,17 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
                 },
             )
             plt.close(fig)
-        self.assertTrue(
-            any("normalization_scale" in str(w.message) for w in caught)
-        )
+        self.assertTrue(any("normalization_scale" in str(w.message) for w in caught))
         at_nan = at_2nd.copy()
         at_nan["abs_diff_atomic_percentage"] = np.nan
         with self.assertRaises(ValueError):
-            plot_second_stage_atomic_comparison(
-                at_1st, at_nan, plot_config={"show": False}
-            )
+            plot_second_stage_atomic_comparison(at_1st, at_nan, plot_config={"show": False})
 
     def test_dispatcher_saves_all_comparison_pngs(self) -> None:
-        """Dispatcher writes AT%, Chebyshev, and split spectrum comparison PNGs."""
-        orig, pred_1st, pred_2nd, at_1st, at_2nd, m_1st, m_2nd = (
-            _make_comparison_bundles()
-        )
-        matched_1st = match_prediction_source_target_indices(
-            orig.df_meta, pred_1st.df_meta
-        )
-        matched_2nd = match_prediction_source_target_indices(
-            orig.df_meta, pred_2nd.df_meta
-        )
+        """Dispatcher routes AT%, Chebyshev, and split spectrum comparison calls."""
+        orig, pred_1st, pred_2nd, at_1st, at_2nd, m_1st, m_2nd = _make_comparison_bundles()
+        matched_1st = match_prediction_source_target_indices(orig.df_meta, pred_1st.df_meta)
+        matched_2nd = match_prediction_source_target_indices(orig.df_meta, pred_2nd.df_meta)
         inputs = VisualizationInputs(
             data_original=orig,
             data_predicted=pred_1st,
@@ -383,12 +349,16 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
         )
         toggles: dict[str, PlotMode] = {k: False for k in DEFAULT_PLOT_TOGGLES}
         toggles["second_stage_comparison"] = "save_only"
-        with tempfile.TemporaryDirectory() as tmp_dir:
+        with (
+            patch("visualization.dispatcher.plot_second_stage_atomic_comparison") as mock_at,
+            patch("visualization.dispatcher.plot_second_stage_chebyshev_comparison") as mock_ch,
+            patch("visualization.dispatcher.plot_second_stage_spectrum_comparison") as mock_sp,
+        ):
             rendered = dispatch_visualizations(
                 inputs,
                 config={
                     "show_plots": "save_only",
-                    "output_directory": tmp_dir,
+                    "output_directory": "mem_2nd",
                     "session_splits_2nd": {
                         "train": ["PMG_E1-TiN_RCP-M-K4-00000"],
                         "val": [],
@@ -404,8 +374,9 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
                 "second_stage_spectrum_comparison_test",
             ]
             self.assertEqual(rendered, expected)
-            for name in expected:
-                self.assertTrue((Path(tmp_dir) / f"{name}.png").is_file())
+            self.assertEqual(mock_at.call_count, 1)
+            self.assertEqual(mock_ch.call_count, 1)
+            self.assertEqual(mock_sp.call_count, 2)
 
 
 if __name__ == "__main__":

@@ -103,189 +103,6 @@
       "additionalProperties": false,
       "description": "Per-parameter candidate lists for Bayesian optimization.",
       "properties": {
-        "learning_rate": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "number"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Learning Rate"
-        },
-        "l2_weight": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "number"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "L2 Weight"
-        },
-        "batch_size": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Batch Size"
-        },
-        "dropout": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "number"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Dropout"
-        },
-        "use_film": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "boolean"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Use Film"
-        },
-        "window_size": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Window Size"
-        },
-        "stride": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Stride"
-        },
-        "shortcut": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "boolean"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Shortcut"
-        },
-        "film_shortcut": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "boolean"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Film Shortcut"
-        },
-        "kernel_size": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Kernel Size"
-        },
-        "kernel_sizes": {
-          "anyOf": [
-            {
-              "items": {
-                "items": {
-                  "type": "integer"
-                },
-                "type": "array"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Kernel Sizes"
-        },
-        "depth": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Depth"
-        },
         "num_layers": {
           "anyOf": [
             {
@@ -316,11 +133,11 @@
           "default": null,
           "title": "Resnet Channel"
         },
-        "film_internal_layers": {
+        "depth": {
           "anyOf": [
             {
               "items": {
-                "type": "boolean"
+                "type": "integer"
               },
               "type": "array"
             },
@@ -329,7 +146,7 @@
             }
           ],
           "default": null,
-          "title": "Film Internal Layers"
+          "title": "Depth"
         },
         "unet_channel": {
           "anyOf": [
@@ -441,6 +258,24 @@
           ],
           "default": null,
           "title": "Fpn Pyramid Channel"
+        },
+        "kernel_sizes": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kernel Sizes"
         },
         "inception_channel": {
           "anyOf": [
@@ -903,6 +738,171 @@
           ],
           "default": null,
           "title": "Basis Modes"
+        },
+        "learning_rate": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Learning Rate"
+        },
+        "l2_weight": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "L2 Weight"
+        },
+        "batch_size": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Batch Size"
+        },
+        "dropout": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dropout"
+        },
+        "use_film": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Film"
+        },
+        "window_size": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window Size"
+        },
+        "stride": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stride"
+        },
+        "shortcut": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shortcut"
+        },
+        "film_shortcut": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Film Shortcut"
+        },
+        "kernel_size": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kernel Size"
+        },
+        "film_internal_layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "boolean"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Film Internal Layers"
         }
       },
       "title": "BayesianSearchSpaceConfig",
@@ -1378,9 +1378,16 @@
       "description": "Regional de-noising execution configuration.",
       "properties": {
         "apply_denoise": {
-          "default": false,
-          "title": "Apply Denoise",
-          "type": "boolean"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Apply Denoise"
         },
         "method": {
           "default": "savgol",
@@ -2049,6 +2056,18 @@
       "additionalProperties": true,
       "description": "Gaussian Process die flux drift and aging modeling parameters.",
       "properties": {
+        "apply_gp_flux": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Apply Gp Flux"
+        },
         "reference_date": {
           "default": "2026-01-01",
           "title": "Reference Date",
@@ -2264,6 +2283,16 @@
           "title": "Apply Denoise",
           "type": "boolean"
         },
+        "apply_noise_analysis": {
+          "default": false,
+          "title": "Apply Noise Analysis",
+          "type": "boolean"
+        },
+        "apply_gp_flux": {
+          "default": false,
+          "title": "Apply Gp Flux",
+          "type": "boolean"
+        },
         "unified_model": {
           "default": true,
           "title": "Unified Model",
@@ -2332,6 +2361,18 @@
       "additionalProperties": true,
       "description": "Spectral noise estimation and SNR quantification configuration.",
       "properties": {
+        "apply_noise_analysis": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Apply Noise Analysis"
+        },
         "method": {
           "default": "gp",
           "enum": [
@@ -3489,7 +3530,8 @@
           "enum": [
             "random",
             "direct",
-            "subject"
+            "subject",
+            "chronological"
           ],
           "title": "Method",
           "type": "string"
@@ -3762,81 +3804,16 @@
       "additionalProperties": true,
       "description": "Deep neural network training hyperparameters.",
       "properties": {
-        "epochs": {
-          "default": 100,
-          "exclusiveMinimum": 0,
-          "title": "Epochs",
-          "type": "integer"
-        },
-        "batch_size": {
-          "default": 16,
-          "exclusiveMinimum": 0,
-          "title": "Batch Size",
-          "type": "integer"
-        },
-        "sw_patch_cache_max_mb": {
-          "default": 512.0,
-          "exclusiveMinimum": 0.0,
-          "title": "Sw Patch Cache Max Mb",
-          "type": "number"
-        },
-        "learning_rate": {
-          "default": 0.0001,
-          "exclusiveMinimum": 0.0,
-          "title": "Learning Rate",
-          "type": "number"
-        },
-        "min_learning_rate": {
-          "default": 1e-06,
-          "exclusiveMinimum": 0.0,
-          "title": "Min Learning Rate",
-          "type": "number"
-        },
-        "depth": {
-          "default": 3,
-          "exclusiveMinimum": 0,
-          "title": "Depth",
-          "type": "integer"
-        },
-        "kernel_size": {
-          "default": 9,
-          "exclusiveMinimum": 0,
-          "title": "Kernel Size",
-          "type": "integer"
-        },
-        "use_learning_rate_scheduler": {
-          "default": true,
-          "title": "Use Learning Rate Scheduler",
-          "type": "boolean"
-        },
-        "learning_rate_reduce_factor": {
-          "default": 0.9,
-          "exclusiveMaximum": 1.0,
-          "exclusiveMinimum": 0.0,
-          "title": "Learning Rate Reduce Factor",
-          "type": "number"
-        },
-        "learning_rate_scheduler_patience": {
-          "default": 10,
-          "minimum": 1,
-          "title": "Learning Rate Scheduler Patience",
-          "type": "integer"
-        },
-        "early_stopping_patience": {
-          "default": 20,
-          "minimum": 1,
-          "title": "Early Stopping Patience",
-          "type": "integer"
-        },
-        "verbose": {
-          "default": true,
-          "title": "Verbose",
-          "type": "boolean"
-        },
         "resnet_channel": {
           "default": 32,
           "exclusiveMinimum": 0,
           "title": "Resnet Channel",
+          "type": "integer"
+        },
+        "num_layers": {
+          "default": 3,
+          "minimum": 2,
+          "title": "Num Layers",
           "type": "integer"
         },
         "unet_channel": {
@@ -3845,20 +3822,11 @@
           "title": "Unet Channel",
           "type": "integer"
         },
-        "shortcut": {
-          "default": true,
-          "title": "Shortcut",
-          "type": "boolean"
-        },
-        "film_shortcut": {
-          "default": false,
-          "title": "Film Shortcut",
-          "type": "boolean"
-        },
-        "use_film": {
-          "default": false,
-          "title": "Use Film",
-          "type": "boolean"
+        "depth": {
+          "default": 3,
+          "exclusiveMinimum": 0,
+          "title": "Depth",
+          "type": "integer"
         },
         "aspp_backbone_channel": {
           "default": 32,
@@ -3886,44 +3854,17 @@
           "title": "Aspp Rates",
           "type": "array"
         },
-        "activation": {
-          "default": "relu",
-          "title": "Activation",
-          "type": "string"
-        },
-        "dropout": {
-          "default": 0.0,
-          "maximum": 1.0,
-          "minimum": 0.0,
-          "title": "Dropout",
-          "type": "number"
-        },
-        "use_batch_norm": {
-          "default": true,
-          "title": "Use Batch Norm",
-          "type": "boolean"
-        },
-        "padding_mode": {
-          "default": "reflect",
-          "title": "Padding Mode",
-          "type": "string"
-        },
-        "energy_scale_ev": {
-          "default": 1000.0,
-          "exclusiveMinimum": 0.0,
-          "title": "Energy Scale Ev",
-          "type": "number"
-        },
-        "num_layers": {
-          "default": 3,
-          "minimum": 2,
-          "title": "Num Layers",
+        "fpn_base_channel": {
+          "default": 16,
+          "exclusiveMinimum": 0,
+          "title": "Fpn Base Channel",
           "type": "integer"
         },
-        "film_internal_layers": {
-          "default": true,
-          "title": "Film Internal Layers",
-          "type": "boolean"
+        "fpn_pyramid_channel": {
+          "default": 32,
+          "exclusiveMinimum": 0,
+          "title": "Fpn Pyramid Channel",
+          "type": "integer"
         },
         "inception_channel": {
           "default": 16,
@@ -3974,18 +3915,6 @@
           "title": "Dilations",
           "type": "array"
         },
-        "fpn_base_channel": {
-          "default": 16,
-          "exclusiveMinimum": 0,
-          "title": "Fpn Base Channel",
-          "type": "integer"
-        },
-        "fpn_pyramid_channel": {
-          "default": 32,
-          "exclusiveMinimum": 0,
-          "title": "Fpn Pyramid Channel",
-          "type": "integer"
-        },
         "fov_transformer_layers": {
           "default": 1,
           "exclusiveMinimum": 0,
@@ -4027,18 +3956,6 @@
           "exclusiveMinimum": 0,
           "title": "Channel Attention Reduction",
           "type": "integer"
-        },
-        "use_energy_input_channels": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Use Energy Input Channels"
         },
         "energy_pos_encoding_mode": {
           "default": "rope_and_macro",
@@ -4172,6 +4089,131 @@
           "exclusiveMinimum": 0,
           "title": "Basis Modes",
           "type": "integer"
+        },
+        "epochs": {
+          "default": 100,
+          "exclusiveMinimum": 0,
+          "title": "Epochs",
+          "type": "integer"
+        },
+        "batch_size": {
+          "default": 16,
+          "exclusiveMinimum": 0,
+          "title": "Batch Size",
+          "type": "integer"
+        },
+        "sw_patch_cache_max_mb": {
+          "default": 512.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Sw Patch Cache Max Mb",
+          "type": "number"
+        },
+        "learning_rate": {
+          "default": 0.0001,
+          "exclusiveMinimum": 0.0,
+          "title": "Learning Rate",
+          "type": "number"
+        },
+        "min_learning_rate": {
+          "default": 1e-06,
+          "exclusiveMinimum": 0.0,
+          "title": "Min Learning Rate",
+          "type": "number"
+        },
+        "kernel_size": {
+          "default": 9,
+          "exclusiveMinimum": 0,
+          "title": "Kernel Size",
+          "type": "integer"
+        },
+        "use_learning_rate_scheduler": {
+          "default": true,
+          "title": "Use Learning Rate Scheduler",
+          "type": "boolean"
+        },
+        "learning_rate_reduce_factor": {
+          "default": 0.9,
+          "exclusiveMaximum": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Learning Rate Reduce Factor",
+          "type": "number"
+        },
+        "learning_rate_scheduler_patience": {
+          "default": 10,
+          "minimum": 1,
+          "title": "Learning Rate Scheduler Patience",
+          "type": "integer"
+        },
+        "early_stopping_patience": {
+          "default": 20,
+          "minimum": 1,
+          "title": "Early Stopping Patience",
+          "type": "integer"
+        },
+        "verbose": {
+          "default": true,
+          "title": "Verbose",
+          "type": "boolean"
+        },
+        "shortcut": {
+          "default": true,
+          "title": "Shortcut",
+          "type": "boolean"
+        },
+        "film_shortcut": {
+          "default": false,
+          "title": "Film Shortcut",
+          "type": "boolean"
+        },
+        "use_film": {
+          "default": false,
+          "title": "Use Film",
+          "type": "boolean"
+        },
+        "activation": {
+          "default": "relu",
+          "title": "Activation",
+          "type": "string"
+        },
+        "dropout": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Dropout",
+          "type": "number"
+        },
+        "use_batch_norm": {
+          "default": true,
+          "title": "Use Batch Norm",
+          "type": "boolean"
+        },
+        "padding_mode": {
+          "default": "reflect",
+          "title": "Padding Mode",
+          "type": "string"
+        },
+        "energy_scale_ev": {
+          "default": 1000.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Energy Scale Ev",
+          "type": "number"
+        },
+        "film_internal_layers": {
+          "default": true,
+          "title": "Film Internal Layers",
+          "type": "boolean"
+        },
+        "use_energy_input_channels": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use Energy Input Channels"
         },
         "window_weight_mode": {
           "default": "uniform",

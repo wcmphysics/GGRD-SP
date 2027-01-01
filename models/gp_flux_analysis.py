@@ -9,14 +9,14 @@ import torch
 from linear_operator.utils.cholesky import psd_safe_cholesky
 
 from models.gp_flux_kernel import DieFluxExactGPModel
-from schemas.contracts import GPFluxResult
+from schemas.contracts import GPFluxGroupDataset, GPFluxResult, StandardScalerStats
 
 
 def predict_gp_die_flux(
     model: DieFluxExactGPModel,
     likelihood: gpytorch.likelihoods.GaussianLikelihood,
     eval_x: torch.Tensor,
-    scaler: dict[str, float],
+    scaler: StandardScalerStats,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Compute posterior mean and 2-sigma intervals in physical flux."""
     if eval_x.numel() == 0:
@@ -46,12 +46,10 @@ def predict_gp_die_flux(
         lower_t, upper_t = pred_dist.confidence_region()
         lower_norm, upper_norm = lower_t.cpu().numpy(), upper_t.cpu().numpy()
 
-    y_mean = float(scaler["mean"])
-    y_std = float(scaler["std"])
     return (
-        mean_norm * y_std + y_mean,
-        lower_norm * y_std + y_mean,
-        upper_norm * y_std + y_mean,
+        scaler.inverse_transform(mean_norm),
+        scaler.inverse_transform(lower_norm),
+        scaler.inverse_transform(upper_norm),
     )
 
 
@@ -77,9 +75,7 @@ def _build_split_metrics_row(
             row[f"mape_{split_name}_percentage"] = "-"
         else:
             row[f"mae_{split_name}"] = round(float(s_rows["abs_err"].mean()), 2)
-            row[f"mape_{split_name}_percentage"] = (
-                f"{float(s_rows['ape'].mean()):.2f}%"
-            )
+            row[f"mape_{split_name}_percentage"] = f"{float(s_rows['ape'].mean()):.2f}%"
     return row
 
 
@@ -91,10 +87,8 @@ def _unpack_gp_key(key: Any) -> tuple[str, str | None, str | None]:
 
 
 def evaluate_gp_die_flux_models(
-    models_dict: dict[
-        Any, tuple[DieFluxExactGPModel, gpytorch.likelihoods.GaussianLikelihood]
-    ],
-    datasets_dict: dict[Any, dict[str, Any]],
+    models_dict: dict[Any, tuple[DieFluxExactGPModel, gpytorch.likelihoods.GaussianLikelihood]],
+    datasets_dict: dict[Any, GPFluxGroupDataset],
 ) -> pd.DataFrame:
     """Evaluate MAE and MAPE across train, val, and test per die and group."""
     records: list[dict[str, Any]] = []
@@ -103,19 +97,13 @@ def evaluate_gp_die_flux_models(
     for key, (model, likelihood) in models_dict.items():
         tool_name, mat_val, rcp_val = _unpack_gp_key(key)
         ds = datasets_dict[key]
-        die_df = ds["die_df"].copy()
-        target_col = ds["target_column"]
+        die_df = ds.die_df.copy()
+        target_col = ds.target_column
 
-        all_x = torch.tensor(
-            die_df[["time_days", "die_idx"]].to_numpy(dtype=np.float32)
-        )
-        pred_mean, _, _ = predict_gp_die_flux(
-            model, likelihood, all_x, ds["scaler"]
-        )
+        all_x = torch.tensor(die_df[["time_days", "die_idx"]].to_numpy(dtype=np.float32))
+        pred_mean, _, _ = predict_gp_die_flux(model, likelihood, all_x, ds.scaler)
         die_df["predicted_flux"] = pred_mean
-        die_df["abs_err"] = (
-            die_df["predicted_flux"] - die_df[target_col]
-        ).abs()
+        die_df["abs_err"] = (die_df["predicted_flux"] - die_df[target_col]).abs()
         safe_true = np.maximum(np.abs(die_df[target_col].to_numpy()), 1e-8)
         die_df["ape"] = (die_df["abs_err"] / safe_true) * 100.0
 
@@ -167,24 +155,14 @@ def _expand_kernel_terms(
 ) -> list[tuple[str, Any]]:
     """Expand additive and product covariance kernels into labeled terms."""
     if isinstance(kernel, gpytorch.kernels.AdditiveKernel):
-        return [
-            term
-            for child in kernel.kernels
-            for term in _expand_kernel_terms(child)
-        ]
+        return [term for child in kernel.kernels for term in _expand_kernel_terms(child)]
     if isinstance(kernel, gpytorch.kernels.ProductKernel):
         return _expand_product_terms(kernel)
-    base = (
-        kernel.base_kernel
-        if isinstance(kernel, gpytorch.kernels.ScaleKernel)
-        else kernel
-    )
+    base = kernel.base_kernel if isinstance(kernel, gpytorch.kernels.ScaleKernel) else kernel
     return [(type(base).__name__, kernel)]
 
 
-def _build_die_time_grid(
-    die_df: pd.DataFrame, plot_die: int, n_grid: int
-) -> tuple[pd.DataFrame, np.ndarray | None]:
+def _build_die_time_grid(die_df: pd.DataFrame, plot_die: int, n_grid: int) -> tuple[pd.DataFrame, np.ndarray | None]:
     """Extract sorted rows for plot_die and build an evaluation time grid."""
     rows = die_df[die_df["die_idx"] == plot_die].sort_values("time_days")
     if rows.empty:
@@ -204,7 +182,7 @@ def compute_gp_die_flux_timeline_data(
     """Compute GP posterior curve and point predictions as pure NumPy arrays."""
     timeline_data: dict[Any, dict[str, Any] | None] = {}
     for key, ds in gp_result.datasets.items():
-        rows, grid_t = _build_die_time_grid(ds["die_df"], int(plot_die), n_grid)
+        rows, grid_t = _build_die_time_grid(ds.die_df, int(plot_die), n_grid)
         if grid_t is None:
             timeline_data[key] = None
             continue
@@ -213,15 +191,9 @@ def compute_gp_die_flux_timeline_data(
             np.column_stack([grid_t, np.full_like(grid_t, plot_die)]),
             dtype=torch.float32,
         )
-        pred_mean, pred_lower, pred_upper = predict_gp_die_flux(
-            model, likelihood, grid_x, ds["scaler"]
-        )
-        pts_x = torch.tensor(
-            rows[["time_days", "die_idx"]].to_numpy(dtype=np.float32)
-        )
-        pts_pred, _, _ = predict_gp_die_flux(
-            model, likelihood, pts_x, ds["scaler"]
-        )
+        pred_mean, pred_lower, pred_upper = predict_gp_die_flux(model, likelihood, grid_x, ds.scaler)
+        pts_x = torch.tensor(rows[["time_days", "die_idx"]].to_numpy(dtype=np.float32))
+        pts_pred, _, _ = predict_gp_die_flux(model, likelihood, pts_x, ds.scaler)
         timeline_data[key] = {
             "grid_t": grid_t,
             "pred_mean": np.asarray(pred_mean, dtype=float),
@@ -235,12 +207,12 @@ def compute_gp_die_flux_timeline_data(
 def _compute_single_kernel_contributions(
     model: DieFluxExactGPModel,
     likelihood: gpytorch.likelihoods.GaussianLikelihood,
-    dataset: dict[str, Any],
+    dataset: GPFluxGroupDataset,
     plot_die: int,
     n_grid: int,
 ) -> dict[str, Any] | None:
     """Decompose GP posterior mean into baseline and additive kernel terms."""
-    _, times = _build_die_time_grid(dataset["die_df"], plot_die, n_grid)
+    _, times = _build_die_time_grid(dataset.die_df, plot_die, n_grid)
     if times is None:
         return None
     evaluation = torch.tensor(
@@ -251,26 +223,17 @@ def _compute_single_kernel_contributions(
     with torch.no_grad():
         # Solve (K + sigma^2 I) alpha = y - m(x) once for all kernel terms.
         covariance = model.covar_module(train_x, train_x).to_dense()
-        covariance += (
-            torch.eye(len(train_x), dtype=train_x.dtype) * likelihood.noise
-        )
+        covariance += torch.eye(len(train_x), dtype=train_x.dtype) * likelihood.noise
         residual = model.train_targets - model.mean_module(train_x)
         factor = psd_safe_cholesky(covariance)
         weights = torch.cholesky_solve(residual.unsqueeze(-1), factor).squeeze(-1)
-        scale = float(dataset["scaler"]["std"])
-        mean_shift = float(dataset["scaler"]["mean"])
-        baseline = (
-            model.mean_module(evaluation).cpu().numpy() * scale + mean_shift
-        )
+        scale = float(dataset.scaler.std)
+        mean_shift = float(dataset.scaler.mean)
+        baseline = model.mean_module(evaluation).cpu().numpy() * scale + mean_shift
         total = baseline.copy()
         terms: list[tuple[str, np.ndarray]] = []
-        for index, (name, kernel) in enumerate(
-            _expand_kernel_terms(model.covar_module), 1
-        ):
-            contribution = (
-                (kernel(evaluation, train_x).to_dense() @ weights).cpu().numpy()
-                * scale
-            )
+        for index, (name, kernel) in enumerate(_expand_kernel_terms(model.covar_module), 1):
+            contribution = (kernel(evaluation, train_x).to_dense() @ weights).cpu().numpy() * scale
             total = total + contribution
             terms.append((f"{name} {index}", contribution))
     return {
@@ -290,15 +253,13 @@ def compute_gp_kernel_contributions(
     contributions: dict[Any, dict[str, Any] | None] = {}
     for key, dataset in gp_result.datasets.items():
         model, likelihood = gp_result.models[key]
-        contributions[key] = _compute_single_kernel_contributions(
-            model, likelihood, dataset, int(plot_die), n_grid
-        )
+        contributions[key] = _compute_single_kernel_contributions(model, likelihood, dataset, int(plot_die), n_grid)
     return contributions
 
 
 def precompute_gp_plot_data(
     models_dict: dict[Any, tuple[Any, Any]],
-    datasets_dict: dict[Any, dict[str, Any]],
+    datasets_dict: dict[Any, GPFluxGroupDataset],
     cfg: dict[str, Any],
     df_metrics: pd.DataFrame,
     *,
@@ -323,11 +284,7 @@ def precompute_gp_plot_data(
     )
     entry: dict[str, Any] = {}
     if precompute_timeline:
-        entry["timeline"] = compute_gp_die_flux_timeline_data(
-            temp_res, plot_die
-        )
+        entry["timeline"] = compute_gp_die_flux_timeline_data(temp_res, plot_die)
     if precompute_kernel_contributions:
-        entry["kernel_contributions"] = compute_gp_kernel_contributions(
-            temp_res, plot_die
-        )
+        entry["kernel_contributions"] = compute_gp_kernel_contributions(temp_res, plot_die)
     return {plot_die: entry}

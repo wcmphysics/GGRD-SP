@@ -58,9 +58,7 @@ class TestNormalization(unittest.TestCase):
                 },
             ]
         )
-        self.bundle = SpectralDataBundle(
-            self.ary_intensity, self.ary_energy, self.df_meta
-        )
+        self.bundle = SpectralDataBundle(self.ary_intensity, self.ary_energy, self.df_meta)
 
     def test_normalize_by_total_flux_single_die(self) -> None:
         """Verify by_total_flux_single_die mode divides each region by die flux."""
@@ -93,9 +91,7 @@ class TestNormalization(unittest.TestCase):
         df_no_col = self.df_meta.drop(columns=["mean_intensity_single_die"])
         with self.assertRaises(ValueError) as ctx:
             normalize_spectral_data(
-                SpectralDataBundle(
-                    self.ary_intensity, self.ary_energy, df_no_col
-                ),
+                SpectralDataBundle(self.ary_intensity, self.ary_energy, df_no_col),
                 config={"normalization_mode": "by_mean_intensity_single_die"},
             )
         self.assertIn("mean_intensity_single_die", str(ctx.exception))
@@ -107,9 +103,7 @@ class TestNormalization(unittest.TestCase):
             config={"normalization_mode": "by_regional_max_intensity"},
         )
         for idx in range(4):
-            self.assertAlmostEqual(
-                float(res.bundle.ary_intensity[idx].max()), 1.0, places=5
-            )
+            self.assertAlmostEqual(float(res.bundle.ary_intensity[idx].max()), 1.0, places=5)
 
     def test_normalize_no_normalization(self) -> None:
         """Verify no_normalization leaves intensity unscaled without attrs."""
@@ -119,13 +113,9 @@ class TestNormalization(unittest.TestCase):
         )
         meta = res.bundle.df_meta
         self.assertEqual(res.normalization_mode, "no_normalization")
-        np.testing.assert_array_equal(
-            res.bundle.ary_intensity, self.ary_intensity
-        )
+        np.testing.assert_array_equal(res.bundle.ary_intensity, self.ary_intensity)
         np.testing.assert_array_equal(meta["normalization_scale"].to_numpy(), 1.0)
-        pd.testing.assert_frame_equal(
-            meta.drop(columns=["normalization_scale"]), self.df_meta
-        )
+        pd.testing.assert_frame_equal(meta.drop(columns=["normalization_scale"]), self.df_meta)
 
     def test_normalize_by_regional_max_intensity_of_source(self) -> None:
         """Paired source & target divided by source peak; unpaired untouched."""
@@ -166,9 +156,7 @@ class TestNormalization(unittest.TestCase):
             ]
         )
         res = normalize_spectral_data(
-            SpectralDataBundle(
-                self.ary_intensity, self.ary_energy, paired_meta
-            ),
+            SpectralDataBundle(self.ary_intensity, self.ary_energy, paired_meta),
             config={"normalization_mode": "by_regional_max_intensity_of_source"},
         )
         norm_i = res.bundle.ary_intensity
@@ -192,9 +180,7 @@ class TestNormalization(unittest.TestCase):
                     "eps": 1e-6,
                 },
             )
-            self.assertTrue(
-                any(issubclass(w.category, UserWarning) for w in caught)
-            )
+            self.assertTrue(any(issubclass(w.category, UserWarning) for w in caught))
             self.assertTrue(any("<= eps" in str(w.message) for w in caught))
 
     def test_invalid_normalization_mode_raises(self) -> None:
@@ -212,17 +198,13 @@ class TestNormalization(unittest.TestCase):
             self.bundle,
             config={"normalization_mode": "by_total_flux_single_die"},
         )
-        self.assertAlmostEqual(
-            res_flux.bundle.df_meta["normalization_scale"].iloc[0], 3000.0
-        )
+        self.assertAlmostEqual(res_flux.bundle.df_meta["normalization_scale"].iloc[0], 3000.0)
 
         res_mean = normalize_spectral_data(
             self.bundle,
             config={"normalization_mode": "by_mean_intensity_single_die"},
         )
-        self.assertAlmostEqual(
-            res_mean.bundle.df_meta["normalization_scale"].iloc[0], 150.0
-        )
+        self.assertAlmostEqual(res_mean.bundle.df_meta["normalization_scale"].iloc[0], 150.0)
 
 
 if __name__ == "__main__":

@@ -34,9 +34,7 @@ from models.layers import (
 from models.unet import UNetConvBlock1D
 
 
-def _reflect_coordinates(
-    coords: torch.Tensor, low: torch.Tensor, high: torch.Tensor
-) -> torch.Tensor:
+def _reflect_coordinates(coords: torch.Tensor, low: torch.Tensor, high: torch.Tensor) -> torch.Tensor:
     """Reflect query coordinates into [low, high] via triangle-wave folding."""
     span = (high - low).clamp(min=1e-6)
     period = 2.0 * span
@@ -54,8 +52,7 @@ def _prepare_monotonic_ascending(
     is_desc = bool((diffs < 0.0).all())
     if not (is_asc or is_desc):
         raise ValueError(
-            "Binding energy grid must be strictly monotonic along the sequence "
-            "dimension for 1D energy interpolation."
+            "Binding energy grid must be strictly monotonic along the sequence dimension for 1D energy interpolation."
         )
     if is_desc:
         return intensity_2d.flip(-1), energy_2d.flip(-1)
@@ -65,10 +62,7 @@ def _prepare_monotonic_ascending(
 def _validate_homo_padding_mode(padding_mode: str) -> str:
     """Validate padding_mode for Homo1D interpolation and conv layers."""
     if padding_mode not in ("reflect", "clamp", "zeros"):
-        raise ValueError(
-            f"padding_mode must be 'reflect', 'clamp', or 'zeros', "
-            f"got {padding_mode!r}."
-        )
+        raise ValueError(f"padding_mode must be 'reflect', 'clamp', or 'zeros', got {padding_mode!r}.")
     return padding_mode
 
 
@@ -132,9 +126,7 @@ def _interpolate_1d_on_energy(
         seq_len = e_asc.shape[-1]
         e_exp = e_asc.unsqueeze(1).expand(b_size, n_queries, seq_len)
         i_exp = i_asc.unsqueeze(1).expand(b_size, n_queries, seq_len)
-        idx_right = torch.searchsorted(
-            e_exp.contiguous(), q_bounded.contiguous()
-        ).clamp(min=1, max=seq_len - 1)
+        idx_right = torch.searchsorted(e_exp.contiguous(), q_bounded.contiguous()).clamp(min=1, max=seq_len - 1)
         idx_left = idx_right - 1
         e_left = torch.gather(e_exp, -1, idx_left)
         e_right = torch.gather(e_exp, -1, idx_right)
@@ -180,18 +172,12 @@ class EnergyCurveEvaluator1D(nn.Module):
     ) -> None:
         super().__init__()
         if mode not in ("chebyshev", "mlp"):
-            raise ValueError(
-                f"energy_curve_mode must be 'chebyshev' or 'mlp', got {mode!r}."
-            )
+            raise ValueError(f"energy_curve_mode must be 'chebyshev' or 'mlp', got {mode!r}.")
         self.mode = mode
         self.degree = int(degree)
-        self.energy_scale_ev = validate_positive_finite_float(
-            energy_scale_ev, "energy_scale_ev"
-        )
+        self.energy_scale_ev = validate_positive_finite_float(energy_scale_ev, "energy_scale_ev")
         if self.mode == "chebyshev":
-            self.proj: nn.Linear | None = nn.Linear(
-                self.degree + 1, 1, bias=False
-            )
+            self.proj: nn.Linear | None = nn.Linear(self.degree + 1, 1, bias=False)
             nn.init.zeros_(self.proj.weight)
             self.net: nn.Sequential | None = None
         else:
@@ -258,9 +244,7 @@ class EnergyCalibrationWarp1D(nn.Module):
         padding_mode: str,
     ) -> None:
         super().__init__()
-        self.max_shift_ev = validate_positive_finite_float(
-            max_shift_ev, "max_shift_ev"
-        )
+        self.max_shift_ev = validate_positive_finite_float(max_shift_ev, "max_shift_ev")
         self.padding_mode = padding_mode
         self.shift_curve = EnergyCurveEvaluator1D(
             mode=curve_mode,
@@ -279,9 +263,7 @@ class EnergyCalibrationWarp1D(nn.Module):
         precomputed_basis: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Warp source intensity along binding-energy axis by bounded dE(E)."""
-        raw_shift = self.shift_curve(
-            energy_2d, precomputed_basis=precomputed_basis
-        )
+        raw_shift = self.shift_curve(energy_2d, precomputed_basis=precomputed_basis)
         if cond_shift is not None:
             raw_shift = raw_shift + cond_shift
         delta_e = self.max_shift_ev * torch.tanh(raw_shift / self.max_shift_ev)
@@ -308,9 +290,7 @@ class PhysicalResolutionKernel1D(nn.Module):
         super().__init__()
         k_pts = validate_odd_kernel_size(kernel_points)
         if k_pts < 3:
-            raise ValueError(
-                f"resolution_kernel_points must be an odd integer >= 3, got {k_pts}."
-            )
+            raise ValueError(f"resolution_kernel_points must be an odd integer >= 3, got {k_pts}.")
         span = validate_positive_finite_float(span_ev, "resolution_span_ev")
         self.offsets_ev: torch.Tensor
         self.delta_center: torch.Tensor
@@ -366,18 +346,14 @@ class TransmissionAndInelasticBlock1D(nn.Module):
     ) -> None:
         super().__init__()
         self.use_inelastic_tail = bool(use_inelastic_tail)
-        self.inelastic_scale_ev = validate_positive_finite_float(
-            inelastic_scale_ev, "inelastic_scale_ev"
-        )
+        self.inelastic_scale_ev = validate_positive_finite_float(inelastic_scale_ev, "inelastic_scale_ev")
         self.gain_curve = EnergyCurveEvaluator1D(
             mode=curve_mode,
             degree=gain_degree,
             mlp_hidden_dim=mlp_hidden_dim,
             energy_scale_ev=energy_scale_ev,
         )
-        self.inelastic_coef = (
-            nn.Parameter(torch.zeros(1)) if self.use_inelastic_tail else None
-        )
+        self.inelastic_coef = nn.Parameter(torch.zeros(1)) if self.use_inelastic_tail else None
 
     def _compute_inelastic_tail(
         self,
@@ -389,11 +365,7 @@ class TransmissionAndInelasticBlock1D(nn.Module):
         """Compute low-to-high BE cumulative trapezoidal integral."""
         if not self.use_inelastic_tail or x_2d.shape[-1] < 2:
             return torch.zeros_like(x_2d)
-        is_desc = (
-            False
-            if assume_ascending
-            else bool((energy_2d[:, 1:] < energy_2d[:, :-1]).all())
-        )
+        is_desc = False if assume_ascending else bool((energy_2d[:, 1:] < energy_2d[:, :-1]).all())
         x_w = x_2d.flip(-1) if is_desc else x_2d
         e_w = energy_2d.flip(-1) if is_desc else energy_2d
         de = e_w[:, 1:] - e_w[:, :-1]
@@ -419,25 +391,19 @@ class TransmissionAndInelasticBlock1D(nn.Module):
         cond_gain_shift = params.get("cond_gain_shift")
         signal = x_2d
         if self.use_inelastic_tail and self.inelastic_coef is not None:
-            tail = self._compute_inelastic_tail(
-                x_2d, energy_2d, assume_ascending=assume_ascending
-            )
+            tail = self._compute_inelastic_tail(x_2d, energy_2d, assume_ascending=assume_ascending)
             coef = self.inelastic_coef.view(1, 1)
             if cond_tail_scale is not None:
                 coef = coef * cond_tail_scale
             signal = signal + coef * tail
 
-        log_gain = self.gain_curve(
-            energy_2d, precomputed_basis=precomputed_basis
-        )
+        log_gain = self.gain_curve(energy_2d, precomputed_basis=precomputed_basis)
         if cond_gain_scale is not None:
             log_gain = log_gain * cond_gain_scale
         if cond_gain_shift is not None:
             log_gain = log_gain + cond_gain_shift
 
-        bounded_log_gain = self._MAX_LOG_GAIN * torch.tanh(
-            log_gain / self._MAX_LOG_GAIN
-        )
+        bounded_log_gain = self._MAX_LOG_GAIN * torch.tanh(log_gain / self._MAX_LOG_GAIN)
         return torch.exp(bounded_log_gain) * signal
 
 
@@ -449,8 +415,7 @@ def _make_homo_activation(activation: str) -> nn.Module:
     if act_name == "leaky_relu":
         return nn.LeakyReLU(0.1, inplace=True)
     raise ValueError(
-        f"Micro-refinement activation must be 'relu' or 'leaky_relu' to "
-        f"preserve 1-homogeneity, got {activation!r}."
+        f"Micro-refinement activation must be 'relu' or 'leaky_relu' to preserve 1-homogeneity, got {activation!r}."
     )
 
 
@@ -472,9 +437,7 @@ class BiasFreeMicroRefinement1D(nn.Module):
     ) -> None:
         super().__init__()
         ch = validate_positive_int(channels, "micro_refinement_channels")
-        n_layers = validate_positive_int(
-            num_layers, "micro_refinement_layers", min_val=2
-        )
+        n_layers = validate_positive_int(num_layers, "micro_refinement_layers", min_val=2)
         k_size = validate_odd_kernel_size(kernel_size)
         pad = (k_size - 1) // 2
         mode = _validate_homo_padding_mode(padding_mode)
@@ -491,17 +454,13 @@ class BiasFreeMicroRefinement1D(nn.Module):
                     )
                 )
             else:
-                self.hidden_convs.append(
-                    nn.Conv1d(in_ch, ch, k_size, padding=pad, bias=False)
-                )
+                self.hidden_convs.append(nn.Conv1d(in_ch, ch, k_size, padding=pad, bias=False))
 
         # Zero-initialize output Conv1d so Block 4 starts as exact zero delta.
         if pad > 0 and mode == "reflect":
             out_conv = nn.Conv1d(ch, 1, k_size, bias=False)
             nn.init.zeros_(out_conv.weight)
-            self.out_conv: nn.Module = nn.Sequential(
-                SafeReflectionPad1d(pad), out_conv
-            )
+            self.out_conv: nn.Module = nn.Sequential(SafeReflectionPad1d(pad), out_conv)
         else:
             out_conv = nn.Conv1d(ch, 1, k_size, padding=pad, bias=False)
             nn.init.zeros_(out_conv.weight)
@@ -545,10 +504,7 @@ class BiasFreeMicroUNet1D(nn.Module):
         unet_depth = validate_positive_int(depth, "micro_refinement_depth")
         k_size = validate_odd_kernel_size(kernel_size)
         if k_size < 3:
-            raise ValueError(
-                f"micro_refinement_kernel_size must be an odd integer >= 3, "
-                f"got {k_size}."
-            )
+            raise ValueError(f"micro_refinement_kernel_size must be an odd integer >= 3, got {k_size}.")
         mode = _validate_homo_padding_mode(padding_mode)
         _make_homo_activation(activation)
 
@@ -568,30 +524,22 @@ class BiasFreeMicroUNet1D(nn.Module):
         ch_list: list[int] = []
         for level in range(unet_depth):
             out_ch = base_ch * (2**level)
-            self.encoders.append(
-                UNetConvBlock1D(current_ch, out_ch, config=block_cfg)
-            )
+            self.encoders.append(UNetConvBlock1D(current_ch, out_ch, config=block_cfg))
             self.pools.append(nn.MaxPool1d(kernel_size=2, stride=2))
             ch_list.append(out_ch)
             current_ch = out_ch
 
         # Build bottleneck and expanding decoder path with zero-init 1x1 head.
         bottleneck_ch = base_ch * (2**unet_depth)
-        self.bottleneck = UNetConvBlock1D(
-            current_ch, bottleneck_ch, config=block_cfg
-        )
+        self.bottleneck = UNetConvBlock1D(current_ch, bottleneck_ch, config=block_cfg)
         self.film_channels: list[int] = [bottleneck_ch]
 
         self.up_convs = nn.ModuleList()
         self.decoders = nn.ModuleList()
         dec_ch = bottleneck_ch
         for skip_ch in reversed(ch_list):
-            self.up_convs.append(
-                nn.Conv1d(dec_ch, skip_ch, kernel_size=1, bias=False)
-            )
-            self.decoders.append(
-                UNetConvBlock1D(skip_ch * 2, skip_ch, config=block_cfg)
-            )
+            self.up_convs.append(nn.Conv1d(dec_ch, skip_ch, kernel_size=1, bias=False))
+            self.decoders.append(UNetConvBlock1D(skip_ch * 2, skip_ch, config=block_cfg))
             dec_ch = skip_ch
 
         self.final_conv = nn.Conv1d(dec_ch, 1, kernel_size=1, bias=False)
@@ -614,12 +562,8 @@ class BiasFreeMicroUNet1D(nn.Module):
         if gammas:
             feat = gammas[0].unsqueeze(-1) * feat
 
-        for skip, up_conv, decoder in zip(
-            reversed(skips), self.up_convs, self.decoders
-        , strict=True):
-            feat = F.interpolate(
-                feat, size=skip.shape[-1], mode="linear", align_corners=False
-            )
+        for skip, up_conv, decoder in zip(reversed(skips), self.up_convs, self.decoders, strict=True):
+            feat = F.interpolate(feat, size=skip.shape[-1], mode="linear", align_corners=False)
             feat = up_conv(feat)
             feat = decoder(torch.cat([feat, skip], dim=1))
         return self.final_conv(feat)
@@ -633,10 +577,7 @@ def _build_micro_refinement(
     """Validate and instantiate Block 4 micro-refinement branch."""
     micro_type = str(cfg.get("micro_refinement_type", "none")).lower()
     if micro_type not in ("none", "cnn", "unet"):
-        raise ValueError(
-            f"micro_refinement_type must be 'none', 'cnn', or 'unet', "
-            f"got {micro_type!r}."
-        )
+        raise ValueError(f"micro_refinement_type must be 'none', 'cnn', or 'unet', got {micro_type!r}.")
     if micro_type == "none":
         return micro_type, None
 
@@ -645,10 +586,7 @@ def _build_micro_refinement(
     micro_kernel = int(cfg.get("micro_refinement_kernel_size", 5))
     activation = str(cfg.get("activation", "relu"))
     if micro_kernel > n_points:
-        raise ValueError(
-            f"micro_refinement_kernel_size ({micro_kernel}) cannot exceed "
-            f"n_points ({n_points})."
-        )
+        raise ValueError(f"micro_refinement_kernel_size ({micro_kernel}) cannot exceed n_points ({n_points}).")
     if micro_type == "cnn":
         return micro_type, BiasFreeMicroRefinement1D(
             channels=micro_channels,
@@ -658,9 +596,7 @@ def _build_micro_refinement(
             activation=activation,
         )
 
-    micro_depth = validate_positive_int(
-        cfg.get("micro_refinement_depth", 2), "micro_refinement_depth"
-    )
+    micro_depth = validate_positive_int(cfg.get("micro_refinement_depth", 2), "micro_refinement_depth")
     min_points = 2**micro_depth
     if n_points < min_points:
         raise ValueError(
@@ -737,9 +673,7 @@ class Homo1D(BaseSpectralModel1D):
     supports_sliding_window = False
     supports_energy_input_channels = False
 
-    def __init__(
-        self, n_points: int, config: dict[str, Any] | None = None
-    ) -> None:
+    def __init__(self, n_points: int, config: dict[str, Any] | None = None) -> None:
         super().__init__()
         cfg = config or {}
         if bool(cfg.get("use_sliding_window", False)):
@@ -756,12 +690,8 @@ class Homo1D(BaseSpectralModel1D):
             )
 
         self.n_points = validate_positive_int(n_points, "n_points")
-        self.energy_scale_ev = validate_positive_finite_float(
-            cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev"
-        )
-        self.padding_mode = _validate_homo_padding_mode(
-            str(cfg.get("padding_mode", "reflect"))
-        )
+        self.energy_scale_ev = validate_positive_finite_float(cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev")
+        self.padding_mode = _validate_homo_padding_mode(str(cfg.get("padding_mode", "reflect")))
         self.use_energy_input_channels = False
         self.accepts_energy = True
         self.requires_energy = True
@@ -797,22 +727,16 @@ class Homo1D(BaseSpectralModel1D):
         )
 
         # Block 4 (optional): Bias-free residual micro-refinement.
-        self.micro_refinement_type, self.micro_refinement = (
-            _build_micro_refinement(cfg, self.n_points, self.padding_mode)
+        self.micro_refinement_type, self.micro_refinement = _build_micro_refinement(
+            cfg, self.n_points, self.padding_mode
         )
 
         # Optional hardware-only FiLM generator (multiplicative on intensity).
         if self.use_film:
             _validate_homo_film_config(cfg)
-            micro_film_channels = (
-                self.micro_refinement.film_channels
-                if self.micro_refinement is not None
-                else []
-            )
+            micro_film_channels = self.micro_refinement.film_channels if self.micro_refinement is not None else []
             film_channels = [1, 1, 1] + micro_film_channels
-            self.film_gen: FiLMGenerator | None = FiLMGenerator(
-                film_channels, config=cfg
-            )
+            self.film_gen: FiLMGenerator | None = FiLMGenerator(film_channels, config=cfg)
         else:
             self.film_gen = None
 
@@ -834,18 +758,14 @@ class Homo1D(BaseSpectralModel1D):
             return x_raw.flip(-1), energy_2d.flip(-1), True
         return x_raw, energy_2d, False
 
-    def _shared_chebyshev_basis(
-        self, e_asc: torch.Tensor
-    ) -> torch.Tensor | None:
+    def _shared_chebyshev_basis(self, e_asc: torch.Tensor) -> torch.Tensor | None:
         """Build shared Chebyshev basis up to max(shift_deg, gain_deg)."""
         shift_curve = self.energy_warp.shift_curve
         gain_curve = self.transmission_block.gain_curve
         if shift_curve.mode != "chebyshev" or gain_curve.mode != "chebyshev":
             return None
         norm_e = 2.0 * (e_asc / self.energy_scale_ev) - 1.0
-        return _chebyshev_basis(
-            norm_e, max(shift_curve.degree, gain_curve.degree)
-        )
+        return _chebyshev_basis(norm_e, max(shift_curve.degree, gain_curve.degree))
 
     def forward(
         self,
@@ -857,9 +777,7 @@ class Homo1D(BaseSpectralModel1D):
         """Transform source spectrum x while preserving strict 1-homogeneity."""
         del shortcut_cond
         validate_3d_spectrum_tensor(x)
-        energy_2d = validate_and_format_energy(
-            energy, x, type(self).__name__, "requires_energy=True"
-        )
+        energy_2d = validate_and_format_energy(energy, x, type(self).__name__, "requires_energy=True")
         if self.use_film and self.film_gen is not None:
             if not isinstance(cond, (dict, torch.Tensor)):
                 got_type = type(cond).__name__ if cond is not None else "None"
@@ -895,9 +813,7 @@ class Homo1D(BaseSpectralModel1D):
         y_phys = (y_asc.flip(-1) if is_desc else y_asc).unsqueeze(1)
 
         if self.micro_refinement is not None:
-            return y_phys + self.micro_refinement(
-                y_phys, gammas=f_params["micro_gammas"]
-            )
+            return y_phys + self.micro_refinement(y_phys, gammas=f_params["micro_gammas"])
         return y_phys
 
     def get_l2_regularization(self) -> torch.Tensor:

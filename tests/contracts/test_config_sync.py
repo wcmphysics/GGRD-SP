@@ -70,12 +70,7 @@ def _check_model_fields(
         if sub_model is not None and isinstance(val, dict):
             _check_model_fields(sub_model, val, path, missing)
         item_model = _unwrap_list_item_model(field.annotation)
-        if (
-            item_model is not None
-            and isinstance(val, list)
-            and val
-            and isinstance(val[0], dict)
-        ):
+        if item_model is not None and isinstance(val, list) and val and isinstance(val[0], dict):
             _check_model_fields(item_model, val[0], f"{path}[0]", missing)
 
 
@@ -99,28 +94,21 @@ class TestConfigSync(unittest.TestCase):
         if json.loads(full_path.read_text(encoding="utf-8")) != expected_full:
             errors.append("config/config.schema.json is out of sync with PipelineConfig")
         if json.loads(exp_path.read_text(encoding="utf-8")) != expected_exp:
-            errors.append(
-                "config/experiment.schema.json is out of sync with PipelineConfig"
-            )
+            errors.append("config/experiment.schema.json is out of sync with PipelineConfig")
 
         PipelineConfig.model_validate(self.base_raw)
         default_src = GlobalConfig().source_tool
         yaml_src = self.base_raw["global"]["source_tool"]
         if default_src != yaml_src:
             errors.append(
-                f"GlobalConfig().source_tool ({default_src!r}) != "
-                f"config.yaml global.source_tool ({yaml_src!r})"
+                f"GlobalConfig().source_tool ({default_src!r}) != config.yaml global.source_tool ({yaml_src!r})"
             )
         self.assertEqual(errors, [], msg="\n".join(errors))
 
     def test_experiments_and_template_coverage(self) -> None:
         """Validate all experiments/*.yaml overlays and template field coverage."""
         errors: list[str] = []
-        exp_files = [
-            p
-            for p in sorted(DEFAULT_EXPERIMENTS_DIR.glob("*.yaml"))
-            if p.name != "experiment_template.yaml"
-        ]
+        exp_files = [p for p in sorted(DEFAULT_EXPERIMENTS_DIR.glob("*.yaml")) if p.name != "experiment_template.yaml"]
         if len(exp_files) < 4:
             errors.append(f"Expected >= 4 experiments/*.yaml files, found {len(exp_files)}")
         for exp_path in exp_files:
@@ -182,27 +170,17 @@ class TestConfigSync(unittest.TestCase):
         if DEFAULT_PLOT_TOGGLES != schema_toggles:
             errors.append("DEFAULT_PLOT_TOGGLES != PlotTogglesConfig().model_dump()")
         if schema_toggles != self.base_raw["visualization"]["plots"]:
-            errors.append(
-                "PlotTogglesConfig defaults != config/config.yaml visualization.plots"
-            )
+            errors.append("PlotTogglesConfig defaults != config/config.yaml visualization.plots")
 
         spec_keys = set(model_specs.MODEL_SPECS)
         if spec_keys != set(factory_mod.MODEL_REGISTRY):
             errors.append("MODEL_SPECS keys != MODEL_REGISTRY keys")
         if spec_keys != set(factory_mod.MODEL_REGISTRATIONS):
             errors.append("MODEL_SPECS keys != MODEL_REGISTRATIONS keys")
-        if (
-            model_specs.NO_SLIDING_WINDOW_MODEL_TYPES
-            != factory_mod.NO_SLIDING_WINDOW_MODEL_TYPES
-        ):
+        if model_specs.NO_SLIDING_WINDOW_MODEL_TYPES != factory_mod.NO_SLIDING_WINDOW_MODEL_TYPES:
             errors.append("NO_SLIDING_WINDOW_MODEL_TYPES mismatch between schemas and factory")
-        if (
-            model_specs.NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES
-            != factory_mod.NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES
-        ):
-            errors.append(
-                "NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES mismatch between schemas and factory"
-            )
+        if model_specs.NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES != factory_mod.NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES:
+            errors.append("NO_ENERGY_INPUT_CHANNELS_MODEL_TYPES mismatch between schemas and factory")
         self.assertEqual(errors, [], msg="\n".join(errors))
 
     def test_subjects_catalog_estimated_atomic_percentage_sync(self) -> None:
@@ -211,14 +189,10 @@ class TestConfigSync(unittest.TestCase):
 
         import utility
 
-        subjects_cfg = yaml.safe_load(
-            (_REPO_ROOT / "config" / "subjects.yaml").read_text(encoding="utf-8")
-        )["subjects"]
-        dg_cfg = yaml.safe_load(
-            (_REPO_ROOT / "config" / "data_generation.yaml").read_text(
-                encoding="utf-8"
-            )
-        )["data_generation"]
+        subjects_cfg = yaml.safe_load((_REPO_ROOT / "config" / "subjects.yaml").read_text(encoding="utf-8"))["subjects"]
+        dg_cfg = yaml.safe_load((_REPO_ROOT / "config" / "data_generation.yaml").read_text(encoding="utf-8"))[
+            "data_generation"
+        ]
         quant_cfg = self.base_raw["quantification"]
         rcp_map = {
             "PMG_QC": "TiN_RCP",
@@ -237,9 +211,7 @@ class TestConfigSync(unittest.TestCase):
         dg_run = {
             **dg_cfg,
             "subjects": subjects_cfg,
-            "subject_recipes": {
-                s: {r: {"K4": 1}} for s, r in rcp_map.items()
-            },
+            "subject_recipes": {s: {r: {"K4": 1}} for s, r in rcp_map.items()},
             "seed": 42,
             "noise_relative_std": 0.0,
             "boundary_fluctuation_ev": 0.0,
@@ -247,27 +219,20 @@ class TestConfigSync(unittest.TestCase):
             "n_die": 1,
         }
         bundle = utility.generate_pseudo_measurements(dg_run)
-        bq = utility.populate_bundle_quantification_columns(
-            bundle, quant_cfg, tier="raw"
-        )
+        bq = utility.populate_bundle_quantification_columns(bundle, quant_cfg, tier="raw")
         df = bq.df_meta[bq.df_meta["tool"] == "K4"]
         errors: list[str] = []
         for subj_name, spec in subjects_cfg.items():
             validated = SubjectInfoSpec.model_validate(spec)
             sub_df = df[df["subject"] == subj_name]
             actual: dict[str, float] = {el: 0.0 for el in validated.elements}
-            for reg, val in (
-                sub_df.groupby("region")["atomic_percentage_raw"].mean().items()
-            ):
+            for reg, val in sub_df.groupby("region")["atomic_percentage_raw"].mean().items():
                 match = re.match(r"^([A-Z][a-z]?)", str(reg))
                 elem = match.group(1) if match else str(reg)
                 actual[elem] += float(val)
             for elem, expected_pct in validated.estimated_atomic_percentage.items():
                 if abs(actual[elem] - expected_pct) > 0.5:
-                    errors.append(
-                        f"{subj_name}.{elem}: catalog={expected_pct:.2f}, "
-                        f"computed={actual[elem]:.2f}"
-                    )
+                    errors.append(f"{subj_name}.{elem}: catalog={expected_pct:.2f}, computed={actual[elem]:.2f}")
         self.assertEqual(errors, [], msg="\n".join(errors))
 
 

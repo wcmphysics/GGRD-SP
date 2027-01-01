@@ -47,8 +47,9 @@ def read_rules(path: Path) -> dict[str, Any]:
     if not isinstance(forbidden, list):
         raise ValueError(f"Invalid forbidden dependencies in {path}: expected a list")
     for rule in forbidden:
-        if not isinstance(rule, dict) or not all(isinstance(rule.get(key), str)
-                                                 for key in ("source", "target", "reason")):
+        if not isinstance(rule, dict) or not all(
+            isinstance(rule.get(key), str) for key in ("source", "target", "reason")
+        ):
             raise ValueError(f"Invalid forbidden dependency {rule} in {path}: expected source, target and reason")
         re.compile(rule["source"])
         re.compile(rule["target"])
@@ -113,7 +114,7 @@ def raise_walk_error(error: OSError) -> None:
 
 def discover_modules(root: Path, rules: dict[str, Any]) -> dict[str, Module]:
     """Parse project Python files without importing or executing them."""
-    modules = {}
+    modules: dict[str, Module] = {}
     excluded = {".git", ".venv", "__pycache__", *rules.get("exclude_directories", [])}
     for directory, directories, files in os.walk(root, onerror=raise_walk_error):
         directories[:] = sorted(name for name in directories if name not in excluded)
@@ -144,7 +145,7 @@ def import_base(node: ast.ImportFrom, module: Module) -> str:
     parts = package.split(".") if package else []
     if node.level > len(parts):
         raise ValueError(f"Invalid relative import in {module.path}:{node.lineno}: level {node.level}")
-    prefix = parts[:len(parts) - node.level + 1]
+    prefix = parts[: len(parts) - node.level + 1]
     return ".".join([*prefix, *([node.module] if node.module else [])])
 
 
@@ -215,7 +216,8 @@ class BindingCollector(ScopedVisitor):
 
     def leave_scope(self) -> None:
         """Return to the parent scope."""
-        self.current = self.current.parent
+        if self.current.parent is not None:
+            self.current = self.current.parent
 
     def visit_Name(self, node: ast.Name) -> None:
         """Track assignments that can shadow imported names."""
@@ -243,8 +245,8 @@ class BindingCollector(ScopedVisitor):
 
 def lookup_binding(name: str, scope: Scope) -> str | None:
     """Find a binding using Python's function and class scope boundaries."""
-    current = scope
-    while current:
+    current: Scope | None = scope
+    while current is not None:
         if name in current.bindings:
             return current.bindings[name]
         parent = current.parent
@@ -308,9 +310,7 @@ def has_path(graph: dict[str, set[str]], start: str, goal: str) -> bool:
     return False
 
 
-def build_import_graph(
-    collectors: dict[str, BindingCollector], modules: dict[str, Module]
-) -> dict[str, set[str]]:
+def build_import_graph(collectors: dict[str, BindingCollector], modules: dict[str, Module]) -> dict[str, set[str]]:
     """Build directed graph of direct intra-package module imports."""
     graph: dict[str, set[str]] = {}
     for name, collector in collectors.items():
@@ -371,13 +371,16 @@ class CallCollector(ScopedVisitor):
 
     def leave_scope(self) -> None:
         """Return to the enclosing scope."""
-        self.current = self.current.parent
+        if self.current.parent is not None:
+            self.current = self.current.parent
 
     def resolve_call(self, reference: str) -> str | None:
         """Preserve explicitly imported missing local modules as warning targets."""
         missing = [
-            target for target, _, _, _ in self.collector.imports
-            if target not in self.collector.modules and target.split(".")[0] in self.local_roots
+            target
+            for target, _, _, _ in self.collector.imports
+            if target not in self.collector.modules
+            and target.split(".")[0] in self.local_roots
             and (reference == target or reference.startswith(target + "."))
         ]
         if missing:
@@ -389,8 +392,12 @@ class CallCollector(ScopedVisitor):
         name = dotted_name(node.func)
         root, _, suffix = name.partition(".") if name else ("", "", "")
         binding = lookup_binding(root, self.current) if root else None
-        location = {"file": self.collector.module.path, "line": node.lineno,
-                    "function": self.current.name or "<module>", "expression": name or "<dynamic>"}
+        location = {
+            "file": self.collector.module.path,
+            "line": node.lineno,
+            "function": self.current.name or "<module>",
+            "expression": name or "<dynamic>",
+        }
         if binding and binding != "@local":
             reference = f"{binding}.{suffix}" if suffix else binding
             target = self.resolve_call(reference)
@@ -421,8 +428,14 @@ def analyze(root: Path, rules: dict[str, Any]) -> dict[str, Any]:
         if key not in edges:
             in_cycle = target in import_graph.get(source, ()) and has_path(import_graph, target, source)
             status, reason = edge_status(modules[source], modules.get(target), rules, in_cycle=in_cycle)
-            edges[key] = {"source": source, "target": target, "status": status, "reason": reason,
-                          "imports": [], "calls": []}
+            edges[key] = {
+                "source": source,
+                "target": target,
+                "status": status,
+                "reason": reason,
+                "imports": [],
+                "calls": [],
+            }
         edges[key][kind].append(location)
 
     # Keep import evidence separate from calls resolved through re-exports.
@@ -430,18 +443,33 @@ def analyze(root: Path, rules: dict[str, Any]) -> dict[str, Any]:
         for target, node, function, symbol in collector.imports:
             if target == name or target.split(".")[0] not in local_roots:
                 continue
-            add_evidence(name, target, "imports", {"file": collector.module.path, "line": node.lineno,
-                                                 "function": function or "<module>", "symbol": symbol})
+            add_evidence(
+                name,
+                target,
+                "imports",
+                {
+                    "file": collector.module.path,
+                    "line": int(getattr(node, "lineno", 1)),
+                    "function": function or "<module>",
+                    "symbol": symbol,
+                },
+            )
         calls = CallCollector(collector, collectors)
         calls.visit(collector.module.tree)
         for target, location in calls.calls:
             add_evidence(name, target, "calls", location)
         unresolved.extend(calls.unresolved)
     # Serialize a stable, renderer-independent graph.
-    nodes = [{"id": name, "file": module.path, "tier": module.tier, "label": module.label}
-             for name, module in modules.items()]
-    return {"version": 1, "nodes": nodes, "edges": [edges[key] for key in sorted(edges)],
-            "unresolved_calls": unresolved}
+    nodes = [
+        {"id": name, "file": module.path, "tier": module.tier, "label": module.label}
+        for name, module in modules.items()
+    ]
+    return {
+        "version": 1,
+        "nodes": nodes,
+        "edges": [edges[key] for key in sorted(edges)],
+        "unresolved_calls": unresolved,
+    }
 
 
 def render_html(template: Path, data: dict[str, Any]) -> str:
@@ -465,8 +493,10 @@ def is_graph_output(path: Path) -> bool:
         data = json.loads(content)
     except json.JSONDecodeError:
         return False
-    return isinstance(data, dict) and data.get("version") == 1 and all(
-        isinstance(data.get(key), list) for key in ("nodes", "edges", "unresolved_calls")
+    return (
+        isinstance(data, dict)
+        and data.get("version") == 1
+        and all(isinstance(data.get(key), list) for key in ("nodes", "edges", "unresolved_calls"))
     )
 
 
@@ -504,8 +534,10 @@ def main() -> None:
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
-    counts = {status: sum(edge["status"] == status for edge in data["edges"])
-              for status in ("allowed", "warning", "violation")}
+    counts = {
+        status: sum(edge["status"] == status for edge in data["edges"])
+        for status in ("allowed", "warning", "violation")
+    }
     print(f"Analyzed {len(data['nodes'])} modules: {counts}; {len(data['unresolved_calls'])} unresolved calls")
 
 

@@ -20,6 +20,10 @@ global:
   use_energy_input_channels: false
   # Apply Stage 4b de-noising before preprocessing and modeling
   apply_denoise: false
+  # Run Stage 4a spectral noise estimation
+  apply_noise_analysis: false
+  # Run Stage 6 Gaussian Process die-flux modeling
+  apply_gp_flux: false
   # Single shared model across all regions (false trains one model per region)
   unified_model: true
   # Source instrument identifier (must not contain '-' or '_')
@@ -311,10 +315,12 @@ splitting:
 # Stage 6: Gaussian Process die flux drift modeling
 # ==============================================================================
 gp_flux:
+  # Master switch (normally synced from global.apply_gp_flux)
+  apply_gp_flux: null
   # Reference ISO date (YYYY-MM-DD) for relative time axis
   reference_date: "2026-01-01"
-  # Split used to fit unpaired sessions
-  unpaired_split: "train"
+  # Split used to fit unpaired sessions ("none" excludes unpaired sessions)
+  unpaired_split: "none"
   # Target flux column in df_meta
   target_column: "total_flux_single_die"
   # Composite covariance kernel over time and die index
@@ -400,6 +406,8 @@ cost:
 # Stage 4: Noise analysis, spectral de-noising, and diagnostic noise plots
 # ==============================================================================
 noise_analysis:
+  # Master switch (normally synced from global.apply_noise_analysis)
+  apply_noise_analysis: null
   # Estimation method: "gp", "savgol", "wavelet", or "fourier"
   method: "gp"
   # Optional split filter list (null = all splits; non-empty if set)
@@ -432,7 +440,7 @@ noise_analysis:
 
 denoise:
   # Master switch (normally synced from global.apply_denoise)
-  apply_denoise: false
+  apply_denoise: null
   # Default filter method: "savgol", "wavelet", "fourier", or "gp"
   method: "savgol"
   # Regions targeted for de-noising

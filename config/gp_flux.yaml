@@ -2,7 +2,7 @@
 gp_flux:
   seed: null
   reference_date: "2026-01-01"
-  unpaired_split: "train"
+  unpaired_split: "none"
   target_column: "total_flux_single_die"
   kernel:
     time_continuous:

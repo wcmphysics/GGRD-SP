@@ -123,9 +123,7 @@ class TestAuditTestsScript(unittest.TestCase):
             _write_file(
                 root,
                 "models/bad_mod.py",
-                "import torch.nn as nn\n"
-                "class BadNet(nn.Module):\n"
-                "    sub: nn.Module | None = None\n",
+                "import torch.nn as nn\nclass BadNet(nn.Module):\n    sub: nn.Module | None = None\n",
             )
             rules = _AUDIT._load_rules(_RULES_PATH)
             findings = _AUDIT._run_static_audit(root, rules, baseline_ref="none", diff_ref=None)
@@ -152,12 +150,8 @@ class TestAuditTestsScript(unittest.TestCase):
             _write_file(root, "pkg/mod.py", "a = 1\nb = 2  # ruff: noqa: F841\nc = '# type: ignore in string'\n")
             rules = _AUDIT._load_rules(_RULES_PATH)
             findings = _AUDIT._run_static_audit(root, rules, baseline_ref="none", diff_ref="HEAD")
-            self.assertTrue(
-                any(f.rule_id == "S001" and f.path == "pkg/mod.py" and f.line == 2 for f in findings)
-            )
-            self.assertFalse(
-                any(f.rule_id == "S001" and f.path == "pkg/mod.py" and f.line == 3 for f in findings)
-            )
+            self.assertTrue(any(f.rule_id == "S001" and f.path == "pkg/mod.py" and f.line == 2 for f in findings))
+            self.assertFalse(any(f.rule_id == "S001" and f.path == "pkg/mod.py" and f.line == 3 for f in findings))
 
     def test_legacy_and_duplicated_gate_rules_l001_l002(self) -> None:
         """Detect retired legacy patterns and duplicated static-gate checks."""
@@ -198,10 +192,7 @@ class TestAuditTestsScript(unittest.TestCase):
             self.assertIn(("L001", 10), hits)
             self.assertIn(("L002", 11), hits)
             self.assertFalse(
-                any(
-                    f.rule_id == "L002" and f.path == "tests/contracts/test_config_sync.py"
-                    for f in findings
-                )
+                any(f.rule_id == "L002" and f.path == "tests/contracts/test_config_sync.py" for f in findings)
             )
 
     def test_baseline_integrity_rule_b001(self) -> None:
@@ -213,8 +204,7 @@ class TestAuditTestsScript(unittest.TestCase):
             _write_file(
                 root,
                 fit_rel,
-                "_SINGLE_STAGE_BASELINE = {'x': 1.0}\n"
-                "_TWO_STAGE_BASELINE = {'y': 2.0}\n",
+                "_SINGLE_STAGE_BASELINE = {'x': 1.0}\n_TWO_STAGE_BASELINE = {'y': 2.0}\n",
             )
             subprocess.run(["git", "init"], cwd=str(root), check=True, capture_output=True)
             subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(root), check=True)
@@ -229,18 +219,13 @@ class TestAuditTestsScript(unittest.TestCase):
             _write_file(
                 root,
                 fit_rel,
-                "_SINGLE_STAGE_BASELINE = {'x': 9.9}\n"
-                "_TWO_STAGE_BASELINE = {'y': 2.0}\n",
+                "_SINGLE_STAGE_BASELINE = {'x': 9.9}\n_TWO_STAGE_BASELINE = {'y': 2.0}\n",
             )
             tampered = _AUDIT._run_static_audit(root, rules, baseline_ref="HEAD", diff_ref=None)
-            self.assertTrue(
-                any(f.rule_id == "B001" and f.path == fit_rel and f.line == 1 for f in tampered)
-            )
+            self.assertTrue(any(f.rule_id == "B001" and f.path == fit_rel and f.line == 1 for f in tampered))
             (root / fit_rel).unlink()
             deleted = _AUDIT._run_static_audit(root, rules, baseline_ref="HEAD", diff_ref=None)
-            self.assertTrue(
-                any(f.rule_id == "B001" and f.path == fit_rel and f.severity == "ERROR" for f in deleted)
-            )
+            self.assertTrue(any(f.rule_id == "B001" and f.path == fit_rel and f.severity == "ERROR" for f in deleted))
 
     def test_profile_budgets_advisory_by_default_and_strict_opt_in(self) -> None:
         """P001-P003 exit 0 as WARNING by default and exit 1 under --strict-profile."""

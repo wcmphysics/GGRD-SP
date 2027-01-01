@@ -36,11 +36,7 @@ def has_paired_split_session(
     split: str,
 ) -> bool:
     """Return True when at least one paired source session exists in split."""
-    p_ids = set(
-        meta_pred.get("source_measurement_id", pd.Series(dtype=str))
-        .dropna()
-        .astype(str)
-    )
+    p_ids = set(meta_pred.get("source_measurement_id", pd.Series(dtype=str)).dropna().astype(str))
     cands = _collect_split_candidates(meta_orig, session_splits, split.lower())
     return any(c in p_ids for c in cands)
 
@@ -55,29 +51,18 @@ def _resolve_target_session_id(
     """Resolve the source measurement session ID for comparison plot."""
     if requested_id is not None:
         return str(requested_id)
-    p_ids = set(
-        meta_pred.get("source_measurement_id", pd.Series(dtype=str))
-        .dropna()
-        .astype(str)
-    )
+    p_ids = set(meta_pred.get("source_measurement_id", pd.Series(dtype=str)).dropna().astype(str))
     target_split = str(split).lower() if split is not None else "test"
     cands = _collect_split_candidates(meta_orig, session_splits, target_split)
     if split is None and not cands:
         if "target_measurement_id" in meta_orig:
-            cands = list(
-                meta_orig.dropna(subset=["target_measurement_id"])[
-                    "measurement_id"
-                ].astype(str)
-            )
+            cands = list(meta_orig.dropna(subset=["target_measurement_id"])["measurement_id"].astype(str))
         else:
             cands = list(p_ids)
     meas_id = next((c for c in cands if c in p_ids), None)
     if not meas_id:
         if split is not None:
-            raise ValueError(
-                f"No paired source measurements found for split="
-                f"'{target_split}'."
-            )
+            raise ValueError(f"No paired source measurements found for split='{target_split}'.")
         raise ValueError("No paired source measurements found in df_meta_orig.")
     return str(meas_id)
 
@@ -128,9 +113,7 @@ def _format_comparison_panel_text(
     return title, None if has_res else "Binding Energy (eV)"
 
 
-def _resolve_prediction_curve_style(
-    pred_mode: str, src_t: str, tgt_t: str
-) -> tuple[str, str, str]:
+def _resolve_prediction_curve_style(pred_mode: str, src_t: str, tgt_t: str) -> tuple[str, str, str]:
     """Return (label, color, linestyle) for the predicted comparison curve."""
     base_label = f"Transformed ({src_t}->{tgt_t})"
     if pred_mode == "use_source_for_prediction":
@@ -168,9 +151,7 @@ def _render_comparison_curves(
     # Build spectral curves with distinct styles for source, target, and pred.
     src_label = f"Source Measured ({src_t})" if is_single else f"Source ({src_t})"
     tgt_label = f"True Target ({tgt_t})" if is_single else f"Target ({tgt_t})"
-    pred_label, pred_color, pred_ls = _resolve_prediction_curve_style(
-        pred_mode, src_t, tgt_t
-    )
+    pred_label, pred_color, pred_ls = _resolve_prediction_curve_style(pred_mode, src_t, tgt_t)
     for e, i, lbl, color, ls, lw in (
         (ary_e_orig[i_s, :n_s], ary_i_orig[i_s, :n_s], src_label, "black", "-", 1.5),
         (ary_e_orig[i_t, :n_t], ary_i_orig[i_t, :n_t], tgt_label, "red", "-", 1.8),
@@ -209,9 +190,7 @@ def _render_comparison_curves(
     ax_err.set_ylabel("Absolute Error (%)", color="black", fontsize=8)
     ax_err.tick_params(axis="y", labelcolor="black", labelsize=7.5)
     _, cur_top = ax_err.get_ylim()
-    ax_err.set_ylim(
-        bottom=0.0, top=max(cur_top, float(conf.get("error_ylim_min", 10.0)))
-    )
+    ax_err.set_ylim(bottom=0.0, top=max(cur_top, float(conf.get("error_ylim_min", 10.0))))
     ax.set_zorder(ax_err.get_zorder() + 1)
     ax.patch.set_visible(False)
 
@@ -287,25 +266,15 @@ def _render_prediction_comparison_panel(
     is_single = bool(info.get("is_single", False))
     if not triplets:
         if is_single:
-            raise ValueError(
-                f"Target or predicted spectrum for {reg} not found."
-            )
+            raise ValueError(f"Target or predicted spectrum for {reg} not found.")
         ax.set_visible(False)
         return False
 
     i_s, _, i_p = triplets[0]
     reg_src = orig_by_idx.get(i_s)
     src_t = str(getattr(reg_src, "tool", "Tool")) if reg_src else "Tool"
-    tgt_t = (
-        str(getattr(reg_src, "target_tool", "TargetTool"))
-        if reg_src
-        else "TargetTool"
-    )
-    pred_mode = (
-        pred_modes_by_idx.get(i_p, "trained_model")
-        if pred_modes_by_idx is not None
-        else "trained_model"
-    )
+    tgt_t = str(getattr(reg_src, "target_tool", "TargetTool")) if reg_src else "TargetTool"
+    pred_mode = pred_modes_by_idx.get(i_p, "trained_model") if pred_modes_by_idx is not None else "trained_model"
     conf = cfg or {}
     has_res = is_single and ax_res is not None
     _render_comparison_curves(
@@ -321,9 +290,7 @@ def _render_prediction_comparison_panel(
         pred_mode=pred_mode,
     )
     if is_single and ax_res is not None:
-        _render_comparison_residual(
-            ax_res, triplets[0], data_orig, data_pred, conf
-        )
+        _render_comparison_residual(ax_res, triplets[0], data_orig, data_pred, conf)
     return True
 
 
@@ -333,16 +300,11 @@ def _resolve_comparison_regions(
     """Resolve region list and single-panel flag for comparison plot."""
     if target_region is not None:
         if target_region not in src_rows["region"].values:
-            raise ValueError(
-                f"No source spectrum matching meas_id='{meas_id}', "
-                f"die={die}, region='{target_region}'."
-            )
+            raise ValueError(f"No source spectrum matching meas_id='{meas_id}', die={die}, region='{target_region}'.")
         return [target_region], True
     regions = list(src_rows["region"].unique())
     if not regions:
-        raise ValueError(
-            f"No regions found for source measurement '{meas_id}', die={die}."
-        )
+        raise ValueError(f"No regions found for source measurement '{meas_id}', die={die}.")
     return regions, False
 
 
@@ -360,13 +322,9 @@ def _resolve_comparison_session_data(
         cfg.get("measurement_id"),
         cfg.get("split"),
     )
-    src_rows = meta_orig[
-        (meta_orig["measurement_id"] == meas_id) & (meta_orig["die"] == die)
-    ]
+    src_rows = meta_orig[(meta_orig["measurement_id"] == meas_id) & (meta_orig["die"] == die)]
     if src_rows.empty:
-        raise ValueError(
-            f"No source spectrum matching meas_id='{meas_id}', die={die}."
-        )
+        raise ValueError(f"No source spectrum matching meas_id='{meas_id}', die={die}.")
     tgt_m = str(src_rows.iloc[0].get("target_measurement_id", ""))
     return meas_id, die, src_rows, tgt_m
 
@@ -420,10 +378,7 @@ def _render_all_comparison_panels(
     )
     if plotted == 0:
         meas_id, die = info["meas_id"], info["die"]
-        raise ValueError(
-            f"No matching target or predicted spectra for source session "
-            f"'{meas_id}', die={die}."
-        )
+        raise ValueError(f"No matching target or predicted spectra for source session '{meas_id}', die={die}.")
 
 
 def _match_comparison_indices(
@@ -435,16 +390,11 @@ def _match_comparison_indices(
 ) -> dict[str, list[tuple[int, int, int]]]:
     """Filter precomputed triplets to one source measurement session and die."""
     pred_subset = meta_pred[
-        (meta_pred["source_measurement_id"].astype(str) == str(meas_id))
-        & (meta_pred["die"].astype(str) == str(die))
+        (meta_pred["source_measurement_id"].astype(str) == str(meas_id)) & (meta_pred["die"].astype(str) == str(die))
     ]
     valid_pred_indices = set(pred_subset["spectrum_index"].astype(int))
     return {
-        reg: [
-            triplet
-            for triplet in matched_indices.get(reg, ())
-            if triplet[2] in valid_pred_indices
-        ]
+        reg: [triplet for triplet in matched_indices.get(reg, ()) if triplet[2] in valid_pred_indices]
         for reg in regions
         if any(t[2] in valid_pred_indices for t in matched_indices.get(reg, ()))
     }
@@ -462,10 +412,7 @@ def _finish_comparison_figure(
         meas_id, die = info["meas_id"], info["die"]
         tgt_m = str(info.get("tgt_m", ""))
         split_tag = f"[{cfg['split']}] " if cfg.get("split") else ""
-        default_title = (
-            f"Spectral Transfer Comparison | {split_tag}Die {die}\n"
-            f"Source: {meas_id} -> Target: {tgt_m}"
-        )
+        default_title = f"Spectral Transfer Comparison | {split_tag}Die {die}\nSource: {meas_id} -> Target: {tgt_m}"
         fig.suptitle(cfg.get("title", default_title), fontsize=11)
         # Reserve constant header height so suptitle never overlaps row 0.
         fig_height = float(fig.get_size_inches()[1])
@@ -551,15 +498,9 @@ def plot_prediction_comparison(
         )
     cfg = config or {}
     meta_orig, meta_pred = data_original.df_meta, data_predicted.df_meta
-    meas_id, die, src_rows, tgt_m = _resolve_comparison_session_data(
-        meta_orig, meta_pred, cfg
-    )
-    regions, is_single = _resolve_comparison_regions(
-        src_rows, cfg.get("region"), meas_id, die
-    )
-    fig, axes, axes_to_use, ax_res = _setup_comparison_canvas(
-        cfg, regions, is_single
-    )
+    meas_id, die, src_rows, tgt_m = _resolve_comparison_session_data(meta_orig, meta_pred, cfg)
+    regions, is_single = _resolve_comparison_regions(src_rows, cfg.get("region"), meas_id, die)
+    fig, axes, axes_to_use, ax_res = _setup_comparison_canvas(cfg, regions, is_single)
     matched_indices = cfg.get("matched_indices")
     if not isinstance(matched_indices, dict):
         raise ValueError(
@@ -567,13 +508,9 @@ def plot_prediction_comparison(
             "config['matched_indices'] dict from "
             "utility.match_prediction_source_target_indices."
         )
-    matched = _match_comparison_indices(
-        matched_indices, meta_pred, meas_id, die, regions
-    )
+    matched = _match_comparison_indices(matched_indices, meta_pred, meas_id, die, regions)
     if bool(cfg.get("use_original_intensity", False)):
-        data_original, data_predicted = _rescale_comparison_to_original(
-            data_original, data_predicted, matched
-        )
+        data_original, data_predicted = _rescale_comparison_to_original(data_original, data_predicted, matched)
     info = {
         "meas_id": meas_id,
         "die": die,

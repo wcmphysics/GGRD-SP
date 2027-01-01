@@ -15,6 +15,7 @@ from denoise.common import (
 )
 from schemas.common import resolve_subconfig
 from schemas.denoise import DenoiseGPConfig
+from utility.seeding import scoped_cpu_threads
 
 _MATERN_NU: dict[str, float] = {
     "matern52": 2.5,
@@ -27,9 +28,7 @@ if hasattr(torch.sparse, "check_sparse_tensor_invariants"):
     torch.sparse.check_sparse_tensor_invariants.enable()
 
 
-class _ScaledHomoskedasticNoise(
-    gpytorch.likelihoods.noise_models.HomoskedasticNoise
-):
+class _ScaledHomoskedasticNoise(gpytorch.likelihoods.noise_models.HomoskedasticNoise):
     """Noise with variance ``sigma^2 * weights`` (one learned scalar sigma^2).
 
     Used for the ``poisson_scaled`` noise model where the noise variance grows
@@ -70,25 +69,17 @@ class SpectrumExactGPModel(gpytorch.models.ExactGP):
         batch_shape: torch.Size | None = None,
     ) -> None:
         super().__init__(train_x, train_y, likelihood)
-        effective_batch_shape = (
-            torch.Size() if batch_shape is None else batch_shape
-        )
-        self.mean_module = gpytorch.means.ConstantMean(
-            batch_shape=effective_batch_shape
-        )
+        effective_batch_shape = torch.Size() if batch_shape is None else batch_shape
+        self.mean_module = gpytorch.means.ConstantMean(batch_shape=effective_batch_shape)
         self.covar_module = covar_module
         self.energy_center: float = 0.0
         self.intensity_scale: float = 1.0
         self.train_energy: np.ndarray = np.empty(0)
         self.noise_weights: np.ndarray = np.empty(0)
 
-    def forward(
-        self, x: torch.Tensor
-    ) -> gpytorch.distributions.MultivariateNormal:
+    def forward(self, x: torch.Tensor) -> gpytorch.distributions.MultivariateNormal:
         """Return the GP prior/posterior over the latent function."""
-        return gpytorch.distributions.MultivariateNormal(
-            self.mean_module(x), self.covar_module(x)
-        )
+        return gpytorch.distributions.MultivariateNormal(self.mean_module(x), self.covar_module(x))
 
 
 def get_default_gp_denoise_config() -> dict[str, Any]:
@@ -114,9 +105,7 @@ def _create_gp_likelihood(
     batch_shape: torch.Size | None = None,
 ) -> tuple[gpytorch.likelihoods.GaussianLikelihood, np.ndarray]:
     """Create Gaussian likelihood and compute Poisson or uniform weights."""
-    effective_batch_shape = (
-        torch.Size() if batch_shape is None else batch_shape
-    )
+    effective_batch_shape = torch.Size() if batch_shape is None else batch_shape
     weights = np.ones_like(scaled_intensity)
     noise_constraint = gpytorch.constraints.GreaterThan(1e-8)
     likelihood = gpytorch.likelihoods.GaussianLikelihood(
@@ -147,17 +136,17 @@ def _build_kernel(
         ls_min = float(kernel_cfg["min_lengthscale_points"]) * spacing_arr
     ls_min = np.broadcast_to(np.asarray(ls_min, float), spacing_arr.shape)
     ls_max = kernel_cfg["max_lengthscale_ev"]
-    ls_max = (
-        range_arr
-        if ls_max is None
-        else np.full(spacing_arr.shape, float(ls_max))
-    )
+    ls_max = range_arr if ls_max is None else np.full(spacing_arr.shape, float(ls_max))
     if not np.all((0 < ls_min) & (ls_min < ls_max)):
         raise ValueError(
-            f"Invalid lengthscale bounds: min={ls_min.min():.4g} eV, "
-            f"max={ls_max.min():.4g} eV (need 0 < min < max)."
+            f"Invalid lengthscale bounds: min={ls_min.min():.4g} eV, max={ls_max.min():.4g} eV (need 0 < min < max)."
         )
-    initial = np.clip(kernel_cfg["initial_lengthscale_ev"], ls_min, ls_max)
+    strict_lo = ls_min * (1.0 + 1e-6)
+    strict_hi = ls_max * (1.0 - 1e-6)
+    midpoint = 0.5 * (ls_min + ls_max)
+    safe_lo = np.where(strict_lo < strict_hi, strict_lo, midpoint)
+    safe_hi = np.where(strict_lo < strict_hi, strict_hi, midpoint)
+    initial = np.clip(kernel_cfg["initial_lengthscale_ev"], safe_lo, safe_hi)
     if batch_size is None:
         batch_shape = torch.Size()
         lower: float | torch.Tensor = float(ls_min)
@@ -166,7 +155,7 @@ def _build_kernel(
     else:
         batch_shape = torch.Size([batch_size])
         lower, upper, init_val = (
-            torch.tensor(np.asarray(v, float)).view(-1, 1, 1)
+            torch.tensor(np.asarray(v, dtype=np.float64), dtype=torch.float64).view(-1, 1, 1)
             for v in (ls_min, ls_max, initial)
         )
     constraint = gpytorch.constraints.Interval(lower, upper)
@@ -182,8 +171,9 @@ def _build_kernel(
             lengthscale_constraint=constraint,
             batch_shape=batch_shape,
         )
-    base.lengthscale = init_val
-    return gpytorch.kernels.ScaleKernel(base, batch_shape=batch_shape)
+    covar = gpytorch.kernels.ScaleKernel(base, batch_shape=batch_shape).double()
+    covar.base_kernel.lengthscale = init_val
+    return covar
 
 
 def _run_single_spectrum_gp_fit(
@@ -205,9 +195,7 @@ def _run_single_spectrum_gp_fit(
 
     energy_center = float(energy_arr.mean())
     device = torch.device(cfg["device"])
-    train_x = torch.tensor(
-        energy_arr - energy_center, device=device
-    ).unsqueeze(-1)
+    train_x = torch.tensor(energy_arr - energy_center, device=device).unsqueeze(-1)
     scaled_intensity = intensity_arr / intensity_scale
     train_y = torch.tensor(scaled_intensity, device=device)
     likelihood, weights = _create_gp_likelihood(cfg, scaled_intensity, device)
@@ -217,9 +205,7 @@ def _run_single_spectrum_gp_fit(
     model.mean_module.constant.data.fill_(float(scaled_intensity.mean()))
 
     model.train()
-    optimizer = torch.optim.Adam(
-        model.parameters(), lr=cfg["training"]["learning_rate"]
-    )
+    optimizer = torch.optim.Adam(model.parameters(), lr=cfg["training"]["learning_rate"])
     mll = gpytorch.mlls.ExactMarginalLogLikelihood(model.likelihood, model)
     history: dict[str, list[float]] = {
         "loss": [],
@@ -235,29 +221,17 @@ def _run_single_spectrum_gp_fit(
         try:
             loss = -mll(model(train_x), train_y)
         except Exception as exc:
-            raise RuntimeError(
-                f"{label}: GP marginal likelihood failed at iteration "
-                f"{iteration}: {exc}"
-            ) from exc
+            raise RuntimeError(f"{label}: GP marginal likelihood failed at iteration {iteration}: {exc}") from exc
         if not torch.isfinite(loss):
-            raise RuntimeError(
-                f"{label}: non-finite GP loss ({loss.item()}) at iteration "
-                f"{iteration}."
-            )
+            raise RuntimeError(f"{label}: non-finite GP loss ({loss.item()}) at iteration {iteration}.")
         loss.backward()
         optimizer.step()
         if record_history:
             noise_var = float(likelihood.noise.item())
             history["loss"].append(float(loss.item()))
-            history["noise_sigma"].append(
-                float(np.sqrt(noise_var * mean_weight) * intensity_scale)
-            )
-            history["lengthscale"].append(
-                float(model.covar_module.base_kernel.lengthscale.item())
-            )
-            history["outputscale"].append(
-                float(model.covar_module.outputscale.item() * scale_sq)
-            )
+            history["noise_sigma"].append(float(np.sqrt(noise_var * mean_weight) * intensity_scale))
+            history["lengthscale"].append(float(model.covar_module.base_kernel.lengthscale.item()))
+            history["outputscale"].append(float(model.covar_module.outputscale.item() * scale_sq))
 
     model.eval()
     model.energy_center = energy_center
@@ -315,9 +289,7 @@ def trace_gp_hyperparameter_convergence(
         Dictionary containing convergence trajectories:
         'loss', 'noise_sigma', 'lengthscale', and 'outputscale'.
     """
-    return _run_single_spectrum_gp_fit(
-        intensity, energy, config, meta, record_history=True
-    )[1]
+    return _run_single_spectrum_gp_fit(intensity, energy, config, meta, record_history=True)[1]
 
 
 def create_mean_and_confidence_curves(
@@ -346,9 +318,7 @@ def create_mean_and_confidence_curves(
     if energy_arr.ndim != 1 or not np.isfinite(energy_arr).all():
         raise ValueError("energy must be a finite 1D array.")
     device = gp_model.train_inputs[0].device
-    eval_x = torch.tensor(
-        energy_arr - gp_model.energy_center, device=device
-    ).unsqueeze(-1)
+    eval_x = torch.tensor(energy_arr - gp_model.energy_center, device=device).unsqueeze(-1)
     gp_model.eval()
     with torch.no_grad(), gpytorch.settings.debug(False):
         latent = gp_model(eval_x)
@@ -361,18 +331,12 @@ def create_mean_and_confidence_curves(
             gp_model.train_energy[sorted_order],
             gp_model.noise_weights[sorted_order],
         )
-        variance = (
-            variance + float(gp_model.likelihood.noise.item()) * weights
-        )
+        variance = variance + float(gp_model.likelihood.noise.item()) * weights
     scale = gp_model.intensity_scale
     mean_curve = mean * scale
     confidence_curve = cfg["confidence_z"] * np.sqrt(variance) * scale
-    if not (
-        np.isfinite(mean_curve).all() and np.isfinite(confidence_curve).all()
-    ):
-        raise RuntimeError(
-            "GP prediction produced non-finite mean or confidence values."
-        )
+    if not (np.isfinite(mean_curve).all() and np.isfinite(confidence_curve).all()):
+        raise RuntimeError("GP prediction produced non-finite mean or confidence values.")
     return mean_curve, confidence_curve
 
 
@@ -383,10 +347,7 @@ def _summarize_gp_fit(
 ) -> tuple[float, float, float]:
     """Return ``(noise_sigma, snr, lengthscale_ev)`` of a fitted GP."""
     noise_variance = float(gp_model.likelihood.noise.item())
-    noise_sigma = float(
-        np.sqrt(noise_variance * np.mean(gp_model.noise_weights))
-        * gp_model.intensity_scale
-    )
+    noise_sigma = float(np.sqrt(noise_variance * np.mean(gp_model.noise_weights)) * gp_model.intensity_scale)
     if not np.isfinite(noise_sigma) or noise_variance <= 1.5e-8:
         raise RuntimeError(
             f"GP fit gave an invalid noise level (variance="
@@ -429,12 +390,8 @@ def denoise_spectrum_gp(
     """
     cfg = resolve_gp_config(config)
     gp_model = fit_regional_spectrum_by_gp(intensity, energy, cfg, meta=meta)
-    mean_curve, confidence_curve = create_mean_and_confidence_curves(
-        gp_model, energy, cfg
-    )
-    summary_tuple = _summarize_gp_fit(
-        gp_model, mean_curve, cfg["snr_definition"]
-    )
+    mean_curve, confidence_curve = create_mean_and_confidence_curves(gp_model, energy, cfg)
+    summary_tuple = _summarize_gp_fit(gp_model, mean_curve, cfg["snr_definition"])
     return mean_curve, confidence_curve, summary_tuple
 
 
@@ -453,10 +410,7 @@ def _build_batched_gp_model(
 ]:
     """Validate batch spectra and construct a batched exact GP model."""
     batch_size = len(labels)
-    prepared = [
-        validate_spectrum(i, e, lbl)
-        for i, e, lbl in zip(intensities, energies, labels, strict=True)
-    ]
+    prepared = [validate_spectrum(i, e, lbl) for i, e, lbl in zip(intensities, energies, labels, strict=True)]
     energies_arr = np.stack([p.energy for p in prepared])
     intensities_arr = np.stack([p.intensity for p in prepared])
     spacing = np.array([p.point_spacing for p in prepared])
@@ -465,26 +419,16 @@ def _build_batched_gp_model(
 
     # Center energies and normalize intensities before initializing GP model.
     device = torch.device(cfg["device"])
-    train_x = torch.tensor(
-        energies_arr - energies_arr.mean(axis=1, keepdims=True), device=device
-    ).unsqueeze(-1)
+    train_x = torch.tensor(energies_arr - energies_arr.mean(axis=1, keepdims=True), device=device).unsqueeze(-1)
     scaled = intensities_arr / scales[:, None]
     train_y = torch.tensor(scaled, device=device)
     batch_shape = torch.Size([batch_size])
-    likelihood, weights = _create_gp_likelihood(
-        cfg, scaled, device, batch_shape=batch_shape
-    )
-    covar = _build_kernel(
-        cfg["kernel"], spacing, energy_range, batch_size=batch_size
-    )
-    model = SpectrumExactGPModel(
-        train_x, train_y, likelihood, covar, batch_shape
-    )
+    likelihood, weights = _create_gp_likelihood(cfg, scaled, device, batch_shape=batch_shape)
+    covar = _build_kernel(cfg["kernel"], spacing, energy_range, batch_size=batch_size)
+    model = SpectrumExactGPModel(train_x, train_y, likelihood, covar, batch_shape)
     model.to(device).double()
     constant = model.mean_module.constant
-    initial_mean = torch.tensor(
-        scaled.mean(axis=1), device=device
-    ).reshape(constant.shape)
+    initial_mean = torch.tensor(scaled.mean(axis=1), device=device).reshape(constant.shape)
     constant.data.copy_(initial_mean)
     return model, likelihood, train_x, train_y, weights, scales
 
@@ -499,9 +443,7 @@ def _train_batched_gp_model(
     """Optimize batched GP exact marginal log-likelihood via Adam."""
     batch_size = len(labels)
     model.train()
-    optimizer = torch.optim.Adam(
-        model.parameters(), lr=cfg["training"]["learning_rate"]
-    )
+    optimizer = torch.optim.Adam(model.parameters(), lr=cfg["training"]["learning_rate"])
     mll = gpytorch.mlls.ExactMarginalLogLikelihood(model.likelihood, model)
     for iteration in range(cfg["training"]["num_iterations"]):
         optimizer.zero_grad()
@@ -509,16 +451,12 @@ def _train_batched_gp_model(
             loss = -mll(model(train_x), train_y)
         except Exception as exc:
             raise RuntimeError(
-                f"Batched GP marginal likelihood failed for {batch_size} "
-                f"spectra at iteration {iteration}: {exc}"
+                f"Batched GP marginal likelihood failed for {batch_size} spectra at iteration {iteration}: {exc}"
             ) from exc
         bad = ~torch.isfinite(loss)
         if bad.any():
             first = int(bad.nonzero()[0])
-            raise RuntimeError(
-                f"{labels[first]}: non-finite GP loss at iteration "
-                f"{iteration}."
-            )
+            raise RuntimeError(f"{labels[first]}: non-finite GP loss at iteration {iteration}.")
         loss.sum().backward()
         optimizer.step()
 
@@ -539,30 +477,19 @@ def _predict_and_summarize_batched_gp(
         latent = model(train_x)
         mean = latent.mean.cpu().numpy()
         variance = latent.variance.clamp_min(0.0).cpu().numpy()
-        noise_variance = (
-            likelihood.noise.detach().cpu().numpy().reshape(batch_size)
-        )
-        lengthscale = (
-            model.covar_module.base_kernel.lengthscale.detach().cpu().numpy()
-        )
+        noise_variance = likelihood.noise.detach().cpu().numpy().reshape(batch_size)
+        lengthscale = model.covar_module.base_kernel.lengthscale.detach().cpu().numpy()
     if cfg["confidence_type"] == "observation":
         variance = variance + noise_variance[:, None] * weights
     mean_curves = mean * scales[:, None]
-    confidence_curves = (
-        cfg["confidence_z"] * np.sqrt(variance) * scales[:, None]
-    )
+    confidence_curves = cfg["confidence_z"] * np.sqrt(variance) * scales[:, None]
     noise_sigma = np.sqrt(noise_variance * weights.mean(axis=1)) * scales
 
     # Verify posterior curves and learned noise floors for every spectrum.
     for idx in range(batch_size):
-        finite_ok = (
-            np.isfinite(mean_curves[idx]).all()
-            and np.isfinite(confidence_curves[idx]).all()
-        )
+        finite_ok = np.isfinite(mean_curves[idx]).all() and np.isfinite(confidence_curves[idx]).all()
         if not finite_ok:
-            raise RuntimeError(
-                f"{labels[idx]}: GP prediction produced non-finite values."
-            )
+            raise RuntimeError(f"{labels[idx]}: GP prediction produced non-finite values.")
         if not np.isfinite(noise_sigma[idx]) or noise_variance[idx] <= 1.5e-8:
             raise RuntimeError(
                 f"{labels[idx]}: GP fit gave an invalid noise level "
@@ -591,13 +518,9 @@ def _fit_and_summarize_batch_gp(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Fit B spectra simultaneously with one batched exact GP."""
     labels = [f"spectrum meta={meta}" for meta in metas]
-    model, likelihood, train_x, train_y, weights, scales = (
-        _build_batched_gp_model(intensities, energies, labels, cfg)
-    )
+    model, likelihood, train_x, train_y, weights, scales = _build_batched_gp_model(intensities, energies, labels, cfg)
     _train_batched_gp_model(model, train_x, train_y, labels, cfg)
-    return _predict_and_summarize_batched_gp(
-        model, likelihood, train_x, weights, scales, labels, cfg
-    )
+    return _predict_and_summarize_batched_gp(model, likelihood, train_x, weights, scales, labels, cfg)
 
 
 def _analyse_sequential_gp(
@@ -607,9 +530,8 @@ def _analyse_sequential_gp(
     cfg: dict[str, Any],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Analyse spectra one by one with single-spectrum GP building blocks."""
-    return run_batch_denoise(
-        denoise_spectrum_gp, intensities, energies, metas, cfg
-    )
+    with scoped_cpu_threads(1):
+        return run_batch_denoise(denoise_spectrum_gp, intensities, energies, metas, cfg)
 
 
 def denoise_batch_gp(
@@ -644,17 +566,14 @@ def denoise_batch_gp(
         result = _fit_and_summarize_batch_gp(intensities, energies, metas, cfg)
     except RuntimeError as exc:
         warnings.warn(
-            f"Batched GP fit failed for chunk of {len(metas)} spectra ({exc}); "
-            "falling back to sequential GP fits.",
+            f"Batched GP fit failed for chunk of {len(metas)} spectra ({exc}); falling back to sequential GP fits.",
             UserWarning,
             stacklevel=2,
         )
         return _analyse_sequential_gp(intensities, energies, metas, cfg)
     rtol = cfg["batch_verify_rtol"]
     if rtol is not None:
-        reference = _analyse_sequential_gp(
-            intensities[:1], energies[:1], metas[:1], cfg
-        )[2]
+        reference = _analyse_sequential_gp(intensities[:1], energies[:1], metas[:1], cfg)[2]
         batched_sigma, reference_sigma = result[2][0, 0], reference[0, 0]
         if abs(batched_sigma - reference_sigma) > rtol * abs(reference_sigma):
             raise RuntimeError(

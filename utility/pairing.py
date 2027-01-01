@@ -27,6 +27,15 @@ def get_default_pairing_config() -> dict[str, Any]:
     return resolve_subconfig(PairingConfig)
 
 
+def parse_utc_timestamps(series: pd.Series) -> pd.Series:
+    """Parse timestamps strictly to timezone-aware UTC datetime64."""
+    if pd.api.types.is_datetime64_any_dtype(series):
+        if getattr(series.dt, "tz", None) is None:
+            return series.dt.tz_localize("UTC")
+        return series.dt.tz_convert("UTC")
+    return pd.to_datetime(series, format="mixed", utc=True)
+
+
 def _safe_to_datetime(series: pd.Series) -> pd.Series:
     """Safely convert a Series to datetime64 handling mixed formats/timezones.
 
@@ -53,19 +62,12 @@ def _validate_runtime_pairing_config(config: dict[str, Any]) -> None:
     source_tool = config.get("source_tool")
     target_tool = config.get("target_tool")
     if not source_tool or not target_tool:
-        raise ValueError(
-            "Both 'source_tool' and 'target_tool' must be specified."
-        )
+        raise ValueError("Both 'source_tool' and 'target_tool' must be specified.")
     if source_tool == target_tool:
-        raise ValueError(
-            f"source_tool and target_tool cannot be identical ('{source_tool}')."
-        )
+        raise ValueError(f"source_tool and target_tool cannot be identical ('{source_tool}').")
     subject = config.get("subject")
     if not isinstance(subject, str) or not subject.strip():
-        raise ValueError(
-            "'subject' in pairing config must be a non-empty string or 'all', "
-            f"got {subject!r}."
-        )
+        raise ValueError(f"'subject' in pairing config must be a non-empty string or 'all', got {subject!r}.")
 
 
 def _extract_tool_sessions(
@@ -100,9 +102,7 @@ def _compute_cost_matrix(
     """
     src_times = pd.to_datetime(src_df["time"], utc=True).values[:, None]
     tgt_times = pd.to_datetime(tgt_df["time"], utc=True).values[None, :]
-    delta_hours = (
-        np.abs(src_times - tgt_times) / np.timedelta64(1, "h")
-    ).astype(np.float64)
+    delta_hours = (np.abs(src_times - tgt_times) / np.timedelta64(1, "h")).astype(np.float64)
     return delta_hours, list(src_df["measurement_id"]), list(tgt_df["measurement_id"])
 
 
@@ -128,9 +128,7 @@ def _match_sessions_optimal(
     try:
         row_ind, col_ind = linear_sum_assignment(masked_cost)
     except Exception as err:
-        raise RuntimeError(
-            f"Hungarian optimal matching (linear_sum_assignment) failed: {err}"
-        ) from err
+        raise RuntimeError(f"Hungarian optimal matching (linear_sum_assignment) failed: {err}") from err
 
     return {
         src_ids[r]: (tgt_ids[c], float(cost_matrix[r, c]))
@@ -171,9 +169,7 @@ def _match_sessions_greedy(
     return pairs
 
 
-def _split_by_column(
-    df: pd.DataFrame, col: str, enabled: bool
-) -> list[pd.DataFrame]:
+def _split_by_column(df: pd.DataFrame, col: str, enabled: bool) -> list[pd.DataFrame]:
     """Partition df by unique values of col (including NaN) when enabled."""
     if not enabled:
         return [df]
@@ -209,14 +205,8 @@ def _find_all_session_pairs(
     all_session_pairs: dict[str, tuple[str, float]] = {}
 
     for subj in subjects:
-        subj_threshold = _resolve_subject_threshold(
-            subj, threshold_hours, subject_thresholds
-        )
-        df_subj = (
-            result_df[result_df["subject"] == subj]
-            if subj is not None
-            else result_df
-        )
+        subj_threshold = _resolve_subject_threshold(subj, threshold_hours, subject_thresholds)
+        df_subj = result_df[result_df["subject"] == subj] if subj is not None else result_df
         for df_rcp in _split_by_column(df_subj, "recipe", has_recipe):
             for df_pool in _split_by_column(df_rcp, "t7_code", has_t7):
                 src_sessions_df = _extract_tool_sessions(df_pool, source_tool)
@@ -224,12 +214,8 @@ def _find_all_session_pairs(
                 if src_sessions_df.empty or tgt_sessions_df.empty:
                     continue
 
-                cost_matrix, src_ids, tgt_ids = _compute_cost_matrix(
-                    src_sessions_df, tgt_sessions_df
-                )
-                all_session_pairs.update(
-                    matcher(src_ids, tgt_ids, cost_matrix, subj_threshold)
-                )
+                cost_matrix, src_ids, tgt_ids = _compute_cost_matrix(src_sessions_df, tgt_sessions_df)
+                all_session_pairs.update(matcher(src_ids, tgt_ids, cost_matrix, subj_threshold))
 
     return all_session_pairs
 
@@ -248,14 +234,10 @@ def _build_target_lookups(
     }
     tgt_ids = tgt_spectra["measurement_id"].astype(str)
     tgt_t7_lookup: dict[str, Any] = (
-        dict(zip(tgt_ids, tgt_spectra["t7_code"], strict=True))
-        if "t7_code" in result_df.columns
-        else {}
+        dict(zip(tgt_ids, tgt_spectra["t7_code"], strict=True)) if "t7_code" in result_df.columns else {}
     )
     tgt_recipe_lookup: dict[str, Any] = (
-        dict(zip(tgt_ids, tgt_spectra["recipe"], strict=True))
-        if "recipe" in result_df.columns
-        else {}
+        dict(zip(tgt_ids, tgt_spectra["recipe"], strict=True)) if "recipe" in result_df.columns else {}
     )
     return tgt_lookup, tgt_t7_lookup, tgt_recipe_lookup
 
@@ -333,9 +315,7 @@ def _assemble_paired_columns(
     subject_thresholds: dict[str, float] | None = None,
 ) -> pd.DataFrame:
     """Populate and append paired target columns to the result DataFrame."""
-    tgt_lookup, tgt_t7_lookup, tgt_recipe_lookup = _build_target_lookups(
-        result_df, target_tool
-    )
+    tgt_lookup, tgt_t7_lookup, tgt_recipe_lookup = _build_target_lookups(result_df, target_tool)
     _warn_if_no_session_pairs(
         result_df,
         source_tool,
@@ -355,28 +335,16 @@ def _assemble_paired_columns(
 
     # Assign populated series back to dataframe columns.
     idx = result_df.index
-    col_tool = [
-        target_tool if t == source_tool else None for t in result_df["tool"]
-    ]
+    col_tool = [target_tool if t == source_tool else None for t in result_df["tool"]]
     result_df["target_tool"] = pd.Series(col_tool, index=idx, dtype="object")
-    result_df["target_measurement_id"] = pd.Series(
-        cols["meas"], index=idx, dtype="object"
-    )
-    result_df["target_spectrum_index"] = pd.Series(
-        cols["spec"], index=idx, dtype="Int64"
-    )
+    result_df["target_measurement_id"] = pd.Series(cols["meas"], index=idx, dtype="object")
+    result_df["target_spectrum_index"] = pd.Series(cols["spec"], index=idx, dtype="Int64")
     result_df["target_time"] = pd.to_datetime(pd.Series(cols["time"], index=idx))
-    result_df["time_diff_hours"] = pd.Series(
-        cols["diff"], index=idx, dtype="float64"
-    )
+    result_df["time_diff_hours"] = pd.Series(cols["diff"], index=idx, dtype="float64")
     if "t7_code" in result_df.columns:
-        result_df["target_t7_code"] = pd.Series(
-            cols["t7"], index=idx, dtype="object"
-        )
+        result_df["target_t7_code"] = pd.Series(cols["t7"], index=idx, dtype="object")
     if "recipe" in result_df.columns:
-        result_df["target_recipe"] = pd.Series(
-            cols["recipe"], index=idx, dtype="object"
-        )
+        result_df["target_recipe"] = pd.Series(cols["recipe"], index=idx, dtype="object")
     return result_df
 
 
@@ -387,9 +355,7 @@ def _prepare_pairing_setup(
     """Validate inputs, resolve config, and prepare subjects list."""
     # Validate required subject configuration key and load defaults.
     if config is None or "subject" not in config:
-        raise KeyError(
-            "Missing required configuration key 'subject' in pairing config."
-        )
+        raise KeyError("Missing required configuration key 'subject' in pairing config.")
     if config["subject"] is None:
         raise ValueError(
             "'subject' in pairing config cannot be None. "
@@ -411,28 +377,18 @@ def _prepare_pairing_setup(
     }
     missing_cols = required_cols - set(df_meta.columns)
     if missing_cols:
-        raise KeyError(
-            f"df_meta is missing required columns: {sorted(missing_cols)}"
-        )
+        raise KeyError(f"df_meta is missing required columns: {sorted(missing_cols)}")
 
     result_df = df_meta.copy()
     result_df["time"] = _safe_to_datetime(result_df["time"])
-    has_t7 = "t7_code" in result_df.columns and bool(
-        merged_config.get("match_t7_code", True)
-    )
-    matcher = (
-        _match_sessions_optimal
-        if merged_config["method"] == "optimal"
-        else _match_sessions_greedy
-    )
+    has_t7 = "t7_code" in result_df.columns and bool(merged_config.get("match_t7_code", True))
+    matcher = _match_sessions_optimal if merged_config["method"] == "optimal" else _match_sessions_greedy
 
     # Determine unique target subjects for per-subject pairing execution.
     subject_filter = str(merged_config["subject"]).strip()
     if subject_filter.lower() == "all":
         subjects: list[str | None] = (
-            list(result_df["subject"].dropna().unique())
-            if "subject" in result_df.columns
-            else [None]
+            list(result_df["subject"].dropna().unique()) if "subject" in result_df.columns else [None]
         )
     else:
         subjects = [subject_filter]
@@ -477,20 +433,13 @@ def pair_source_target_spectra(
     ValueError
         If configuration parameters are invalid.
     """
-    result_df, cfg, subjects, has_t7, matcher = _prepare_pairing_setup(
-        data.df_meta, config
-    )
+    result_df, cfg, subjects, has_t7, matcher = _prepare_pairing_setup(data.df_meta, config)
     source_tool = cfg["source_tool"]
     target_tool = cfg["target_tool"]
     threshold_hours = float(cfg["time_threshold_hours"])
-    subject_thresholds = {
-        str(k): float(v)
-        for k, v in (cfg.get("subject_time_threshold_hours") or {}).items()
-    }
+    subject_thresholds = {str(k): float(v) for k, v in (cfg.get("subject_time_threshold_hours") or {}).items()}
 
-    has_recipe = "recipe" in result_df.columns and bool(
-        cfg.get("match_recipe", True)
-    )
+    has_recipe = "recipe" in result_df.columns and bool(cfg.get("match_recipe", True))
     all_session_pairs = _find_all_session_pairs(
         result_df,
         source_tool,
@@ -510,6 +459,4 @@ def pair_source_target_spectra(
         threshold_hours,
         subject_thresholds=subject_thresholds,
     )
-    return SpectralDataBundle(
-        data.ary_intensity, data.ary_energy, df_paired
-    ).validate()
+    return SpectralDataBundle(data.ary_intensity, data.ary_energy, df_paired).validate()

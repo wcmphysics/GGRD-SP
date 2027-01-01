@@ -31,6 +31,7 @@ class NoiseTrainingConfig(BaseModel):
 class NoiseAnalysisConfig(BaseModel):
     """Spectral noise estimation and SNR quantification configuration."""
 
+    apply_noise_analysis: bool | None = None
     method: Literal["gp", "savgol", "wavelet", "fourier"] = "gp"
     splits: list[str] | None = None
     dies: list[int] | None = None
@@ -44,6 +45,16 @@ class NoiseAnalysisConfig(BaseModel):
     seed: int | None = Field(None, ge=0)
     model_config = ConfigDict(extra="allow")
 
+    @field_validator("apply_noise_analysis", mode="before")
+    @classmethod
+    def validate_strict_apply_noise_analysis(cls, val: Any) -> bool | None:
+        """Require None or explicit boolean for apply_noise_analysis."""
+        if val is None:
+            return None
+        if not isinstance(val, bool):
+            raise ValueError(f"apply_noise_analysis must be None or a boolean, got {val!r}.")
+        return val
+
     @field_validator("seed", mode="before")
     @classmethod
     def validate_strict_seed(cls, val: Any) -> int | None:
@@ -52,15 +63,10 @@ class NoiseAnalysisConfig(BaseModel):
 
     @field_validator("splits", "dies", "regions")
     @classmethod
-    def validate_non_empty_filters(
-        cls, val: list[Any] | None, info: Any
-    ) -> list[Any] | None:
+    def validate_non_empty_filters(cls, val: list[Any] | None, info: Any) -> list[Any] | None:
         """Reject empty filter lists."""
         if val is not None and len(val) == 0:
-            raise ValueError(
-                f"'{info.field_name}' must be None or a non-empty list, "
-                f"got {val!r}."
-            )
+            raise ValueError(f"'{info.field_name}' must be None or a non-empty list, got {val!r}.")
         return val
 
 
@@ -69,9 +75,7 @@ class DenoiseSavgolConfig(BaseModel):
 
     window_length: int = Field(11, gt=2)
     polynomial_order: int = Field(3, ge=1)
-    boundary_mode: Literal[
-        "interp", "mirror", "nearest", "constant", "wrap"
-    ] = "interp"
+    boundary_mode: Literal["interp", "mirror", "nearest", "constant", "wrap"] = "interp"
     window_length_ev: float | None = Field(None, gt=0.0)
     snr_definition: Literal["range", "std"] = "range"
     confidence_z: float = Field(1.96, gt=0.0)
@@ -82,18 +86,13 @@ class DenoiseSavgolConfig(BaseModel):
     def validate_window_length_odd(cls, val: int) -> int:
         """Ensure window_length is a positive odd integer."""
         if val % 2 == 0:
-            raise ValueError(
-                f"window_length must be an odd integer, got {val}"
-            )
+            raise ValueError(f"window_length must be an odd integer, got {val}")
         return val
 
     @model_validator(mode="after")
     def validate_window_exceeds_order(self) -> Self:
         """Require window_length > polynomial_order when fixed in points."""
-        if (
-            self.window_length_ev is None
-            and self.window_length <= self.polynomial_order
-        ):
+        if self.window_length_ev is None and self.window_length <= self.polynomial_order:
             raise ValueError(
                 f"window_length ({self.window_length}) must be strictly "
                 f"greater than polynomial_order ({self.polynomial_order})."
@@ -156,9 +155,7 @@ class ComparisonSavgolConfig(BaseModel):
     def validate_window(self) -> Self:
         """Require an odd window longer than the polynomial order."""
         if self.window_length % 2 != 1 or self.window_length <= self.polynomial_order:
-            raise ValueError(
-                "window_length must be odd and greater than polynomial_order"
-            )
+            raise ValueError("window_length must be odd and greater than polynomial_order")
         return self
 
 
@@ -203,35 +200,30 @@ class DenoiseGPConfig(BaseModel):
 def _validate_region_denoise_entry(region: str, override: Any) -> None:
     """Validate structure and method name for one region override dict."""
     if not isinstance(override, dict):
-        raise ValueError(
-            f"region_configs[{region!r}] must be a dict, got {override!r}."
-        )
+        raise ValueError(f"region_configs[{region!r}] must be a dict, got {override!r}.")
     allowed_keys = {"method", *_VALID_DENOISE_METHODS}
     extra_keys = set(override) - allowed_keys
     if extra_keys:
         raise ValueError(
-            f"Unknown keys {sorted(extra_keys)} in region_configs[{region!r}]. "
-            f"Allowed: {sorted(allowed_keys)}."
+            f"Unknown keys {sorted(extra_keys)} in region_configs[{region!r}]. Allowed: {sorted(allowed_keys)}."
         )
     if "method" in override:
         method = str(override["method"]).lower()
         if method not in _VALID_DENOISE_METHODS:
             raise ValueError(
-                f"Invalid method={override['method']!r} for region "
-                f"{region!r}; choose one of {_VALID_DENOISE_METHODS}."
+                f"Invalid method={override['method']!r} for region {region!r}; choose one of {_VALID_DENOISE_METHODS}."
             )
     for sub_method in _VALID_DENOISE_METHODS:
         if sub_method in override and not isinstance(override[sub_method], dict):
             raise ValueError(
-                f"region_configs[{region!r}][{sub_method!r}] must be a dict, "
-                f"got {override[sub_method]!r}."
+                f"region_configs[{region!r}][{sub_method!r}] must be a dict, got {override[sub_method]!r}."
             )
 
 
 class DenoiseConfig(BaseModel):
     """Regional de-noising execution configuration."""
 
-    apply_denoise: bool = False
+    apply_denoise: bool | None = None
     method: Literal["savgol", "wavelet", "fourier", "gp"] = "savgol"
     regions: list[str] = Field(default_factory=lambda: ["Cl2p", "Ti2p"])
     apply_to: Literal["both", "source", "target"] = "both"
@@ -252,12 +244,12 @@ class DenoiseConfig(BaseModel):
 
     @field_validator("apply_denoise", mode="before")
     @classmethod
-    def validate_strict_apply_denoise(cls, val: Any) -> bool:
-        """Require explicit boolean for apply_denoise."""
+    def validate_strict_apply_denoise(cls, val: Any) -> bool | None:
+        """Require None or explicit boolean for apply_denoise."""
+        if val is None:
+            return None
         if not isinstance(val, bool):
-            raise ValueError(
-                f"apply_denoise must be a boolean, got {val!r}."
-            )
+            raise ValueError(f"apply_denoise must be None or a boolean, got {val!r}.")
         return val
 
     @field_validator("region_configs")

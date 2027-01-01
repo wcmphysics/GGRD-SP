@@ -1,12 +1,14 @@
 """Shared neural network layers, padding, and validation utilities."""
 
+import copy
 import math
 import warnings
-from typing import Any
+from typing import Any, Self
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.nn.utils.fusion import fuse_conv_bn_eval
 
 from models.film import FiLMGenerator, compute_film_l2_reg
 
@@ -46,11 +48,7 @@ class SafeBatchNorm1d(nn.BatchNorm1d):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Apply batch normalization with single-element fallback."""
-        if (
-            self.training
-            and (x.size(0) * x.size(-1) <= 1)
-            and self.running_mean is not None
-        ):
+        if self.training and (x.size(0) * x.size(-1) <= 1) and self.running_mean is not None:
             return F.batch_norm(
                 x,
                 self.running_mean,
@@ -79,9 +77,7 @@ def _extract_and_clamp_shortcut_gain(
         UserWarning,
         stacklevel=3,
     )
-    return torch.where(
-        gamma_out >= 0.0, gamma_out, F.softplus(gamma_out)
-    )
+    return torch.where(gamma_out >= 0.0, gamma_out, F.softplus(gamma_out))
 
 
 class BaseSpectralModel1D(nn.Module):
@@ -107,18 +103,16 @@ class BaseSpectralModel1D(nn.Module):
             self.shortcut_film_gen: FiLMGenerator | None = None
             return
         if not getattr(self, "shortcut", True):
-            raise ValueError(
-                f"{type(self).__name__} with film_shortcut=True requires "
-                "shortcut=True."
-            )
+            raise ValueError(f"{type(self).__name__} with film_shortcut=True requires shortcut=True.")
         if not getattr(self, "use_film", False):
-            raise ValueError(
-                f"{type(self).__name__} with film_shortcut=True requires "
-                "use_film=True."
-            )
+            raise ValueError(f"{type(self).__name__} with film_shortcut=True requires use_film=True.")
         if not self.film_internal_layers:
             self.film_gen = None
-        self.shortcut_film_gen = FiLMGenerator([1], config=cfg)
+        self.shortcut_film_gen = FiLMGenerator(
+            [1],
+            config=cfg,
+            scale_only=bool(getattr(self, "_film_scale_only", False)),
+        )
 
     def _apply_shortcut(
         self,
@@ -148,9 +142,7 @@ class BaseSpectralModel1D(nn.Module):
             eff_cond = cond
 
         shortcut_mods = shortcut_gen(eff_cond)
-        gamma_out = _extract_and_clamp_shortcut_gain(
-            shortcut_mods, type(self).__name__
-        )
+        gamma_out = _extract_and_clamp_shortcut_gain(shortcut_mods, type(self).__name__)
         return (gamma_out.unsqueeze(-1) * x) + delta
 
     def validate_input(self, x: torch.Tensor, name: str | None = None) -> None:
@@ -169,6 +161,37 @@ class BaseSpectralModel1D(nn.Module):
         """Alias for get_l2_regularization."""
         return compute_conv1d_l2_reg(self)
 
+    def fuse_for_eval(self) -> Self:
+        """Return an eval-mode copy with sequential Conv1d+BatchNorm fused."""
+        fused = copy.deepcopy(self)
+        fused.eval()
+        _fuse_conv_bn_pairs_in_place(fused)
+        return fused
+
+
+def fuse_conv_bn_module(conv_module: nn.Module, bn_module: nn.Module) -> tuple[nn.Module, nn.Module]:
+    """Fuse a bare or (pad, Conv1d) Sequential with BatchNorm1d."""
+    if not isinstance(bn_module, nn.BatchNorm1d):
+        return conv_module, bn_module
+    if isinstance(conv_module, nn.Conv1d):
+        return fuse_conv_bn_eval(conv_module, bn_module), nn.Identity()
+    if isinstance(conv_module, nn.Sequential) and len(conv_module) == 2 and isinstance(conv_module[1], nn.Conv1d):
+        conv_module[1] = fuse_conv_bn_eval(conv_module[1], bn_module)
+        return conv_module, nn.Identity()
+    return conv_module, bn_module
+
+
+def _fuse_conv_bn_pairs_in_place(module: nn.Module) -> None:
+    """Recursively fuse adjacent (Conv1d, BatchNorm1d) pairs in nn.Sequential."""
+    for child in module.children():
+        _fuse_conv_bn_pairs_in_place(child)
+        if not isinstance(child, nn.Sequential) or len(child) < 2:
+            continue
+        for idx in range(len(child) - 1):
+            fused_conv, fused_bn = fuse_conv_bn_module(child[idx], child[idx + 1])
+            child[idx] = fused_conv
+            child[idx + 1] = fused_bn
+
 
 def validate_positive_int(val: Any, name: str, min_val: int = 1) -> int:
     """Validate that a value is an integer (not bool) >= min_val."""
@@ -177,16 +200,12 @@ def validate_positive_int(val: Any, name: str, min_val: int = 1) -> int:
     return val
 
 
-def validate_odd_kernel_size(
-    val: Any, max_allowed: int | None = None
-) -> int:
+def validate_odd_kernel_size(val: Any, max_allowed: int | None = None) -> int:
     """Validate that kernel_size is a positive odd integer within bounds."""
     if isinstance(val, bool) or not isinstance(val, int) or val <= 0 or val % 2 == 0:
         raise ValueError(f"kernel_size must be a positive odd integer, got {val!r}")
     if max_allowed is not None and val > max_allowed:
-        raise ValueError(
-            f"kernel_size ({val}) cannot be larger than window_size / n_points ({max_allowed})."
-        )
+        raise ValueError(f"kernel_size ({val}) cannot be larger than window_size / n_points ({max_allowed}).")
     return val
 
 
@@ -203,18 +222,12 @@ def validate_common_model_config(
     return min(n_points, explicit_ws) if explicit_ws is not None else n_points
 
 
-def validate_3d_spectrum_tensor(
-    x: torch.Tensor, name: str | None = None
-) -> None:
+def validate_3d_spectrum_tensor(x: torch.Tensor, name: str | None = None) -> None:
     """Ensure input tensor has shape (batch_size, 1, seq_len)."""
     if x.dim() != 3 or x.size(1) != 1:
         if name is not None:
-            raise ValueError(
-                f"{name} must have shape (batch, 1, seq_len), got {tuple(x.shape)}"
-            )
-        raise ValueError(
-            f"Expected 3D tensor of shape (batch, 1, seq_len), got shape {tuple(x.shape)}"
-        )
+            raise ValueError(f"{name} must have shape (batch, 1, seq_len), got {tuple(x.shape)}")
+        raise ValueError(f"Expected 3D tensor of shape (batch, 1, seq_len), got shape {tuple(x.shape)}")
 
 
 def build_conv1d_layer(
@@ -233,9 +246,7 @@ def build_conv1d_layer(
     if pad > 0 and padding_mode == "reflect":
         return nn.Sequential(
             SafeReflectionPad1d(pad),
-            nn.Conv1d(
-                in_channels, out_channels, kernel_size, dilation=dilation, bias=bias
-            ),
+            nn.Conv1d(in_channels, out_channels, kernel_size, dilation=dilation, bias=bias),
         )
     return nn.Conv1d(
         in_channels,
@@ -263,14 +274,10 @@ def _get_cached_conv1d_weights(module: nn.Module) -> tuple[torch.Tensor, ...]:
         )
         return trainable
 
-    all_weights = tuple(
-        m.weight for m in module.modules() if isinstance(m, nn.Conv1d)
-    )
+    all_weights = tuple(m.weight for m in module.modules() if isinstance(m, nn.Conv1d))
     grad_flags = tuple(w.requires_grad for w in all_weights)
     trainable = tuple(w for w in all_weights if w.requires_grad)
-    object.__setattr__(
-        module, "_cached_conv1d_l2_state", (all_weights, grad_flags, trainable)
-    )
+    object.__setattr__(module, "_cached_conv1d_l2_state", (all_weights, grad_flags, trainable))
     return trainable
 
 
@@ -278,17 +285,13 @@ def compute_conv1d_l2_reg(module: nn.Module) -> torch.Tensor:
     """Compute sum of squared Conv1d weights for L2 regularization."""
     weights = _get_cached_conv1d_weights(module)
     if not weights:
-        device = next(
-            (p.device for p in module.parameters()), torch.device("cpu")
-        )
+        device = next((p.device for p in module.parameters()), torch.device("cpu"))
         return torch.tensor(0.0, device=device)
     norms = torch._foreach_norm(weights)
     return torch.stack([n * n for n in norms]).sum()
 
 
-def resolve_optional_bool(
-    cfg: dict[str, Any], key: str, default: bool
-) -> bool:
+def resolve_optional_bool(cfg: dict[str, Any], key: str, default: bool) -> bool:
     """Resolve an optional boolean config key, falling back when None."""
     val = cfg.get(key)
     if val is None:
@@ -311,14 +314,10 @@ def validate_positive_finite_float(val: Any, name: str) -> float:
 def validate_non_negative_finite_float(val: Any, name: str) -> float:
     """Validate that a value is a finite non-negative float (not bool)."""
     if isinstance(val, bool) or not isinstance(val, (int, float)):
-        raise ValueError(
-            f"{name} must be a finite float >= 0.0, got {val!r}."
-        )
+        raise ValueError(f"{name} must be a finite float >= 0.0, got {val!r}.")
     num = float(val)
     if not math.isfinite(num) or num < 0.0:
-        raise ValueError(
-            f"{name} must be a finite float >= 0.0, got {val!r}."
-        )
+        raise ValueError(f"{name} must be a finite float >= 0.0, got {val!r}.")
     return num
 
 
@@ -336,9 +335,7 @@ def validate_and_format_energy(
             f"({x.shape[0]}, {x.shape[-1]}) or ({x.shape[0]}, 1, {x.shape[-1]})."
         )
     if not isinstance(energy, torch.Tensor):
-        raise TypeError(
-            f"energy must be a torch.Tensor, got {type(energy).__name__}."
-        )
+        raise TypeError(f"energy must be a torch.Tensor, got {type(energy).__name__}.")
     b_size, _, seq_len = x.shape
     if energy.dim() == 2 and energy.shape == (b_size, seq_len):
         e_2d = energy
@@ -346,8 +343,7 @@ def validate_and_format_energy(
         e_2d = energy.squeeze(1)
     else:
         raise ValueError(
-            f"energy must have shape ({b_size}, {seq_len}) or "
-            f"({b_size}, 1, {seq_len}), got {tuple(energy.shape)}."
+            f"energy must have shape ({b_size}, {seq_len}) or ({b_size}, 1, {seq_len}), got {tuple(energy.shape)}."
         )
     e_2d = e_2d.to(device=x.device, dtype=x.dtype)
     if not torch.isfinite(e_2d).all():
@@ -411,12 +407,8 @@ def prepare_energy_stem_input(
     """Return (B, 3, L) coordinate stem when enabled, else 1-channel x."""
     if not use_energy_input_channels:
         return x
-    e_2d = validate_and_format_energy(
-        energy, x, model_name, "use_energy_input_channels=True"
-    )
-    return build_energy_stem_input(
-        x, e_2d, energy_scale_ev, halo_bounds=halo_bounds
-    )
+    e_2d = validate_and_format_energy(energy, x, model_name, "use_energy_input_channels=True")
+    return build_energy_stem_input(x, e_2d, energy_scale_ev, halo_bounds=halo_bounds)
 
 
 def resolve_model_device(
@@ -432,10 +424,7 @@ def resolve_model_device(
         raw_dev = next((p.device for p in model.parameters()), "cpu")
     device = torch.device(raw_dev or "cpu")
     if enforce_cpu and device.type != "cpu":
-        raise ValueError(
-            f"{context_label} device {str(device)!r} is unsupported; "
-            "expected a CPU device."
-        )
+        raise ValueError(f"{context_label} device {str(device)!r} is unsupported; expected a CPU device.")
     return device
 
 
@@ -467,4 +456,3 @@ def forward_spectral_model(
     if cond is not None or kwargs:
         return model(x, cond=cond, **kwargs)
     return model(x)
-

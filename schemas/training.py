@@ -5,6 +5,28 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from schemas.arch_configs import (
+    ASPPArchConfig,
+    ASPPSearchSpaceConfig,
+    ASPPTransformerArchConfig,
+    ASPPTransformerSearchSpaceConfig,
+    BasisMLPArchConfig,
+    BasisMLPSearchSpaceConfig,
+    FPNArchConfig,
+    FPNSearchSpaceConfig,
+    Homo1DArchConfig,
+    Homo1DSearchSpaceConfig,
+    InceptionArchConfig,
+    InceptionSearchSpaceConfig,
+    MLPArchConfig,
+    MLPSearchSpaceConfig,
+    ResNetArchConfig,
+    ResNetSearchSpaceConfig,
+    TCNArchConfig,
+    TCNSearchSpaceConfig,
+    UNetArchConfig,
+    UNetSearchSpaceConfig,
+)
 from schemas.common import validate_strict_optional_seed
 from schemas.data import SplittingConfig
 from schemas.reporting import MetricsReportConfig
@@ -43,14 +65,10 @@ class CostConfig(BaseModel):
     def validate_film_l2_weight(cls, val: Any) -> float:
         """Reject booleans, non-numeric, non-finite, and negative weights."""
         if isinstance(val, bool) or not isinstance(val, (int, float)):
-            raise ValueError(
-                f"cost.film_l2_weight must be a finite float >= 0, got {val!r}."
-            )
+            raise ValueError(f"cost.film_l2_weight must be a finite float >= 0, got {val!r}.")
         weight = float(val)
         if not math.isfinite(weight) or weight < 0.0:
-            raise ValueError(
-                f"cost.film_l2_weight must be a finite float >= 0, got {val!r}."
-            )
+            raise ValueError(f"cost.film_l2_weight must be a finite float >= 0, got {val!r}.")
         return weight
 
 
@@ -91,9 +109,7 @@ class FiLMConfig(BaseModel):
     def validate_num_hidden_layers(cls, val: Any) -> int:
         """Reject booleans and non-integers for FiLM MLP depth."""
         if isinstance(val, bool) or not isinstance(val, int):
-            raise ValueError(
-                f"film.num_hidden_layers must be an integer >= 1, got {val!r}."
-            )
+            raise ValueError(f"film.num_hidden_layers must be an integer >= 1, got {val!r}.")
         return val
 
     @field_validator(
@@ -108,16 +124,10 @@ class FiLMConfig(BaseModel):
     def validate_die_position_scales(cls, val: Any, info: Any) -> float:
         """Reject booleans, non-numeric, and non-finite wafer scale values."""
         if isinstance(val, bool) or not isinstance(val, (int, float)):
-            raise ValueError(
-                f"film.{info.field_name} must be a finite float > 0, "
-                f"got {val!r}."
-            )
+            raise ValueError(f"film.{info.field_name} must be a finite float > 0, got {val!r}.")
         scale = float(val)
         if not math.isfinite(scale):
-            raise ValueError(
-                f"film.{info.field_name} must be a finite float > 0, "
-                f"got {val!r}."
-            )
+            raise ValueError(f"film.{info.field_name} must be a finite float > 0, got {val!r}.")
         return scale
 
     @field_validator("die_z_offset_mm", mode="before")
@@ -125,31 +135,23 @@ class FiLMConfig(BaseModel):
     def validate_die_z_offset_mm(cls, val: Any) -> float:
         """Reject booleans, non-numeric, and non-finite die_z offset values."""
         if isinstance(val, bool) or not isinstance(val, (int, float)):
-            raise ValueError(
-                f"film.die_z_offset_mm must be a finite float, got {val!r}."
-            )
+            raise ValueError(f"film.die_z_offset_mm must be a finite float, got {val!r}.")
         offset = float(val)
         if not math.isfinite(offset):
-            raise ValueError(
-                f"film.die_z_offset_mm must be a finite float, got {val!r}."
-            )
+            raise ValueError(f"film.die_z_offset_mm must be a finite float, got {val!r}.")
         return offset
 
 
 def _ensure_non_empty_unique(name: str, values: Any) -> list[Any]:
     """Require a non-empty list without duplicate entries."""
     if not isinstance(values, list):
-        raise ValueError(
-            f"search_space['{name}'] must be a list, got {values!r}."
-        )
+        raise ValueError(f"search_space['{name}'] must be a list, got {values!r}.")
     if not values:
         raise ValueError(f"search_space['{name}'] must not be empty.")
     seen: list[Any] = []
     for item in values:
         if item in seen:
-            raise ValueError(
-                f"search_space['{name}'] contains duplicate value {item!r}."
-            )
+            raise ValueError(f"search_space['{name}'] contains duplicate value {item!r}.")
         seen.append(item)
     return values
 
@@ -159,9 +161,7 @@ def _is_strict_int(val: Any) -> bool:
     return isinstance(val, int) and not isinstance(val, bool)
 
 
-def _format_int_bounds_desc(
-    min_value: int, max_value: int | None, odd_only: bool
-) -> str:
+def _format_int_bounds_desc(min_value: int, max_value: int | None, odd_only: bool) -> str:
     """Format expected integer range description for validation errors."""
     if odd_only:
         return f"odd integers >= {min_value}"
@@ -170,9 +170,7 @@ def _format_int_bounds_desc(
     return f"integers >= {min_value}"
 
 
-def _is_valid_int_item(
-    item: Any, min_value: int, max_value: int | None, odd_only: bool
-) -> bool:
+def _is_valid_int_item(item: Any, min_value: int, max_value: int | None, odd_only: bool) -> bool:
     """Return True if candidate satisfies strict integer bounds and parity."""
     if not _is_strict_int(item) or item < min_value:
         return False
@@ -196,25 +194,17 @@ def _validate_int_candidates(
     for item in items:
         if not _is_valid_int_item(item, min_value, max_value, odd_only):
             desc = _format_int_bounds_desc(min_value, max_value, odd_only)
-            raise ValueError(
-                f"search_space['{name}'] requires {desc}, got {val!r}."
-            )
+            raise ValueError(f"search_space['{name}'] requires {desc}, got {val!r}.")
     return items
 
 
-def _is_valid_float_item(
-    item: Any, min_value: float, max_value: float | None, strict_min: bool
-) -> bool:
+def _is_valid_float_item(item: Any, min_value: float, max_value: float | None, strict_min: bool) -> bool:
     """Return True if candidate is a finite non-bool float within bounds."""
     if isinstance(item, bool) or not isinstance(item, (int, float)):
         return False
     fv = float(item)
     above_min = fv > min_value if strict_min else fv >= min_value
-    return (
-        math.isfinite(fv)
-        and above_min
-        and (max_value is None or fv <= max_value)
-    )
+    return math.isfinite(fv) and above_min and (max_value is None or fv <= max_value)
 
 
 def _validate_float_candidates(
@@ -231,15 +221,11 @@ def _validate_float_candidates(
     items = _ensure_non_empty_unique(name, val)
     for item in items:
         if not _is_valid_float_item(item, min_value, max_value, strict_min):
-            raise ValueError(
-                f"search_space['{name}'] contains invalid float: {val!r}."
-            )
+            raise ValueError(f"search_space['{name}'] contains invalid float: {val!r}.")
     return [float(item) for item in items]
 
 
-def _is_valid_int_sequence(
-    seq: Any, *, odd_only: bool, exact_len: int | None
-) -> bool:
+def _is_valid_int_sequence(seq: Any, *, odd_only: bool, exact_len: int | None) -> bool:
     """Return True if seq is a non-empty list of valid strict positive ints."""
     if not isinstance(seq, list) or not seq:
         return False
@@ -260,12 +246,8 @@ def _validate_nested_int_candidates(
         return None
     seqs = _ensure_non_empty_unique(name, val)
     for seq in seqs:
-        if not _is_valid_int_sequence(
-            seq, odd_only=odd_only, exact_len=exact_len
-        ):
-            raise ValueError(
-                f"search_space['{name}'] has invalid sequence entry: {val!r}."
-            )
+        if not _is_valid_int_sequence(seq, odd_only=odd_only, exact_len=exact_len):
+            raise ValueError(f"search_space['{name}'] has invalid sequence entry: {val!r}.")
     return seqs
 
 
@@ -307,7 +289,18 @@ _BOOL_SEARCH_FIELDS = (
 )
 
 
-class BayesianSearchSpaceConfig(BaseModel):
+class BayesianSearchSpaceConfig(
+    BasisMLPSearchSpaceConfig,
+    MLPSearchSpaceConfig,
+    Homo1DSearchSpaceConfig,
+    ASPPTransformerSearchSpaceConfig,
+    TCNSearchSpaceConfig,
+    InceptionSearchSpaceConfig,
+    FPNSearchSpaceConfig,
+    ASPPSearchSpaceConfig,
+    UNetSearchSpaceConfig,
+    ResNetSearchSpaceConfig,
+):
     """Per-parameter candidate lists for Bayesian optimization."""
 
     learning_rate: list[float] | None = None
@@ -320,55 +313,12 @@ class BayesianSearchSpaceConfig(BaseModel):
     shortcut: list[bool] | None = None
     film_shortcut: list[bool] | None = None
     kernel_size: list[int] | None = None
-    kernel_sizes: list[list[int]] | None = None
-    depth: list[int] | None = None
-    num_layers: list[int] | None = None
-    resnet_channel: list[int] | None = None
     film_internal_layers: list[bool] | None = None
-    unet_channel: list[int] | None = None
-    aspp_backbone_channel: list[int] | None = None
-    aspp_channel: list[int] | None = None
-    multi_grid: list[list[int]] | None = None
-    aspp_rates: list[list[int]] | None = None
-    fpn_base_channel: list[int] | None = None
-    fpn_pyramid_channel: list[int] | None = None
-    inception_channel: list[int] | None = None
-    bottleneck_channels: list[int] | None = None
-    num_blocks: list[int] | None = None
-    modules_per_block: list[int] | None = None
-    use_bottleneck: list[bool] | None = None
-    tcn_channel: list[int] | None = None
-    dilations: list[list[int]] | None = None
-    fov_transformer_layers: list[int] | None = None
-    energy_transformer_layers: list[int] | None = None
-    transformer_heads: list[int] | None = None
-    transformer_feedforward_multiplier: list[int] | None = None
-    transformer_dropout: list[float] | None = None
-    use_channel_attention: list[bool] | None = None
-    channel_attention_reduction: list[int] | None = None
-    energy_curve_mode: list[Literal["chebyshev", "mlp"]] | None = None
-    shift_polynomial_degree: list[int] | None = None
-    gain_polynomial_degree: list[int] | None = None
-    energy_mlp_hidden_dim: list[int] | None = None
-    max_shift_ev: list[float] | None = None
-    resolution_kernel_points: list[int] | None = None
-    resolution_span_ev: list[float] | None = None
-    use_inelastic_tail: list[bool] | None = None
-    micro_refinement_type: list[Literal["none", "cnn", "unet"]] | None = None
-    micro_refinement_channels: list[int] | None = None
-    micro_refinement_layers: list[int] | None = None
-    micro_refinement_depth: list[int] | None = None
-    micro_refinement_kernel_size: list[int] | None = None
-    mlp_hidden_dim: list[int] | None = None
-    mlp_num_layers: list[int] | None = None
-    basis_modes: list[int] | None = None
     model_config = ConfigDict(extra="forbid")
 
     @field_validator(*_POS_INT_SEARCH_FIELDS, mode="before")
     @classmethod
-    def validate_positive_int_lists(
-        cls, val: Any, info: Any
-    ) -> list[int] | None:
+    def validate_positive_int_lists(cls, val: Any, info: Any) -> list[int] | None:
         """Ensure positive integer candidate lists (>= 1)."""
         return _validate_int_candidates(info.field_name, val, min_value=1)
 
@@ -380,25 +330,17 @@ class BayesianSearchSpaceConfig(BaseModel):
         mode="before",
     )
     @classmethod
-    def validate_bounded_min_int_lists(
-        cls, val: Any, info: Any
-    ) -> list[int] | None:
+    def validate_bounded_min_int_lists(cls, val: Any, info: Any) -> list[int] | None:
         """Ensure window_size (>= 3) and layer counts (>= 2)."""
         min_v = 3 if info.field_name == "window_size" else 2
         return _validate_int_candidates(info.field_name, val, min_value=min_v)
 
-    @field_validator(
-        "shift_polynomial_degree", "gain_polynomial_degree", mode="before"
-    )
+    @field_validator("shift_polynomial_degree", "gain_polynomial_degree", mode="before")
     @classmethod
-    def validate_polynomial_degree_lists(
-        cls, val: Any, info: Any
-    ) -> list[int] | None:
+    def validate_polynomial_degree_lists(cls, val: Any, info: Any) -> list[int] | None:
         """Ensure polynomial degree candidates fall within [0, max_deg]."""
         max_deg = 8 if info.field_name == "shift_polynomial_degree" else 12
-        return _validate_int_candidates(
-            info.field_name, val, min_value=0, max_value=max_deg
-        )
+        return _validate_int_candidates(info.field_name, val, min_value=0, max_value=max_deg)
 
     @field_validator(
         "kernel_size",
@@ -407,75 +349,44 @@ class BayesianSearchSpaceConfig(BaseModel):
         mode="before",
     )
     @classmethod
-    def validate_odd_kernel_lists(
-        cls, val: Any, info: Any
-    ) -> list[int] | None:
+    def validate_odd_kernel_lists(cls, val: Any, info: Any) -> list[int] | None:
         """Ensure kernel/stencil point candidates are positive odd integers."""
         min_odd = 1 if info.field_name == "kernel_size" else 3
-        return _validate_int_candidates(
-            info.field_name, val, min_value=min_odd, odd_only=True
-        )
+        return _validate_int_candidates(info.field_name, val, min_value=min_odd, odd_only=True)
 
-    @field_validator(
-        "learning_rate", "max_shift_ev", "resolution_span_ev", mode="before"
-    )
+    @field_validator("learning_rate", "max_shift_ev", "resolution_span_ev", mode="before")
     @classmethod
-    def validate_positive_float_lists(
-        cls, val: Any, info: Any
-    ) -> list[float] | None:
+    def validate_positive_float_lists(cls, val: Any, info: Any) -> list[float] | None:
         """Ensure strictly positive finite float candidates."""
-        return _validate_float_candidates(
-            info.field_name, val, min_value=0.0, strict_min=True
-        )
+        return _validate_float_candidates(info.field_name, val, min_value=0.0, strict_min=True)
 
-    @field_validator(
-        "l2_weight", "dropout", "transformer_dropout", mode="before"
-    )
+    @field_validator("l2_weight", "dropout", "transformer_dropout", mode="before")
     @classmethod
-    def validate_nonneg_float_lists(
-        cls, val: Any, info: Any
-    ) -> list[float] | None:
+    def validate_nonneg_float_lists(cls, val: Any, info: Any) -> list[float] | None:
         """Ensure non-negative float candidates (bounded <= 1.0 for dropout)."""
         max_v = None if info.field_name == "l2_weight" else 1.0
-        return _validate_float_candidates(
-            info.field_name, val, min_value=0.0, max_value=max_v
-        )
+        return _validate_float_candidates(info.field_name, val, min_value=0.0, max_value=max_v)
 
     @field_validator(*_BOOL_SEARCH_FIELDS, mode="before")
     @classmethod
-    def validate_bool_choice_lists(
-        cls, val: Any, info: Any
-    ) -> list[bool] | None:
+    def validate_bool_choice_lists(cls, val: Any, info: Any) -> list[bool] | None:
         """Ensure boolean candidate lists contain strict non-duplicate bools."""
         if val is None:
             return None
         items = _ensure_non_empty_unique(info.field_name, val)
         if not all(isinstance(x, bool) for x in items):
-            raise ValueError(
-                f"search_space['{info.field_name}'] requires booleans, "
-                f"got {val!r}."
-            )
+            raise ValueError(f"search_space['{info.field_name}'] requires booleans, got {val!r}.")
         return items
 
     @field_validator("energy_curve_mode", "micro_refinement_type")
     @classmethod
-    def validate_enum_choice_lists(
-        cls, val: list[Any] | None, info: Any
-    ) -> list[Any] | None:
+    def validate_enum_choice_lists(cls, val: list[Any] | None, info: Any) -> list[Any] | None:
         """Ensure enum candidate lists are non-empty and unique."""
-        return (
-            None
-            if val is None
-            else _ensure_non_empty_unique(info.field_name, val)
-        )
+        return None if val is None else _ensure_non_empty_unique(info.field_name, val)
 
-    @field_validator(
-        "kernel_sizes", "multi_grid", "dilations", "aspp_rates", mode="before"
-    )
+    @field_validator("kernel_sizes", "multi_grid", "dilations", "aspp_rates", mode="before")
     @classmethod
-    def validate_nested_int_lists(
-        cls, val: Any, info: Any
-    ) -> list[list[int]] | None:
+    def validate_nested_int_lists(cls, val: Any, info: Any) -> list[list[int]] | None:
         """Ensure nested sequence candidates have valid lengths and parity."""
         return _validate_nested_int_candidates(
             info.field_name,
@@ -496,9 +407,7 @@ class BayesianOptConfig(BaseModel):
     seed: int | None = Field(None, ge=0)
     verbose: bool = True
     output_directory: str = "output"
-    search_space: BayesianSearchSpaceConfig = Field(
-        default_factory=BayesianSearchSpaceConfig
-    )
+    search_space: BayesianSearchSpaceConfig = Field(default_factory=BayesianSearchSpaceConfig)
     model_config = ConfigDict(extra="allow")
 
     @field_validator("seed", mode="before")
@@ -508,7 +417,18 @@ class BayesianOptConfig(BaseModel):
         return validate_strict_optional_seed(val, "bayesian_opt.seed")
 
 
-class TrainConfig(BaseModel):
+class TrainConfig(
+    BasisMLPArchConfig,
+    MLPArchConfig,
+    Homo1DArchConfig,
+    ASPPTransformerArchConfig,
+    TCNArchConfig,
+    InceptionArchConfig,
+    FPNArchConfig,
+    ASPPArchConfig,
+    UNetArchConfig,
+    ResNetArchConfig,
+):
     """Deep neural network training hyperparameters."""
 
     epochs: int = Field(100, gt=0)
@@ -516,73 +436,22 @@ class TrainConfig(BaseModel):
     sw_patch_cache_max_mb: float = Field(512.0, gt=0.0)
     learning_rate: float = Field(0.0001, gt=0.0)
     min_learning_rate: float = Field(1e-6, gt=0.0)
-    depth: int = Field(3, gt=0)
     kernel_size: int = Field(9, gt=0)
     use_learning_rate_scheduler: bool = True
     learning_rate_reduce_factor: float = Field(0.9, gt=0.0, lt=1.0)
     learning_rate_scheduler_patience: int = Field(10, ge=1)
     early_stopping_patience: int = Field(20, ge=1)
     verbose: bool = True
-    resnet_channel: int = Field(32, gt=0)
-    unet_channel: int = Field(16, gt=0)
     shortcut: bool = True
     film_shortcut: bool = False
     use_film: bool = False
-    aspp_backbone_channel: int = Field(32, gt=0)
-    aspp_channel: int = Field(32, gt=0)
-    multi_grid: list[int] = Field(default_factory=lambda: [1, 2, 4])
-    aspp_rates: list[int] = Field(default_factory=lambda: [2, 4, 6])
     activation: str = "relu"
     dropout: float = Field(0.0, ge=0.0, le=1.0)
     use_batch_norm: bool = True
     padding_mode: str = "reflect"
     energy_scale_ev: float = Field(1000.0, gt=0.0)
-    num_layers: int = Field(3, ge=2)
     film_internal_layers: bool = True
-    inception_channel: int = Field(16, gt=0)
-    bottleneck_channels: int = Field(16, gt=0)
-    kernel_sizes: list[int] = Field(default_factory=lambda: [3, 7, 15, 31])
-    num_blocks: int = Field(3, gt=0)
-    modules_per_block: int = Field(2, gt=0)
-    use_bottleneck: bool = True
-    tcn_channel: int = Field(32, gt=0)
-    dilations: list[int] = Field(default_factory=lambda: [1, 2, 4, 8, 16])
-    fpn_base_channel: int = Field(16, gt=0)
-    fpn_pyramid_channel: int = Field(32, gt=0)
-    fov_transformer_layers: int = Field(1, gt=0)
-    energy_transformer_layers: int = Field(2, gt=0)
-    transformer_heads: int = Field(4, gt=0)
-    transformer_feedforward_multiplier: int = Field(2, gt=0)
-    transformer_dropout: float = Field(0.1, ge=0.0, le=1.0)
-    use_channel_attention: bool = False
-    channel_attention_reduction: int = Field(4, gt=0)
     use_energy_input_channels: bool | None = None
-    energy_pos_encoding_mode: Literal["rope_and_macro", "grid"] = (
-        "rope_and_macro"
-    )
-    rope_wavelength_bounds_ev: list[float] = Field(
-        default_factory=lambda: [0.2, 50.0]
-    )
-    macro_wavelength_bounds_ev: list[float] = Field(
-        default_factory=lambda: [50.0, 4000.0]
-    )
-    energy_curve_mode: Literal["chebyshev", "mlp"] = "chebyshev"
-    shift_polynomial_degree: int = Field(1, ge=0, le=8)
-    gain_polynomial_degree: int = Field(3, ge=0, le=12)
-    energy_mlp_hidden_dim: int = Field(16, gt=0)
-    max_shift_ev: float = Field(2.5, gt=0.0)
-    resolution_kernel_points: int = Field(7, ge=3)
-    resolution_span_ev: float = Field(1.2, gt=0.0)
-    use_inelastic_tail: bool = True
-    inelastic_scale_ev: float = Field(10.0, gt=0.0)
-    micro_refinement_type: Literal["none", "cnn", "unet"] = "none"
-    micro_refinement_channels: int = Field(16, gt=0)
-    micro_refinement_layers: int = Field(2, ge=2)
-    micro_refinement_depth: int = Field(2, ge=1)
-    micro_refinement_kernel_size: int = Field(5, ge=3)
-    mlp_hidden_dim: int = Field(128, gt=0)
-    mlp_num_layers: int = Field(3, ge=2)
-    basis_modes: int = Field(64, gt=0)
     window_weight_mode: Literal["uniform", "hann"] = "uniform"
     use_sliding_window_context_halo: bool = True
     seed: int | None = Field(None, ge=0)
@@ -603,37 +472,20 @@ class TrainConfig(BaseModel):
     def validate_wavelength_bounds(cls, val: Any) -> list[float]:
         """Ensure wavelength bounds are two finite floats (0 < low < high)."""
         if not isinstance(val, (list, tuple)) or len(val) != 2:
-            raise ValueError(
-                f"Wavelength bounds must contain exactly 2 floats, got {val!r}"
-            )
-        if any(
-            isinstance(v, bool) or not isinstance(v, (int, float)) for v in val
-        ):
-            raise ValueError(
-                f"Wavelength bounds must be numeric floats, got {val!r}"
-            )
+            raise ValueError(f"Wavelength bounds must contain exactly 2 floats, got {val!r}")
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in val):
+            raise ValueError(f"Wavelength bounds must be numeric floats, got {val!r}")
         low, high = float(val[0]), float(val[1])
-        if (
-            not (math.isfinite(low) and math.isfinite(high))
-            or low <= 0.0
-            or low >= high
-        ):
-            raise ValueError(
-                "Wavelength bounds must satisfy 0 < min_ev < max_ev with "
-                f"finite values, got {val!r}"
-            )
+        if not (math.isfinite(low) and math.isfinite(high)) or low <= 0.0 or low >= high:
+            raise ValueError(f"Wavelength bounds must satisfy 0 < min_ev < max_ev with finite values, got {val!r}")
         return [low, high]
 
-    @field_validator(
-        "kernel_size", "resolution_kernel_points", "micro_refinement_kernel_size"
-    )
+    @field_validator("kernel_size", "resolution_kernel_points", "micro_refinement_kernel_size")
     @classmethod
     def validate_kernel_size_odd(cls, val: int, info: Any) -> int:
         """Ensure conv/stencil kernel size is a positive odd integer."""
         if val % 2 == 0:
-            raise ValueError(
-                f"{info.field_name} must be an odd integer, got {val}"
-            )
+            raise ValueError(f"{info.field_name} must be an odd integer, got {val}")
         return val
 
     @field_validator("kernel_sizes")
@@ -644,9 +496,7 @@ class TrainConfig(BaseModel):
             raise ValueError("kernel_sizes must not be empty.")
         for k in val:
             if not isinstance(k, int) or k <= 0 or k % 2 == 0:
-                raise ValueError(
-                    f"All kernel_sizes must be positive odd integers, got {val}"
-                )
+                raise ValueError(f"All kernel_sizes must be positive odd integers, got {val}")
         return val
 
 
@@ -669,9 +519,7 @@ class PredictionConfig(BaseModel):
     """Post-training spectral inference configuration."""
 
     clamp_non_negative: bool = True
-    unseen_region_prediction_behavior: UnseenRegionPredictionBehavior = (
-        "use_source_for_prediction"
-    )
+    unseen_region_prediction_behavior: UnseenRegionPredictionBehavior = "use_source_for_prediction"
     window_weight_mode: Literal["uniform", "hann"] | None = None
     use_sliding_window_context_halo: bool | None = None
     model_config = ConfigDict(extra="allow")
@@ -701,18 +549,14 @@ class SecondStageTrainConfig(BaseModel):
     @classmethod
     def validate_strict_seed(cls, val: Any) -> int | None:
         """Reject booleans and non-integers when seed is set."""
-        return validate_strict_optional_seed(
-            val, "second_stage.train_config.seed"
-        )
+        return validate_strict_optional_seed(val, "second_stage.train_config.seed")
 
     @field_validator("kernel_size")
     @classmethod
     def validate_odd_kernel_size(cls, val: int) -> int:
         """Ensure convolution kernel size is an odd integer."""
         if val % 2 == 0:
-            raise ValueError(
-                f"second_stage.train_config.kernel_size must be odd, got {val}."
-            )
+            raise ValueError(f"second_stage.train_config.kernel_size must be odd, got {val}.")
         return val
 
     @model_validator(mode="after")
@@ -764,17 +608,11 @@ class SecondStageConfig(BaseModel):
             "seed": None,
         }
     )
-    train_config: SecondStageTrainConfig = Field(
-        default_factory=SecondStageTrainConfig
-    )
+    train_config: SecondStageTrainConfig = Field(default_factory=SecondStageTrainConfig)
     film: FiLMConfig = Field(default_factory=_default_second_stage_film)
-    cost: CostConfig = Field(
-        default_factory=lambda: CostConfig(l2_weight=1e-5)
-    )
+    cost: CostConfig = Field(default_factory=lambda: CostConfig(l2_weight=1e-5))
     prediction: PredictionConfig = Field(default_factory=PredictionConfig)
-    metrics_report: MetricsReportConfig = Field(
-        default_factory=_default_second_stage_metrics_report
-    )
+    metrics_report: MetricsReportConfig = Field(default_factory=_default_second_stage_metrics_report)
     model_config = ConfigDict(extra="allow")
 
     @model_validator(mode="after")

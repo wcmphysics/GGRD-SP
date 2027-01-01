@@ -24,7 +24,7 @@ from models.film import FiLMGenerator
 from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
-    SafeReflectionPad1d,
+    build_conv1d_layer,
     validate_3d_spectrum_tensor,
     validate_common_model_config,
     validate_odd_kernel_size,
@@ -54,53 +54,32 @@ class TCNResidualBlock1D(nn.Module):
         self.dilation = validate_positive_int(dilation, "dilation")
         self.use_batch_norm = bool(config.get("use_batch_norm", True))
         self.dropout = float(config.get("dropout", 0.0))
+        self.padding_mode = str(config.get("padding_mode", "reflect"))
         act_name = str(config.get("activation", "relu")).lower()
 
-        pad = (self.kernel_size - 1) * self.dilation // 2
+        # First dilated convolution branch with configured padding mode.
+        self.conv1 = build_conv1d_layer(
+            (self.in_channels, self.out_channels),
+            kernel_size=self.kernel_size,
+            dilation=self.dilation,
+            padding_mode=self.padding_mode,
+        )
+        self.norm1: nn.Module | None = SafeBatchNorm1d(self.out_channels) if self.use_batch_norm else None
+        self.act1: nn.Module = nn.LeakyReLU(0.2, inplace=True) if act_name == "leaky_relu" else nn.ReLU(inplace=True)
+        self.drop1: nn.Module | None = nn.Dropout(self.dropout) if self.dropout > 0.0 else None
 
-        # First dilated convolution branch with symmetric reflection padding.
-        self.conv1 = nn.Sequential(
-            SafeReflectionPad1d(pad),
-            nn.Conv1d(
-                self.in_channels,
-                self.out_channels,
-                kernel_size=self.kernel_size,
-                dilation=self.dilation,
-            ),
+        # Second dilated convolution branch with configured padding mode.
+        self.conv2 = build_conv1d_layer(
+            (self.out_channels, self.out_channels),
+            kernel_size=self.kernel_size,
+            dilation=self.dilation,
+            padding_mode=self.padding_mode,
         )
-        self.norm1: nn.Module | None = (
-            SafeBatchNorm1d(self.out_channels) if self.use_batch_norm else None
+        self.norm2: nn.Module | None = SafeBatchNorm1d(self.out_channels) if self.use_batch_norm else None
+        self.post_act: nn.Module = (
+            nn.LeakyReLU(0.2, inplace=True) if act_name == "leaky_relu" else nn.ReLU(inplace=True)
         )
-        self.act1: nn.Module = (
-            nn.LeakyReLU(0.2, inplace=True)
-            if act_name == "leaky_relu"
-            else nn.ReLU(inplace=True)
-        )
-        self.drop1: nn.Module | None = (
-            nn.Dropout(self.dropout) if self.dropout > 0.0 else None
-        )
-
-        # Second dilated convolution branch with symmetric reflection padding.
-        self.conv2 = nn.Sequential(
-            SafeReflectionPad1d(pad),
-            nn.Conv1d(
-                self.out_channels,
-                self.out_channels,
-                kernel_size=self.kernel_size,
-                dilation=self.dilation,
-            ),
-        )
-        self.norm2: nn.Module | None = (
-            SafeBatchNorm1d(self.out_channels) if self.use_batch_norm else None
-        )
-        self.act2: nn.Module = (
-            nn.LeakyReLU(0.2, inplace=True)
-            if act_name == "leaky_relu"
-            else nn.ReLU(inplace=True)
-        )
-        self.drop2: nn.Module | None = (
-            nn.Dropout(self.dropout) if self.dropout > 0.0 else None
-        )
+        self.drop2: nn.Module | None = nn.Dropout(self.dropout) if self.dropout > 0.0 else None
 
         # Shortcut projection matching channel dimensions.
         if self.in_channels != self.out_channels:
@@ -130,11 +109,10 @@ class TCNResidualBlock1D(nn.Module):
         h = self.conv2(h)
         if self.norm2 is not None:
             h = self.norm2(h)
-        h = self.act2(h)
         if self.drop2 is not None:
             h = self.drop2(h)
 
-        return self.act2(h + self.shortcut(x))
+        return self.post_act(h + self.shortcut(x))
 
 
 class TCN1D(BaseSpectralModel1D):
@@ -159,15 +137,9 @@ class TCN1D(BaseSpectralModel1D):
 
         self.n_points = int(n_points)
         max_allowed_k = validate_common_model_config(cfg, self.n_points)
-        self.kernel_size = validate_odd_kernel_size(
-            cfg.get("kernel_size", 5), max_allowed=max_allowed_k
-        )
-        self.tcn_channel = validate_positive_int(
-            cfg.get("tcn_channel", 32), "tcn_channel"
-        )
-        raw_dilations: Sequence[int] = cfg.get(
-            "dilations", (1, 2, 4, 8, 16)
-        )
+        self.kernel_size = validate_odd_kernel_size(cfg.get("kernel_size", 5), max_allowed=max_allowed_k)
+        self.tcn_channel = validate_positive_int(cfg.get("tcn_channel", 32), "tcn_channel")
+        raw_dilations: Sequence[int] = cfg.get("dilations", (1, 2, 4, 8, 16))
         self.dilations = [validate_positive_int(d, "dilation") for d in raw_dilations]
         self.shortcut = bool(cfg.get("shortcut", True))
         self.use_film = bool(cfg.get("use_film", False))
@@ -187,11 +159,7 @@ class TCN1D(BaseSpectralModel1D):
             self.blocks.append(block)
             current_ch = self.tcn_channel
 
-        self.film_gen = (
-            FiLMGenerator(channels_list=[self.tcn_channel], config=cfg)
-            if self.use_film
-            else None
-        )
+        self.film_gen = FiLMGenerator(channels_list=[self.tcn_channel], config=cfg) if self.use_film else None
         self.head = nn.Conv1d(self.tcn_channel, 1, kernel_size=1)
         self._init_film_shortcut(cfg)
 
@@ -214,9 +182,7 @@ class TCN1D(BaseSpectralModel1D):
             h = gamma.unsqueeze(-1) * h + beta.unsqueeze(-1)
 
         delta = self.head(h)
-        return self._apply_shortcut(
-            x, delta, cond=cond, shortcut_cond=shortcut_cond
-        )
+        return self._apply_shortcut(x, delta, cond=cond, shortcut_cond=shortcut_cond)
 
 
 __all__ = [

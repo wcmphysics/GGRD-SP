@@ -1,7 +1,7 @@
 """High-level spectral prediction entrypoint and batched inference helper."""
 
 import warnings
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import numpy as np
@@ -29,7 +29,7 @@ from schemas.bundle import (
     resolve_row_valid_lengths,
 )
 from schemas.common import GlobalConfig
-from schemas.contracts import DatasetEncodingSpec, TrainedModelEntry
+from schemas.contracts import BatchPredictionRequest, DatasetEncodingSpec, TrainedModelEntry
 from utility.patching import (
     resolve_sw_context_halo,
     resolve_window_weight_mode,
@@ -47,11 +47,7 @@ def _prepare_inference_film_records(
 ) -> list[dict[str, Any]]:
     """Populate target_tool and missing scalar target_tool_index on records."""
     tool_map = cfg.get("tool_index_mapping")
-    fallback_idx: int | None = (
-        int(tool_map[target_tool])
-        if tool_map and target_tool in tool_map
-        else None
-    )
+    fallback_idx: int | None = int(tool_map[target_tool]) if tool_map and target_tool in tool_map else None
 
     records: list[dict[str, Any]] = []
     for raw_rec in sub_df.to_dict("records"):
@@ -75,10 +71,7 @@ def _extract_film_condition(
         return None
     records = _prepare_inference_film_records(sub_df, target_tool, cfg)
     if energy_bounds is None and model_encodes_energy(model):
-        raise ValueError(
-            "Energy-conditioned FiLM inference requires explicit "
-            "energy_bounds (None is not allowed)."
-        )
+        raise ValueError("Energy-conditioned FiLM inference requires explicit energy_bounds (None is not allowed).")
     return build_model_film_condition(
         model,
         records,
@@ -88,9 +81,7 @@ def _extract_film_condition(
     )
 
 
-def _resolve_batch_target_tool(
-    cfg: dict[str, Any], group_df: pd.DataFrame
-) -> str:
+def _resolve_batch_target_tool(cfg: dict[str, Any], group_df: pd.DataFrame) -> str:
     """Resolve target tool name for batched inference from cfg or group."""
     if "target_tool" in cfg:
         return str(cfg["target_tool"])
@@ -111,10 +102,7 @@ def _forward_batch_model(
     if residual_only:
         pred_res_fn = getattr(model, "predict_residual", None)
         if not callable(pred_res_fn):
-            raise TypeError(
-                f"residual_only=True requires predict_residual() on "
-                f"{type(model).__name__}."
-            )
+            raise TypeError(f"residual_only=True requires predict_residual() on {type(model).__name__}.")
         res: torch.Tensor = pred_res_fn(bx, cond=cond, energy=be)
         return res
     return forward_spectral_model(model, bx, cond=cond, energy=be)
@@ -136,22 +124,16 @@ def predict_batched_full_spectrum(
 
     cfg = config or {}
     batch_size = int(cfg.get("batch_size", 64))
-    device = resolve_model_device(
-        model=model, config=cfg, enforce_cpu=True, context_label="Prediction"
-    )
+    device = resolve_model_device(model=model, config=cfg, enforce_cpu=True, context_label="Prediction")
     target_tool = _resolve_batch_target_tool(cfg, group_df)
     if model_encodes_energy(model) and e_arr is None:
-        raise ValueError(
-            "Energy-conditioned inference requires explicit energy array."
-        )
+        raise ValueError("Energy-conditioned inference requires explicit energy array.")
 
     model.eval().to(device)
     preds: list[np.ndarray] = []
     with torch.no_grad():
         for i in range(0, len(x_arr), batch_size):
-            bx = torch.as_tensor(
-                x_arr[i : i + batch_size], dtype=torch.float32, device=device
-            ).unsqueeze(1)
+            bx = torch.as_tensor(x_arr[i : i + batch_size], dtype=torch.float32, device=device).unsqueeze(1)
             batch_e = e_arr[i : i + batch_size]
             bounds = np.column_stack([batch_e[:, 0], batch_e[:, -1]])
             cond = _extract_film_condition(
@@ -162,9 +144,7 @@ def predict_batched_full_spectrum(
                 cfg,
                 energy_bounds=bounds,
             )
-            be = torch.as_tensor(
-                batch_e, dtype=torch.float32, device=device
-            ).unsqueeze(1)
+            be = torch.as_tensor(batch_e, dtype=torch.float32, device=device).unsqueeze(1)
             out = _forward_batch_model(model, bx, cond, be, residual_only)
             preds.append(out.squeeze(1).cpu().numpy())
     return np.vstack(preds)
@@ -184,11 +164,7 @@ def _predict_sw_region_with_film(
     target_tool = str(cfg.get("target_tool", default_tgt))
     energy_arr = cfg.get("ary_energy")
     region_e = energy_arr[orig_indices] if energy_arr is not None else None
-    sample_bounds = (
-        np.column_stack([region_e[:, 0], region_e[:, -1]])
-        if region_e is not None
-        else None
-    )
+    sample_bounds = np.column_stack([region_e[:, 0], region_e[:, -1]]) if region_e is not None else None
     cond = _extract_film_condition(
         m_obj,
         group,
@@ -242,12 +218,8 @@ def _predict_sliding_window_region(
     energy_arr = cfg.get("ary_energy")
     if not getattr(m_obj, "use_film", False):
         region_e = energy_arr[orig_indices] if energy_arr is not None else None
-        return predict_sliding_window_spectra(
-            m_obj, region_x, config=sw_cfg, energy=region_e
-        )
-    return _predict_sw_region_with_film(
-        m_obj, region_x, orig_indices, group, m_dev, sw_cfg, cfg
-    )
+        return predict_sliding_window_spectra(m_obj, region_x, config=sw_cfg, energy=region_e)
+    return _predict_sw_region_with_film(m_obj, region_x, orig_indices, group, m_dev, sw_cfg, cfg)
 
 
 _VALID_UNSEEN_BEHAVIORS: tuple[str, ...] = (
@@ -257,50 +229,49 @@ _VALID_UNSEEN_BEHAVIORS: tuple[str, ...] = (
 )
 
 
-def _resolve_unseen_region_behavior(cfg: dict[str, Any]) -> str:
+def _resolve_unseen_region_behavior(cfg: Mapping[str, Any], *, context_label: str = "Stage 10") -> str:
     """Validate and return unseen_region_prediction_behavior."""
-    behavior = str(
-        cfg.get(
-            "unseen_region_prediction_behavior", "use_source_for_prediction"
-        )
-    )
+    behavior = str(cfg.get("unseen_region_prediction_behavior", "use_source_for_prediction"))
     if behavior not in _VALID_UNSEEN_BEHAVIORS:
         raise ValueError(
-            f"Invalid unseen_region_prediction_behavior={behavior!r}; "
+            f"Invalid unseen_region_prediction_behavior={behavior!r} in {context_label}; "
             f"expected one of {_VALID_UNSEEN_BEHAVIORS}."
         )
     return behavior
 
 
 def _validate_just_predict_runtime(
-    models_dict: dict[str, TrainedModelEntry],
-    cfg: dict[str, Any],
+    models_dict: Mapping[str, TrainedModelEntry],
+    cfg: Mapping[str, Any],
+    *,
+    context_label: str = "Stage 10",
 ) -> None:
     """Validate unified and sequence-length-agnostic model for just_predict."""
     if "all" not in models_dict:
         raise ValueError(
-            "unseen_region_prediction_behavior='just_predict' requires a "
-            f"unified model ('all'), got regional models "
-            f"{sorted(models_dict.keys())}."
+            f"{context_label} unseen_region_prediction_behavior='just_predict' requires a "
+            f"unified model ('all'), got regional models {sorted(models_dict.keys())}."
         )
     entry = models_dict["all"]
+    model_obj = entry.model if isinstance(entry, TrainedModelEntry) else entry
+    backbone = getattr(model_obj, "backbone", None)
     is_sw = bool(cfg.get("use_sliding_window", False)) or (
-        entry.is_sliding_window
+        entry.is_sliding_window if isinstance(entry, TrainedModelEntry) else False
     )
-    if not is_sw and bool(
-        getattr(entry.model, "requires_fixed_input_length", False)
-    ):
+    is_fixed = bool(getattr(model_obj, "requires_fixed_input_length", False)) or bool(
+        getattr(backbone, "requires_fixed_input_length", False)
+    )
+    if not is_sw and is_fixed:
         raise ValueError(
-            "unseen_region_prediction_behavior='just_predict' is incompatible "
-            f"with sequence-length-sensitive model "
-            f"{type(entry.model).__name__} when use_sliding_window=False."
+            f"{context_label} unseen_region_prediction_behavior='just_predict' is incompatible "
+            f"with sequence-length-sensitive model {type(model_obj).__name__} when use_sliding_window=False."
         )
 
 
 def _resolve_trained_regions_set(
     source_df: pd.DataFrame,
-    models_dict: dict[str, TrainedModelEntry],
-    cfg: dict[str, Any],
+    models_dict: Mapping[str, Any],
+    cfg: Mapping[str, Any],
 ) -> set[str]:
     """Resolve set of regions covered by trained models."""
     raw_trained = cfg.get("trained_regions")
@@ -308,7 +279,58 @@ def _resolve_trained_regions_set(
         return {str(r) for r in raw_trained}
     if "all" not in models_dict:
         return set(models_dict.keys())
+    if "region" not in source_df.columns:
+        return set()
     return set(source_df["region"].dropna().astype(str).unique())
+
+
+def resolve_unseen_region_policy(
+    source_df: pd.DataFrame,
+    models_dict: Mapping[str, Any],
+    cfg: Mapping[str, Any],
+    *,
+    context_label: str = "Stage 10",
+) -> tuple[str, set[str]]:
+    """Shared Stage 10/11 unseen-region policy validator and region resolver."""
+    behavior = _resolve_unseen_region_behavior(cfg, context_label=context_label)
+    if behavior == "just_predict":
+        _validate_just_predict_runtime(models_dict, cfg, context_label=context_label)
+    trained_regions = _resolve_trained_regions_set(source_df, models_dict, cfg)
+    return behavior, trained_regions
+
+
+def resolve_target_fallback_indices(
+    reg_key: str,
+    group: pd.DataFrame,
+    row_lengths: np.ndarray,
+    target_intensities: np.ndarray,
+    *,
+    context_label: str = "Stage 10",
+) -> np.ndarray:
+    """Validate and return target_spectrum_index array for unseen-region fallback."""
+    if "target_spectrum_index" not in group.columns or group["target_spectrum_index"].isna().any():
+        raise ValueError(
+            f"{context_label} region {reg_key!r} uses 'use_target_for_prediction' but "
+            "contains unpaired rows with missing 'target_spectrum_index'."
+        )
+    copy_indices = _validate_strict_int_array(group["target_spectrum_index"], "target_spectrum_index")
+    n_total, n_cols = target_intensities.shape
+    if (copy_indices < 0).any() or (copy_indices >= n_total).any():
+        raise ValueError(
+            f"{context_label} region {reg_key!r} has out-of-bounds 'target_spectrum_index' "
+            f"values outside [0, {n_total})."
+        )
+    tgt_lengths = np.sum(np.isfinite(target_intensities[copy_indices]), axis=1).astype(np.int64)
+    if not np.array_equal(row_lengths, tgt_lengths):
+        raise ValueError(
+            f"{context_label} region {reg_key!r} uses 'use_target_for_prediction' "
+            "but source and target valid lengths differ."
+        )
+    if row_lengths.size > 0 and int(np.max(row_lengths)) > n_cols:
+        raise ValueError(
+            f"{context_label} region {reg_key!r} length {int(np.max(row_lengths))} exceeds target array width {n_cols}."
+        )
+    return copy_indices
 
 
 def _run_model_for_region_group(
@@ -325,9 +347,7 @@ def _run_model_for_region_group(
     """Run model inference for one region partitioned by valid n_points."""
     orig_indices = group["spectrum_index"].astype(int).to_numpy()
     row_lengths = resolve_row_valid_lengths(group, ary_intensity, orig_indices)
-    is_sw = bool(cfg.get("use_sliding_window", False)) or (
-        entry.is_sliding_window
-    )
+    is_sw = bool(cfg.get("use_sliding_window", False)) or (entry.is_sliding_window)
     for n_pts in np.unique(row_lengths):
         n_pts_int = int(n_pts)
         pos = np.flatnonzero(row_lengths == n_pts_int)
@@ -337,24 +357,20 @@ def _run_model_for_region_group(
         sub_x = ary_intensity[sub_orig, :n_pts_int]
         if is_sw:
             sw_cfg = {**cfg, "ary_energy": ary_energy[:, :n_pts_int]}
-            predicted_intensities[sub_new, :n_pts_int] = (
-                _predict_sliding_window_region(
-                    entry, sub_x, sub_orig, sub_group, device, sw_cfg
-                )
+            predicted_intensities[sub_new, :n_pts_int] = _predict_sliding_window_region(
+                entry, sub_x, sub_orig, sub_group, device, sw_cfg
             )
         else:
-            predicted_intensities[sub_new, :n_pts_int] = (
-                predict_batched_full_spectrum(
-                    entry.model,
-                    sub_x,
-                    ary_energy[sub_orig, :n_pts_int],
-                    sub_group,
-                    config={
-                        **cfg,
-                        "device": device,
-                        "batch_size": batch_size,
-                    },
-                )
+            predicted_intensities[sub_new, :n_pts_int] = predict_batched_full_spectrum(
+                entry.model,
+                sub_x,
+                ary_energy[sub_orig, :n_pts_int],
+                sub_group,
+                config={
+                    **cfg,
+                    "device": device,
+                    "batch_size": batch_size,
+                },
             )
 
 
@@ -386,37 +402,61 @@ def _copy_fallback_spectra_for_region(
             UserWarning,
             stacklevel=3,
         )
-        if (
-            "target_spectrum_index" not in group.columns
-            or group["target_spectrum_index"].isna().any()
-        ):
-            raise ValueError(
-                f"Region {reg_key!r} uses 'use_target_for_prediction' but "
-                "contains unpaired rows with missing 'target_spectrum_index'."
-            )
-        copy_indices = _validate_strict_int_array(
-            group["target_spectrum_index"], "target_spectrum_index"
-        )
-        n_total = ary_intensity.shape[0]
-        if (copy_indices < 0).any() or (copy_indices >= n_total).any():
-            raise ValueError(
-                f"Region {reg_key!r} has out-of-bounds "
-                f"'target_spectrum_index' values outside [0, {n_total})."
-            )
-        tgt_lengths = np.sum(
-            np.isfinite(ary_intensity[copy_indices]), axis=1
-        ).astype(np.int64)
-        if not np.array_equal(row_lengths, tgt_lengths):
-            raise ValueError(
-                f"Region {reg_key!r} uses 'use_target_for_prediction' but "
-                "source and target valid lengths differ."
-            )
+        copy_indices = resolve_target_fallback_indices(reg_key, group, row_lengths, ary_intensity)
     for n_pts in np.unique(row_lengths):
         n_pts_int = int(n_pts)
         pos = np.flatnonzero(row_lengths == n_pts_int)
-        predicted_intensities[group_new_indices[pos], :n_pts_int] = (
-            ary_intensity[copy_indices[pos], :n_pts_int]
-        )
+        predicted_intensities[group_new_indices[pos], :n_pts_int] = ary_intensity[copy_indices[pos], :n_pts_int]
+
+
+def dispatch_region_predictions(
+    df_rows: pd.DataFrame,
+    models_dict: Mapping[str, Any],
+    ary_intensity: np.ndarray,
+    cfg: Mapping[str, Any],
+    *,
+    context_label: str,
+    on_model_group: Callable[[str, Any, pd.DataFrame, np.ndarray, np.ndarray, np.ndarray, str], None],
+    on_fallback_group: Callable[[str, str, pd.DataFrame, np.ndarray, np.ndarray, np.ndarray], None],
+    sort_regions: bool = False,
+) -> dict[str, str]:
+    """Shared Stage 10/11 region seen/unseen policy and length-resolution dispatcher."""
+    behavior, trained_regions = resolve_unseen_region_policy(df_rows, models_dict, cfg, context_label=context_label)
+    is_unified = "all" in models_dict
+    prediction_modes: dict[str, str] = {}
+    groups = df_rows.groupby("region", sort=False)
+    items = sorted(groups, key=lambda item: str(item[0])) if sort_regions else list(groups)
+    region_col = df_rows["region"].to_numpy()
+
+    for region, group in items:
+        if group.empty:
+            continue
+        reg_key = str(region)
+        group_positions = np.flatnonzero(region_col == region)
+        row_indices = group["spectrum_index"].astype(int).to_numpy()
+        row_lengths = resolve_row_valid_lengths(group, ary_intensity, row_indices)
+        is_seen = reg_key in trained_regions and (is_unified or reg_key in models_dict)
+        if is_seen:
+            model_obj = models_dict.get(reg_key, models_dict.get("all"))
+            assert model_obj is not None
+            on_model_group(reg_key, model_obj, group, group_positions, row_indices, row_lengths, "trained_model")
+            prediction_modes[reg_key] = "trained_model"
+        elif behavior == "just_predict":
+            warnings.warn(
+                f"{context_label} region {reg_key!r} was unseen during training; predicting "
+                "with unified model (unseen_region_prediction_behavior="
+                "'just_predict').",
+                UserWarning,
+                stacklevel=3,
+            )
+            on_model_group(
+                reg_key, models_dict["all"], group, group_positions, row_indices, row_lengths, "just_predict"
+            )
+            prediction_modes[reg_key] = "just_predict"
+        else:
+            on_fallback_group(reg_key, behavior, group, group_positions, row_indices, row_lengths)
+            prediction_modes[reg_key] = behavior
+    return prediction_modes
 
 
 def _predict_all_regions(
@@ -429,68 +469,56 @@ def _predict_all_regions(
     cfg: dict[str, Any],
 ) -> tuple[np.ndarray, dict[str, str]]:
     """Predict transformed intensities and record per-region prediction_mode."""
-    behavior = _resolve_unseen_region_behavior(cfg)
-    if behavior == "just_predict":
-        _validate_just_predict_runtime(models_dict, cfg)
-    trained_regions = _resolve_trained_regions_set(source_df, models_dict, cfg)
-    predicted_intensities = np.full(
-        (len(source_df), ary_intensity.shape[1]), np.nan, dtype=np.float32
-    )
-    prediction_modes: dict[str, str] = {}
+    predicted_intensities = np.full((len(source_df), ary_intensity.shape[1]), np.nan, dtype=np.float32)
 
-    for region, group in source_df.groupby("region", sort=False):
-        reg_key = str(region)
-        group_new_indices = np.flatnonzero(
-            (source_df["region"] == region).to_numpy()
+    def _on_model(
+        _reg_key: str,
+        entry: TrainedModelEntry,
+        group: pd.DataFrame,
+        group_positions: np.ndarray,
+        _row_indices: np.ndarray,
+        _row_lengths: np.ndarray,
+        _mode: str,
+    ) -> None:
+        _run_model_for_region_group(
+            entry,
+            group,
+            group_positions,
+            ary_intensity,
+            ary_energy,
+            predicted_intensities,
+            device,
+            batch_size,
+            cfg,
         )
-        is_seen = reg_key in trained_regions and (
-            reg_key in models_dict or "all" in models_dict
+
+    def _on_fallback(
+        reg_key: str,
+        behavior: str,
+        group: pd.DataFrame,
+        group_positions: np.ndarray,
+        _row_indices: np.ndarray,
+        _row_lengths: np.ndarray,
+    ) -> None:
+        _copy_fallback_spectra_for_region(
+            reg_key,
+            behavior,
+            group,
+            group_positions,
+            ary_intensity,
+            predicted_intensities,
         )
-        if is_seen:
-            entry = models_dict.get(reg_key, models_dict.get("all"))
-            assert entry is not None
-            _run_model_for_region_group(
-                entry,
-                group,
-                group_new_indices,
-                ary_intensity,
-                ary_energy,
-                predicted_intensities,
-                device,
-                batch_size,
-                cfg,
-            )
-            prediction_modes[reg_key] = "trained_model"
-        elif behavior == "just_predict":
-            warnings.warn(
-                f"Region {reg_key!r} was unseen during training; predicting "
-                "with unified model (unseen_region_prediction_behavior="
-                "'just_predict').",
-                UserWarning,
-                stacklevel=3,
-            )
-            _run_model_for_region_group(
-                models_dict["all"],
-                group,
-                group_new_indices,
-                ary_intensity,
-                ary_energy,
-                predicted_intensities,
-                device,
-                batch_size,
-                cfg,
-            )
-            prediction_modes[reg_key] = "just_predict"
-        else:
-            _copy_fallback_spectra_for_region(
-                reg_key,
-                behavior,
-                group,
-                group_new_indices,
-                ary_intensity,
-                predicted_intensities,
-            )
-            prediction_modes[reg_key] = behavior
+
+    prediction_modes = dispatch_region_predictions(
+        source_df,
+        models_dict,
+        ary_intensity,
+        cfg,
+        context_label="Stage 10",
+        on_model_group=_on_model,
+        on_fallback_group=_on_fallback,
+        sort_regions=False,
+    )
     return predicted_intensities, prediction_modes
 
 
@@ -499,25 +527,16 @@ def _extract_prediction_inputs(
 ) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
     """Validate and unpack intensity, energy, and metadata from bundle."""
     if not isinstance(data, SpectralDataBundle):
-        raise TypeError(
-            "predict_spectra requires a SpectralDataBundle instance, "
-            f"got {type(data).__name__}."
-        )
+        raise TypeError(f"predict_spectra requires a SpectralDataBundle instance, got {type(data).__name__}.")
     return data.ary_intensity, data.ary_energy, data.df_meta
 
 
 def _normalize_prediction_models(
-    models: Mapping[str, TrainedModelEntry | nn.Module]
-    | TrainedModelEntry
-    | nn.Module,
+    models: Mapping[str, TrainedModelEntry | nn.Module] | TrainedModelEntry | nn.Module,
     device: torch.device,
 ) -> dict[str, TrainedModelEntry]:
     """Normalize model map into TrainedModelEntry instances on target device."""
-    raw_dict = (
-        {"all": models}
-        if isinstance(models, (nn.Module, TrainedModelEntry))
-        else dict(models)
-    )
+    raw_dict = {"all": models} if isinstance(models, (nn.Module, TrainedModelEntry)) else dict(models)
     normalized: dict[str, TrainedModelEntry] = {}
     for key, val in raw_dict.items():
         if isinstance(val, TrainedModelEntry):
@@ -526,8 +545,7 @@ def _normalize_prediction_models(
             entry = TrainedModelEntry(model=val)
         else:
             raise TypeError(
-                f"Model entry for {key!r} must be TrainedModelEntry or "
-                f"nn.Module, got {type(val).__name__}."
+                f"Model entry for {key!r} must be TrainedModelEntry or nn.Module, got {type(val).__name__}."
             )
         if isinstance(entry.model, nn.Module):
             entry.model.eval().to(device)
@@ -561,29 +579,46 @@ def _assemble_prediction_outputs(
     return pred_energies, df_meta_pred
 
 
+class DefaultBatchSpectrumPredictor:
+    """Default BatchSpectrumPredictor implementation shared by Stage 10/11."""
+
+    def predict_bundle(
+        self,
+        source_bundle: SpectralDataBundle,
+        request: BatchPredictionRequest,
+    ) -> SpectralDataBundle:
+        """Predict target spectra for eligible rows using a typed request."""
+        cfg: dict[str, Any] = {
+            **dict(request.extra_metadata),
+            "source_tool": request.source_tool,
+            "target_tool": request.target_tool,
+            "clamp_non_negative": request.clamp_non_negative,
+            "unseen_region_prediction_behavior": request.unseen_region_prediction_behavior,
+        }
+        if request.session_splits is not None:
+            cfg["session_splits"] = request.session_splits
+        if request.window_weight_mode is not None:
+            cfg["window_weight_mode"] = request.window_weight_mode
+        if request.use_sliding_window_context_halo is not None:
+            cfg["use_sliding_window_context_halo"] = request.use_sliding_window_context_halo
+        return predict_spectra(request.models, source_bundle, config=cfg)
+
+
 def predict_spectra(
-    models: Mapping[str, TrainedModelEntry | nn.Module]
-    | TrainedModelEntry
-    | nn.Module,
+    models: Mapping[str, TrainedModelEntry | nn.Module] | TrainedModelEntry | nn.Module,
     data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
     encoding_spec: DatasetEncodingSpec | None = None,
 ) -> SpectralDataBundle:
     """Apply trained models to source spectra to predict target spectra."""
     ary_intensity, ary_energy, df_meta = _extract_prediction_inputs(data)
-    cfg = (
-        encoding_spec.merge_into(config)
-        if encoding_spec is not None
-        else dict(config or {})
-    )
+    cfg = encoding_spec.merge_into(config) if encoding_spec is not None else dict(config or {})
     default_src, default_tgt = _default_tools()
     source_tool = str(cfg.get("source_tool", default_src))
     target_tool = str(cfg.get("target_tool", default_tgt))
     cfg.setdefault("target_tool", target_tool)
     batch_size = int(cfg.get("batch_size", 64))
-    device = resolve_model_device(
-        config=cfg, enforce_cpu=True, context_label="Prediction"
-    )
+    device = resolve_model_device(config=cfg, enforce_cpu=True, context_label="Prediction")
 
     source_df = filter_source_metadata(df_meta, source_tool, cfg)
     models_dict = _normalize_prediction_models(models, device)
@@ -607,6 +642,4 @@ def predict_spectra(
         target_tool,
         {**cfg, "prediction_modes": prediction_modes},
     )
-    return SpectralDataBundle(
-        pred_intensities, pred_energies, df_meta_pred
-    ).validate()
+    return SpectralDataBundle(pred_intensities, pred_energies, df_meta_pred).validate()

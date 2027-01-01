@@ -6,6 +6,7 @@ from types import MappingProxyType
 from typing import Any
 
 __all__ = [
+    "PREDICTION_PROPAGATED_META_COLS",
     "STAGE_COLUMN_CONTRACTS",
     "StageColumnContract",
     "freeze_config",
@@ -28,9 +29,7 @@ def _freeze_value(value: Any) -> Any:
 def freeze_config(mapping: Mapping[str, Any]) -> Mapping[str, Any]:
     """Recursively wrap mappings in MappingProxyType and lists in tuples."""
     if not isinstance(mapping, Mapping):
-        raise TypeError(
-            f"freeze_config expects a Mapping, got {type(mapping).__name__}."
-        )
+        raise TypeError(f"freeze_config expects a Mapping, got {type(mapping).__name__}.")
     return _freeze_value(mapping)
 
 
@@ -79,37 +78,41 @@ _STAGE_10_REQUIRED_PRODUCES: frozenset[str] = frozenset(
     }
 )
 
+PREDICTION_PROPAGATED_META_COLS: tuple[str, ...] = (
+    "recipe",
+    "t7_code",
+    "die_index",
+    "source_tool_index",
+    "target_tool_index",
+    "region_index",
+    "element_bitmask",
+    "die_peak_positions",
+    "die_chemical_composition",
+    "die_x",
+    "die_y",
+    "die_z",
+    "thickness",
+    "temperature",
+    "split_2nd_model",
+    "relative_strength",
+    "mean_intensity_single_region",
+    "mean_intensity_single_die",
+    "relative_intensity_single_region",
+    "total_flux_single_region",
+    "mean_flux_across_regions_single_die",
+    "total_flux_single_die",
+    "mean_flux_across_dies_single_measurement",
+    "total_flux_single_measurement",
+    "total_flux_single_die_standardized",
+    "time_standardized",
+    "t7_elapsed_hours",
+)
+
 _STAGE_10_OPTIONAL_PRODUCES: frozenset[str] = frozenset(
     {
         "target_measurement_id",
         "target_spectrum_index",
-        "recipe",
-        "t7_code",
-        "die_index",
-        "source_tool_index",
-        "target_tool_index",
-        "region_index",
-        "element_bitmask",
-        "die_peak_positions",
-        "die_chemical_composition",
-        "die_x",
-        "die_y",
-        "die_z",
-        "thickness",
-        "temperature",
-        "split_2nd_model",
-        "relative_strength",
-        "mean_intensity_single_region",
-        "mean_intensity_single_die",
-        "relative_intensity_single_region",
-        "total_flux_single_region",
-        "mean_flux_across_regions_single_die",
-        "total_flux_single_die",
-        "mean_flux_across_dies_single_measurement",
-        "total_flux_single_measurement",
-        "total_flux_single_die_standardized",
-        "time_standardized",
-        "t7_elapsed_hours",
+        *PREDICTION_PROPAGATED_META_COLS,
     }
 )
 
@@ -211,9 +214,7 @@ STAGE_COLUMN_CONTRACTS: Mapping[str, StageColumnContract] = MappingProxyType(
         ),
         "stage_3_raw_quantification": StageColumnContract(
             stage_id="stage_3_raw_quantification",
-            requires=frozenset(
-                {"spectrum_index", "measurement_id", "die", "region"}
-            ),
+            requires=frozenset({"spectrum_index", "measurement_id", "die", "region"}),
             produces=frozenset(
                 {
                     "net_area_raw",
@@ -227,9 +228,7 @@ STAGE_COLUMN_CONTRACTS: Mapping[str, StageColumnContract] = MappingProxyType(
         ),
         "stage_4a_noise_analysis": StageColumnContract(
             stage_id="stage_4a_noise_analysis",
-            requires=frozenset(
-                {"spectrum_index", "measurement_id", "die", "region"}
-            ),
+            requires=frozenset({"spectrum_index", "measurement_id", "die", "region"}),
             produces=frozenset(
                 {
                     "noise_analysis_index",
@@ -265,9 +264,7 @@ STAGE_COLUMN_CONTRACTS: Mapping[str, StageColumnContract] = MappingProxyType(
         ),
         "stage_5a_preprocess": StageColumnContract(
             stage_id="stage_5a_preprocess",
-            requires=frozenset(
-                {"spectrum_index", "measurement_id", "die", "region", "tool", "split"}
-            ),
+            requires=frozenset({"spectrum_index", "measurement_id", "die", "region", "tool", "split"}),
             produces=frozenset(
                 {
                     "mean_intensity_single_region",
@@ -288,9 +285,7 @@ STAGE_COLUMN_CONTRACTS: Mapping[str, StageColumnContract] = MappingProxyType(
                     "total_flux_single_die_standardized",
                 }
             ),
-            optional_produces=frozenset(
-                {"die_chemical_composition", "t7_elapsed_hours"}
-            ),
+            optional_produces=frozenset({"die_chemical_composition", "t7_elapsed_hours"}),
         ),
         "stage_5b_normalization": StageColumnContract(
             stage_id="stage_5b_normalization",
@@ -346,6 +341,7 @@ STAGE_COLUMN_CONTRACTS: Mapping[str, StageColumnContract] = MappingProxyType(
                 }
             ),
             produces=frozenset(),
+            optional_produces=frozenset({"intensity_standardization_rms"}),
             updates=frozenset({"net_area", "area", "atomic_percentage"}),
         ),
     }
@@ -359,46 +355,28 @@ def validate_stage_transition(
 ) -> None:
     """Validate df_meta columns against the declared StageColumnContract."""
     if stage_id not in STAGE_COLUMN_CONTRACTS:
-        raise KeyError(
-            f"Unknown stage_id {stage_id!r}; expected one of "
-            f"{sorted(STAGE_COLUMN_CONTRACTS)}."
-        )
+        raise KeyError(f"Unknown stage_id {stage_id!r}; expected one of {sorted(STAGE_COLUMN_CONTRACTS)}.")
     contract = STAGE_COLUMN_CONTRACTS[stage_id]
     before = frozenset(cols_before)
     after = frozenset(cols_after)
 
     missing_required = sorted(contract.requires - before)
     if missing_required:
-        raise ValueError(
-            f"Stage '{stage_id}' missing required input df_meta column(s): "
-            f"{missing_required}."
-        )
+        raise ValueError(f"Stage '{stage_id}' missing required input df_meta column(s): {missing_required}.")
     missing_produced = sorted(contract.produces - after)
     if missing_produced:
-        raise ValueError(
-            f"Stage '{stage_id}' did not produce declared df_meta column(s): "
-            f"{missing_produced}."
-        )
+        raise ValueError(f"Stage '{stage_id}' did not produce declared df_meta column(s): {missing_produced}.")
 
     allowed = contract.produces | contract.optional_produces
     if contract.replaces_metadata:
         undeclared = sorted(after - allowed)
         if undeclared:
-            raise ValueError(
-                f"Stage '{stage_id}' emitted undeclared replacement df_meta "
-                f"column(s): {undeclared}."
-            )
+            raise ValueError(f"Stage '{stage_id}' emitted undeclared replacement df_meta column(s): {undeclared}.")
         return
 
     dropped = sorted(before - after)
     if dropped:
-        raise ValueError(
-            f"Stage '{stage_id}' unexpectedly dropped df_meta column(s): "
-            f"{dropped}."
-        )
+        raise ValueError(f"Stage '{stage_id}' unexpectedly dropped df_meta column(s): {dropped}.")
     undeclared_added = sorted((after - before) - allowed)
     if undeclared_added:
-        raise ValueError(
-            f"Stage '{stage_id}' added undeclared df_meta column(s): "
-            f"{undeclared_added}."
-        )
+        raise ValueError(f"Stage '{stage_id}' added undeclared df_meta column(s): {undeclared_added}.")

@@ -50,9 +50,7 @@ def setup_subplot_grid(
     """Create a standard grid of subplots for multi-region visualization."""
     nc = min(max_cols, max(1, n_items))
     nr = max(1, (n_items + nc - 1) // nc)
-    fig, axes = plt.subplots(
-        nr, nc, figsize=figsize or (col_w * nc, row_h * nr), squeeze=False
-    )
+    fig, axes = plt.subplots(nr, nc, figsize=figsize or (col_w * nc, row_h * nr), squeeze=False)
     for ax in axes.flatten()[n_items:]:
         ax.set_visible(False)
     return fig, axes, axes.flatten()
@@ -72,9 +70,7 @@ def save_figure(
     out_path = Path(str(save_path))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     dpi_val = cfg.get("dpi")
-    save_kwargs: dict[str, Any] = {
-        "dpi": default_dpi if dpi_val is None else int(dpi_val)
-    }
+    save_kwargs: dict[str, Any] = {"dpi": default_dpi if dpi_val is None else int(dpi_val)}
     if bbox_inches is not None:
         save_kwargs["bbox_inches"] = bbox_inches
     fig.savefig(str(out_path), **save_kwargs)
@@ -124,9 +120,7 @@ def _apply_axis_formatting(ax: plt.Axes, cfg: dict[str, Any]) -> None:
     if cfg.get("invert_x", True) and not ax.xaxis_inverted():
         ax.invert_xaxis()
     if cfg.get("grid", True):
-        ax.grid(
-            True, linestyle="--", alpha=float(cfg.get("grid_alpha", 0.6))
-        )
+        ax.grid(True, linestyle="--", alpha=float(cfg.get("grid_alpha", 0.6)))
 
 
 def finalize_plot(
@@ -180,9 +174,7 @@ def check_meta(
         raise KeyError(f"{name} missing columns: {sorted(missing)}")
 
 
-def build_category_color_map(
-    labels: Sequence[str], cmap_name: str = "tab10"
-) -> dict[str, Any]:
+def build_category_color_map(labels: Sequence[str], cmap_name: str = "tab10") -> dict[str, Any]:
     """Assign deterministic matplotlib colors to unique sorted labels."""
     unique = sorted({str(lbl) for lbl in labels})
     if not unique:
@@ -212,16 +204,10 @@ def derive_tool_die_shades(base_color: Any) -> dict[str, str]:
             return {
                 "center": mcolors.to_hex((max(0.0, light * 0.4),) * 3),
                 "donut": mcolors.to_hex((light,) * 3),
-                "edge": mcolors.to_hex(
-                    (min(0.88, light + (1.0 - light) * 0.55),) * 3
-                ),
+                "edge": mcolors.to_hex((min(0.88, light + (1.0 - light) * 0.55),) * 3),
             }
         return {
-            "center": mcolors.to_hex(
-                colorsys.hls_to_rgb(
-                    hue, max(0.12, light * 0.55), min(1.0, sat * 1.15)
-                )
-            ),
+            "center": mcolors.to_hex(colorsys.hls_to_rgb(hue, max(0.12, light * 0.55), min(1.0, sat * 1.15))),
             "donut": mcolors.to_hex(colorsys.hls_to_rgb(hue, light, sat)),
             "edge": mcolors.to_hex(
                 colorsys.hls_to_rgb(

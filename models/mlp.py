@@ -39,18 +39,12 @@ def _make_activation(activation: str, *, require_1homo: bool) -> nn.Module:
     if name == "leaky_relu":
         return nn.LeakyReLU(0.1, inplace=True)
     if require_1homo:
-        raise ValueError(
-            f"Activation {activation!r} breaks strict 1-homogeneity; "
-            "expected 'relu' or 'leaky_relu'."
-        )
+        raise ValueError(f"Activation {activation!r} breaks strict 1-homogeneity; expected 'relu' or 'leaky_relu'.")
     if name == "silu":
         return nn.SiLU(inplace=True)
     if name == "gelu":
         return nn.GELU()
-    raise ValueError(
-        f"Unknown activation {activation!r}; expected 'relu', 'leaky_relu', "
-        "'silu', or 'gelu'."
-    )
+    raise ValueError(f"Unknown activation {activation!r}; expected 'relu', 'leaky_relu', 'silu', or 'gelu'.")
 
 
 def _validate_mlp_1homo_config(cfg: dict[str, Any], model_label: str) -> None:
@@ -86,17 +80,11 @@ def _validate_mlp_1homo_config(cfg: dict[str, Any], model_label: str) -> None:
 
 def _validate_dropout(raw_dropout: Any) -> float:
     """Validate dropout probability lies in [0.0, 1.0]."""
-    if isinstance(raw_dropout, bool) or not isinstance(
-        raw_dropout, (int, float)
-    ):
-        raise ValueError(
-            f"dropout must be a finite float in [0.0, 1.0], got {raw_dropout!r}."
-        )
+    if isinstance(raw_dropout, bool) or not isinstance(raw_dropout, (int, float)):
+        raise ValueError(f"dropout must be a finite float in [0.0, 1.0], got {raw_dropout!r}.")
     prob = float(raw_dropout)
     if not math.isfinite(prob) or not (0.0 <= prob <= 1.0):
-        raise ValueError(
-            f"dropout must be a finite float in [0.0, 1.0], got {raw_dropout!r}."
-        )
+        raise ValueError(f"dropout must be a finite float in [0.0, 1.0], got {raw_dropout!r}.")
     return prob
 
 
@@ -115,9 +103,7 @@ def _get_dct_basis(
     m_idx = torch.arange(m_eff, device=device, dtype=torch.float64).unsqueeze(1)
     angles = math.pi * m_idx * (2.0 * n_idx.unsqueeze(0) + 1.0) / (2.0 * seq_len)
     basis = torch.cos(angles)
-    scales = torch.full(
-        (m_eff, 1), math.sqrt(2.0 / float(seq_len)), device=device, dtype=torch.float64
-    )
+    scales = torch.full((m_eff, 1), math.sqrt(2.0 / float(seq_len)), device=device, dtype=torch.float64)
     scales[0, 0] = math.sqrt(1.0 / float(seq_len))
     basis = (scales * basis).to(dtype=dtype)
     _DCT_BASIS_CACHE[key] = basis
@@ -145,16 +131,10 @@ class _ResidualMLPTrunk(nn.Module):
         self.film_scale_only = film_scale_only
         self.in_proj = nn.Linear(in_dim, hidden_dim, bias=bias)
         self.hidden_layers = nn.ModuleList(
-            [
-                nn.Linear(hidden_dim, hidden_dim, bias=bias)
-                for _ in range(num_layers - 2)
-            ]
+            [nn.Linear(hidden_dim, hidden_dim, bias=bias) for _ in range(num_layers - 2)]
         )
         self.hidden_norms = nn.ModuleList(
-            [
-                SafeBatchNorm1d(hidden_dim) if use_batch_norm else nn.Identity()
-                for _ in range(num_layers - 1)
-            ]
+            [SafeBatchNorm1d(hidden_dim) if use_batch_norm else nn.Identity() for _ in range(num_layers - 1)]
         )
         self.out_proj = nn.Linear(hidden_dim, out_dim, bias=bias)
         # Small non-zero head avoids zero-gradient FiLM saddle at step 0.
@@ -202,26 +182,16 @@ class _ResidualMLPTrunk(nn.Module):
     def l2_regularization(self) -> torch.Tensor:
         """Return sum of squared weight matrices across trunk linear layers."""
         device = self.in_proj.weight.device
-        terms = [
-            torch.sum(m.weight**2)
-            for m in self.modules()
-            if isinstance(m, nn.Linear) and m.weight.requires_grad
-        ]
+        terms = [torch.sum(m.weight**2) for m in self.modules() if isinstance(m, nn.Linear) and m.weight.requires_grad]
         if not terms:
             return torch.tensor(0.0, device=device)
         return torch.stack(terms).sum()
 
 
-def _parse_shared_mlp_settings(
-    cfg: dict[str, Any], *, is_1homo: bool
-) -> dict[str, Any]:
+def _parse_shared_mlp_settings(cfg: dict[str, Any], *, is_1homo: bool) -> dict[str, Any]:
     """Parse and validate shared MLP hyperparameters from config."""
-    hidden_dim = validate_positive_int(
-        cfg.get("mlp_hidden_dim", 128), "mlp_hidden_dim"
-    )
-    num_layers = validate_positive_int(
-        cfg.get("mlp_num_layers", 3), "mlp_num_layers", min_val=2
-    )
+    hidden_dim = validate_positive_int(cfg.get("mlp_hidden_dim", 128), "mlp_hidden_dim")
+    num_layers = validate_positive_int(cfg.get("mlp_num_layers", 3), "mlp_num_layers", min_val=2)
     dropout = _validate_dropout(cfg.get("dropout", 0.0))
     use_bn = False if is_1homo else bool(cfg.get("use_batch_norm", True))
     activation = str(cfg.get("activation", "relu"))
@@ -234,9 +204,7 @@ def _parse_shared_mlp_settings(
     }
 
 
-def _check_film_shortcut_dict(
-    model: nn.Module, cond: dict[str, torch.Tensor] | torch.Tensor | None
-) -> None:
+def _check_film_shortcut_dict(model: nn.Module, cond: dict[str, torch.Tensor] | torch.Tensor | None) -> None:
     """Validate cond is a dict whenever film_shortcut=True is enabled."""
     if getattr(model, "film_shortcut", False) and not isinstance(cond, dict):
         got_type = type(cond).__name__ if cond is not None else "None"
@@ -256,22 +224,16 @@ class ResidualMLP1D(BaseSpectralModel1D):
     _film_scale_only: bool = False
     _is_1homo: bool = False
 
-    def __init__(
-        self, n_points: int, config: dict[str, Any] | None = None
-    ) -> None:
+    def __init__(self, n_points: int, config: dict[str, Any] | None = None) -> None:
         super().__init__()
         cfg = dict(config or {})
         if self._is_1homo:
             _validate_mlp_1homo_config(cfg, type(self).__name__)
         self.seq_len = validate_positive_int(n_points, "n_points")
-        self.energy_scale_ev = validate_positive_finite_float(
-            cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev"
-        )
+        self.energy_scale_ev = validate_positive_finite_float(cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev")
         self.shortcut = bool(cfg.get("shortcut", True))
         self.use_film = bool(cfg.get("use_film", False))
-        self.use_energy_input_channels = resolve_optional_bool(
-            cfg, "use_energy_input_channels", False
-        )
+        self.use_energy_input_channels = resolve_optional_bool(cfg, "use_energy_input_channels", False)
         self.accepts_energy = True
         self.requires_energy = self.use_energy_input_channels
 
@@ -323,15 +285,9 @@ class ResidualMLP1D(BaseSpectralModel1D):
             model_name=type(self).__name__,
         )
         _check_film_shortcut_dict(self, cond)
-        film_mods = (
-            self.film_gen(cond)
-            if self.use_film and cond is not None and self.film_gen is not None
-            else None
-        )
+        film_mods = self.film_gen(cond) if self.use_film and cond is not None and self.film_gen is not None else None
         delta = self.trunk(stem_in.flatten(1), film_mods).unsqueeze(1)
-        return self._apply_shortcut(
-            x, delta, cond=cond, shortcut_cond=shortcut_cond
-        )
+        return self._apply_shortcut(x, delta, cond=cond, shortcut_cond=shortcut_cond)
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Return sum of squared weight matrices across trunk linear layers."""
@@ -356,9 +312,7 @@ class BasisMLP1D(BaseSpectralModel1D):
     _film_scale_only: bool = False
     _is_1homo: bool = False
 
-    def __init__(
-        self, n_points: int, config: dict[str, Any] | None = None
-    ) -> None:
+    def __init__(self, n_points: int, config: dict[str, Any] | None = None) -> None:
         super().__init__()
         cfg = dict(config or {})
         if self._is_1homo:
@@ -369,12 +323,8 @@ class BasisMLP1D(BaseSpectralModel1D):
                 f"not supported for {type(self).__name__}; expected False."
             )
         self.min_points = validate_positive_int(n_points, "n_points")
-        self.basis_modes = validate_positive_int(
-            cfg.get("basis_modes", 64), "basis_modes"
-        )
-        self.energy_scale_ev = validate_positive_finite_float(
-            cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev"
-        )
+        self.basis_modes = validate_positive_int(cfg.get("basis_modes", 64), "basis_modes")
+        self.energy_scale_ev = validate_positive_finite_float(cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev")
         self.shortcut = bool(cfg.get("shortcut", True))
         self.use_film = bool(cfg.get("use_film", False))
         self.use_energy_input_channels = False
@@ -429,16 +379,10 @@ class BasisMLP1D(BaseSpectralModel1D):
                 dtype=coeffs.dtype,
             )
             coeffs = torch.cat([coeffs, zeros], dim=-1)
-        film_mods = (
-            self.film_gen(cond)
-            if self.use_film and cond is not None and self.film_gen is not None
-            else None
-        )
+        film_mods = self.film_gen(cond) if self.use_film and cond is not None and self.film_gen is not None else None
         delta_coeffs = self.trunk(coeffs, film_mods)
         delta_x = (torch.matmul(delta_coeffs[:, :m_eff], basis) * scale).unsqueeze(1)
-        return self._apply_shortcut(
-            x, delta_x, cond=cond, shortcut_cond=shortcut_cond
-        )
+        return self._apply_shortcut(x, delta_x, cond=cond, shortcut_cond=shortcut_cond)
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Return sum of squared weight matrices across trunk linear layers."""

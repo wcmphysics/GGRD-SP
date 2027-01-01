@@ -17,7 +17,10 @@ from models.aspp import ASPP1D
 from models.layers import resolve_optional_bool
 from models.resnet import ResNet1D
 from models.unet import UNet1D
-from schemas.model_specs import CNN_1HOMO_MODEL_TYPES
+from schemas.model_specs import (
+    CNN_1HOMO_MODEL_TYPES,
+    INTENSITY_COUPLED_FILM_KEYS,
+)
 
 
 def _validate_cnn_1homo_config(
@@ -37,15 +40,7 @@ def _validate_cnn_1homo_config(
             "use_batch_norm=False."
         )
     if bool(cfg.get("use_film", False)):
-        forbidden = [
-            key
-            for key in (
-                "encode_relative_intensity",
-                "encode_flux",
-                "encode_chemical_composition",
-            )
-            if bool(cfg.get(key, False))
-        ]
+        forbidden = [key for key in sorted(INTENSITY_COUPLED_FILM_KEYS) if bool(cfg.get(key, False))]
         if forbidden:
             raise ValueError(
                 f"{model_label} forbids intensity-coupled FiLM features "
@@ -69,6 +64,7 @@ class ResNet1Homo1D(ResNet1D):
     ) -> None:
         cfg = dict(config) if config is not None else {}
         _validate_cnn_1homo_config(cfg, "ResNet1Homo1D ('resnet_1homo')")
+        cfg["use_batch_norm"] = False
         super().__init__(n_points_generalized, config=cfg)
 
 
