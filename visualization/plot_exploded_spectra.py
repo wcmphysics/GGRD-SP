@@ -14,9 +14,10 @@ import numpy as np
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
-from visualization.common import build_category_color_map, check_meta, save_figure
+from schemas.protocols import NamedFigure
+from visualization.common import build_category_color_map, check_meta
 
-__all__ = ["plot_exploded_spectra"]
+__all__ = ["build_exploded_spectra_figures", "plot_exploded_spectra"]
 
 _SPLIT_ORDER: tuple[str, ...] = ("train", "val", "test")
 _VALID_MODES: tuple[str, ...] = ("spectrum", "difference", "both")
@@ -51,10 +52,8 @@ class _ExplodedPlotOptions:
     invert_x: bool
     tools: tuple[str, ...] | None
     splits: tuple[str, ...]
-    output_dir: str | None
     filename_suffix: str
     dpi: int
-    show: bool
     peak_energies_ev: Mapping[int, float] | Sequence[float] | np.ndarray | None
 
 
@@ -179,11 +178,8 @@ def _resolve_options(plot_config: dict[str, Any] | None) -> _ExplodedPlotOptions
     offset_ratio = _validate_positive_float_option(cfg.get("offset_ratio", 0.45), "offset_ratio")
     dpi_val = _validate_int_option(cfg.get("dpi", 200), "dpi", min_value=1)
     invert_x = _validate_bool_option(cfg.get("invert_x", True), "invert_x")
-    show = _validate_bool_option(cfg.get("show", False), "show")
     tools = _validate_str_seq_option(cfg.get("tools"), "tools")
     splits = _validate_str_seq_option(cfg.get("splits"), "splits", lowercase=True) or _SPLIT_ORDER
-    out_dir_raw = cfg.get("output_dir")
-    output_dir = str(out_dir_raw) if out_dir_raw is not None else None
     peak_energies = _validate_peak_energies_option(cfg.get("peak_energies_ev"))
     return _ExplodedPlotOptions(
         die=die_val,
@@ -193,10 +189,8 @@ def _resolve_options(plot_config: dict[str, Any] | None) -> _ExplodedPlotOptions
         invert_x=invert_x,
         tools=tools,
         splits=splits,
-        output_dir=output_dir,
         filename_suffix=str(cfg.get("filename_suffix", "")),
         dpi=dpi_val,
-        show=show,
         peak_energies_ev=peak_energies,
     )
 
@@ -933,7 +927,7 @@ def _render_single_group_figure(
     t7_colors: dict[str, str],
     active_mode: str,
     opts: _ExplodedPlotOptions,
-) -> plt.Figure:
+) -> NamedFigure:
     """Build, style, and optionally save one exploded-view figure."""
     subject, recipe, split_name, tool_name = group_key
     ordered_sessions = _order_sessions_chronologically(df_group)
@@ -982,25 +976,20 @@ def _render_single_group_figure(
         hspace=geom.row_gap_in / max(geom.panel_height_in, 1e-6),
     )
 
-    if opts.output_dir is not None:
-        safe_subj = _sanitize_filename_token(subject)
-        safe_rcp = _sanitize_filename_token(recipe)
-        safe_split = _sanitize_filename_token(split_name)
-        safe_tool = _sanitize_filename_token(tool_name)
-        prefix = "exploded_spectra_difference" if active_mode == "difference" else "exploded_spectra"
-        save_path = (
-            f"{opts.output_dir}/{prefix}_{safe_subj}_{safe_rcp}_{safe_split}_{safe_tool}{opts.filename_suffix}.png"
-        )
-        safe_dpi = _compute_safe_dpi(opts.dpi, geom.fig_width_in, geom.fig_height_in)
-        save_figure(
-            fig,
-            {"save_path": save_path, "dpi": safe_dpi},
-            default_dpi=safe_dpi,
-            bbox_inches="tight",
-        )
-    if opts.show:
-        plt.show()
-    return fig
+    safe_subj = _sanitize_filename_token(subject)
+    safe_rcp = _sanitize_filename_token(recipe)
+    safe_split = _sanitize_filename_token(split_name)
+    safe_tool = _sanitize_filename_token(tool_name)
+    prefix = "exploded_spectra_difference" if active_mode == "difference" else "exploded_spectra"
+    stem = f"{prefix}_{safe_subj}_{safe_rcp}_{safe_split}_{safe_tool}{opts.filename_suffix}"
+    safe_dpi = _compute_safe_dpi(opts.dpi, geom.fig_width_in, geom.fig_height_in)
+    return NamedFigure(
+        stem=stem,
+        figure=fig,
+        save_dpi=safe_dpi,
+        bbox_inches="tight",
+        rendered_name=f"exploded_spectrum_view{opts.filename_suffix}",
+    )
 
 
 def _render_pair_figures(
@@ -1010,12 +999,12 @@ def _render_pair_figures(
     tool_order: tuple[str, ...],
     active_modes: tuple[str, ...],
     opts: _ExplodedPlotOptions,
-) -> list[plt.Figure]:
+) -> list[NamedFigure]:
     """Render all split, tool, and mode figures for one (subject, recipe)."""
     subject, recipe = pair_key
     # Share t7_code colors across all modes, splits, and tools in the pair.
     t7_colors = _build_readable_t7_colors(df_pair["t7_code"].astype(str).tolist())
-    figures: list[plt.Figure] = []
+    figures: list[NamedFigure] = []
     for split_name in opts.splits:
         df_split = df_pair[df_pair["split_norm"] == split_name]
         for tool_name in tool_order:
@@ -1023,7 +1012,7 @@ def _render_pair_figures(
             if df_group.empty:
                 continue
             for active_mode in active_modes:
-                fig = _render_single_group_figure(
+                named_fig = _render_single_group_figure(
                     data,
                     df_group,
                     (subject, recipe, split_name, tool_name),
@@ -1031,21 +1020,15 @@ def _render_pair_figures(
                     active_mode,
                     opts,
                 )
-                figures.append(fig)
+                figures.append(named_fig)
     return figures
 
 
-def plot_exploded_spectra(
+def build_exploded_spectra_figures(
     data: SpectralDataBundle,
     plot_config: dict[str, Any] | None = None,
-) -> list[plt.Figure]:
-    """Render chronological exploded standardized spectra per (subject, recipe, split, tool).
-
-    Supports ``mode='spectrum'``, ``mode='difference'`` (default: first scan per
-    ``t7_code`` as reference, subsequent scans as ``(I - I_first) * scale`` with
-    adaptive 1:1 spacing and zero-baseline guides), and ``mode='both'``. Adapts
-    colors, header legends, gutter columns, and DPI for up to 100+ ``t7_code``s.
-    """
+) -> list[NamedFigure]:
+    """Build pure in-memory NamedFigure items for chronological exploded spectra."""
     opts = _resolve_options(plot_config)
     df = _filter_exploded_df(data.df_meta, opts)
     if df.empty:
@@ -1069,8 +1052,22 @@ def plot_exploded_spectra(
     tool_order: tuple[str, ...] = (
         opts.tools if opts.tools is not None else tuple(sorted(df["tool"].astype(str).unique()))
     )
-    figures: list[plt.Figure] = []
+    figures: list[NamedFigure] = []
     for subject, recipe in pair_keys:
         df_pair = df[(df["subject"].astype(str) == subject) & (df["recipe"].astype(str) == recipe)]
         figures.extend(_render_pair_figures(data, df_pair, (subject, recipe), tool_order, active_modes, opts))
     return figures
+
+
+def plot_exploded_spectra(
+    data: SpectralDataBundle,
+    plot_config: dict[str, Any] | None = None,
+) -> list[plt.Figure]:
+    """Render chronological exploded standardized spectra per (subject, recipe, split, tool).
+
+    Supports ``mode='spectrum'``, ``mode='difference'`` (default: first scan per
+    ``t7_code`` as reference, subsequent scans as ``(I - I_first) * scale`` with
+    adaptive 1:1 spacing and zero-baseline guides), and ``mode='both'``. Adapts
+    colors, header legends, gutter columns, and DPI for up to 100+ ``t7_code``s.
+    """
+    return [item.figure for item in build_exploded_spectra_figures(data, plot_config)]

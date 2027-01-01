@@ -2,6 +2,7 @@
 
 import unittest
 import warnings
+from typing import Any
 from unittest.mock import patch
 
 import matplotlib
@@ -188,13 +189,36 @@ def _make_comparison_bundles() -> tuple[
 class TestSecondStageComparisonPlots(unittest.TestCase):
     """Verify rendering and Stage 14 dispatch of 1st-vs-2nd comparison plots."""
 
+    _rc_patch: Any
+    _fixture: tuple[
+        SpectralDataBundle,
+        SpectralDataBundle,
+        SpectralDataBundle,
+        pd.DataFrame,
+        pd.DataFrame,
+        pd.DataFrame,
+        pd.DataFrame,
+    ]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Lower figure DPI for fast rendering tests and cache fixture."""
+        cls._rc_patch = patch.dict(plt.rcParams, {"figure.dpi": 50, "savefig.dpi": 50})
+        cls._rc_patch.start()
+        cls._fixture = _make_comparison_bundles()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        """Restore matplotlib rcParams after rendering tests."""
+        cls._rc_patch.stop()
+
     def tearDown(self) -> None:
         """Close all matplotlib figures created during each test."""
         plt.close("all")
 
     def test_atomic_and_chebyshev_comparison_figures(self) -> None:
         """AT% and Chebyshev comparison plotters return valid two-panel figures."""
-        _, _, _, at_1st, at_2nd, m_1st, m_2nd = _make_comparison_bundles()
+        _, _, _, at_1st, at_2nd, m_1st, m_2nd = self._fixture
         fig_at, axes_at = plot_second_stage_atomic_comparison(at_1st, at_2nd, plot_config={"show": False})
         fig_ch, axes_ch = plot_second_stage_chebyshev_comparison(m_1st, m_2nd, plot_config={"show": False})
         self.assertEqual(len(axes_at), 2)
@@ -204,7 +228,7 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
 
     def test_raw_spectrum_comparison_rescales_and_plots_errors(self) -> None:
         """Spectrum comparison rescales counts and draws 4 spectrum + 2 error lines."""
-        orig, pred_1st, pred_2nd, _, _, _, _ = _make_comparison_bundles()
+        orig, pred_1st, pred_2nd, _, _, _, _ = self._fixture
         matched_1st = match_prediction_source_target_indices(orig.df_meta, pred_1st.df_meta)
         matched_2nd = match_prediction_source_target_indices(orig.df_meta, pred_2nd.df_meta)
         fig, axes = plot_second_stage_spectrum_comparison(
@@ -267,7 +291,7 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
 
     def test_dispatcher_warns_when_second_stage_disabled(self) -> None:
         """Dispatcher warns and skips when second_stage_comparison has no 2nd data."""
-        orig, pred_1st, _, _, _, _, _ = _make_comparison_bundles()
+        orig, pred_1st, _, _, _, _, _ = self._fixture
         inputs = VisualizationInputs(data_original=orig, data_predicted=pred_1st)
         toggles: dict[str, PlotMode] = {k: False for k in DEFAULT_PLOT_TOGGLES}
         toggles["second_stage_comparison"] = "save_only"
@@ -278,11 +302,11 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
                 config={"show_plots": "save_only", "plots": toggles},
             )
         self.assertEqual(rendered, [])
-        self.assertTrue(any("no 2nd-stage predictions are available" in str(w.message) for w in caught))
+        self.assertTrue(any("2nd-stage predictions are unavailable" in str(w.message) for w in caught))
 
     def test_mismatched_triplets_raise_without_leaking_figure(self) -> None:
         """Non-overlapping (source_idx, target_idx) pairs raise ValueError cleanly."""
-        orig, pred_1st, pred_2nd, _, _, _, _ = _make_comparison_bundles()
+        orig, pred_1st, pred_2nd, _, _, _, _ = self._fixture
         matched_1st = match_prediction_source_target_indices(orig.df_meta, pred_1st.df_meta)
         matched_bad = {"Ti2p": [(99, 98, 1)]}
         before = set(plt.get_fignums())
@@ -303,7 +327,7 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
 
     def test_missing_normalization_scale_warns_and_all_nan_raises(self) -> None:
         """Missing normalization_scale warns; all-NaN metrics raise ValueError."""
-        orig, pred_1st, pred_2nd, at_1st, at_2nd, _, _ = _make_comparison_bundles()
+        orig, pred_1st, pred_2nd, at_1st, at_2nd, _, _ = self._fixture
         meta_no_scale = orig.df_meta.drop(columns=["normalization_scale"])
         orig_no_scale = SpectralDataBundle(orig.ary_intensity, orig.ary_energy, meta_no_scale)
         matched_1st = match_prediction_source_target_indices(orig_no_scale.df_meta, pred_1st.df_meta)

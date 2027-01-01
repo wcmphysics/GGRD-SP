@@ -139,9 +139,6 @@ def finalize_plot(
     _apply_axis_formatting(ax, cfg)
     if fig is not None:
         fig.tight_layout()
-        save_figure(fig, cfg, default_dpi=150)
-    if cfg.get("show", False):
-        plt.show()
 
 
 def finish_fig(
@@ -157,9 +154,6 @@ def finish_fig(
         fig.tight_layout(rect=tight_layout_rect)
     else:
         fig.tight_layout()
-    save_figure(fig, cfg, default_dpi=150)
-    if cfg.get("show"):
-        plt.show()
 
 
 def check_meta(

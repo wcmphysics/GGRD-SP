@@ -1,5 +1,6 @@
 """High-level spectral prediction entrypoint and batched inference helper."""
 
+import dataclasses
 import warnings
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -12,6 +13,7 @@ import torch.nn as nn
 from models.film import build_model_film_condition
 from models.layers import (
     forward_spectral_model,
+    maybe_fuse_model_for_eval,
     model_encodes_energy,
     resolve_model_device,
 )
@@ -535,8 +537,9 @@ def _normalize_prediction_models(
     models: Mapping[str, TrainedModelEntry | nn.Module] | TrainedModelEntry | nn.Module,
     device: torch.device,
 ) -> dict[str, TrainedModelEntry]:
-    """Normalize model map into TrainedModelEntry instances on target device."""
+    """Normalize model map into eval-fused TrainedModelEntry instances on device."""
     raw_dict = {"all": models} if isinstance(models, (nn.Module, TrainedModelEntry)) else dict(models)
+    fused_cache: dict[int, nn.Module] = {}
     normalized: dict[str, TrainedModelEntry] = {}
     for key, val in raw_dict.items():
         if isinstance(val, TrainedModelEntry):
@@ -548,7 +551,10 @@ def _normalize_prediction_models(
                 f"Model entry for {key!r} must be TrainedModelEntry or nn.Module, got {type(val).__name__}."
             )
         if isinstance(entry.model, nn.Module):
-            entry.model.eval().to(device)
+            obj_id = id(entry.model)
+            if obj_id not in fused_cache:
+                fused_cache[obj_id] = maybe_fuse_model_for_eval(entry.model, device)
+            entry = dataclasses.replace(entry, model=fused_cache[obj_id])
         normalized[str(key)] = entry
     return normalized
 

@@ -12,7 +12,7 @@ import pandas as pd
 from schemas.bundle import SpectralDataBundle
 from schemas.common import GlobalConfig
 from schemas.contracts import VisualizationInputs
-from schemas.protocols import NamedFigure
+from schemas.protocols import NamedFigure, RequiredInput
 from schemas.reporting import (
     PlotMode,
     PlotTogglesConfig,
@@ -21,9 +21,9 @@ from schemas.reporting import (
 )
 from visualization.common import save_figure
 from visualization.diagnostic_specs import get_diagnostic_plot_specs
-from visualization.plot_denoise_comparison import plot_denoise_comparison
-from visualization.plot_energy_shift import plot_energy_shift_diagnostics
-from visualization.plot_exploded_spectra import plot_exploded_spectra
+from visualization.plot_denoise_comparison import build_denoise_comparison_figures
+from visualization.plot_energy_shift import build_energy_shift_diagnostic_figures
+from visualization.plot_exploded_spectra import build_exploded_spectra_figures
 from visualization.plot_gp_flux import (
     plot_gp_die_flux_timeline,
     plot_gp_flux_kernel_contributions,
@@ -119,14 +119,9 @@ def _resolve_dispatch_context(cfg: dict[str, Any], *, save_figures: bool = True)
     )
 
 
-def _save_path_kwargs(ctx: DispatchContext, filename: str) -> dict[str, str]:
-    """Return save_path kwarg only when figure persistence is enabled."""
-    return {"save_path": f"{ctx.output_dir}/{filename}"} if ctx.save_figures else {}
-
-
-def _output_dir_kwargs(ctx: DispatchContext, key: str = "output_dir") -> dict[str, str]:
-    """Return output directory kwarg only when figure persistence is enabled."""
-    return {key: ctx.output_dir} if ctx.save_figures else {}
+def _extract_figure(result: Any) -> Any:
+    """Extract Matplotlib Figure from a (fig, axes) tuple or direct Figure."""
+    return result[0] if isinstance(result, tuple) else result
 
 
 def _filter_split_candidates(
@@ -207,52 +202,49 @@ def _stage_views(inputs: VisualizationInputs, ctx: DispatchContext) -> list[_Sta
     return views
 
 
-def _render_pairing_timeline(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render 1-to-1 temporal pairing timeline."""
-    plot_pairing_timeline(
+def _build_pairing_timeline(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure 1-to-1 temporal pairing timeline figure."""
+    result = plot_pairing_timeline(
         inputs.data_original.df_meta,
         plot_config={
             "source_tool": ctx.source_tool,
             "target_tool": ctx.target_tool,
-            **_save_path_kwargs(ctx, "pairing_timeline.png"),
         },
     )
-    return ["pairing_timeline"]
+    return [NamedFigure(stem="pairing_timeline", figure=_extract_figure(result), save_dpi=300, bbox_inches="tight")]
 
 
-def _render_flux_and_intensity(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render total flux and averaged intensity timeline."""
-    plot_flux_and_averaged_intensity_vs_time(
+def _build_flux_and_intensity(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure total flux and averaged intensity timeline figure."""
+    result = plot_flux_and_averaged_intensity_vs_time(
         inputs.data_original.df_meta,
         plot_config={
             "source_tool": ctx.source_tool,
             "target_tool": ctx.target_tool,
-            **_save_path_kwargs(ctx, "flux_and_averaged_intensity.png"),
         },
     )
-    return ["flux_and_averaged_intensity"]
+    return [NamedFigure(stem="flux_and_averaged_intensity", figure=_extract_figure(result), save_dpi=150)]
 
 
-def _render_max_intensity(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render raw maximum intensity vs time."""
+def _build_max_intensity(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure raw maximum intensity vs time figure."""
     orig = inputs.data_original
-    plot_max_intensity_vs_time(
+    result = plot_max_intensity_vs_time(
         orig.ary_intensity,
         orig.df_meta,
         plot_config={
             "region": ctx.example_region,
             "die": ctx.die,
             "hue": "tool",
-            **_save_path_kwargs(ctx, "max_intensity.png"),
         },
     )
-    return ["max_intensity"]
+    return [NamedFigure(stem="max_intensity", figure=_extract_figure(result), save_dpi=150)]
 
 
-def _render_normalized_max_intensity(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render die-flux-normalized maximum intensity vs time."""
+def _build_normalized_max_intensity(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure die-flux-normalized maximum intensity vs time figure."""
     orig = inputs.data_original
-    plot_normalized_max_intensity_vs_time(
+    result = plot_normalized_max_intensity_vs_time(
         orig.ary_intensity,
         orig.df_meta,
         plot_config={
@@ -260,63 +252,37 @@ def _render_normalized_max_intensity(inputs: VisualizationInputs, ctx: DispatchC
             "die": ctx.die,
             "hue": "tool",
             "normalization_mode": "die_total_flux",
-            **_save_path_kwargs(ctx, "normalized_max_intensity.png"),
         },
     )
-    return ["normalized_max_intensity"]
+    return [NamedFigure(stem="normalized_max_intensity", figure=_extract_figure(result), save_dpi=150)]
 
 
-def _render_gp_timeline(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render GP die-flux prediction timeline when GPFluxResult is present."""
-    if inputs.gp_result is None:
-        warnings.warn(
-            "gp_die_flux_timeline plot is enabled, but GPFluxResult is "
-            "unavailable (set global.apply_gp_flux: true); skipping.",
-            UserWarning,
-            stacklevel=2,
-        )
-        return []
-    gp_flux_cfg = ctx.raw_config.get("gp_flux_config") or {}
-    plot_gp_die_flux_timeline(
-        inputs.gp_result,
-        {**gp_flux_cfg, **_save_path_kwargs(ctx, "gp_die_flux_timeline.png")},
-    )
-    return ["gp_die_flux_timeline"]
+def _build_gp_timeline(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure GP die-flux prediction timeline figure."""
+    assert inputs.gp_result is not None
+    gp_flux_cfg = dict(ctx.raw_config.get("gp_flux_config") or {})
+    result = plot_gp_die_flux_timeline(inputs.gp_result, gp_flux_cfg)
+    return [NamedFigure(stem="gp_die_flux_timeline", figure=_extract_figure(result), save_dpi=150)]
 
 
-def _render_gp_kernel_contributions(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render GP posterior mean kernel contributions when present."""
-    if inputs.gp_result is None:
-        warnings.warn(
-            "gp_die_flux_kernel_contributions plot is enabled, but "
-            "GPFluxResult is unavailable (set global.apply_gp_flux: true); "
-            "skipping.",
-            UserWarning,
-            stacklevel=2,
-        )
-        return []
-    plot_gp_flux_kernel_contributions(
-        inputs.gp_result,
-        _save_path_kwargs(ctx, "gp_die_flux_kernel_contributions.png"),
-    )
-    return ["gp_die_flux_kernel_contributions"]
+def _build_gp_kernel_contributions(inputs: VisualizationInputs, _ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure GP posterior mean kernel contributions figure."""
+    assert inputs.gp_result is not None
+    result = plot_gp_flux_kernel_contributions(inputs.gp_result, {})
+    return [NamedFigure(stem="gp_die_flux_kernel_contributions", figure=_extract_figure(result), save_dpi=150)]
 
 
-def _render_energy_shift(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render precomputed cross-tool binding-energy shift diagnostics."""
+def _build_energy_shift(inputs: VisualizationInputs, _ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure cross-tool binding-energy shift diagnostic figures."""
     if inputs.df_peak_energy_shifts is None or inputs.df_peak_energy_shifts.empty:
         return []
-    figs = plot_energy_shift_diagnostics(
-        inputs.df_peak_energy_shifts,
-        plot_config=_output_dir_kwargs(ctx),
-    )
-    return ["energy_shift_diagnostics"] if figs else []
+    return build_energy_shift_diagnostic_figures(inputs.df_peak_energy_shifts, plot_config={})
 
 
-def _render_tool_comparison(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render source-vs-target tool overlay for example region."""
+def _build_tool_comparison(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure source-vs-target tool overlay figure."""
     orig = inputs.data_original
-    plot_tool_comparison(
+    result = plot_tool_comparison(
         orig.ary_intensity,
         orig.ary_energy,
         orig.df_meta,
@@ -324,21 +290,17 @@ def _render_tool_comparison(inputs: VisualizationInputs, ctx: DispatchContext) -
             "tools": (ctx.source_tool, ctx.target_tool),
             "region": ctx.example_region,
             "die": ctx.die,
-            **_save_path_kwargs(ctx, "tool_comparison.png"),
         },
     )
-    return ["tool_comparison"]
+    return [NamedFigure(stem="tool_comparison", figure=_extract_figure(result), save_dpi=150)]
 
 
-def _render_shirley_background(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render precomputed Shirley background overlay."""
+def _build_shirley_background(inputs: VisualizationInputs, _ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure Shirley background overlay figure."""
     if inputs.shirley_background_plot is None:
         return []
-    plot_shirley_background(
-        inputs.shirley_background_plot,
-        plot_config=_save_path_kwargs(ctx, "shirley_background.png"),
-    )
-    return ["shirley_background"]
+    result = plot_shirley_background(inputs.shirley_background_plot, plot_config={})
+    return [NamedFigure(stem="shirley_background", figure=_extract_figure(result), save_dpi=150)]
 
 
 def _resolve_noise_plot_config(cfg: dict[str, Any], df_meta: pd.DataFrame) -> dict[str, Any]:
@@ -372,133 +334,100 @@ def _resolve_noise_plot_config(cfg: dict[str, Any], df_meta: pd.DataFrame) -> di
     return noise_plot_cfg
 
 
-def _render_spectral_noise_analysis(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render Stage 4a spectral noise analysis figures."""
-    if inputs.noise_analysis is None:
-        warnings.warn(
-            "spectral_noise_analysis plot is enabled, but noise analysis "
-            "results are unavailable (set global.apply_noise_analysis: true); "
-            "skipping.",
-            UserWarning,
-            stacklevel=2,
-        )
-        return []
+def _build_spectral_noise_analysis(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure Stage 4a spectral noise analysis figures."""
+    assert inputs.noise_analysis is not None
     orig = inputs.data_original
     sig, noise = inputs.noise_analysis
     noise_plot_cfg = _resolve_noise_plot_config(ctx.raw_config, orig.df_meta)
-    if ctx.save_figures:
-        noise_plot_cfg.setdefault("save_dir", ctx.output_dir)
-    plot_spectral_noise_analysis(
+    figs = plot_spectral_noise_analysis(
         (orig.ary_intensity, orig.ary_energy, orig.df_meta, sig, noise),
         noise_plot_cfg,
     )
-    return ["spectral_noise_analysis"]
+    return [
+        NamedFigure(stem=name, figure=fig, save_dpi=150, rendered_name="spectral_noise_analysis")
+        for name, fig in figs.items()
+    ]
 
 
-def _render_gp_hyperparameter_convergence(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render GP noise hyperparameter convergence figure when precomputed."""
+def _build_gp_hyperparameter_convergence(inputs: VisualizationInputs, _ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure GP noise hyperparameter convergence figure."""
     if inputs.gp_hyperparameter_convergence is None:
         return []
-    plot_gp_hyperparameter_convergence(
-        inputs.gp_hyperparameter_convergence,
-        plot_config=_save_path_kwargs(ctx, "gp_hyperparameter_convergence.png"),
-    )
-    return ["gp_hyperparameter_convergence"]
+    fig = plot_gp_hyperparameter_convergence(inputs.gp_hyperparameter_convergence, plot_config={})
+    return [NamedFigure(stem="gp_hyperparameter_convergence", figure=fig, save_dpi=300)]
 
 
-def _render_sliding_window_slices(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render precomputed sliding-window slice decomposition."""
+def _build_sliding_window_slices(inputs: VisualizationInputs, _ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure sliding-window slice decomposition figure."""
     if inputs.sliding_window_plot is None:
         return []
-    plot_sliding_window_slices(
-        inputs.sliding_window_plot,
-        plot_config=_save_path_kwargs(ctx, "sliding_window_slices.png"),
-    )
-    return ["sliding_window_slices"]
+    result = plot_sliding_window_slices(inputs.sliding_window_plot, plot_config={})
+    return [NamedFigure(stem="sliding_window_slices", figure=_extract_figure(result), save_dpi=150)]
 
 
-def _render_denoise_spectrum_comparison(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render raw-vs-denoised spectrum overlays."""
-    if inputs.denoise_intensity_pair is None:
-        warnings.warn(
-            "denoise_spectrum_comparison plot is enabled, but denoised "
-            "spectra are unavailable (set global.apply_denoise: true); "
-            "skipping.",
-            UserWarning,
-            stacklevel=2,
-        )
-        return []
+def _build_denoise_spectrum_comparison(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure raw-vs-denoised spectrum overlay figure."""
+    assert inputs.denoise_intensity_pair is not None
     orig = inputs.data_original
     denoise_plot_cfg = ctx.raw_config.get("denoise_plot_config") or {}
-    plot_denoise_spectrum_comparison(
+    result = plot_denoise_spectrum_comparison(
         inputs.denoise_intensity_pair,
         orig.ary_energy,
         orig.df_meta,
         plot_config={
             "die": ctx.die,
-            **_save_path_kwargs(ctx, "denoise_spectrum_comparison.png"),
             **denoise_plot_cfg,
         },
     )
-    return ["denoise_spectrum_comparison"]
+    return [NamedFigure(stem="denoise_spectrum_comparison", figure=_extract_figure(result), save_dpi=150)]
 
 
-def _render_denoise_atomic_mae(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render de-noising atomic-% MAE boxplot."""
-    df_denoise_at = inputs.df_denoise_atomic_samples
-    if df_denoise_at is None or df_denoise_at.empty:
-        warnings.warn(
-            "denoise_atomic_percentage_mae plot is enabled, but denoised "
-            "atomic-% samples are unavailable (set global.apply_denoise: true); "
-            "skipping.",
-            UserWarning,
-            stacklevel=2,
-        )
-        return []
-    plot_denoise_atomic_percentage_mae(
-        df_denoise_at,
-        plot_config=_save_path_kwargs(ctx, "denoise_atomic_percentage_mae.png"),
-    )
-    return ["denoise_atomic_percentage_mae"]
+def _build_denoise_atomic_mae(inputs: VisualizationInputs, _ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure de-noising atomic-% MAE boxplot figure."""
+    assert inputs.df_denoise_atomic_samples is not None
+    result = plot_denoise_atomic_percentage_mae(inputs.df_denoise_atomic_samples, plot_config={})
+    return [NamedFigure(stem="denoise_atomic_percentage_mae", figure=_extract_figure(result), save_dpi=150)]
 
 
-def _render_denoise_comparison(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render multi-method Fourier/Savgol/Wavelet sweep comparison."""
+def _build_denoise_comparison(inputs: VisualizationInputs, _ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure multi-method Fourier/Savgol/Wavelet comparison figures."""
     if inputs.denoise_comparison is None:
         return []
-    plot_denoise_comparison(
-        inputs.denoise_comparison,
-        _output_dir_kwargs(ctx, "output_directory"),
-    )
-    return ["denoise_comparison"]
+    return [
+        NamedFigure(
+            stem=nf.stem,
+            figure=nf.figure,
+            save_dpi=nf.save_dpi,
+            bbox_inches=nf.bbox_inches,
+            rendered_name="denoise_comparison",
+        )
+        for nf in build_denoise_comparison_figures(inputs.denoise_comparison)
+    ]
 
 
-def _render_training_history(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render training loss histories for Stage 9 and optional Stage 11."""
-    rendered: list[str] = []
+def _build_training_history(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure training loss history figures for Stage 9 and Stage 11."""
+    named: list[NamedFigure] = []
     for view in _stage_views(inputs, ctx):
         if view.training_results is None or not view.training_results.histories:
             continue
-        plot_training_history(
-            view.training_results.histories,
-            plot_config=_save_path_kwargs(ctx, f"training_history{view.suffix}.png"),
-        )
-        rendered.append(f"training_history{view.suffix}")
-    return rendered
+        result = plot_training_history(view.training_results.histories, plot_config={})
+        named.append(NamedFigure(stem=f"training_history{view.suffix}", figure=_extract_figure(result), save_dpi=150))
+    return named
 
 
-def _render_stage_prediction_splits(
+def _build_stage_prediction_splits(
     view: _StageEvalView,
     ctx: DispatchContext,
     pred_cmp_cfg: dict[str, Any],
-) -> bool:
-    """Render available train/val/test prediction comparisons for one stage."""
+) -> list[NamedFigure]:
+    """Build pure train/val/test prediction comparison figures for one stage."""
     if view.data_original is None or view.data_predicted is None:
-        return False
+        return []
     cmp_die = int(pred_cmp_cfg.get("die", ctx.die))
     meas_ids_map = pred_cmp_cfg.get("measurement_ids") or {}
-    plotted_any = False
-    # Iterate train/val/test and skip splits lacking paired sessions.
+    named: list[NamedFigure] = []
     for split_name in ("train", "val", "test"):
         chosen_meas = meas_ids_map.get(split_name) or pred_cmp_cfg.get("measurement_id")
         if chosen_meas is None and not has_paired_split_session(
@@ -515,53 +444,60 @@ def _render_stage_prediction_splits(
             "split": split_name,
             "error_ylim_min": float(pred_cmp_cfg.get("error_ylim_min", 10.0)),
             "use_original_intensity": bool(pred_cmp_cfg.get("use_original_intensity", False)),
-            **_save_path_kwargs(ctx, f"prediction_comparison_{split_name}{view.suffix}.png"),
         }
         if chosen_meas is not None:
             cmp_plot_cfg["measurement_id"] = str(chosen_meas)
-        plot_prediction_comparison(view.data_original, view.data_predicted, config=cmp_plot_cfg)
-        plotted_any = True
-    return plotted_any
+        result = plot_prediction_comparison(view.data_original, view.data_predicted, config=cmp_plot_cfg)
+        named.append(
+            NamedFigure(
+                stem=f"prediction_comparison_{split_name}{view.suffix}",
+                figure=_extract_figure(result),
+                save_dpi=150,
+                rendered_name=f"prediction_comparison{view.suffix}",
+            )
+        )
+    return named
 
 
-def _render_prediction_comparison(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render per-split prediction comparisons for Stage 9 and optional 11."""
+def _build_prediction_comparison(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure per-split prediction comparisons for Stage 9 and 11."""
     pred_cmp_cfg = ctx.raw_config.get("prediction_comparison") or {}
-    rendered: list[str] = []
+    named: list[NamedFigure] = []
     for view in _stage_views(inputs, ctx):
         if view.data_original is None or view.data_predicted is None or view.matched_indices is None:
             continue
-        if _render_stage_prediction_splits(view, ctx, pred_cmp_cfg):
-            rendered.append(f"prediction_comparison{view.suffix}")
-    return rendered
+        named.extend(_build_stage_prediction_splits(view, ctx, pred_cmp_cfg))
+    return named
 
 
-def _render_regional_spectrum_distribution(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render regional spectrum distribution plots for Stage 9 and 11."""
-    rendered: list[str] = []
+def _build_regional_spectrum_distribution(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure regional spectrum distribution figures for Stage 9 and 11."""
+    named: list[NamedFigure] = []
     for view in _stage_views(inputs, ctx):
         if view.data_original is None or view.data_predicted is None or view.matched_indices is None:
             continue
-        plot_regional_spectrum_distribution(
+        result = plot_regional_spectrum_distribution(
             view.data_original,
             view.data_predicted,
             config={
                 "split": "test",
                 "matched_indices": view.matched_indices,
-                **_save_path_kwargs(ctx, f"regional_spectrum_distribution{view.suffix}.png"),
             },
         )
-        rendered.append(f"regional_spectrum_distribution{view.suffix}")
-    return rendered
+        named.append(
+            NamedFigure(
+                stem=f"regional_spectrum_distribution{view.suffix}",
+                figure=_extract_figure(result),
+                save_dpi=300,
+            )
+        )
+    return named
 
 
-def _render_split_spectrum_distribution(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render train/val/test spectral distribution comparison."""
-    plot_split_spectrum_distribution(
-        inputs.data_original,
-        config=_save_path_kwargs(ctx, "split_spectrum_distribution.png"),
-    )
-    return ["split_spectrum_distribution"]
+def _build_split_spectrum_distribution(inputs: VisualizationInputs, _ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure train/val/test spectral distribution comparison figure."""
+    result = plot_split_spectrum_distribution(inputs.data_original, config={})
+    return [NamedFigure(stem="split_spectrum_distribution", figure=_extract_figure(result), save_dpi=300)]
 
 
 def _atomic_base_plot_config(ctx: DispatchContext) -> dict[str, Any]:
@@ -571,50 +507,46 @@ def _atomic_base_plot_config(ctx: DispatchContext) -> dict[str, Any]:
     return {"splits": list(splits)} if splits is not None else {}
 
 
-def _render_atomic_percentage_distributions(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render atomic-% distribution boxplots for Stage 9 and optional 11."""
+def _build_atomic_percentage_distributions(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure atomic-% distribution boxplots for Stage 9 and 11."""
     base_cfg = _atomic_base_plot_config(ctx)
-    rendered: list[str] = []
+    named: list[NamedFigure] = []
     for view in _stage_views(inputs, ctx):
         if view.df_atomic is None:
             continue
-        plot_atomic_percentage_distributions(
-            view.df_atomic,
-            plot_config={
-                **base_cfg,
-                **_save_path_kwargs(ctx, f"atomic_percentage_distributions{view.suffix}.png"),
-            },
+        result = plot_atomic_percentage_distributions(view.df_atomic, plot_config={**base_cfg})
+        named.append(
+            NamedFigure(
+                stem=f"atomic_percentage_distributions{view.suffix}",
+                figure=_extract_figure(result),
+                save_dpi=150,
+            )
         )
-        rendered.append(f"atomic_percentage_distributions{view.suffix}")
-    return rendered
+    return named
 
 
-def _render_atomic_percentage_mae(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render atomic-% MAE charts for Stage 9 and optional Stage 11."""
+def _build_atomic_percentage_mae(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure atomic-% MAE charts for Stage 9 and Stage 11."""
     base_cfg = _atomic_base_plot_config(ctx)
-    rendered: list[str] = []
+    named: list[NamedFigure] = []
     for view in _stage_views(inputs, ctx):
         if view.df_atomic is None:
             continue
-        plot_atomic_percentage_mae(
-            view.df_atomic,
-            plot_config={
-                **base_cfg,
-                **_save_path_kwargs(ctx, f"atomic_percentage_mae{view.suffix}.png"),
-            },
+        result = plot_atomic_percentage_mae(view.df_atomic, plot_config={**base_cfg})
+        named.append(
+            NamedFigure(stem=f"atomic_percentage_mae{view.suffix}", figure=_extract_figure(result), save_dpi=150)
         )
-        rendered.append(f"atomic_percentage_mae{view.suffix}")
-    return rendered
+    return named
 
 
-def _render_single_second_stage_spectrum_split(
+def _build_single_second_stage_spectrum_split(
     inputs: VisualizationInputs,
     ctx: DispatchContext,
     split_name: str,
     cmp_die: int,
     use_raw: bool,
-) -> str | None:
-    """Render raw 1st-vs-2nd spectrum and error figure for one split."""
+) -> NamedFigure | None:
+    """Build pure raw 1st-vs-2nd spectrum and error figure for one split."""
     orig_2nd = inputs.data_original_2nd or inputs.data_original
     splits_2nd = ctx.raw_config.get("session_splits_2nd")
     if (
@@ -635,19 +567,22 @@ def _render_single_second_stage_spectrum_split(
         "die": cmp_die,
         "split": split_name,
         "use_original_intensity": use_raw,
-        **_save_path_kwargs(ctx, f"second_stage_spectrum_comparison_{split_name}.png"),
     }
-    plot_second_stage_spectrum_comparison(
+    result = plot_second_stage_spectrum_comparison(
         orig_2nd,
         inputs.data_predicted,
         inputs.data_predicted_2nd,
         config=plot_cfg,
     )
-    return f"second_stage_spectrum_comparison_{split_name}"
+    return NamedFigure(
+        stem=f"second_stage_spectrum_comparison_{split_name}",
+        figure=_extract_figure(result),
+        save_dpi=150,
+    )
 
 
-def _render_second_stage_spectrum_splits(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render raw 1st-vs-2nd spectrum and error comparisons across splits."""
+def _build_second_stage_spectrum_splits(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure raw 1st-vs-2nd spectrum and error comparisons across splits."""
     if (
         inputs.data_predicted is None
         or inputs.data_predicted_2nd is None
@@ -658,35 +593,35 @@ def _render_second_stage_spectrum_splits(inputs: VisualizationInputs, ctx: Dispa
     pred_cmp_cfg = ctx.raw_config.get("prediction_comparison") or {}
     cmp_die = int(pred_cmp_cfg.get("die", ctx.die))
     use_raw = bool(pred_cmp_cfg.get("use_original_intensity", True))
-    rendered: list[str] = []
+    named: list[NamedFigure] = []
     for split_name in ("train", "val", "test"):
-        name = _render_single_second_stage_spectrum_split(inputs, ctx, split_name, cmp_die, use_raw)
-        if name is not None:
-            rendered.append(name)
-    return rendered
+        nf = _build_single_second_stage_spectrum_split(inputs, ctx, split_name, cmp_die, use_raw)
+        if nf is not None:
+            named.append(nf)
+    return named
 
 
-def _render_second_stage_comparison(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render Stage 14 1st-vs-2nd AT%, Chebyshev, and spectrum comparisons."""
+def _build_second_stage_comparison(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure Stage 14 1st-vs-2nd AT%, Chebyshev, and spectrum figures."""
     if inputs.data_predicted_2nd is None:
-        warnings.warn(
-            "second_stage_comparison plot is enabled, but no 2nd-stage "
-            "predictions are available; skipping 1st-vs-2nd comparison plots.",
-            UserWarning,
-            stacklevel=2,
-        )
         return []
-    rendered: list[str] = []
+    named: list[NamedFigure] = []
     if (
         inputs.df_atomic_percentage_samples_1st_on_2nd is not None
         and inputs.df_atomic_percentage_samples_2nd is not None
     ):
-        plot_second_stage_atomic_comparison(
+        res_at = plot_second_stage_atomic_comparison(
             inputs.df_atomic_percentage_samples_1st_on_2nd,
             inputs.df_atomic_percentage_samples_2nd,
-            plot_config=_save_path_kwargs(ctx, "second_stage_atomic_percentage_comparison.png"),
+            plot_config={},
         )
-        rendered.append("second_stage_atomic_percentage_comparison")
+        named.append(
+            NamedFigure(
+                stem="second_stage_atomic_percentage_comparison",
+                figure=_extract_figure(res_at),
+                save_dpi=150,
+            )
+        )
     else:
         warnings.warn(
             "second_stage_comparison skipped atomic percentage plot because "
@@ -695,20 +630,26 @@ def _render_second_stage_comparison(inputs: VisualizationInputs, ctx: DispatchCo
             stacklevel=2,
         )
     if inputs.df_metrics_1st_on_2nd is not None and inputs.df_metrics_2nd is not None:
-        plot_second_stage_chebyshev_comparison(
+        res_ch = plot_second_stage_chebyshev_comparison(
             inputs.df_metrics_1st_on_2nd,
             inputs.df_metrics_2nd,
-            plot_config=_save_path_kwargs(ctx, "second_stage_chebyshev_comparison.png"),
+            plot_config={},
         )
-        rendered.append("second_stage_chebyshev_comparison")
+        named.append(
+            NamedFigure(
+                stem="second_stage_chebyshev_comparison",
+                figure=_extract_figure(res_ch),
+                save_dpi=150,
+            )
+        )
     else:
         warnings.warn(
             "second_stage_comparison skipped Chebyshev plot because 1st-on-2nd or 2nd metric tables are missing.",
             UserWarning,
             stacklevel=2,
         )
-    rendered.extend(_render_second_stage_spectrum_splits(inputs, ctx))
-    return rendered
+    named.extend(_build_second_stage_spectrum_splits(inputs, ctx))
+    return named
 
 
 def _resolve_ranked_dispatch_payload(
@@ -742,8 +683,8 @@ def _resolve_ranked_dispatch_payload(
     return orig, df_at_1st, df_at_2nd, df_m1, df_m2, has_second
 
 
-def _render_ranked_spectrum_comparison(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render Bottom/Middle/Top ranked test spectrum triptych."""
+def _build_ranked_spectrum_comparison(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure Bottom/Middle/Top ranked test spectrum triptych."""
     resolved = _resolve_ranked_dispatch_payload(inputs)
     if resolved is None or inputs.data_predicted is None:
         warnings.warn(
@@ -764,9 +705,8 @@ def _render_ranked_spectrum_comparison(inputs: VisualizationInputs, ctx: Dispatc
         "matched_indices_1st": inputs.matched_prediction_indices,
         "matched_indices_2nd": inputs.matched_prediction_indices_2nd,
         "split": "test",
-        **_save_path_kwargs(ctx, "ranked_spectrum_comparison_test.png"),
     }
-    plot_ranked_spectrum_comparison(
+    result = plot_ranked_spectrum_comparison(
         orig,
         inputs.data_predicted,
         df_atomic_1st=df_at_1st,
@@ -776,13 +716,20 @@ def _render_ranked_spectrum_comparison(inputs: VisualizationInputs, ctx: Dispatc
         df_metrics_2nd=df_m2,
         config=plot_cfg,
     )
-    return ["ranked_spectrum_comparison"]
+    return [
+        NamedFigure(
+            stem="ranked_spectrum_comparison_test",
+            figure=_extract_figure(result),
+            save_dpi=150,
+            rendered_name="ranked_spectrum_comparison",
+        )
+    ]
 
 
-def _render_exploded_spectrum_view(inputs: VisualizationInputs, ctx: DispatchContext) -> list[str]:
-    """Render chronological exploded standardized spectra per group."""
+def _build_exploded_spectrum_view(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure chronological exploded standardized spectra per group."""
     exp_cfg = ctx.raw_config.get("exploded_spectrum_view") or {}
-    rendered: list[str] = []
+    named: list[NamedFigure] = []
     for view in _stage_views(inputs, ctx):
         if view.data_standardized is None:
             warnings.warn(
@@ -793,55 +740,89 @@ def _render_exploded_spectrum_view(inputs: VisualizationInputs, ctx: DispatchCon
                 stacklevel=2,
             )
             continue
-        figs = plot_exploded_spectra(
-            view.data_standardized,
-            plot_config={
-                "die": exp_cfg.get("die", ctx.die),
-                "mode": exp_cfg.get("mode", "difference"),
-                "difference_scale": exp_cfg.get("difference_scale", 1.0),
-                "offset_ratio": exp_cfg.get("offset_ratio", 0.45),
-                "invert_x": exp_cfg.get("invert_x", True),
-                "tools": (ctx.source_tool, ctx.target_tool),
-                **_output_dir_kwargs(ctx),
-                "filename_suffix": view.suffix,
-                "peak_energies_ev": exp_cfg.get("peak_energies_ev"),
-            },
+        named.extend(
+            build_exploded_spectra_figures(
+                view.data_standardized,
+                plot_config={
+                    "die": exp_cfg.get("die", ctx.die),
+                    "mode": exp_cfg.get("mode", "difference"),
+                    "difference_scale": exp_cfg.get("difference_scale", 1.0),
+                    "offset_ratio": exp_cfg.get("offset_ratio", 0.45),
+                    "invert_x": exp_cfg.get("invert_x", True),
+                    "tools": (ctx.source_tool, ctx.target_tool),
+                    "filename_suffix": view.suffix,
+                    "peak_energies_ev": exp_cfg.get("peak_energies_ev"),
+                },
+            )
         )
-        if figs:
-            rendered.append(f"exploded_spectrum_view{view.suffix}")
-    return rendered
+    return named
 
 
 def _register_builtin_plots() -> None:
-    """Populate PLOT_REGISTRY with all core visualization PlotSpecs."""
-    builtins = (
-        ("pairing_timeline", _render_pairing_timeline, 10),
-        ("flux_and_averaged_intensity", _render_flux_and_intensity, 20),
-        ("max_intensity", _render_max_intensity, 30),
-        ("normalized_max_intensity", _render_normalized_max_intensity, 40),
-        ("gp_die_flux_timeline", _render_gp_timeline, 50),
-        ("gp_die_flux_kernel_contributions", _render_gp_kernel_contributions, 60),
-        ("energy_shift_diagnostics", _render_energy_shift, 70),
-        ("exploded_spectrum_view", _render_exploded_spectrum_view, 95),
-        ("tool_comparison", _render_tool_comparison, 100),
-        ("shirley_background", _render_shirley_background, 110),
-        ("spectral_noise_analysis", _render_spectral_noise_analysis, 120),
-        ("gp_hyperparameter_convergence", _render_gp_hyperparameter_convergence, 130),
-        ("sliding_window_slices", _render_sliding_window_slices, 140),
-        ("denoise_spectrum_comparison", _render_denoise_spectrum_comparison, 150),
-        ("denoise_atomic_percentage_mae", _render_denoise_atomic_mae, 160),
-        ("denoise_comparison", _render_denoise_comparison, 170),
-        ("training_history", _render_training_history, 200),
-        ("prediction_comparison", _render_prediction_comparison, 210),
-        ("regional_spectrum_distribution", _render_regional_spectrum_distribution, 220),
-        ("split_spectrum_distribution", _render_split_spectrum_distribution, 230),
-        ("atomic_percentage_distributions", _render_atomic_percentage_distributions, 240),
-        ("atomic_percentage_mae", _render_atomic_percentage_mae, 250),
-        ("second_stage_comparison", _render_second_stage_comparison, 260),
-        ("ranked_spectrum_comparison", _render_ranked_spectrum_comparison, 265),
+    """Populate PLOT_REGISTRY with all 26 pure build_figures PlotSpecs."""
+    gp_req = (
+        RequiredInput(
+            attr="gp_result",
+            feature_label="GPFluxResult is",
+            config_hint="set global.apply_gp_flux: true",
+        ),
     )
-    for name, fn, order in builtins:
-        register_plot(PlotSpec(name=name, render_fn=fn, order=order))
+    noise_req = (
+        RequiredInput(
+            attr="noise_analysis",
+            feature_label="noise analysis results are",
+            config_hint="set global.apply_noise_analysis: true",
+        ),
+    )
+    denoise_spec_req = (
+        RequiredInput(
+            attr="denoise_intensity_pair",
+            feature_label="denoised spectra are",
+            config_hint="set global.apply_denoise: true",
+        ),
+    )
+    denoise_at_req = (
+        RequiredInput(
+            attr="df_denoise_atomic_samples",
+            feature_label="denoised atomic-% samples are",
+            config_hint="set global.apply_denoise: true",
+        ),
+    )
+    second_stage_req = (
+        RequiredInput(
+            attr="data_predicted_2nd",
+            feature_label="2nd-stage predictions are",
+            config_hint="enable second_stage.enabled: true",
+        ),
+    )
+    builtins: tuple[tuple[str, Any, int, tuple[RequiredInput, ...]], ...] = (
+        ("pairing_timeline", _build_pairing_timeline, 10, ()),
+        ("flux_and_averaged_intensity", _build_flux_and_intensity, 20, ()),
+        ("max_intensity", _build_max_intensity, 30, ()),
+        ("normalized_max_intensity", _build_normalized_max_intensity, 40, ()),
+        ("gp_die_flux_timeline", _build_gp_timeline, 50, gp_req),
+        ("gp_die_flux_kernel_contributions", _build_gp_kernel_contributions, 60, gp_req),
+        ("energy_shift_diagnostics", _build_energy_shift, 70, ()),
+        ("exploded_spectrum_view", _build_exploded_spectrum_view, 95, ()),
+        ("tool_comparison", _build_tool_comparison, 100, ()),
+        ("shirley_background", _build_shirley_background, 110, ()),
+        ("spectral_noise_analysis", _build_spectral_noise_analysis, 120, noise_req),
+        ("gp_hyperparameter_convergence", _build_gp_hyperparameter_convergence, 130, ()),
+        ("sliding_window_slices", _build_sliding_window_slices, 140, ()),
+        ("denoise_spectrum_comparison", _build_denoise_spectrum_comparison, 150, denoise_spec_req),
+        ("denoise_atomic_percentage_mae", _build_denoise_atomic_mae, 160, denoise_at_req),
+        ("denoise_comparison", _build_denoise_comparison, 170, ()),
+        ("training_history", _build_training_history, 200, ()),
+        ("prediction_comparison", _build_prediction_comparison, 210, ()),
+        ("regional_spectrum_distribution", _build_regional_spectrum_distribution, 220, ()),
+        ("split_spectrum_distribution", _build_split_spectrum_distribution, 230, ()),
+        ("atomic_percentage_distributions", _build_atomic_percentage_distributions, 240, ()),
+        ("atomic_percentage_mae", _build_atomic_percentage_mae, 250, ()),
+        ("second_stage_comparison", _build_second_stage_comparison, 260, second_stage_req),
+        ("ranked_spectrum_comparison", _build_ranked_spectrum_comparison, 265, ()),
+    )
+    for name, fn, order, reqs in builtins:
+        register_plot(PlotSpec(name=name, build_figures=fn, required_inputs=reqs, order=order))
     for spec in get_diagnostic_plot_specs():
         register_plot(spec)
 
@@ -896,14 +877,19 @@ def _check_required_inputs(spec: PlotSpec, pipeline_data: VisualizationInputs) -
 def _persist_named_figures(figures: list[NamedFigure], output_dir: str, *, save_figures: bool) -> list[str]:
     """Centralize figure persistence in dispatcher, keeping builders pure."""
     names: list[str] = []
+    seen: set[str] = set()
     for item in figures:
         if save_figures:
             save_figure(
                 item.figure,
                 {"save_path": f"{output_dir}/{item.stem}.png"},
                 default_dpi=item.save_dpi or 150,
+                bbox_inches=item.bbox_inches,
             )
-        names.append(item.stem)
+        logical = item.rendered_name or item.stem
+        if logical not in seen:
+            seen.add(logical)
+            names.append(logical)
     return names
 
 

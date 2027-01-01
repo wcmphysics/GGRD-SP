@@ -104,14 +104,16 @@ def _validate_1d_spectrum_pair(
             f"{spectrum_index}: intensity={len(intensity)}, "
             f"energy={len(energy)}, expected n_points={expected_len}."
         )
-    if not np.all(np.isfinite(intensity)):
+    if not np.isfinite(intensity).all():
         raise ValueError(f"RaggedSpectralData intensity has non-finite values at spectrum_index={spectrum_index}.")
-    if not np.all(np.isfinite(energy)):
+    if not np.isfinite(energy).all():
         raise ValueError(f"RaggedSpectralData energy has non-finite values at spectrum_index={spectrum_index}.")
-    if expected_len >= 2 and not np.all(np.diff(energy) > 0):
+    if expected_len >= 2 and not np.all(energy[1:] > energy[:-1]):
         raise ValueError(f"RaggedSpectralData energy must be strictly ascending at spectrum_index={spectrum_index}.")
-    intensity.flags.writeable = False
-    energy.flags.writeable = False
+    if intensity.flags.writeable:
+        intensity.flags.writeable = False
+    if energy.flags.writeable:
+        energy.flags.writeable = False
 
 
 def _validate_stage1_meta_values(df_meta: pd.DataFrame) -> None:
@@ -260,8 +262,10 @@ class RaggedSpectralData:
             if self.df_meta[col].isna().any():
                 raise ValueError(f"RaggedSpectralData.df_meta['{col}'] contains NaN values.")
         idx_vals, n_pts = _validate_stage1_index_alignment(self.df_meta, len(self.intensities), "RaggedSpectralData")
+        intensities = self.intensities
+        energies = self.energies
         for arr_idx, n_pt in zip(idx_vals.tolist(), n_pts.tolist(), strict=True):
-            _validate_1d_spectrum_pair(self.intensities[arr_idx], self.energies[arr_idx], n_pt, arr_idx)
+            _validate_1d_spectrum_pair(intensities[arr_idx], energies[arr_idx], n_pt, arr_idx)
         return self
 
 

@@ -97,6 +97,8 @@ class NamedFigure:
     stem: str
     figure: Any
     save_dpi: int | None = None
+    bbox_inches: str | None = None
+    rendered_name: str | None = None
 
 
 @runtime_checkable

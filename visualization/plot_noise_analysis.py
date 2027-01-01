@@ -1,6 +1,5 @@
 """Plots for spectral noise analysis and denoising comparisons."""
 
-from pathlib import Path
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -14,7 +13,6 @@ from visualization.common import (
     finalize_plot,
     finish_fig,
     prepare_canvas,
-    save_figure,
     setup_subplot_grid,
 )
 
@@ -179,9 +177,7 @@ def plot_spectral_noise_analysis(
         ``gp_snr`` for the time plot; ``example``: dict with optional
         ``measurement_id``, ``die``, ``region`` for the example spectrum
         (default first analysed spectrum); ``seed``: optional RNG seed for
-        reproducible example selection; ``rng``: optional NumPy Generator;
-        ``save_dir``: directory where
-        ``<plot>.png`` files are written (default None, not saved).
+        reproducible example selection; ``rng``: optional NumPy Generator.
 
     Returns
     -------
@@ -194,7 +190,6 @@ def plot_spectral_noise_analysis(
         "example": {},
         "seed": None,
         "rng": None,
-        "save_dir": None,
         **(config or {}),
     }
     unknown = [p for p in cfg["plots"] if p not in AVAILABLE_NOISE_PLOTS]
@@ -213,14 +208,6 @@ def plot_spectral_noise_analysis(
         "example_spectrum": lambda: _plot_example_spectrum(data, cfg["example"], seed=seed_eff, rng=cfg["rng"]),
     }
     figures = {name: builders[name]() for name in cfg["plots"]}
-    if cfg["save_dir"] is not None:
-        save_dir = Path(str(cfg["save_dir"]))
-        for name, fig in figures.items():
-            save_figure(
-                fig,
-                {"save_path": str(save_dir / f"{name}.png")},
-                default_dpi=150,
-            )
     return figures
 
 
@@ -323,7 +310,7 @@ def plot_gp_hyperparameter_convergence(
         )
     _validate_convergence_result(data)
 
-    cfg = plot_config or {}
+    _ = plot_config
     history_data = data.traces
     num_iterations = data.num_iterations
     regions = list(data.regions)
@@ -352,9 +339,6 @@ def plot_gp_hyperparameter_convergence(
         _render_convergence_metric_panel(ax, iters, history_data, colors, metric_key, title, ylabel)
     _render_relative_sigma_error_panel(axes[1, 1], iters, history_data, colors, num_iterations)
     fig.tight_layout()
-    save_figure(fig, cfg, default_dpi=300)
-    if bool(cfg.get("show", False)):
-        plt.show()
     return fig
 
 

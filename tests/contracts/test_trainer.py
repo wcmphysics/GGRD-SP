@@ -1025,6 +1025,63 @@ class TestCPUExecution(unittest.TestCase):
         for p_u, p_f in zip(unfolded_model.parameters(), folded_model.parameters(), strict=True):
             torch.testing.assert_close(p_f, p_u, atol=0.0, rtol=0.0)
 
+    def test_epoch_cache_attaches_target_loss_cache_and_matches_loss(self) -> None:
+        """prepare_tensor_epoch_cache populates target_cache for pair, multi_pair, and patch_materialized."""
+        from models.cost import TargetLossCache
+        from models.dataset import MultiLengthSpectrumPairDataset, SpectrumPatchDataset
+        from models.epoch_runner import prepare_tensor_epoch_cache, run_cached_epoch
+
+        crit = SpectralLoss({"w_mse": 1.0, "w_shape": 0.5, "w_gradient": 0.25})
+        model = nn.Sequential(nn.Conv1d(1, 1, kernel_size=3, padding=1))
+        ds_pair = SpectrumPairDataset(torch.rand(4, 1, 12), torch.rand(4, 1, 12) + 0.1)
+        ds_pair2 = SpectrumPairDataset(torch.rand(2, 1, 16), torch.rand(2, 1, 16) + 0.1)
+        ds_multi = MultiLengthSpectrumPairDataset([ds_pair, ds_pair2])
+        ds_patch = SpectrumPatchDataset(ds_pair, window_size=6, stride=3)
+
+        dev = torch.device("cpu")
+        c_pair = prepare_tensor_epoch_cache(ds_pair, model, crit, dev)
+        assert c_pair is not None
+        self.assertIsInstance(c_pair["target_cache"], TargetLossCache)
+        c_pair_uncached = {**c_pair, "target_cache": None}
+        l_cached = run_cached_epoch(model, c_pair, crit, {"batch_size": 2})
+        l_uncached = run_cached_epoch(model, c_pair_uncached, crit, {"batch_size": 2})
+        self.assertAlmostEqual(l_cached, l_uncached, places=6)
+
+        c_multi = prepare_tensor_epoch_cache(ds_multi, model, crit, dev)
+        assert c_multi is not None
+        self.assertTrue(all(isinstance(bc["target_cache"], TargetLossCache) for bc in c_multi["buckets"]))
+
+        c_patch = prepare_tensor_epoch_cache(ds_patch, model, crit, dev)
+        assert c_patch is not None
+        self.assertEqual(c_patch["kind"], "patch_materialized")
+        self.assertIsInstance(c_patch["target_cache"], TargetLossCache)
+        l_pc = run_cached_epoch(model, c_patch, crit, {"batch_size": 4})
+        l_pu = run_cached_epoch(model, {**c_patch, "target_cache": None}, crit, {"batch_size": 4})
+        self.assertAlmostEqual(l_pc, l_pu, places=6)
+
+        # Regional weighting + balanced SW loss on patch_materialized cache.
+        crit_reg = SpectralLoss(
+            {
+                "w_mse": 1.0,
+                "w_shape": 0.5,
+                "w_gradient": 0.25,
+                "balance_sliding_window_loss": True,
+                "region_weights": {"Ti2p": 2.0, "Cl2p": 0.5},
+            }
+        )
+        ds_reg_pair = SpectrumPairDataset(
+            torch.rand(4, 1, 12),
+            torch.rand(4, 1, 12) + 0.1,
+            metadata=[{"region": "Ti2p"}, {"region": "Cl2p"}, {"region": "Ti2p"}, {"region": "Cl2p"}],
+        )
+        ds_reg_patch = SpectrumPatchDataset(ds_reg_pair, window_size=6, stride=3)
+        c_reg_patch = prepare_tensor_epoch_cache(ds_reg_patch, model, crit_reg, dev)
+        assert c_reg_patch is not None
+        self.assertIsInstance(c_reg_patch["target_cache"], TargetLossCache)
+        l_rc = run_cached_epoch(model, c_reg_patch, crit_reg, {"batch_size": 4})
+        l_ru = run_cached_epoch(model, {**c_reg_patch, "target_cache": None}, crit_reg, {"batch_size": 4})
+        self.assertAlmostEqual(l_rc, l_ru, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

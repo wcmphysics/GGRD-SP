@@ -19,13 +19,13 @@ Transformer and physical binding-energy awareness:
 """
 
 import math
-from typing import Any
+from typing import Any, Self
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from models.aspp import ResNet1DBackbone
+from models.aspp import ResNet1DBackbone, fuse_resnet_backbone_blocks_in_place
 from models.film import FiLMGenerator
 from models.layers import (
     BaseSpectralModel1D,
@@ -813,6 +813,12 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
         tokens = self._apply_energy_transformer(fused, energy_2d)
         delta = self.head(tokens.transpose(1, 2))
         return self._apply_shortcut(x, delta, cond=cond, shortcut_cond=shortcut_cond)
+
+    def fuse_for_eval(self) -> Self:
+        """Return an eval-mode copy with all backbone and ASPP Conv+BN fused."""
+        fused = super().fuse_for_eval()
+        fuse_resnet_backbone_blocks_in_place(fused.backbone)
+        return fused
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Compute L2 penalty over Conv1d and Transformer 2D projection weights.

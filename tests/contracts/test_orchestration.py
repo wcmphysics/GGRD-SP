@@ -189,7 +189,7 @@ class TestOrchestrationPipeline(unittest.TestCase):
             config={
                 "model_type": "resnet",
                 "use_bayesian_opt": True,
-                "train_config": {**_DEFAULT_RESNET_TEST_CONFIG},
+                "train_config": {"epochs": 2, "batch_size": 4, **_DEFAULT_RESNET_TEST_CONFIG},
             },
         )
         self.assertIn("Al2p", res.models)

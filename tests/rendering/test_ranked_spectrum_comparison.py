@@ -1,6 +1,7 @@
 """Rendering and dispatch tests for ranked Bottom/Middle/Top spectrum plot."""
 
 import unittest
+from typing import Any
 from unittest.mock import patch
 
 import matplotlib
@@ -163,13 +164,36 @@ def _build_ranked_fixture() -> tuple[
 class TestRankedSpectrumComparison(unittest.TestCase):
     """Verify ranking, overrides, error annotations, and Stage 14 dispatch."""
 
+    _rc_patch: Any
+    _fixture: tuple[
+        SpectralDataBundle,
+        SpectralDataBundle,
+        SpectralDataBundle,
+        pd.DataFrame,
+        pd.DataFrame,
+        pd.DataFrame,
+        pd.DataFrame,
+    ]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Lower figure DPI for fast rendering tests and cache fixture."""
+        cls._rc_patch = patch.dict(plt.rcParams, {"figure.dpi": 50, "savefig.dpi": 50})
+        cls._rc_patch.start()
+        cls._fixture = _build_ranked_fixture()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        """Restore matplotlib rcParams after rendering tests."""
+        cls._rc_patch.stop()
+
     def tearDown(self) -> None:
         """Close all matplotlib figures created during each test."""
         plt.close("all")
 
     def test_second_stage_auto_major_and_cards(self) -> None:
         """Auto-detects Ti2p in Row 0, plots 4 lines with #00D936 2nd curve."""
-        orig, p1, p2, at1, at2, m1, m2 = _build_ranked_fixture()
+        orig, p1, p2, at1, at2, m1, m2 = self._fixture
         matched_1 = match_prediction_source_target_indices(orig.df_meta, p1.df_meta)
         matched_2 = match_prediction_source_target_indices(orig.df_meta, p2.df_meta)
         fig, axes = plot_ranked_spectrum_comparison(
@@ -221,7 +245,7 @@ class TestRankedSpectrumComparison(unittest.TestCase):
             ),
             [1.0, 2.0, 3.0],
         )
-        orig, p1, _, at1, _, m1, _ = _build_ranked_fixture()
+        orig, p1, _, at1, _, m1, _ = self._fixture
         matched_1 = match_prediction_source_target_indices(orig.df_meta, p1.df_meta)
         fig, axes = plot_ranked_spectrum_comparison(
             orig,
@@ -237,7 +261,7 @@ class TestRankedSpectrumComparison(unittest.TestCase):
 
     def test_overrides_and_invalid_inputs_no_leak(self) -> None:
         """Invalid major_element or measurement_ids raise without leaking figures."""
-        orig, p1, _, at1, _, _, _ = _build_ranked_fixture()
+        orig, p1, _, at1, _, _, _ = self._fixture
         matched_1 = match_prediction_source_target_indices(orig.df_meta, p1.df_meta)
         before = set(plt.get_fignums())
         for bad_cfg in (
@@ -251,13 +275,16 @@ class TestRankedSpectrumComparison(unittest.TestCase):
 
     def test_dispatcher_saves_ranked_png_for_both_modes(self) -> None:
         """Dispatcher routes ranked_spectrum_comparison in both 1st-only and 2nd-stage modes."""
-        orig, p1, p2, at1, at2, m1, m2 = _build_ranked_fixture()
+        orig, p1, p2, at1, at2, m1, m2 = self._fixture
         matched_1 = match_prediction_source_target_indices(orig.df_meta, p1.df_meta)
         matched_2 = match_prediction_source_target_indices(orig.df_meta, p2.df_meta)
         toggles: dict[str, PlotMode] = {k: False for k in DEFAULT_PLOT_TOGGLES}
         toggles["ranked_spectrum_comparison"] = "save_only"
 
-        with patch("visualization.dispatcher.plot_ranked_spectrum_comparison") as mock_plot:
+        with (
+            patch("visualization.dispatcher.plot_ranked_spectrum_comparison") as mock_plot,
+            patch("visualization.dispatcher.save_figure") as mock_save,
+        ):
             rendered_1 = dispatch_visualizations(
                 VisualizationInputs(
                     data_original=orig,
@@ -275,9 +302,8 @@ class TestRankedSpectrumComparison(unittest.TestCase):
             self.assertEqual(rendered_1, ["ranked_spectrum_comparison"])
             self.assertEqual(mock_plot.call_count, 1)
             self.assertIsNone(mock_plot.call_args.kwargs["data_predicted_2nd"])
-            self.assertTrue(
-                mock_plot.call_args.kwargs["config"]["save_path"].endswith("ranked_spectrum_comparison_test.png")
-            )
+            self.assertNotIn("save_path", mock_plot.call_args.kwargs["config"])
+            self.assertTrue(mock_save.call_args.args[1]["save_path"].endswith("ranked_spectrum_comparison_test.png"))
 
             mock_plot.reset_mock()
             rendered_2 = dispatch_visualizations(
@@ -302,9 +328,8 @@ class TestRankedSpectrumComparison(unittest.TestCase):
             self.assertEqual(rendered_2, ["ranked_spectrum_comparison"])
             self.assertEqual(mock_plot.call_count, 1)
             self.assertIs(mock_plot.call_args.kwargs["data_predicted_2nd"], p2)
-            self.assertTrue(
-                mock_plot.call_args.kwargs["config"]["save_path"].endswith("ranked_spectrum_comparison_test.png")
-            )
+            self.assertNotIn("save_path", mock_plot.call_args.kwargs["config"])
+            self.assertTrue(mock_save.call_args.args[1]["save_path"].endswith("ranked_spectrum_comparison_test.png"))
 
 
 if __name__ == "__main__":

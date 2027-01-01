@@ -21,6 +21,7 @@ import pandas as pd
 from matplotlib.gridspec import GridSpec
 
 from schemas.bundle import SpectralDataBundle
+from schemas.protocols import NamedFigure
 from utility.region_resolution import (
     resolve_non_anchor_regions,
     resolve_regions,
@@ -892,6 +893,54 @@ def plot_overlap_prior_shot_distance(
     return fig
 
 
+def build_spot_overlap_diagnostic_figures(
+    bundle: SpectralDataBundle,
+    df_ratios: pd.DataFrame,
+    spread_summaries: dict[str, pd.DataFrame],
+    plot_config: dict[str, Any] | None = None,
+) -> list[NamedFigure]:
+    """Build pure NamedFigure items for spot-overlap diagnostics."""
+    if df_ratios.empty:
+        return []
+    cfg = plot_config or {}
+    metric = str(cfg.get("metric", "peak"))
+    fig_specs = (
+        (
+            "spot_overlap_distance_by_order",
+            lambda c: plot_overlap_distance_by_order(df_ratios, c),
+        ),
+        (
+            "spot_overlap_binned_spread",
+            lambda c: plot_overlap_binned_spread(df_ratios, spread_summaries, c),
+        ),
+        (
+            "spot_overlap_distance_vs_time",
+            lambda c: plot_overlap_distance_vs_time(df_ratios, c),
+        ),
+        (
+            "spot_overlap_delta_xy_map",
+            lambda c: plot_overlap_delta_xy_map(df_ratios, c),
+        ),
+        (
+            "spot_overlap_multiregion_and_shape",
+            lambda c: plot_overlap_multiregion_and_shape(bundle.ary_intensity, bundle.ary_energy, df_ratios, c),
+        ),
+        (
+            "spot_overlap_prior_shot_distance",
+            lambda c: plot_overlap_prior_shot_distance(df_ratios, c),
+        ),
+    )
+    return [
+        NamedFigure(
+            stem=stem,
+            figure=builder({**cfg, "metric": metric}),
+            save_dpi=150,
+            rendered_name="spot_overlap_diagnostics",
+        )
+        for stem, builder in fig_specs
+    ]
+
+
 def plot_spot_overlap_diagnostics(
     bundle: SpectralDataBundle,
     df_ratios: pd.DataFrame,
@@ -899,43 +948,6 @@ def plot_spot_overlap_diagnostics(
     plot_config: dict[str, Any] | None = None,
 ) -> list[plt.Figure]:
     """Render all 6 spot-overlap diagnostic figures from precomputed data."""
-    if df_ratios.empty:
-        return []
-    cfg = plot_config or {}
-    metric = str(cfg.get("metric", "peak"))
-
-    # Render and optionally save all six spot-overlap diagnostic figures.
-    out_dir = cfg.get("output_dir")
-    fig_specs = (
-        (
-            "spot_overlap_distance_by_order.png",
-            lambda c: plot_overlap_distance_by_order(df_ratios, c),
-        ),
-        (
-            "spot_overlap_binned_spread.png",
-            lambda c: plot_overlap_binned_spread(df_ratios, spread_summaries, c),
-        ),
-        (
-            "spot_overlap_distance_vs_time.png",
-            lambda c: plot_overlap_distance_vs_time(df_ratios, c),
-        ),
-        (
-            "spot_overlap_delta_xy_map.png",
-            lambda c: plot_overlap_delta_xy_map(df_ratios, c),
-        ),
-        (
-            "spot_overlap_multiregion_and_shape.png",
-            lambda c: plot_overlap_multiregion_and_shape(bundle.ary_intensity, bundle.ary_energy, df_ratios, c),
-        ),
-        (
-            "spot_overlap_prior_shot_distance.png",
-            lambda c: plot_overlap_prior_shot_distance(df_ratios, c),
-        ),
-    )
-    figs: list[plt.Figure] = []
-    for filename, builder in fig_specs:
-        sub_cfg = {**cfg, "metric": metric}
-        if out_dir:
-            sub_cfg["save_path"] = f"{out_dir}/{filename}"
-        figs.append(builder(sub_cfg))
-    return figs
+    return [
+        item.figure for item in build_spot_overlap_diagnostic_figures(bundle, df_ratios, spread_summaries, plot_config)
+    ]

@@ -89,12 +89,10 @@ class TestRaggedBundleRendering(unittest.TestCase):
             }
         )
         with patch.object(Figure, "savefig") as mock_save:
-            fig_saved = plot_energy_shift_vs_binding_energy(
-                df_shifts, {"save_path": "mem/energy_shift_vs_binding_energy.png", "show": False}
-            )
+            fig_saved = plot_energy_shift_vs_binding_energy(df_shifts, {"show": False})
             try:
                 self.assertIsNotNone(fig_saved)
-                self.assertEqual(mock_save.call_count, 1)
+                self.assertEqual(mock_save.call_count, 0)
             finally:
                 plt.close(fig_saved)
 

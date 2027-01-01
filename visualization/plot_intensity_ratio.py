@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
+from schemas.protocols import NamedFigure
 from utility.region_resolution import (
     resolve_non_anchor_regions,
     resolve_regions,
@@ -455,6 +456,32 @@ def plot_ratio_spectral_overlay(
     return fig
 
 
+def _build_all_ratio_overlay_named_figures(
+    ary_intensity: np.ndarray,
+    ary_energy: np.ndarray,
+    df_ratios: pd.DataFrame,
+    plot_config: dict[str, Any] | None = None,
+) -> list[NamedFigure]:
+    """Build pure NamedFigure overlays for each non-anchor spectral region."""
+    cfg = plot_config or {}
+    _, anchor_reg = resolve_regions(df_ratios, cfg)
+    plot_regions = resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
+    return [
+        NamedFigure(
+            stem=f"intensity_ratio_spectral_overlay_{region}",
+            figure=plot_ratio_spectral_overlay(
+                ary_intensity,
+                ary_energy,
+                df_ratios,
+                {**cfg, "target_region": region},
+            ),
+            save_dpi=150,
+            rendered_name="intensity_ratio_diagnostics",
+        )
+        for region in plot_regions
+    ]
+
+
 def plot_all_ratio_spectral_overlays(
     ary_intensity: np.ndarray,
     ary_energy: np.ndarray,
@@ -462,17 +489,10 @@ def plot_all_ratio_spectral_overlays(
     plot_config: dict[str, Any] | None = None,
 ) -> list[plt.Figure]:
     """Render one spectral overlay figure per non-anchor spectral region."""
-    cfg = plot_config or {}
-    _, anchor_reg = resolve_regions(df_ratios, cfg)
-    plot_regions = resolve_non_anchor_regions(df_ratios, anchor_reg, cfg)
-    out_dir = cfg.get("output_dir")
-    figs: list[plt.Figure] = []
-    for region in plot_regions:
-        reg_cfg = {**cfg, "target_region": region}
-        if out_dir:
-            reg_cfg["save_path"] = f"{out_dir}/intensity_ratio_spectral_overlay_{region}.png"
-        figs.append(plot_ratio_spectral_overlay(ary_intensity, ary_energy, df_ratios, reg_cfg))
-    return figs
+    return [
+        item.figure
+        for item in _build_all_ratio_overlay_named_figures(ary_intensity, ary_energy, df_ratios, plot_config)
+    ]
 
 
 def _scatter_order_group(
@@ -889,6 +909,56 @@ def plot_ratio_variance_decomposition(
     return fig
 
 
+def build_intensity_ratio_diagnostic_figures(
+    bundle: SpectralDataBundle,
+    df_ratios: pd.DataFrame,
+    df_r2: pd.DataFrame,
+    plot_config: dict[str, Any] | None = None,
+) -> list[NamedFigure]:
+    """Build pure NamedFigure items for intensity-ratio diagnostics."""
+    if df_ratios.empty:
+        return []
+    cfg = plot_config or {}
+    metric = str(cfg.get("metric", "peak"))
+    target_reg, _ = resolve_regions(df_ratios, cfg)
+    fig_specs = (
+        (
+            "intensity_ratio_calendar_timeline",
+            lambda c: plot_ratio_calendar_timeline(df_ratios, c),
+        ),
+        (
+            "intensity_ratio_spatial_xy",
+            lambda c: plot_ratio_spatial_xy(df_ratios, c),
+        ),
+        (
+            "intensity_ratio_signed_time_diff",
+            lambda c: plot_ratio_vs_signed_time_diff(df_ratios, c),
+        ),
+        (
+            "intensity_ratio_t7_reuse_residuals",
+            lambda c: plot_ratio_t7_reuse_and_residuals(df_ratios, c),
+        ),
+        (
+            "intensity_ratio_variance_decomposition",
+            lambda c: plot_ratio_variance_decomposition(df_r2, c),
+        ),
+    )
+    items = [
+        NamedFigure(
+            stem=stem,
+            figure=builder({**cfg, "target_region": target_reg, "metric": metric}),
+            save_dpi=150,
+            rendered_name="intensity_ratio_diagnostics",
+        )
+        for stem, builder in fig_specs
+    ]
+    overlay_cfg = {**cfg, "metric": metric}
+    items.extend(
+        _build_all_ratio_overlay_named_figures(bundle.ary_intensity, bundle.ary_energy, df_ratios, overlay_cfg)
+    )
+    return items
+
+
 def plot_intensity_ratio_diagnostics(
     bundle: SpectralDataBundle,
     df_ratios: pd.DataFrame,
@@ -896,42 +966,4 @@ def plot_intensity_ratio_diagnostics(
     plot_config: dict[str, Any] | None = None,
 ) -> list[plt.Figure]:
     """Render all 6 intensity-ratio diagnostic figures from precomputed data."""
-    if df_ratios.empty:
-        return []
-    cfg = plot_config or {}
-    metric = str(cfg.get("metric", "peak"))
-    target_reg, _ = resolve_regions(df_ratios, cfg)
-
-    # Render and optionally save all diagnostic figures (per-region overlays).
-    out_dir = cfg.get("output_dir")
-    fig_specs = (
-        (
-            "intensity_ratio_calendar_timeline.png",
-            lambda c: plot_ratio_calendar_timeline(df_ratios, c),
-        ),
-        (
-            "intensity_ratio_spatial_xy.png",
-            lambda c: plot_ratio_spatial_xy(df_ratios, c),
-        ),
-        (
-            "intensity_ratio_signed_time_diff.png",
-            lambda c: plot_ratio_vs_signed_time_diff(df_ratios, c),
-        ),
-        (
-            "intensity_ratio_t7_reuse_residuals.png",
-            lambda c: plot_ratio_t7_reuse_and_residuals(df_ratios, c),
-        ),
-        (
-            "intensity_ratio_variance_decomposition.png",
-            lambda c: plot_ratio_variance_decomposition(df_r2, c),
-        ),
-    )
-    figs: list[plt.Figure] = []
-    for filename, builder in fig_specs:
-        sub_cfg = {**cfg, "target_region": target_reg, "metric": metric}
-        if out_dir:
-            sub_cfg["save_path"] = f"{out_dir}/{filename}"
-        figs.append(builder(sub_cfg))
-    overlay_cfg = {**cfg, "metric": metric}
-    figs.extend(plot_all_ratio_spectral_overlays(bundle.ary_intensity, bundle.ary_energy, df_ratios, overlay_cfg))
-    return figs
+    return [item.figure for item in build_intensity_ratio_diagnostic_figures(bundle, df_ratios, df_r2, plot_config)]

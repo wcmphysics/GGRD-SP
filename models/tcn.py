@@ -15,7 +15,7 @@ preserving peak alignment and sequence length without boundary distortion.
 """
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Self
 
 import torch
 import torch.nn as nn
@@ -25,6 +25,7 @@ from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
     build_conv1d_layer,
+    fuse_conv_bn_module,
     validate_3d_spectrum_tensor,
     validate_common_model_config,
     validate_odd_kernel_size,
@@ -183,6 +184,17 @@ class TCN1D(BaseSpectralModel1D):
 
         delta = self.head(h)
         return self._apply_shortcut(x, delta, cond=cond, shortcut_cond=shortcut_cond)
+
+    def fuse_for_eval(self) -> Self:
+        """Return an eval-mode copy with all TCN Conv1d+BatchNorm1d pairs fused."""
+        fused = super().fuse_for_eval()
+        for block in fused.blocks:
+            if isinstance(block, TCNResidualBlock1D):
+                if block.norm1 is not None:
+                    block.conv1, block.norm1 = fuse_conv_bn_module(block.conv1, block.norm1)
+                if block.norm2 is not None:
+                    block.conv2, block.norm2 = fuse_conv_bn_module(block.conv2, block.norm2)
+        return fused
 
 
 __all__ = [

@@ -1,6 +1,6 @@
 """1D Feature Pyramid Network (FPN) for multi-scale XPS spectral transfer."""
 
-from typing import Any
+from typing import Any, Self
 
 import torch
 import torch.nn as nn
@@ -11,6 +11,7 @@ from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
     build_conv1d_layer,
+    fuse_conv_bn_module,
     validate_3d_spectrum_tensor,
     validate_common_model_config,
     validate_odd_kernel_size,
@@ -226,6 +227,19 @@ class FPN1D(BaseSpectralModel1D):
 
         delta = self.head(fused)
         return self._apply_shortcut(x, delta, cond=cond, shortcut_cond=shortcut_cond)
+
+    def fuse_for_eval(self) -> Self:
+        """Return an eval-mode copy with all FPN Conv1d+BatchNorm1d pairs fused."""
+        fused = super().fuse_for_eval()
+        for encoder in fused.encoders:
+            if isinstance(encoder, FPNConvBlock1D):
+                if encoder.norm1 is not None:
+                    encoder.conv1, encoder.norm1 = fuse_conv_bn_module(encoder.conv1, encoder.norm1)
+                if encoder.norm2 is not None:
+                    encoder.conv2, encoder.norm2 = fuse_conv_bn_module(encoder.conv2, encoder.norm2)
+        if fused.fuse_norm is not None:
+            fused.fuse_conv, fused.fuse_norm = fuse_conv_bn_module(fused.fuse_conv, fused.fuse_norm)
+        return fused
 
 
 __all__ = [

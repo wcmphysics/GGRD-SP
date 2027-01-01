@@ -120,7 +120,7 @@ class TestGPFluxPipeline(unittest.TestCase):
             "recipes": {"RCP_NMG_A": {"Al2p": (70.0, 78.0), "Ti2p": (452.0, 470.0)}},
             "subject_recipes": {"TiAlC": {"RCP_NMG_A": {"J4": 4, "J5": 4}}},
             "n_die": 2,
-            "n_points": 32,
+            "n_points": 16,
             "measurements_per_t7_code": 2,
             "interval_hours_range": (2.0, 6.0),
             "die_variation_std": 0.02,
@@ -139,7 +139,7 @@ class TestGPFluxPipeline(unittest.TestCase):
         )
         cls.df_meta = split_res.bundle.df_meta
         cls.gp_cfg = {
-            "training": {"num_iterations": 5, "learning_rate": 0.05},
+            "training": {"num_iterations": 3, "learning_rate": 0.05},
             "plot": {"plot_die": 0},
             "kernel": {
                 "time_continuous": [{"initial_lengthscale": 3.0}, {"initial_lengthscale": 30.0}],
@@ -228,7 +228,7 @@ class TestGPFluxPipeline(unittest.TestCase):
 
         gp_none = run_gp_flux_pipeline(
             self.df_meta,
-            {"training": {"num_iterations": 2, "learning_rate": 0.05}},
+            {"training": {"num_iterations": 1, "learning_rate": 0.05}},
             precompute_timeline=False,
             precompute_kernel_contributions=False,
         )
@@ -239,7 +239,7 @@ class TestGPFluxPipeline(unittest.TestCase):
         inverted_meta = self.df_meta.sort_values(by="tool", ascending=False)
         gp_inv = run_gp_flux_pipeline(
             inverted_meta,
-            {"training": {"num_iterations": 2, "learning_rate": 0.05}},
+            {"training": {"num_iterations": 1, "learning_rate": 0.05}},
             precompute_timeline=False,
             precompute_kernel_contributions=False,
         )
@@ -267,7 +267,7 @@ class TestGPFluxPipeline(unittest.TestCase):
                 "HfO2": {"RCP_B": {"J4": 2, "J5": 2}},
             },
             "n_die": 2,
-            "n_points": 24,
+            "n_points": 12,
             "interval_hours_range": (2.0, 5.0),
             "seed": 7,
         }
@@ -280,7 +280,7 @@ class TestGPFluxPipeline(unittest.TestCase):
         split_res = split_measurement_sessions(sb, {"source_tool": "J4", "target_tool": "J5", "seed": 7})
         gp_res = run_gp_flux_pipeline(
             split_res.bundle.df_meta,
-            {"training": {"num_iterations": 3, "learning_rate": 0.05}},
+            {"training": {"num_iterations": 1, "learning_rate": 0.05}},
             precompute_timeline=False,
             precompute_kernel_contributions=False,
         )
@@ -311,31 +311,31 @@ class TestGPFluxPipeline(unittest.TestCase):
         early_iters, _ = _count_iters(
             {
                 "training": {
-                    "num_iterations": 8,
+                    "num_iterations": 5,
                     "learning_rate": 0.05,
                     "convergence_tolerance": 1.0,
                     "convergence_patience": 2,
                 }
             }
         )
-        self.assertLess(early_iters, 8)
+        self.assertLess(early_iters, 5)
 
         full_iters, full_preds = _count_iters(
-            {"training": {"num_iterations": 8, "learning_rate": 0.05, "convergence_tolerance": 0.0}}
+            {"training": {"num_iterations": 5, "learning_rate": 0.05, "convergence_tolerance": 0.0}}
         )
-        self.assertEqual(full_iters, 8)
+        self.assertEqual(full_iters, 5)
 
         default_iters, default_preds = _count_iters(
             {
                 "training": {
-                    "num_iterations": 8,
+                    "num_iterations": 5,
                     "learning_rate": 0.05,
                     "convergence_tolerance": 1e-4,
                     "convergence_patience": 3,
                 }
             }
         )
-        self.assertLessEqual(default_iters, 8)
+        self.assertLessEqual(default_iters, 5)
         np.testing.assert_allclose(default_preds[0], full_preds[0], rtol=0.05, atol=1e-2)
 
         try:

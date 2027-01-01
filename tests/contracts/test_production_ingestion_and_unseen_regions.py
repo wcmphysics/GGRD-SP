@@ -1,5 +1,6 @@
 """Contracts for production raw ingestion, mixed recipes, and unseen regions."""
 
+import copy
 import tempfile
 import unittest
 import warnings
@@ -85,9 +86,13 @@ def _build_production_ragged_inputs() -> tuple[tuple[np.ndarray, ...], tuple[np.
     return tuple(intensities), tuple(energies), pd.DataFrame(rows)
 
 
-def _make_mini_unseen_config() -> dict[str, Any]:
+def _make_mini_unseen_config(base_cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     """Build a minimal CPU config for mixed-recipe and unseen-region runs."""
-    cfg = utility.load_config("experiments/pmg_pmg_e.yaml", base_dir="config")
+    cfg = (
+        copy.deepcopy(base_cfg)
+        if base_cfg is not None
+        else utility.load_config("experiments/pmg_pmg_e.yaml", base_dir="config")
+    )
     cfg["global"]["model_type"] = "resnet_1homo"
     cfg["global"]["unified_model"] = True
     cfg["pairing"]["subject_time_threshold_hours"] = {
@@ -118,9 +123,18 @@ def _make_mini_unseen_config() -> dict[str, Any]:
 class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
     """Verify production ingestion, mixed-recipe runs, and unseen regions."""
 
+    _base_cfg: dict[str, Any]
+    _ragged_inputs: tuple[tuple[np.ndarray, ...], tuple[np.ndarray, ...], pd.DataFrame]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Cache base experiment config and synthetic ragged production inputs."""
+        cls._base_cfg = utility.load_config("experiments/pmg_pmg_e.yaml", base_dir="config")
+        cls._ragged_inputs = _build_production_ragged_inputs()
+
     def test_raw_ingestion_validation_and_fail_fast(self) -> None:
         """Validate derived n_points, mixed recipe counts, and error checks."""
-        raw_i, raw_e, df_meta = _build_production_ragged_inputs()
+        raw_i, raw_e, df_meta = self._ragged_inputs
         self.assertNotIn("n_points", df_meta.columns)
         self.assertNotIn("scale_total", df_meta.columns)
         self.assertIn("die_z", EXTRA_PREDICTION_METRIC_COLS)
@@ -156,7 +170,7 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
 
     def test_synthetic_explicit_recipe_n_points_and_die_z(self) -> None:
         """Verify synthetic recipes support per-(recipe, region) n_points and die_z."""
-        cfg = utility.load_config("experiments/pmg_pmg_e.yaml", base_dir="config")
+        cfg = copy.deepcopy(self._base_cfg)
         cfg["data_generation"]["seed"] = 99
         cfg["data_generation"]["n_die"] = 2
         cfg["data_generation"]["region_point_variation_ratio"] = 0.0
@@ -186,8 +200,8 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
 
     def test_production_mixed_recipes_and_unseen_region_modes(self) -> None:
         """Run Stages 1c-13 on mixed-recipe raw data across all 3 unseen modes."""
-        raw_i, raw_e, df_meta = _build_production_ragged_inputs()
-        cfg = _make_mini_unseen_config()
+        raw_i, raw_e, df_meta = self._ragged_inputs
+        cfg = _make_mini_unseen_config(self._base_cfg)
         frozen = freeze_config(cfg)
 
         s1_fluct = utility.run_stage1_raw_ingestion(raw_i, raw_e, df_meta, subjects=frozen["subjects"])
@@ -362,7 +376,7 @@ class TestProductionIngestionAndUnseenRegions(unittest.TestCase):
 
     def test_stage1_raw_ingestion_rejects_bool_and_float_ids(self) -> None:
         """Raw ingestion rejects boolean or non-integral ID columns."""
-        ary_i, ary_e, df_meta = _build_production_ragged_inputs()
+        ary_i, ary_e, df_meta = self._ragged_inputs
         subjects: dict[str, Any] = {"PMG_QC": {}, "PMG_E": {}, "NMG_QC": {}}
 
         for col, bad_val in (

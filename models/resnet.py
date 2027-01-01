@@ -80,6 +80,14 @@ def _build_hidden_conv_and_norm_layers(
     return hidden_convs, hidden_bns
 
 
+def fuse_resnet_hidden_in_place(resnet: "ResNet1D") -> None:
+    """Fuse paired hidden Conv1d and BatchNorm1d layers on a ResNet1D copy."""
+    for idx, (conv_layer, bn_layer) in enumerate(zip(resnet.hidden_convs, resnet.hidden_bns, strict=True)):
+        fused_conv, fused_bn = fuse_conv_bn_module(conv_layer, bn_layer)
+        resnet.hidden_convs[idx] = fused_conv
+        resnet.hidden_bns[idx] = fused_bn
+
+
 class ResNet1D(BaseSpectralModel1D):
     """Residual 1D CNN with 3 convolutional layers, mirror padding, identity
     shortcut, and optional FiLM.
@@ -235,10 +243,7 @@ class ResNet1D(BaseSpectralModel1D):
     def fuse_for_eval(self) -> Self:
         """Return an eval-mode copy with all hidden Conv1d+BatchNorm pairs fused."""
         fused = super().fuse_for_eval()
-        for idx, (conv_layer, bn_layer) in enumerate(zip(fused.hidden_convs, fused.hidden_bns, strict=True)):
-            fused_conv, fused_bn = fuse_conv_bn_module(conv_layer, bn_layer)
-            fused.hidden_convs[idx] = fused_conv
-            fused.hidden_bns[idx] = fused_bn
+        fuse_resnet_hidden_in_place(fused)
         return fused
 
     def _forward_delta_halo(
@@ -299,4 +304,4 @@ class ResNet1D(BaseSpectralModel1D):
         return self._apply_shortcut(x_target, delta, cond=cond, shortcut_cond=shortcut_cond)
 
 
-__all__ = ["REQUIRED_RESNET_KEYS", "ResNet1D"]
+__all__ = ["REQUIRED_RESNET_KEYS", "ResNet1D", "fuse_resnet_hidden_in_place"]

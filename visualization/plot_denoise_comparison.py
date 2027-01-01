@@ -1,6 +1,5 @@
 """Pure renderers explaining Fourier, Savgol, and wavelet filtering."""
 
-from pathlib import Path
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -11,7 +10,6 @@ from schemas.contracts import (
     WaveletComparisonData,
 )
 from schemas.protocols import NamedFigure
-from visualization.common import save_figure
 from visualization.plot_fourier_comparison import plot_fourier_comparison
 
 __all__ = [
@@ -112,14 +110,7 @@ def build_denoise_comparison_figures(data: DenoiseComparisonResult) -> list[Name
     ]
 
 
-def plot_denoise_comparison(data: DenoiseComparisonResult, config: dict[str, Any]) -> list[NamedFigure]:
-    """Build and optionally save three denoising comparison figures."""
-    named_figs = build_denoise_comparison_figures(data)
-    out_dir = config.get("output_directory")
-    if out_dir:
-        output = Path(out_dir)
-        output.mkdir(parents=True, exist_ok=True)
-        for item in named_figs:
-            save_figure(item.figure, {"save_path": str(output / f"{item.stem}.png")}, default_dpi=item.save_dpi or 150)
-            plt.close(item.figure)
-    return named_figs
+def plot_denoise_comparison(data: DenoiseComparisonResult, config: dict[str, Any] | None = None) -> list[NamedFigure]:
+    """Build three pure in-memory denoising comparison figures."""
+    _ = config
+    return build_denoise_comparison_figures(data)

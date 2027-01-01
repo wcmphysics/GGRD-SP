@@ -5,7 +5,6 @@ from typing import Any
 import matplotlib.pyplot as plt
 
 from schemas.contracts import FourierComparisonData
-from visualization.common import save_figure
 
 __all__ = [
     "plot_fourier_comparison",
@@ -50,9 +49,5 @@ def plot_fourier_comparison(data: FourierComparisonData, config: dict[str, Any] 
     axes[0].legend()
     coefficient_axis.legend(loc="lower right")
     axes[1].legend()
-    cfg = config or {}
-    out_path = cfg.get("output_path")
-    if out_path:
-        save_figure(figure, {"save_path": out_path}, default_dpi=150)
-        plt.close(figure)
+    _ = config
     return figure

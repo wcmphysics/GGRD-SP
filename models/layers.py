@@ -173,12 +173,26 @@ def fuse_conv_bn_module(conv_module: nn.Module, bn_module: nn.Module) -> tuple[n
     """Fuse a bare or (pad, Conv1d) Sequential with BatchNorm1d."""
     if not isinstance(bn_module, nn.BatchNorm1d):
         return conv_module, bn_module
+    if getattr(bn_module, "running_mean", None) is None or getattr(bn_module, "running_var", None) is None:
+        return conv_module, bn_module
     if isinstance(conv_module, nn.Conv1d):
         return fuse_conv_bn_eval(conv_module, bn_module), nn.Identity()
     if isinstance(conv_module, nn.Sequential) and len(conv_module) == 2 and isinstance(conv_module[1], nn.Conv1d):
         conv_module[1] = fuse_conv_bn_eval(conv_module[1], bn_module)
         return conv_module, nn.Identity()
     return conv_module, bn_module
+
+
+def maybe_fuse_model_for_eval[ModuleT: nn.Module](model: ModuleT, device: torch.device) -> ModuleT:
+    """Return an eval-mode model, fusing Conv1d+BatchNorm1d copies when present."""
+    model.eval()
+    has_conv = any(isinstance(m, nn.Conv1d) for m in model.modules())
+    has_bn = any(isinstance(m, nn.BatchNorm1d) for m in model.modules())
+    fuse_fn = getattr(model, "fuse_for_eval", None)
+    if has_conv and has_bn and callable(fuse_fn):
+        fused: ModuleT = fuse_fn()
+        return fused.to(device)
+    return model.to(device)
 
 
 def _fuse_conv_bn_pairs_in_place(module: nn.Module) -> None:

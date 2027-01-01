@@ -11,7 +11,12 @@ import torch.nn as nn
 from torch.optim.lr_scheduler import CosineAnnealingLR, ReduceLROnPlateau
 from torch.utils.data import DataLoader
 
-from models.cost import SpectralLoss, format_loss_log10
+from models.cost import (
+    SpectralLoss,
+    TargetLossCache,
+    format_loss_log10,
+    slice_target_cache,
+)
 from models.dataset import (
     MultiLengthSpectrumPairDataset,
     SpectrumPairDataset,
@@ -77,10 +82,16 @@ def calculate_batch_loss(
     model = context.get("model")
     max_val = context.get("max_val")
     point_weights = context.get("point_weights")
+    target_cache = context.get("target_cache")
     if not criterion.region_weights:
-        loss_ctx: dict[str, Any] | torch.Tensor | None = (
-            {"max_val": max_val, "point_weights": point_weights} if isinstance(point_weights, torch.Tensor) else max_val
-        )
+        if isinstance(point_weights, torch.Tensor) or isinstance(target_cache, TargetLossCache):
+            loss_ctx: dict[str, Any] | torch.Tensor | None = {
+                "max_val": max_val,
+                "point_weights": point_weights,
+                "target_cache": target_cache,
+            }
+        else:
+            loss_ctx = max_val
         return criterion(y_pred, y_true, model=model, loss_context=loss_ctx)
 
     metadata = context.get("meta")
@@ -103,6 +114,9 @@ def calculate_batch_loss(
             "region": region,
             "max_val": (max_val[indices] if isinstance(max_val, torch.Tensor) else None),
             "point_weights": (point_weights[indices] if isinstance(point_weights, torch.Tensor) else None),
+            "target_cache": (
+                slice_target_cache(target_cache, indices) if isinstance(target_cache, TargetLossCache) else None
+            ),
         }
         regional_loss = criterion(
             y_pred[indices],
@@ -162,14 +176,17 @@ def _prepare_pair_cache(
         if getattr(model, "use_film", False)
         else None
     )
+    y_dev = dataset.y.to(device)
+    target_cache = criterion.prepare_target_loss_cache(y_dev, max_val=None, point_weights=None)
     return {
         "kind": "pair",
         "n": n_samples,
         "x": dataset.x.to(device),
-        "y": dataset.y.to(device),
+        "y": y_dev,
         "energy": (dataset.energy.to(device) if dataset.energy is not None else None),
         "cond": _maybe_pack_film_condition(model, cond),
         "meta": dataset.metadata if criterion.region_weights else None,
+        "target_cache": target_cache,
     }
 
 
@@ -329,13 +346,21 @@ def _prepare_patch_cache(
         if getattr(model, "use_film", False)
         else None
     )
+    max_vals_dev = dataset.max_vals.to(device)
+    pw_dev = dataset.point_weights.to(device)
+    target_cache = (
+        criterion.prepare_target_loss_cache(payload["y"], max_val=max_vals_dev, point_weights=pw_dev)
+        if payload["kind"] == "patch_materialized"
+        else None
+    )
     return {
         **payload,
         "n": n_samples,
-        "max_vals": dataset.max_vals.to(device),
-        "point_weights": dataset.point_weights.to(device),
+        "max_vals": max_vals_dev,
+        "point_weights": pw_dev,
         "cond": _maybe_pack_film_condition(model, cond),
         "meta": dataset.meta_list if criterion.region_weights else None,
+        "target_cache": target_cache,
     }
 
 
@@ -459,17 +484,20 @@ def _slice_cached_batch(
     list[Any] | None,
     torch.Tensor | None,
     HaloBounds | None,
+    TargetLossCache | None,
 ]:
     """Slice one mini-batch directly from a precomputed pair or patch cache."""
+    sel: slice | torch.Tensor = slice(start, end) if idx_tensor is None else idx_tensor
     b_cond, b_meta = _slice_cond_and_meta(cache["cond"], cache["meta"], idx_tensor, start, end)
+    tcache_all = cache.get("target_cache")
+    b_tcache = slice_target_cache(tcache_all, sel) if isinstance(tcache_all, TargetLossCache) else None
     if cache["kind"] == "pair":
-        sel: slice | torch.Tensor = slice(start, end) if idx_tensor is None else idx_tensor
         e_all = cache["energy"]
         be = e_all[sel] if e_all is not None else None
-        return cache["x"][sel], cache["y"][sel], be, None, b_cond, b_meta, None, None
+        return cache["x"][sel], cache["y"][sel], be, None, b_cond, b_meta, None, None, b_tcache
 
     bx, by, be, bmax, bpw, bhalo = _slice_patch_batch(cache, idx_tensor, start, end)
-    return bx, by, be, bmax, b_cond, b_meta, bpw, bhalo
+    return bx, by, be, bmax, b_cond, b_meta, bpw, bhalo, b_tcache
 
 
 def _step_cached_batch(
@@ -483,13 +511,14 @@ def _step_cached_batch(
         list[Any] | None,
         torch.Tensor | None,
         HaloBounds | None,
+        TargetLossCache | None,
     ],
     criterion: SpectralLoss,
     optimizer: torch.optim.Optimizer | None,
     pass_model: bool,
 ) -> tuple[float, int]:
     """Execute one forward/loss (and optional backward) cached batch step."""
-    bx, by, be, bmax, bcond, bmeta, bpw, bhalo = batch
+    bx, by, be, bmax, bcond, bmeta, bpw, bhalo, b_tcache = batch
     if optimizer is not None:
         optimizer.zero_grad(set_to_none=True)
     yp = forward_spectral_model(model, bx, cond=bcond, energy=be, halo_bounds=bhalo)
@@ -502,6 +531,7 @@ def _step_cached_batch(
             "max_val": bmax,
             "point_weights": bpw,
             "meta": bmeta,
+            "target_cache": b_tcache,
         },
     )
     if optimizer is not None:

@@ -63,7 +63,7 @@ class TestHomo1DProperties(unittest.TestCase):
     def test_identity_initialization(self) -> None:
         """At epoch 0, Homo1D equals exact identity for all micro types."""
         torch.manual_seed(7)
-        for seq_len in (45, 50):
+        for seq_len in (25, 32):
             x = torch.rand(3, 1, seq_len) + 0.5
             e = torch.linspace(452.0, 470.0, seq_len).unsqueeze(0).expand(3, -1)
             for curve_mode in ("chebyshev", "mlp"):
@@ -131,8 +131,8 @@ class TestHomo1DProperties(unittest.TestCase):
     def test_strict_one_homogeneity_across_configurations(self) -> None:
         """Verify f(c * x) == c * f(x) after perturbation and training."""
         torch.manual_seed(11)
-        x = torch.rand(2, 1, 40) + 0.2
-        e_asc = torch.linspace(450.0, 466.0, 40).unsqueeze(0).expand(2, -1)
+        x = torch.rand(2, 1, 24) + 0.2
+        e_asc = torch.linspace(450.0, 466.0, 24).unsqueeze(0).expand(2, -1)
         e_desc = e_asc.flip(-1)
 
         configs = [
@@ -179,7 +179,7 @@ class TestHomo1DProperties(unittest.TestCase):
         ]
         for cfg in configs:
             for e_grid in (e_asc, e_desc):
-                model = Homo1D(40, config=cfg)
+                model = Homo1D(24, config=cfg)
                 _perturb_parameters(model)
                 model.eval()
                 cond = _make_hardware_cond(2) if cfg.get("use_film") else None
@@ -294,11 +294,11 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
         """Trained on QC amplitude=1.0, Homo1D generalizes to 5x OOD peak."""
         torch.manual_seed(42)
         e_grid = torch.linspace(450.0, 468.0, 24)
-        # QC training spectra: nearly constant amplitude ~1.0
-        x_train = (torch.exp(-0.5 * ((e_grid - 456.0) / 1.1) ** 2) + 0.15).unsqueeze(0).expand(4, -1)
+        # QC training spectra: single representative curve (no duplicate copies in batch).
+        x_train = (torch.exp(-0.5 * ((e_grid - 456.0) / 1.1) ** 2) + 0.15).unsqueeze(0)
         # Target: shifted by +0.3 eV and scaled by 1.25
-        y_train = 1.25 * (torch.exp(-0.5 * ((e_grid + 0.3 - 456.0) / 1.1) ** 2) + 0.15).unsqueeze(0).expand(4, -1)
-        e_train = e_grid.unsqueeze(0).expand(4, -1)
+        y_train = 1.25 * (torch.exp(-0.5 * ((e_grid + 0.3 - 456.0) / 1.1) ** 2) + 0.15).unsqueeze(0)
+        e_train = e_grid.unsqueeze(0)
 
         ds_train = SpectrumPairDataset(x_train, y_train, energy=e_train)
         for micro_type in ("none", "unet"):
@@ -312,7 +312,7 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
                         "micro_refinement_channels": 4,
                         "micro_refinement_depth": 2,
                         "epochs": 18,
-                        "batch_size": 4,
+                        "batch_size": 1,
                         "learning_rate": 0.05,
                         "use_learning_rate_scheduler": False,
                         "verbose": False,

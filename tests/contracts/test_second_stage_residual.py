@@ -375,12 +375,19 @@ class TestWaferFiLMAndResNet(unittest.TestCase):
 class TestSecondStageEndToEnd(unittest.TestCase):
     """End-to-end Stage 9B dataset, training, inference, and comparison tests."""
 
+    _bundles: tuple[SpectralDataBundle, SpectralDataBundle]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Cache shared three-material target and 1st-stage prediction bundles."""
+        cls._bundles = _make_three_material_bundles()
+
     def _run_layout(self, unified_model: bool) -> None:
-        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        bundle_target, bundle_pred_1st = self._bundles
         sec_cfg: dict[str, Any] = {
             "unified_model": unified_model,
             "train_config": {
-                "resnet_channel": 8,
+                "resnet_channel": 4,
                 "num_layers": 2,
                 "kernel_size": 3,
                 "dropout": 0.0,
@@ -436,7 +443,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
 
     def test_die_position_propagation_and_second_stage_film_depth(self) -> None:
         """Verify die_x/die_y propagate into Stage 9B and custom depth works."""
-        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        bundle_target, bundle_pred_1st = self._bundles
         df_src = bundle_pred_1st.df_meta.copy()
         df_src["die_x"] = np.linspace(-75.0, 75.0, len(df_src))
         df_src["die_y"] = np.linspace(30.0, -30.0, len(df_src))
@@ -461,7 +468,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         sec_cfg: dict[str, Any] = {
             "unified_model": True,
             "train_config": {
-                "resnet_channel": 8,
+                "resnet_channel": 4,
                 "num_layers": 2,
                 "kernel_size": 3,
                 "dropout": 0.0,
@@ -470,7 +477,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
                 "use_film": True,
                 "use_energy_input_channels": False,
                 "learning_rate": 0.005,
-                "epochs": 2,
+                "epochs": 1,
                 "batch_size": 4,
                 "patience": 5,
                 "scheduler_type": "plateau",
@@ -502,7 +509,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         from models.inference import predict_spectra
         from utility.preprocessing import preprocess
 
-        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        bundle_target, bundle_pred_1st = self._bundles
         prep_res = preprocess(bundle_target)
         df_src = prep_res.bundle.df_meta.copy()
         df_src = df_src[df_src["tool"] == "K4"].reset_index(drop=True)
@@ -530,7 +537,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         sec_cfg: dict[str, Any] = {
             "unified_model": True,
             "train_config": {
-                "resnet_channel": 8,
+                "resnet_channel": 4,
                 "num_layers": 2,
                 "kernel_size": 3,
                 "dropout": 0.0,
@@ -539,7 +546,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
                 "use_film": True,
                 "use_energy_input_channels": False,
                 "learning_rate": 0.005,
-                "epochs": 2,
+                "epochs": 1,
                 "batch_size": 4,
                 "patience": 5,
                 "scheduler_type": "plateau",
@@ -572,11 +579,11 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         """Verify BaseSpectralModel1D, cosine scheduler, and fail-early checks."""
         from models.layers import BaseSpectralModel1D
 
-        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        bundle_target, bundle_pred_1st = self._bundles
         datasets = build_second_stage_datasets(bundle_target, bundle_pred_1st, config={"unified_model": True})
         criterion = SpectralLoss({"w_mse": 1.0, "normalized_by_target_max": True})
         base_train = {
-            "resnet_channel": 8,
+            "resnet_channel": 4,
             "num_layers": 2,
             "kernel_size": 3,
             "dropout": 0.0,
@@ -584,7 +591,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
             "padding_mode": "reflect",
             "use_film": False,
             "learning_rate": 0.005,
-            "epochs": 2,
+            "epochs": 1,
             "batch_size": 4,
             "patience": 5,
             "verbose": False,
@@ -667,7 +674,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         from utility.stage_runners import run_stage5_preprocessing
 
         cfg = load_config("experiments/pmg_2nd_stage.yaml", validate=True)
-        bundle_target, _ = _make_three_material_bundles()
+        bundle_target, _ = self._bundles
         bundle_enriched = self._enrich_bundle_for_all_film_encodings(bundle_target, cfg["quantification"])
         s5 = run_stage5_preprocessing(bundle_enriched, cfg)
         stage10_raw = predict_spectra(
@@ -775,7 +782,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         self,
     ) -> None:
         """Standalone encode_region=True derives region_index and preserves columns."""
-        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        bundle_target, bundle_pred_1st = self._bundles
         self.assertNotIn("region_index", bundle_pred_1st.df_meta.columns)
         orig_cols = list(bundle_pred_1st.df_meta.columns)
         sec_cfg: dict[str, Any] = {
@@ -819,7 +826,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         self,
     ) -> None:
         """Standalone num_regions covers unseen regions sorting before trained ones."""
-        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        bundle_target, bundle_pred_1st = self._bundles
         df_pred = bundle_pred_1st.df_meta.copy()
         extra_row = df_pred.iloc[[0]].copy()
         extra_row["region"] = "C1s"
@@ -869,7 +876,7 @@ class TestSecondStageEndToEnd(unittest.TestCase):
             StandardizationResult,
         )
 
-        bundle_target, bundle_pred_1st = _make_three_material_bundles()
+        bundle_target, bundle_pred_1st = self._bundles
         df_bad = bundle_target.df_meta.copy()
         df_bad.loc[df_bad.index[0], "split"] = "none"
         df_bad.loc[df_bad.index[0], "split_2nd_model"] = "train"
@@ -895,6 +902,39 @@ class TestSecondStageEndToEnd(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "split=='none'"):
             run_stage11_residual_correction(stage5, bad_pred, {"enabled": True})
+
+    def test_residual_wrapper_fuse_for_eval_and_non_mutating_predict(self) -> None:
+        """ResidualCorrectionWrapper fuses backbone BN without mutating caller model."""
+        bundle_target, bundle_pred_1st = self._bundles
+        model = ResidualCorrectionWrapper(
+            16,
+            {
+                "resnet_channel": 8,
+                "kernel_size": 3,
+                "dropout": 0.0,
+                "use_batch_norm": True,
+                "padding_mode": "reflect",
+                "use_film": False,
+            },
+        )
+        x = torch.randn(4, 1, 16)
+        model.train()
+        _ = model(x)
+        model.eval()
+        orig_bns = sum(1 for m in model.modules() if isinstance(m, torch.nn.BatchNorm1d))
+        self.assertGreater(orig_bns, 0)
+        fused = model.fuse_for_eval()
+        self.assertEqual(sum(1 for m in fused.modules() if isinstance(m, torch.nn.BatchNorm1d)), 0)
+        with torch.inference_mode():
+            torch.testing.assert_close(model(x), fused(x), atol=1e-5, rtol=1e-5)
+
+        out_bundle, _ = predict_second_stage_spectra(
+            {"all": model},
+            bundle_pred_1st,
+            config={"clamp_non_negative": False, "bundle_target": bundle_target},
+        )
+        self.assertEqual(sum(1 for m in model.modules() if isinstance(m, torch.nn.BatchNorm1d)), orig_bns)
+        self.assertEqual(len(out_bundle.df_meta), len(bundle_pred_1st.df_meta))
 
 
 if __name__ == "__main__":

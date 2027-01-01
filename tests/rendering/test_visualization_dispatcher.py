@@ -201,12 +201,10 @@ class TestVisualizationDispatcher(unittest.TestCase):
         }
         rendered = dispatch_visualizations(data, config=cfg)
         self.assertIn("gp_die_flux_timeline", rendered)
-        mock_gp_timeline.assert_called_once_with(
-            gp_result,
-            {**gp_flux_cfg, "save_path": "output/gp_die_flux_timeline.png"},
-        )
+        mock_gp_timeline.assert_called_once_with(gp_result, gp_flux_cfg)
 
-    @patch("visualization.dispatcher.plot_denoise_comparison")
+    @patch("visualization.dispatcher.save_figure")
+    @patch("visualization.dispatcher.build_denoise_comparison_figures")
     @patch("visualization.dispatcher.plot_gp_hyperparameter_convergence")
     @patch("visualization.dispatcher.plot_spectral_noise_analysis")
     @patch("visualization.dispatcher.plot_shirley_background")
@@ -216,8 +214,15 @@ class TestVisualizationDispatcher(unittest.TestCase):
         mock_noise: unittest.mock.MagicMock,
         mock_gp_conv: unittest.mock.MagicMock,
         mock_denoise_comp: unittest.mock.MagicMock,
+        _mock_save: unittest.mock.MagicMock,
     ) -> None:
         """Verify single-sample plots select valid split measurement IDs."""
+        from schemas.protocols import NamedFigure
+
+        mock_noise.return_value = {"noise_vs_time": object()}
+        mock_denoise_comp.return_value = [
+            NamedFigure(stem="fourier_comparison", figure=object(), rendered_name="denoise_comparison")
+        ]
         df_meta = pd.DataFrame(
             [
                 {
@@ -319,9 +324,10 @@ class TestVisualizationDispatcher(unittest.TestCase):
         mock_gp_conv.assert_not_called()
         mock_denoise_comp.assert_not_called()
 
+    @patch("visualization.dispatcher.save_figure")
     @patch("visualization.dispatcher.plot_prediction_comparison")
     def test_prediction_comparison_dispatches_all_splits_to_output(
-        self, mock_pred_comp: unittest.mock.MagicMock
+        self, mock_pred_comp: unittest.mock.MagicMock, mock_save: unittest.mock.MagicMock
     ) -> None:
         """Verify prediction_comparison saves train, val, and test plots."""
         data_orig, data_pred = self._make_paired_split_data(("train", "val", "test"))
@@ -341,8 +347,9 @@ class TestVisualizationDispatcher(unittest.TestCase):
         self.assertEqual(mock_pred_comp.call_count, 3)
         calls = [c.kwargs["config"] for c in mock_pred_comp.call_args_list]
         self.assertEqual([c["split"] for c in calls], ["train", "val", "test"])
+        self.assertTrue(all("save_path" not in c for c in calls))
         self.assertEqual(
-            [c["save_path"] for c in calls],
+            [c.args[1]["save_path"] for c in mock_save.call_args_list],
             [
                 "output/prediction_comparison_train.png",
                 "output/prediction_comparison_val.png",
@@ -631,10 +638,9 @@ class TestVisualizationDispatcher(unittest.TestCase):
                     meta,
                     {"die": 0, "measurement_id": "M1", "save_path": cmp_path},
                 )
-                self.assertEqual(mock_save.call_count, 1)
-                mock_save.reset_mock()
+                self.assertEqual(mock_save.call_count, 0)
                 plot_denoise_atomic_percentage_mae(df_mae, {"save_path": mae_path})
-                self.assertEqual(mock_save.call_count, 1)
+                self.assertEqual(mock_save.call_count, 0)
         plt.close("all")
 
     def test_plot_pairing_timeline_missing_material_no_matching_tools(self) -> None:

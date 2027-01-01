@@ -11,7 +11,6 @@ from visualization.common import (
     finish_fig,
     format_gp_group_label,
     resolve_gp_plot_die,
-    save_figure,
     setup_subplot_grid,
 )
 
@@ -311,5 +310,4 @@ def plot_gp_flux_kernel_contributions(
         _render_gp_kernel_panel(axis, key, contributions.get(key), die, reference_date)
     fig.suptitle("GP posterior mean kernel contributions")
     fig.tight_layout()
-    save_figure(fig, config, default_dpi=150)
     return fig, axes

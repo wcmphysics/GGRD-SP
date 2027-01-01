@@ -243,15 +243,22 @@ class TestDiagnosticAndPlotContracts(unittest.TestCase):
                 diag = run_data_diagnostics(bundle, cfg, run_ratio=True, run_overlap=True)
             self.assertEqual(mock_compute.call_count, 1)
             self.assertIs(diag.df_intensity_ratios, diag.df_overlap_ratios)
+            from schemas.protocols import NamedFigure
+
             with (
                 patch(
-                    "visualization.diagnostic_specs.plot_intensity_ratio_diagnostics",
-                    return_value=[object()],
+                    "visualization.diagnostic_specs.build_intensity_ratio_diagnostic_figures",
+                    return_value=[
+                        NamedFigure(stem="ir_test", figure=object(), rendered_name="intensity_ratio_diagnostics")
+                    ],
                 ) as mock_ratio_plot,
                 patch(
-                    "visualization.diagnostic_specs.plot_spot_overlap_diagnostics",
-                    return_value=[object()],
+                    "visualization.diagnostic_specs.build_spot_overlap_diagnostic_figures",
+                    return_value=[
+                        NamedFigure(stem="so_test", figure=object(), rendered_name="spot_overlap_diagnostics")
+                    ],
                 ) as mock_overlap_plot,
+                patch("visualization.dispatcher.save_figure") as mock_save,
             ):
                 rendered = dispatch_visualizations(
                     VisualizationInputs(data_original=bundle, diagnostics_result=diag),
@@ -259,6 +266,7 @@ class TestDiagnosticAndPlotContracts(unittest.TestCase):
                 )
             self.assertEqual(mock_ratio_plot.call_count, 1)
             self.assertEqual(mock_overlap_plot.call_count, 1)
+            self.assertEqual(mock_save.call_count, 2)
             self.assertEqual(
                 set(rendered),
                 {"intensity_ratio_diagnostics", "spot_overlap_diagnostics"},

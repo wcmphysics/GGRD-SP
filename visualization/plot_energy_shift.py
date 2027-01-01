@@ -14,6 +14,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from schemas.protocols import NamedFigure
 from visualization.common import (
     build_category_color_map,
     check_meta,
@@ -22,6 +23,7 @@ from visualization.common import (
 )
 
 __all__ = [
+    "build_energy_shift_diagnostic_figures",
     "plot_energy_shift_vs_time",
     "plot_energy_shift_vs_die",
     "plot_target_vs_source_peak_energy",
@@ -316,6 +318,47 @@ def plot_energy_shift_vs_binding_energy(
     return fig
 
 
+def build_energy_shift_diagnostic_figures(
+    df_shifts: pd.DataFrame,
+    plot_config: dict[str, Any] | None = None,
+) -> list[NamedFigure]:
+    """Build four pure in-memory binding-energy shift NamedFigure items."""
+    if not isinstance(df_shifts, pd.DataFrame):
+        raise TypeError(
+            "build_energy_shift_diagnostic_figures requires df_shifts to be a "
+            f"DataFrame, got {type(df_shifts).__name__}."
+        )
+    if df_shifts.empty:
+        return []
+    cfg = plot_config or {}
+    return [
+        NamedFigure(
+            stem="energy_shift_vs_time",
+            figure=plot_energy_shift_vs_time(df_shifts, {**cfg}),
+            save_dpi=150,
+            rendered_name="energy_shift_diagnostics",
+        ),
+        NamedFigure(
+            stem="energy_shift_vs_die",
+            figure=plot_energy_shift_vs_die(df_shifts, {**cfg}),
+            save_dpi=150,
+            rendered_name="energy_shift_diagnostics",
+        ),
+        NamedFigure(
+            stem="energy_shift_target_vs_source",
+            figure=plot_target_vs_source_peak_energy(df_shifts, {**cfg}),
+            save_dpi=150,
+            rendered_name="energy_shift_diagnostics",
+        ),
+        NamedFigure(
+            stem="energy_shift_vs_binding_energy",
+            figure=plot_energy_shift_vs_binding_energy(df_shifts, {**cfg}),
+            save_dpi=150,
+            rendered_name="energy_shift_diagnostics",
+        ),
+    ]
+
+
 def plot_energy_shift_diagnostics(
     df_shifts: pd.DataFrame,
     plot_config: dict[str, Any] | None = None,
@@ -325,24 +368,4 @@ def plot_energy_shift_diagnostics(
         raise TypeError(
             f"plot_energy_shift_diagnostics requires df_shifts to be a DataFrame, got {type(df_shifts).__name__}."
         )
-    if df_shifts.empty:
-        return []
-    cfg = plot_config or {}
-
-    out_dir = cfg.get("output_dir")
-    time_cfg = {**cfg}
-    die_cfg = {**cfg}
-    scatter_cfg = {**cfg}
-    be_cfg = {**cfg}
-    if out_dir:
-        time_cfg["save_path"] = f"{out_dir}/energy_shift_vs_time.png"
-        die_cfg["save_path"] = f"{out_dir}/energy_shift_vs_die.png"
-        scatter_cfg["save_path"] = f"{out_dir}/energy_shift_target_vs_source.png"
-        be_cfg["save_path"] = f"{out_dir}/energy_shift_vs_binding_energy.png"
-
-    return [
-        plot_energy_shift_vs_time(df_shifts, time_cfg),
-        plot_energy_shift_vs_die(df_shifts, die_cfg),
-        plot_target_vs_source_peak_energy(df_shifts, scatter_cfg),
-        plot_energy_shift_vs_binding_energy(df_shifts, be_cfg),
-    ]
+    return [item.figure for item in build_energy_shift_diagnostic_figures(df_shifts, plot_config)]

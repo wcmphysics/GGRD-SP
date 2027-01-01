@@ -1,7 +1,7 @@
 """InceptionTime 1D multi-field-of-view neural network for XPS spectra."""
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Self
 
 import torch
 import torch.nn as nn
@@ -12,6 +12,7 @@ from models.layers import (
     SafeBatchNorm1d,
     SafeReflectionPad1d,
     build_conv1d_layer,
+    fuse_conv_bn_module,
     validate_3d_spectrum_tensor,
     validate_common_model_config,
     validate_odd_kernel_size,
@@ -141,6 +142,36 @@ class InceptionResidualBlock1D(nn.Module):
         return self.act(h + self.shortcut(x))
 
 
+def _slice_batch_norm1d(bn: nn.BatchNorm1d, start: int, end: int) -> nn.BatchNorm1d:
+    """Create an eval-mode BatchNorm1d covering channel slice [start:end]."""
+    bn_slice = nn.BatchNorm1d(end - start, eps=bn.eps, affine=bn.affine, track_running_stats=True)
+    bn_slice.eval()
+    assert bn.running_mean is not None and bn.running_var is not None
+    bn_slice.running_mean = bn.running_mean[start:end].detach().clone()
+    bn_slice.running_var = bn.running_var[start:end].detach().clone()
+    if bn.affine and bn.weight is not None and bn.bias is not None:
+        bn_slice.weight = nn.Parameter(bn.weight[start:end].detach().clone())
+        bn_slice.bias = nn.Parameter(bn.bias[start:end].detach().clone())
+    return bn_slice
+
+
+def _fuse_inception_module_in_place(module: InceptionModule1D) -> None:
+    """Fuse post-concat BatchNorm1d into each Inception branch Conv1d."""
+    norm = module.norm
+    if not isinstance(norm, nn.BatchNorm1d) or norm.running_mean is None or norm.running_var is None:
+        return
+    ch = module.inception_channel
+    for idx, branch in enumerate(module.conv_branches):
+        bn_slice = _slice_batch_norm1d(norm, idx * ch, (idx + 1) * ch)
+        module.conv_branches[idx], _ = fuse_conv_bn_module(branch, bn_slice)
+    pool_start = len(module.conv_branches) * ch
+    pool_slice = _slice_batch_norm1d(norm, pool_start, pool_start + ch)
+    fused_pool_conv, _ = fuse_conv_bn_module(module.pool_conv, pool_slice)
+    assert isinstance(fused_pool_conv, nn.Conv1d)
+    module.pool_conv = fused_pool_conv
+    module.norm = nn.Identity()
+
+
 class InceptionTime1D(BaseSpectralModel1D):
     """InceptionTime 1D deep network for cross-tool spectral transfer."""
 
@@ -205,6 +236,16 @@ class InceptionTime1D(BaseSpectralModel1D):
 
         delta = self.head(h)
         return self._apply_shortcut(x, delta, cond=cond, shortcut_cond=shortcut_cond)
+
+    def fuse_for_eval(self) -> Self:
+        """Return an eval-mode copy with Inception and shortcut BatchNorm1d fused."""
+        fused = super().fuse_for_eval()
+        for block in fused.blocks:
+            if isinstance(block, InceptionResidualBlock1D):
+                for module in block.modules_list:
+                    if isinstance(module, InceptionModule1D):
+                        _fuse_inception_module_in_place(module)
+        return fused
 
 
 __all__ = [

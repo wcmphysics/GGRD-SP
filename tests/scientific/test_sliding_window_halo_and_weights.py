@@ -479,6 +479,53 @@ class TestBalancedSlidingWindowLoss(unittest.TestCase):
         self.assertTrue(bool(torch.isfinite(val_off)))
         self.assertNotAlmostEqual(float(val_on.item()), float(val_off.item()), places=6)
 
+    def test_unet_halo_non_divisible_length_warns_once_per_length(self) -> None:
+        """UNet1D warns once per unique L with L % 2**depth != 0 and stays quiet otherwise."""
+        import warnings
+
+        from models.unet import UNet1D
+
+        torch.manual_seed(31)
+        model = UNet1D(
+            32,
+            config={
+                "unet_channel": 4,
+                "depth": 2,
+                "kernel_size": 3,
+                "use_batch_norm": False,
+                "use_film": False,
+            },
+        )
+        model.eval()
+        sw_cfg = {
+            "window_size": 16,
+            "stride": 8,
+            "clamp_non_negative": False,
+            "use_sliding_window_context_halo": True,
+        }
+        x_div, _ = _make_gaussian_batch(1, 32, seed=1)
+        with warnings.catch_warnings(record=True) as caught_div:
+            warnings.simplefilter("always")
+            _ = predict_sliding_window_tensor(model, x_div, config=sw_cfg)
+        self.assertEqual([w for w in caught_div if "not divisible by 2**depth" in str(w.message)], [])
+
+        x_odd1, _ = _make_gaussian_batch(1, 35, seed=2)
+        with warnings.catch_warnings(record=True) as caught_odd1:
+            warnings.simplefilter("always")
+            _ = predict_sliding_window_tensor(model, x_odd1, config=sw_cfg)
+            _ = predict_sliding_window_tensor(model, x_odd1, config=sw_cfg)
+        msgs1 = [str(w.message) for w in caught_odd1 if "not divisible by 2**depth" in str(w.message)]
+        self.assertEqual(len(msgs1), 1)
+        self.assertIn("L=35", msgs1[0])
+
+        x_odd2, _ = _make_gaussian_batch(1, 37, seed=3)
+        with warnings.catch_warnings(record=True) as caught_odd2:
+            warnings.simplefilter("always")
+            _ = predict_sliding_window_tensor(model, x_odd2, config=sw_cfg)
+        msgs2 = [str(w.message) for w in caught_odd2 if "not divisible by 2**depth" in str(w.message)]
+        self.assertEqual(len(msgs2), 1)
+        self.assertIn("L=37", msgs2[0])
+
 
 if __name__ == "__main__":
     unittest.main()

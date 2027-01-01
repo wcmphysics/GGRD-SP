@@ -9,7 +9,7 @@ reconstructed-spectrum loss L(I_pred_1 + r_pred, I_target).
 
 import warnings
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
 import pandas as pd
@@ -31,8 +31,8 @@ from models.inference import (
     predict_batched_full_spectrum,
     resolve_target_fallback_indices,
 )
-from models.layers import BaseSpectralModel1D, resolve_model_device
-from models.resnet import ResNet1D
+from models.layers import BaseSpectralModel1D, maybe_fuse_model_for_eval, resolve_model_device
+from models.resnet import ResNet1D, fuse_resnet_hidden_in_place
 from schemas.bundle import SpectralDataBundle
 from schemas.contracts import (
     DatasetBundle,
@@ -109,6 +109,12 @@ class ResidualCorrectionWrapper(BaseSpectralModel1D):
     def get_l2_regularization(self) -> torch.Tensor:
         """Delegate L2 convolutional weight penalty to the ResNet1D backbone."""
         return self.backbone.get_l2_regularization()
+
+    def fuse_for_eval(self) -> Self:
+        """Return an eval-mode copy with backbone Conv1d+BatchNorm1d pairs fused."""
+        fused = super().fuse_for_eval()
+        fuse_resnet_hidden_in_place(fused.backbone)
+        return fused
 
 
 def build_second_stage_datasets(
@@ -454,9 +460,23 @@ def predict_second_stage_spectra(
             bundle_target,
         )
 
+    fused_cache: dict[int, ResidualCorrectionWrapper] = {}
+    fused_models: dict[str, ResidualCorrectionWrapper] = {}
+    for key, model_obj in models_2nd.items():
+        obj_id = id(model_obj)
+        if obj_id not in fused_cache:
+            dev = resolve_model_device(
+                model=model_obj,
+                config=cfg,
+                enforce_cpu=True,
+                context_label="Stage 11 prediction",
+            )
+            fused_cache[obj_id] = maybe_fuse_model_for_eval(model_obj, dev)
+        fused_models[key] = fused_cache[obj_id]
+
     dispatch_region_predictions(
         df_active,
-        models_2nd,
+        fused_models,
         bundle_pred_1st.ary_intensity,
         cfg,
         context_label="Stage 11",

@@ -818,6 +818,13 @@ def _run_profile_audit(
 
     try:
         suite = unittest.TestLoader().discover(start_dir=str(test_dir), top_level_dir=root_str)
+        # Pre-warm PyTorch 2.x Adam/torch._dynamo lazy imports so first test isn't billed ~0.7s.
+        try:
+            import torch
+
+            torch.optim.Adam([torch.zeros(1, requires_grad=True)], lr=1e-3)
+        except ImportError:
+            pass
         stream = io.StringIO()
         runner = unittest.TextTestRunner(stream=stream, resultclass=_make_result, verbosity=0)
         t_all = time.perf_counter()

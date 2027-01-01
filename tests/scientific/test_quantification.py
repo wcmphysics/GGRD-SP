@@ -565,6 +565,29 @@ class TestPhase6QuantificationContract(unittest.TestCase):
             self.assertFalse(col.startswith("area"))
             self.assertFalse(col.startswith("atomic_percentage"))
 
+    def test_summarize_split_atomic_samples_skips_nan_base_mae(self) -> None:
+        """base_mae ignores NaN values matching Pandas skipna=True semantics."""
+        from utility.quantification import _summarize_split_atomic_samples
+
+        df_samples = pd.DataFrame(
+            {
+                "split": ["test", "test", "val"],
+                "subject": ["PMG_E", "PMG_E", "PMG_E"],
+                "element": ["Ti2p", "Ti2p", "Ti2p"],
+                "source_atomic_percentage": [10.0, 12.0, 11.0],
+                "target_atomic_percentage": [11.0, 11.0, 11.0],
+                "predicted_atomic_percentage": [10.5, 11.5, 11.0],
+                "diff_atomic_percentage": [-0.5, 0.5, 0.0],
+                "abs_diff_atomic_percentage": [0.5, 0.5, 0.0],
+                "base_abs_diff_atomic_percentage": [1.0, np.nan, np.nan],
+            }
+        )
+        summary = _summarize_split_atomic_samples(df_samples, ["test", "val"], ["Ti2p_atomic_percentage"], False)
+        test_row = summary[summary["split"] == "test"].iloc[0]
+        val_row = summary[summary["split"] == "val"].iloc[0]
+        self.assertEqual(test_row["base_mae"], 1.0)
+        self.assertTrue(pd.isna(val_row["base_mae"]))
+
 
 if __name__ == "__main__":
     unittest.main()

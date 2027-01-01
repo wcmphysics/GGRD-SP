@@ -7,7 +7,6 @@ import numpy as np
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
-from visualization.common import save_figure
 
 __all__ = ["plot_regional_spectrum_distribution"]
 
@@ -299,7 +298,7 @@ def _finish_distribution_figure(
     if fig_title:
         fig.suptitle(fig_title, fontsize=10, fontweight="bold", y=1.0 - 0.05 / fig_h)
 
-    # Adjust subplot spacing and delegate saving via common.save_figure.
+    # Adjust subplot spacing and validate configured DPI.
     fig_w = float(fig.get_size_inches()[0])
     bottom_in, side_in, row_gap_in = 0.55, 0.85, 0.80
     axes_h_in = (fig_h - header_in - bottom_in - row_gap_in * (n_rows - 1)) / n_rows
@@ -313,9 +312,6 @@ def _finish_distribution_figure(
     dpi = int(cfg.get("dpi", 300))
     if dpi <= 0:
         raise ValueError(f"dpi must be a positive integer, got {dpi}")
-    save_figure(fig, {**cfg, "dpi": dpi}, default_dpi=300)
-    if cfg.get("show"):
-        plt.show()
 
 
 def _create_distribution_canvas(regions: list[str], cfg: dict[str, Any]) -> tuple[plt.Figure, np.ndarray, int]:

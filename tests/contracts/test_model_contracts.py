@@ -49,30 +49,30 @@ def _make_cond(batch_size: int = 2) -> dict[str, torch.Tensor]:
 
 
 _MODEL_EXTRA_CFGS: dict[str, dict[str, object]] = {
-    "resnet": {"resnet_channel": 8, "num_layers": 3},
-    "resnet_1homo": {"resnet_channel": 8, "num_layers": 3},
-    "unet": {"unet_channel": 8, "depth": 2},
-    "unet_1homo": {"unet_channel": 8, "depth": 2},
+    "resnet": {"resnet_channel": 4, "num_layers": 3},
+    "resnet_1homo": {"resnet_channel": 4, "num_layers": 3},
+    "unet": {"unet_channel": 4, "depth": 2},
+    "unet_1homo": {"unet_channel": 4, "depth": 2},
     "aspp": {
-        "aspp_backbone_channel": 8,
-        "aspp_channel": 8,
+        "aspp_backbone_channel": 4,
+        "aspp_channel": 4,
         "multi_grid": [1, 2],
         "aspp_rates": [1, 2, 4],
     },
     "aspp_1homo": {
-        "aspp_backbone_channel": 8,
-        "aspp_channel": 8,
+        "aspp_backbone_channel": 4,
+        "aspp_channel": 4,
         "multi_grid": [1, 2],
         "aspp_rates": [1, 2, 4],
     },
     "aspp_with_transformer": {
-        "aspp_backbone_channel": 8,
-        "aspp_channel": 8,
+        "aspp_backbone_channel": 4,
+        "aspp_channel": 4,
         "multi_grid": [1, 2],
         "aspp_rates": [1, 2, 4],
         "transformer_heads": 2,
         "transformer_layers": 1,
-        "transformer_dim_feedforward": 16,
+        "transformer_dim_feedforward": 8,
         "energy_scale_ev": 1000.0,
     },
     "inception_time": {
@@ -82,19 +82,19 @@ _MODEL_EXTRA_CFGS: dict[str, dict[str, object]] = {
         "num_blocks": 1,
         "modules_per_block": 1,
     },
-    "tcn": {"tcn_channel": 8, "dilations": [1, 2]},
-    "fpn": {"fpn_base_channel": 8, "fpn_pyramid_channel": 8, "depth": 2},
+    "tcn": {"tcn_channel": 4, "dilations": [1, 2]},
+    "fpn": {"fpn_base_channel": 4, "fpn_pyramid_channel": 4, "depth": 2},
     "1homo": {
         "micro_refinement_type": "cnn",
-        "micro_refinement_channels": 8,
+        "micro_refinement_channels": 4,
         "micro_refinement_depth": 2,
         "micro_refinement_kernel_size": 3,
         "use_inelastic_tail": True,
     },
-    "mlp": {"mlp_hidden_dim": 16, "mlp_num_layers": 2},
-    "mlp_1homo": {"mlp_hidden_dim": 16, "mlp_num_layers": 2},
-    "basis_mlp": {"mlp_hidden_dim": 16, "mlp_num_layers": 2, "basis_modes": 12},
-    "basis_mlp_1homo": {"mlp_hidden_dim": 16, "mlp_num_layers": 2, "basis_modes": 12},
+    "mlp": {"mlp_hidden_dim": 8, "mlp_num_layers": 2},
+    "mlp_1homo": {"mlp_hidden_dim": 8, "mlp_num_layers": 2},
+    "basis_mlp": {"mlp_hidden_dim": 8, "mlp_num_layers": 2, "basis_modes": 8},
+    "basis_mlp_1homo": {"mlp_hidden_dim": 8, "mlp_num_layers": 2, "basis_modes": 8},
 }
 
 
@@ -201,12 +201,12 @@ class TestModelContracts(unittest.TestCase):
         cond = _make_cond(batch_size=2)
         for model_type in sorted(MODEL_REGISTRY):
             with self.subTest(model_type=model_type):
-                model = instantiate_model(model_type, 32, _model_cfg(model_type, use_film=True))
+                model = instantiate_model(model_type, 24, _model_cfg(model_type, use_film=True))
                 model.eval()
-                x = torch.rand(2, 1, 32) + 0.2
+                x = torch.rand(2, 1, 24) + 0.2
                 with torch.no_grad():
                     y_cond = _forward(model, model_type, x, cond=cond)
-                    self.assertEqual(y_cond.shape, (2, 1, 32))
+                    self.assertEqual(y_cond.shape, (2, 1, 24))
                     if model_type != "1homo":
                         y_none = _forward(model, model_type, x, cond=None)
                         torch.testing.assert_close(y_cond, y_none, atol=1e-5, rtol=1e-5)
@@ -363,20 +363,41 @@ class TestModelContracts(unittest.TestCase):
         )
 
         x = torch.randn(4, 1, 64)
-        for model_type in ("resnet", "unet", "aspp"):
+        for model_type in ("resnet", "unet", "aspp", "aspp_with_transformer", "fpn", "inception_time", "tcn"):
             with self.subTest(model_type=model_type):
                 cfg = {**_model_cfg(model_type, use_film=False), "use_batch_norm": True}
                 model = instantiate_model(model_type, seq_len=64, config=cfg)
                 self.assertIsInstance(model, BaseSpectralModel1D)
                 assert isinstance(model, BaseSpectralModel1D)
                 model.train()
-                _ = model(x)
+                _ = _forward(model, model_type, x)
                 model.eval()
                 fused = model.fuse_for_eval()
                 remaining_bn = sum(1 for mod in fused.modules() if isinstance(mod, nn.BatchNorm1d))
                 self.assertEqual(remaining_bn, 0)
                 with torch.inference_mode():
-                    torch.testing.assert_close(model(x), fused(x), atol=1e-5, rtol=1e-5)
+                    torch.testing.assert_close(
+                        _forward(model, model_type, x),
+                        _forward(fused, model_type, x),
+                        atol=1e-5,
+                        rtol=1e-5,
+                    )
+
+        # Stage 10 _normalize_prediction_models fuses on a clone without mutating caller model.
+        from models.inference import _normalize_prediction_models
+
+        orig_resnet = instantiate_model(
+            "resnet",
+            seq_len=64,
+            config={**_model_cfg("resnet", use_film=False), "use_batch_norm": True},
+        )
+        orig_bn_count = sum(1 for mod in orig_resnet.modules() if isinstance(mod, nn.BatchNorm1d))
+        self.assertGreater(orig_bn_count, 0)
+        norm_map = _normalize_prediction_models({"Ti2p": orig_resnet}, torch.device("cpu"))
+        fused_entry_model = norm_map["Ti2p"].model
+        self.assertIsNot(fused_entry_model, orig_resnet)
+        self.assertEqual(sum(1 for mod in fused_entry_model.modules() if isinstance(mod, nn.BatchNorm1d)), 0)
+        self.assertEqual(sum(1 for mod in orig_resnet.modules() if isinstance(mod, nn.BatchNorm1d)), orig_bn_count)
 
         resnet = instantiate_model("resnet", seq_len=64, config={**_model_cfg("resnet", use_film=False)})
         resnet.eval()
@@ -409,6 +430,78 @@ class TestModelContracts(unittest.TestCase):
             self.assertNotIsInstance(mod, SafeReflectionPad1d)
         for mod in model.fuse_conv.modules():
             self.assertNotIsInstance(mod, SafeReflectionPad1d)
+
+    def test_inception_fusion_affine_false_zeros_and_maybe_fuse_skips_clone(self) -> None:
+        """Inception fusion handles affine=False/zeros/float64 and maybe_fuse skips BN/Conv-free models."""
+        from models.inception import InceptionTime1D
+        from models.layers import maybe_fuse_model_for_eval
+        from models.unet import UNet1D
+
+        x = torch.randn(4, 1, 32)
+        m = InceptionTime1D(
+            32,
+            {
+                "inception_channel": 4,
+                "bottleneck_channels": 4,
+                "num_blocks": 1,
+                "modules_per_block": 2,
+                "kernel_sizes": [3, 5, 7],
+                "use_batch_norm": True,
+                "padding_mode": "zeros",
+                "use_film": False,
+            },
+        )
+        for mod in m.modules():
+            if isinstance(mod, nn.BatchNorm1d):
+                mod.affine = False
+                mod.register_parameter("weight", None)
+                mod.register_parameter("bias", None)
+        m.train()
+        _ = m(x)
+        m.eval()
+        fused = m.fuse_for_eval()
+        self.assertEqual(sum(1 for mod in fused.modules() if isinstance(mod, nn.BatchNorm1d)), 0)
+        with torch.inference_mode():
+            torch.testing.assert_close(m(x), fused(x), atol=1e-5, rtol=1e-5)
+
+        m64 = InceptionTime1D(
+            32,
+            {
+                "inception_channel": 4,
+                "bottleneck_channels": 4,
+                "num_blocks": 1,
+                "modules_per_block": 1,
+                "kernel_sizes": [3, 5],
+                "use_batch_norm": True,
+                "padding_mode": "reflect",
+                "use_film": False,
+            },
+        ).double()
+        x64 = x.double()
+        m64.train()
+        _ = m64(x64)
+        m64.eval()
+        fused64 = m64.fuse_for_eval()
+        with torch.inference_mode():
+            torch.testing.assert_close(m64(x64), fused64(x64), atol=1e-12, rtol=1e-12)
+
+        dev = torch.device("cpu")
+        mlp = instantiate_model("mlp", seq_len=16, config=_model_cfg("mlp", use_film=False))
+        self.assertIs(maybe_fuse_model_for_eval(mlp, dev), mlp)
+        bn_free = UNet1D(
+            16,
+            {"unet_channel": 4, "depth": 2, "kernel_size": 3, "use_batch_norm": False, "use_film": False},
+        )
+        self.assertIs(maybe_fuse_model_for_eval(bn_free, dev), bn_free)
+        self.assertFalse(any("warned" in k for k in bn_free.state_dict()))
+
+        from models.layers import fuse_conv_bn_module
+
+        conv = nn.Conv1d(1, 2, kernel_size=3, padding=1)
+        bn_no_stats = nn.BatchNorm1d(2, track_running_stats=False)
+        out_conv, out_bn = fuse_conv_bn_module(conv, bn_no_stats)
+        self.assertIs(out_conv, conv)
+        self.assertIs(out_bn, bn_no_stats)
 
 
 if __name__ == "__main__":

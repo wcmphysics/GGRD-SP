@@ -4,6 +4,7 @@ Supports both full regional spectrum mode and sliding window patch mode,
 with global residual shortcut for stable inter-tool transfer.
 """
 
+import warnings
 from typing import Any
 
 import torch
@@ -213,6 +214,7 @@ class UNet1D(BaseSpectralModel1D):
         self.energy_scale_ev = validate_positive_finite_float(cfg.get("energy_scale_ev", 1000.0), "energy_scale_ev")
         self.accepts_energy = True
         self.requires_energy = self.use_energy_input_channels
+        self._warned_non_divisible_halo_lengths: set[int] = set()
 
         block_cfg = {
             "kernel_size": self.kernel_size,
@@ -289,6 +291,25 @@ class UNet1D(BaseSpectralModel1D):
             enc_pool[i] = target
         return dec_in, enc_pool
 
+    def _warn_if_non_divisible_halo_length(self, halo_bounds: HaloBounds) -> None:
+        """Warn once per unique spectrum length L when L % (2**depth) != 0 in SW-halo mode."""
+        step = 2**self.depth
+        seq_lens = (halo_bounds[1] - halo_bounds[0]) + 1
+        non_div = seq_lens[(seq_lens % step) != 0]
+        if non_div.numel() == 0:
+            return
+        for raw_len in torch.unique(non_div).tolist():
+            length_int = int(raw_len)
+            if length_int not in self._warned_non_divisible_halo_lengths:
+                self._warned_non_divisible_halo_lengths.add(length_int)
+                warnings.warn(
+                    f"{type(self).__name__} sliding-window halo received spectrum length L={length_int}, "
+                    f"which is not divisible by 2**depth={step} (depth={self.depth}); "
+                    "odd-length pooling/upsampling slightly diverges from full-spectrum inference.",
+                    UserWarning,
+                    stacklevel=3,
+                )
+
     def _forward_halo(
         self,
         x: torch.Tensor,
@@ -298,6 +319,7 @@ class UNet1D(BaseSpectralModel1D):
         shortcut_cond: dict[str, torch.Tensor] | None,
     ) -> torch.Tensor:
         """Execute progressive-crop unpadded U-Net halo forward pass."""
+        self._warn_if_non_divisible_halo_length(halo_bounds)
         r0 = (self.kernel_size - 1) // 2
         halo_init = self.get_context_halo_radius()
         dec_in_halos, enc_pool_halos = self._compute_progressive_halo_plan(r0)

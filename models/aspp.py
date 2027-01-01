@@ -227,6 +227,18 @@ class ResNet1DBackbone(nn.Module):
         return feat, cur_bounds
 
 
+def fuse_resnet_backbone_blocks_in_place(backbone: ResNet1DBackbone) -> None:
+    """Fuse Conv1d+BatchNorm1d pairs inside each ResidualBlock1D of backbone."""
+    for block in backbone.blocks:
+        if isinstance(block, ResidualBlock1D):
+            c1, b1 = fuse_conv_bn_module(block.conv1, block.bn1)
+            if isinstance(b1, (SafeBatchNorm1d, nn.Identity)):
+                block.conv1, block.bn1 = c1, b1
+            c2, b2 = fuse_conv_bn_module(block.conv2, block.bn2)
+            if isinstance(b2, (SafeBatchNorm1d, nn.Identity)):
+                block.conv2, block.bn2 = c2, b2
+
+
 class ASPPModule1D(nn.Module):
     """1D Atrous Spatial Pyramid Pooling (ASPP) module.
 
@@ -466,14 +478,7 @@ class ASPP1D(BaseSpectralModel1D):
     def fuse_for_eval(self) -> Self:
         """Return an eval-mode copy with all ASPP and backbone Conv+BN fused."""
         fused = super().fuse_for_eval()
-        for block in fused.backbone.blocks:
-            if isinstance(block, ResidualBlock1D):
-                c1, b1 = fuse_conv_bn_module(block.conv1, block.bn1)
-                if isinstance(b1, (SafeBatchNorm1d, nn.Identity)):
-                    block.conv1, block.bn1 = c1, b1
-                c2, b2 = fuse_conv_bn_module(block.conv2, block.bn2)
-                if isinstance(b2, (SafeBatchNorm1d, nn.Identity)):
-                    block.conv2, block.bn2 = c2, b2
+        fuse_resnet_backbone_blocks_in_place(fused.backbone)
         fused_proj_conv, fused_proj_bn = fuse_conv_bn_module(fused.aspp.project_conv, fused.aspp.project_bn)
         if isinstance(fused_proj_conv, nn.Conv1d) and isinstance(fused_proj_bn, (SafeBatchNorm1d, nn.Identity)):
             fused.aspp.project_conv = fused_proj_conv

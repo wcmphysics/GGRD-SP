@@ -83,12 +83,21 @@ def _require_non_empty_rsf_table(cfg: dict[str, Any]) -> dict[str, float]:
 
 
 def _mean_std(
-    series: pd.Series,
+    values: pd.Series | np.ndarray,
     decimals: int | None = None,
 ) -> tuple[float, float]:
     """Return sample mean and sample standard deviation (0.0 if len <= 1)."""
-    mean_val = float(series.mean())
-    std_val = float(series.std(ddof=1)) if len(series) > 1 else 0.0
+    arr = (
+        values.to_numpy(dtype=np.float64, copy=False)
+        if isinstance(values, pd.Series)
+        else np.asarray(values, dtype=np.float64)
+    )
+    if arr.size > 0 and np.isnan(arr).any():
+        arr = arr[~np.isnan(arr)]
+    if arr.size == 0:
+        return np.nan, np.nan
+    mean_val = float(arr.mean())
+    std_val = float(arr.std(ddof=1)) if arr.size > 1 else 0.0
     if decimals is not None:
         return round(mean_val, decimals), round(std_val, decimals)
     return mean_val, std_val
@@ -415,9 +424,21 @@ def _summarize_per_die_atomic_percentages(
     has_recipe: bool,
 ) -> pd.DataFrame:
     """Aggregate per-die atomic percentages into mean/std per measurement."""
+    if df_per_die.empty:
+        return pd.DataFrame()
+    meas_ids = df_per_die["measurement_id"].tolist()
+    subjects = df_per_die["subject"].tolist()
+    recipes = df_per_die["recipe"].tolist() if has_recipe else None
+    col_arrays = {col: df_per_die[col].to_numpy(dtype=np.float64, copy=False) for col in region_cols}
+
+    grouped_idx: dict[Any, list[int]] = {}
+    for row_pos, meas_id in enumerate(meas_ids):
+        grouped_idx.setdefault(meas_id, []).append(row_pos)
+
     summary_records: list[dict[str, Any]] = []
-    for meas_id, m_df in df_per_die.groupby("measurement_id", sort=False):
-        subj_val = m_df["subject"].iloc[0]
+    for meas_id, rows in grouped_idx.items():
+        first_pos = rows[0]
+        subj_val = subjects[first_pos]
         mean_row: dict[str, Any] = {
             "measurement_id": meas_id,
             "subject": subj_val,
@@ -428,13 +449,15 @@ def _summarize_per_die_atomic_percentages(
             "subject": subj_val,
             "metric": "std",
         }
-        if has_recipe:
-            rcp_val = m_df["recipe"].iloc[0]
+        if recipes is not None:
+            rcp_val = recipes[first_pos]
             mean_row["recipe"] = rcp_val
             std_row["recipe"] = rcp_val
-        for col in region_cols:
-            valid = m_df[col].dropna()
-            if valid.empty:
+        row_arr = np.asarray(rows, dtype=np.intp)
+        for col, values in col_arrays.items():
+            sub_vals = values[row_arr]
+            valid = sub_vals[~np.isnan(sub_vals)]
+            if valid.size == 0:
                 mean_row[col], std_row[col] = np.nan, np.nan
             else:
                 mean_row[col], std_row[col] = _mean_std(valid, decimals=4)
@@ -522,47 +545,75 @@ def _match_split_quantification_sessions(
 
 def _index_per_die_by_measurement(
     df_per_die: pd.DataFrame,
-) -> dict[str, pd.DataFrame]:
-    """Index wide per-die quantification rows by measurement_id once."""
-    return {str(mid): grp.set_index("die") for mid, grp in df_per_die.groupby("measurement_id", sort=False)}
+    element_cols: list[str],
+    has_recipe: bool,
+) -> dict[str, tuple[dict[Any, int], list[str], list[str] | None, dict[str, np.ndarray]]]:
+    """Index per-die quantification rows by measurement_id into raw NumPy arrays."""
+    if df_per_die.empty:
+        return {}
+    meas_col = df_per_die["measurement_id"].astype(str).tolist()
+    die_col = df_per_die["die"].tolist()
+    subj_col = df_per_die["subject"].astype(str).tolist()
+    rcp_col = df_per_die["recipe"].astype(str).tolist() if has_recipe else None
+    present_cols = [col for col in element_cols if col in df_per_die.columns]
+    col_arrays = {col: df_per_die[col].to_numpy(dtype=np.float64, copy=False) for col in present_cols}
+
+    grouped_pos: dict[str, list[int]] = {}
+    for pos, mid in enumerate(meas_col):
+        grouped_pos.setdefault(mid, []).append(pos)
+
+    indexed: dict[str, tuple[dict[Any, int], list[str], list[str] | None, dict[str, np.ndarray]]] = {}
+    for mid, positions in grouped_pos.items():
+        pos_arr = np.asarray(positions, dtype=np.intp)
+        die_map = {die_col[pos]: local_i for local_i, pos in enumerate(positions)}
+        subjs = [subj_col[pos] for pos in positions]
+        rcps = [rcp_col[pos] for pos in positions] if rcp_col is not None else None
+        vals = {col: arr[pos_arr] for col, arr in col_arrays.items()}
+        indexed[mid] = (die_map, subjs, rcps, vals)
+    return indexed
 
 
 def _collect_die_atomic_records(
     ids_and_split: tuple[str, str, str, str],
-    sub_s: pd.DataFrame,
-    sub_t: pd.DataFrame,
-    sub_p: pd.DataFrame,
+    sub_s: tuple[dict[Any, int], list[str], list[str] | None, dict[str, np.ndarray]],
+    sub_t: tuple[dict[Any, int], list[str], list[str] | None, dict[str, np.ndarray]],
+    sub_p: tuple[dict[Any, int], list[str], list[str] | None, dict[str, np.ndarray]],
     element_cols: list[str],
     has_recipe: bool,
 ) -> list[dict[str, Any]]:
     """Collect atomic percentage comparison rows for one matched session."""
     s_id, t_id, p_id, split_val = ids_and_split
-    common_dies = sorted(set(sub_p.index) & set(sub_s.index) & set(sub_t.index))
+    die_s, subj_s, rcp_s, vals_s = sub_s
+    die_t, _, _, vals_t = sub_t
+    die_p, _, _, vals_p = sub_p
+    common_dies = sorted(die_p.keys() & die_s.keys() & die_t.keys())
     suffix_len = len("_atomic_percentage")
+    active_cols = [
+        (col, col[:-suffix_len], vals_s[col], vals_t[col], vals_p[col])
+        for col in element_cols
+        if col in vals_p and col in vals_s and col in vals_t
+    ]
     records: list[dict[str, Any]] = []
     for die in common_dies:
-        subj_val = str(sub_s.loc[die, "subject"])
-        rcp_val = str(sub_s.loc[die, "recipe"]) if has_recipe else None
-        for col in element_cols:
-            if col not in sub_p.columns:
+        idx_s, idx_t, idx_p = die_s[die], die_t[die], die_p[die]
+        die_int = int(die)
+        subj_val = subj_s[idx_s]
+        rcp_val = rcp_s[idx_s] if (has_recipe and rcp_s is not None) else None
+        for _, elem, arr_s, arr_t, arr_p in active_cols:
+            val_s = float(arr_s[idx_s])
+            val_t = float(arr_t[idx_t])
+            val_p = float(arr_p[idx_p])
+            if np.isnan(val_s) or np.isnan(val_t) or np.isnan(val_p):
                 continue
-            raw_s, raw_t, raw_p = (
-                sub_s.loc[die, col],
-                sub_t.loc[die, col],
-                sub_p.loc[die, col],
-            )
-            if pd.isna(raw_s) or pd.isna(raw_t) or pd.isna(raw_p):
-                continue
-            val_s, val_t, val_p = float(raw_s), float(raw_t), float(raw_p)
             diff_val = val_p - val_t
             rec: dict[str, Any] = {
                 "split": split_val,
                 "subject": subj_val,
-                "element": col[:-suffix_len],
+                "element": elem,
                 "source_measurement_id": s_id,
                 "target_measurement_id": t_id,
                 "predicted_measurement_id": p_id,
-                "die": int(die),
+                "die": die_int,
                 "source_atomic_percentage": val_s,
                 "target_atomic_percentage": val_t,
                 "predicted_atomic_percentage": val_p,
@@ -584,10 +635,10 @@ def _collect_split_atomic_samples(
     has_recipe: bool,
 ) -> pd.DataFrame:
     """Collect detailed atomic percentage comparison rows across sessions."""
-    orig_by_id = _index_per_die_by_measurement(df_per_die_orig)
-    pred_by_id = _index_per_die_by_measurement(df_per_die_pred)
+    orig_by_id = _index_per_die_by_measurement(df_per_die_orig, element_cols, has_recipe)
+    pred_by_id = _index_per_die_by_measurement(df_per_die_pred, element_cols, has_recipe)
     records: list[dict[str, Any]] = []
-    for map_row in session_mapping.itertuples():
+    for map_row in session_mapping.itertuples(index=False):
         p_id = str(map_row.measurement_id)
         s_id = str(map_row.source_measurement_id)
         t_id = str(map_row.target_measurement_id)
@@ -618,58 +669,6 @@ def _resolve_subject_recipe_groups(df_samples: pd.DataFrame, has_recipe: bool) -
     return [(None, None)]
 
 
-def _build_split_element_summary_row(
-    split: str,
-    mat_val: str | None,
-    rcp_val: str | None,
-    elem: str,
-    el_df: pd.DataFrame,
-) -> dict[str, Any]:
-    """Build one aggregated atomic percentage summary row for an element."""
-    # Compute mean/std metrics across matched samples for this element.
-    src_mean, src_std = _mean_std(el_df["source_atomic_percentage"], decimals=3)
-    tgt_mean, tgt_std = _mean_std(el_df["target_atomic_percentage"], decimals=3)
-    pred_mean, pred_std = _mean_std(el_df["predicted_atomic_percentage"], decimals=3)
-    diff_mean, diff_std = _mean_std(el_df["diff_atomic_percentage"], decimals=3)
-    mae, mae_std = _mean_std(el_df["abs_diff_atomic_percentage"], decimals=3)
-    base_mae = round(float(el_df["base_abs_diff_atomic_percentage"].mean()), 3)
-
-    # Package group keys and aggregated element metrics into output dict.
-    s_rec: dict[str, Any] = {"split": split}
-    if mat_val is not None:
-        s_rec["subject"] = mat_val
-    if rcp_val is not None:
-        s_rec["recipe"] = rcp_val
-    s_rec.update(
-        {
-            "element": elem,
-            "n_samples": len(el_df),
-            "source_mean": src_mean,
-            "source_std": src_std,
-            "target_mean": tgt_mean,
-            "target_std": tgt_std,
-            "predicted_mean": pred_mean,
-            "predicted_std": pred_std,
-            "diff_mean": diff_mean,
-            "diff_std": diff_std,
-            "mae": mae,
-            "mae_std": mae_std,
-            "base_mae": base_mae,
-        }
-    )
-    return s_rec
-
-
-def _filter_by_subject_and_recipe(sp_df: pd.DataFrame, subj_val: str | None, rcp_val: str | None) -> pd.DataFrame:
-    """Filter a split DataFrame by optional subject and recipe labels."""
-    grp_df = sp_df
-    if subj_val is not None:
-        grp_df = grp_df[grp_df["subject"] == subj_val]
-    if rcp_val is not None:
-        grp_df = grp_df[grp_df["recipe"] == rcp_val]
-    return grp_df
-
-
 def _summarize_split_atomic_samples(
     df_samples: pd.DataFrame,
     splits_filter: list[str],
@@ -677,22 +676,74 @@ def _summarize_split_atomic_samples(
     has_recipe: bool,
 ) -> pd.DataFrame:
     """Aggregate sample-level atomic-% errors by split, group, and element."""
-    present_splits = set(df_samples["split"].unique())
+    splits_list = df_samples["split"].tolist()
+    elems_list = df_samples["element"].tolist()
+    sr_pairs = _resolve_subject_recipe_groups(df_samples, has_recipe)
+    use_subj = has_recipe or (sr_pairs and sr_pairs[0][0] is not None)
+    subjs_list = df_samples["subject"].tolist() if use_subj else None
+    rcps_list = df_samples["recipe"].tolist() if has_recipe else None
+
+    metric_cols = (
+        "source_atomic_percentage",
+        "target_atomic_percentage",
+        "predicted_atomic_percentage",
+        "diff_atomic_percentage",
+        "abs_diff_atomic_percentage",
+        "base_abs_diff_atomic_percentage",
+    )
+    arrays = {col: df_samples[col].to_numpy(dtype=np.float64, copy=False) for col in metric_cols}
+
+    buckets: dict[tuple[str, str | None, str | None, str], list[int]] = {}
+    for pos, (sp, el) in enumerate(zip(splits_list, elems_list, strict=True)):
+        sv = subjs_list[pos] if subjs_list is not None else None
+        rv = rcps_list[pos] if rcps_list is not None else None
+        buckets.setdefault((sp, sv, rv, el), []).append(pos)
+
+    present_splits = set(splits_list)
     ordered_splits = [s for s in splits_filter if s in present_splits]
-    present_elems = set(df_samples["element"].unique())
+    present_elems = set(elems_list)
     suffix_len = len("_atomic_percentage")
     ordered_elements = [c[:-suffix_len] for c in element_cols if c[:-suffix_len] in present_elems]
-    sr_pairs = _resolve_subject_recipe_groups(df_samples, has_recipe)
 
     summary_records: list[dict[str, Any]] = []
     for split in ordered_splits:
-        sp_df = df_samples[df_samples["split"] == split]
         for subj_val, rcp_val in sr_pairs:
-            grp_df = _filter_by_subject_and_recipe(sp_df, subj_val, rcp_val)
             for elem in ordered_elements:
-                el_df = grp_df[grp_df["element"] == elem]
-                if not el_df.empty:
-                    summary_records.append(_build_split_element_summary_row(split, subj_val, rcp_val, elem, el_df))
+                rows = buckets.get((split, subj_val, rcp_val, elem))
+                if not rows:
+                    continue
+                idx = np.asarray(rows, dtype=np.intp)
+                src_mean, src_std = _mean_std(arrays["source_atomic_percentage"][idx], decimals=3)
+                tgt_mean, tgt_std = _mean_std(arrays["target_atomic_percentage"][idx], decimals=3)
+                pred_mean, pred_std = _mean_std(arrays["predicted_atomic_percentage"][idx], decimals=3)
+                diff_mean, diff_std = _mean_std(arrays["diff_atomic_percentage"][idx], decimals=3)
+                mae, mae_std = _mean_std(arrays["abs_diff_atomic_percentage"][idx], decimals=3)
+                base_vals = arrays["base_abs_diff_atomic_percentage"][idx]
+                base_valid = base_vals[~np.isnan(base_vals)] if np.isnan(base_vals).any() else base_vals
+                base_mae = round(float(base_valid.mean()), 3) if base_valid.size > 0 else np.nan
+                s_rec: dict[str, Any] = {"split": split}
+                if subj_val is not None:
+                    s_rec["subject"] = subj_val
+                if rcp_val is not None:
+                    s_rec["recipe"] = rcp_val
+                s_rec.update(
+                    {
+                        "element": elem,
+                        "n_samples": len(rows),
+                        "source_mean": src_mean,
+                        "source_std": src_std,
+                        "target_mean": tgt_mean,
+                        "target_std": tgt_std,
+                        "predicted_mean": pred_mean,
+                        "predicted_std": pred_std,
+                        "diff_mean": diff_mean,
+                        "diff_std": diff_std,
+                        "mae": mae,
+                        "mae_std": mae_std,
+                        "base_mae": base_mae,
+                    }
+                )
+                summary_records.append(s_rec)
     return pd.DataFrame(summary_records)
 
 

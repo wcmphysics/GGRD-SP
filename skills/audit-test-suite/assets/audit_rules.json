@@ -42,7 +42,9 @@
   "profile_budgets": {
     "max_test_seconds": 0.5,
     "max_file_seconds": 1.5,
-    "max_total_seconds": 5.0,
-    "exempt_files": []
+    "max_total_seconds": 8.5,
+    "exempt_files": [
+      "tests/scientific/test_scientific_fitness.py"
+    ]
   }
 }

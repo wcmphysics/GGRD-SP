@@ -114,7 +114,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
                 "HfO2": {"RCP_HF": {"J4": 1}},
             },
             "n_die": 1,
-            "n_points": 200,
+            "n_points": 120,
             "die_repeatability_std": 0.0,
             "noise_relative_std": 0.0,
             "shirley_background": {"enabled": False},
@@ -648,7 +648,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
 
     def test_polynomial_calibration_inversion_and_energy_axis_warp(self) -> None:
         """Verify inversion precision, energy-dependent shifts, and FWHM scaling."""
-        energy_asc = np.linspace(10.0, 900.0, 200)
+        energy_asc = np.linspace(10.0, 900.0, 100)
         energy_desc = energy_asc[::-1]
         for coeffs in (
             (0.4,),
@@ -666,7 +666,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         warped_q = evaluate_tool_energy_calibration(energy_asc, coeffs_quartic)
         recovered_q = invert_tool_energy_calibration(warped_q, coeffs_quartic)
         np.testing.assert_allclose(recovered_q, energy_asc, rtol=1e-12, atol=1e-12)
-        energy_tight = np.linspace(0.0, 1500.0, 301)
+        energy_tight = np.linspace(0.0, 1500.0, 151)
         coeffs_tight = (0.0, 0.0, -316.0)
         warped_t = evaluate_tool_energy_calibration(energy_tight, coeffs_tight)
         recovered_t = invert_tool_energy_calibration(warped_t, coeffs_tight)
@@ -683,7 +683,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
         true_center = 500.0
         true_fwhm = 2.0
         coeffs_lin = (0.1, 20.0)
-        e_dense = np.linspace(490.0, 530.0, 4001)
+        e_dense = np.linspace(490.0, 530.0, 2001)
         profile = {
             "peaks": [
                 {
@@ -748,7 +748,7 @@ class TestPseudoMeasurementGeneration(unittest.TestCase):
                 },
             },
             "n_die": 1,
-            "n_points": 400,
+            "n_points": 200,
             "noise_relative_std": 0.0,
             "shirley_background": {"enabled": False},
             "seed": 314,
