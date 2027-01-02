@@ -10,6 +10,7 @@ from schemas.common import resolve_subconfig
 from schemas.contracts import SplitResult
 from schemas.data import SplittingConfig
 from schemas.protocols import SplitAssignment, SplitSpec
+from utility.pairing import parse_utc_timestamps
 
 _VALID_SPLIT_NAMES: tuple[str, ...] = ("train", "val", "test")
 
@@ -246,13 +247,25 @@ def _build_session_mapping(df_meta: pd.DataFrame, cfg: dict[str, Any]) -> tuple[
         raise ValueError(f"No paired measurements found in df_meta for {source_tool=}, {target_tool=}.")
 
     meas_pairs = paired_df[["measurement_id", "target_measurement_id"]].drop_duplicates()
-    mapping: dict[str, str] = dict(
-        zip(
-            meas_pairs["measurement_id"].astype(str).tolist(),
-            meas_pairs["target_measurement_id"].astype(str).tolist(),
-            strict=True,
-        )
-    )
+    mapping: dict[str, str] = {}
+    seen_targets: dict[str, str] = {}
+    for src_val, tgt_val in zip(
+        meas_pairs["measurement_id"].astype(str).tolist(),
+        meas_pairs["target_measurement_id"].astype(str).tolist(),
+        strict=True,
+    ):
+        if src_val in mapping and mapping[src_val] != tgt_val:
+            raise ValueError(
+                f"Conflicting target_measurement_id for source session {src_val!r}: "
+                f"{mapping[src_val]!r} vs {tgt_val!r}."
+            )
+        if tgt_val in seen_targets and seen_targets[tgt_val] != src_val:
+            raise ValueError(
+                f"Target session {tgt_val!r} is paired to multiple source sessions: "
+                f"{seen_targets[tgt_val]!r} and {src_val!r}."
+            )
+        mapping[src_val] = tgt_val
+        seen_targets[tgt_val] = src_val
     return mapping, np.array(sorted(mapping.keys()))
 
 
@@ -280,7 +293,7 @@ def _execute_chronological_split(
     if "time" not in df_meta.columns:
         raise ValueError("method='chronological' requires a 'time' column in df_meta.")
     session_times: dict[str, pd.Timestamp] = {}
-    parsed_times = pd.to_datetime(df_meta["time"], utc=True, errors="raise")
+    parsed_times = parse_utc_timestamps(df_meta["time"])
     time_by_mid = (
         pd.DataFrame(
             {

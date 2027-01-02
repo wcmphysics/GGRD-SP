@@ -619,6 +619,7 @@ def _populate_utility_plot_precomputes(
         shirley_cfg = {
             **(dispatch_cfg.get("quantification_config") or {}),
             "die": dispatch_cfg["die"],
+            "seed": dispatch_cfg.get("seed"),
         }
         viz_inputs.shirley_background_plot = compute_shirley_background_plot_data(viz_inputs.data_original, shirley_cfg)
     if bool(cfg["global"]["use_sliding_window"]) and is_plot_active(plots_cfg["sliding_window_slices"]):

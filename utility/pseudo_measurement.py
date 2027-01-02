@@ -31,6 +31,7 @@ from utility.material_profiles import (
     resolve_material_region_profile,
     resolve_material_region_strength,
 )
+from utility.pairing import parse_utc_timestamps
 
 # Default die-to-die spatial baseline factors for NMG (center > mid > edge)
 DEFAULT_DIE_FACTORS_NMG: dict[int, float] = {
@@ -1402,7 +1403,7 @@ def _validate_production_meta(
     if df_out["time"].isna().any():
         bad_row = int(np.flatnonzero(df_out["time"].isna().to_numpy())[0])
         raise ValueError(f"Production df_meta['time'] contains NaN at row {bad_row}.")
-    df_out["time"] = pd.to_datetime(df_out["time"])
+    df_out["time"] = parse_utc_timestamps(df_out["time"])
 
     for subj in dict.fromkeys(str(s).strip() for s in df_out["subject"].tolist()):
         if subjects is not None and subj in subjects:

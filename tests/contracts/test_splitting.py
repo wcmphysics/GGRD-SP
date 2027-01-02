@@ -2,6 +2,7 @@
 
 import unittest
 
+import numpy as np
 import pandas as pd
 
 from tests.helpers import wrap_meta_as_bundle
@@ -420,6 +421,73 @@ class TestMaterialSplitting(unittest.TestCase):
         self.assertEqual(splits["train"], {"S-R-M-K4-00000", "S-R-M-K4-00001"})
         self.assertEqual(splits["val"], {"S-R-M-K4-00002"})
         self.assertEqual(splits["test"], {"S-R-M-K4-00003"})
+
+    def test_session_mapping_rejects_non_bijective_pairs(self) -> None:
+        """_build_session_mapping fails fast on conflicting or shared target IDs (B22a)."""
+        from utility.splitting import _build_session_mapping
+
+        df_dup_tgt = pd.DataFrame(
+            [
+                {
+                    "measurement_id": "S1",
+                    "target_measurement_id": "T1",
+                    "tool": "K4",
+                    "target_tool": "J5",
+                },
+                {
+                    "measurement_id": "S2",
+                    "target_measurement_id": "T1",
+                    "tool": "K4",
+                    "target_tool": "J5",
+                },
+            ]
+        )
+        with self.assertRaisesRegex(ValueError, "multiple source sessions"):
+            _build_session_mapping(df_dup_tgt, {"source_tool": "K4", "target_tool": "J5"})
+
+        df_conflict = pd.DataFrame(
+            [
+                {
+                    "measurement_id": "S1",
+                    "target_measurement_id": "T1",
+                    "tool": "K4",
+                    "target_tool": "J5",
+                },
+                {
+                    "measurement_id": "S1",
+                    "target_measurement_id": "T2",
+                    "tool": "K4",
+                    "target_tool": "J5",
+                },
+            ]
+        )
+        with self.assertRaisesRegex(ValueError, "Conflicting target_measurement_id"):
+            _build_session_mapping(df_conflict, {"source_tool": "K4", "target_tool": "J5"})
+
+    def test_uniform_bundle_validates_strict_unique_spectrum_index_and_valid_row(self) -> None:
+        """Uniform SpectralDataBundle rejects duplicate/bool spectrum_index and checks intensity finiteness (B30)."""
+        from schemas.bundle import SpectralDataBundle
+
+        ary_i = np.ones((2, 4), dtype=np.float32)
+        ary_e = np.tile(np.linspace(0.0, 3.0, 4, dtype=np.float32), (2, 1))
+        df_dup = pd.DataFrame(
+            {"measurement_id": ["M0", "M1"], "die": [0, 0], "region": ["Ti2p", "Ti2p"], "spectrum_index": [0, 0]}
+        )
+        with self.assertRaisesRegex(ValueError, "unique 'spectrum_index'"):
+            SpectralDataBundle(ary_i, ary_e, df_dup).validate()
+
+        df_bool = df_dup.copy()
+        df_bool["spectrum_index"] = [False, True]
+        with self.assertRaises(ValueError):
+            SpectralDataBundle(ary_i, ary_e, df_bool).validate()
+
+        ary_i_nan = ary_i.copy()
+        ary_i_nan[0, 1] = np.nan
+        df_ok = pd.DataFrame(
+            {"measurement_id": ["M0", "M1"], "die": [0, 0], "region": ["Ti2p", "Ti2p"], "spectrum_index": [0, 1]}
+        )
+        with self.assertRaisesRegex(ValueError, "interior non-finite"):
+            SpectralDataBundle(ary_i_nan, ary_e, df_ok).valid_row(0)
 
 
 if __name__ == "__main__":

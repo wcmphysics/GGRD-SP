@@ -118,15 +118,18 @@ class SpectralDataBundle(NamedTuple):
         i_row = self.ary_intensity[spectrum_index]
         if "n_points" in self.df_meta.columns and "spectrum_index" in self.df_meta.columns:
             matches = self.df_meta.loc[self.df_meta["spectrum_index"] == spectrum_index, "n_points"]
+            if len(matches) > 1:
+                raise ValueError(
+                    f"Duplicate df_meta entries found for spectrum_index={spectrum_index} (count={len(matches)})."
+                )
             if not matches.empty and pd.notna(matches.iloc[0]):
                 n_pts = int(matches.iloc[0])
                 return i_row[:n_pts], e_row[:n_pts]
-        finite_mask = np.isfinite(e_row)
+        finite_mask = np.isfinite(e_row) & np.isfinite(i_row)
         n_pts = int(np.sum(finite_mask))
         if not np.all(finite_mask[:n_pts]):
             raise ValueError(
-                f"ary_energy row spectrum_index={spectrum_index} has interior "
-                "non-finite values before trailing padding."
+                f"Spectrum row spectrum_index={spectrum_index} has interior non-finite values before trailing padding."
             )
         return i_row[:n_pts], e_row[:n_pts]
 
@@ -235,9 +238,13 @@ class SpectralDataBundle(NamedTuple):
             idx = self.df_meta["spectrum_index"]
             if idx.isna().any():
                 raise ValueError("df_meta['spectrum_index'] contains NaN values")
-            idx_vals = idx.to_numpy()
+            idx_vals = _validate_strict_int_array(idx, "spectrum_index")
             if (idx_vals < 0).any() or (idx_vals >= n_rows).any():
                 raise ValueError("df_meta['spectrum_index'] contains out-of-range indices")
+            if len(np.unique(idx_vals)) != n_rows:
+                raise ValueError(
+                    f"SpectralDataBundle requires unique 'spectrum_index' values covering all {n_rows} array rows."
+                )
 
     def validate(self) -> Self:
         """Validate shapes, finiteness, energy order, metadata; freeze arrays."""

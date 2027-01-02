@@ -24,9 +24,12 @@ DEFAULT_EXPERIMENTS_DIR: Path = Path("experiments")
 REPLACE_DICT_PATHS: frozenset[tuple[str, ...]] = frozenset(
     {
         ("dataset", "region_configs"),
+        ("denoise", "region_configs"),
         ("pairing", "subject_time_threshold_hours"),
+        ("quantification", "region_endpoint_config"),
         ("splitting", "subject_splits"),
         ("splitting", "direct_assignment"),
+        ("second_stage", "splitting", "subject_splits"),
         ("data_generation", "subject_recipes"),
     }
 )

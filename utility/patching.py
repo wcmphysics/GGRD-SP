@@ -307,6 +307,11 @@ def reconstruct_from_patches(
     counts = np.zeros(original_length, dtype=np.float32)
 
     for patch, j in zip(patches_np, start_indices, strict=True):
+        if j < 0 or j + w_size > original_length:
+            raise ValueError(
+                f"Patch start_index {j} out of bounds for original_length={original_length} "
+                f"and window_size={w_size}; expected 0 <= start_index <= {original_length - w_size}."
+            )
         accum[j : j + w_size] += patch * weights
         counts[j : j + w_size] += weights
 

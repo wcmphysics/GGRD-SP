@@ -506,6 +506,34 @@ class TestConfigSchema(unittest.TestCase):
                 with self.assertRaises(ValidationError):
                     CostConfig.model_validate({"film_l2_weight": bad_l2})
 
+    def test_rejects_non_finite_and_bool_numeric_fields(self) -> None:
+        """Numeric/kernel config validators reject NaN, inf, and bools (B7/B8)."""
+        from schemas.data import NormalizationConfig, PairingConfig, StandardizationConfig
+        from schemas.training import CostConfig, SecondStageTrainConfig, TrainConfig
+
+        for bad_thresh in (float("nan"), float("inf"), True, False, 0.0, -1.0):
+            with self.subTest(subject_time_threshold_hours=bad_thresh):
+                with self.assertRaises(ValidationError):
+                    PairingConfig(subject_time_threshold_hours={"A": bad_thresh})
+        for bad_val in (float("nan"), float("inf"), True):
+            with self.subTest(bad_val=bad_val):
+                with self.assertRaises(ValidationError):
+                    PairingConfig(time_threshold_hours=bad_val)
+                with self.assertRaises(ValidationError):
+                    NormalizationConfig(eps=bad_val)
+                with self.assertRaises(ValidationError):
+                    StandardizationConfig(eps=bad_val)
+                with self.assertRaises(ValidationError):
+                    CostConfig(w_mse=bad_val)
+        for bad_k in (True, False, 0, 2, -3):
+            with self.subTest(kernel_size=bad_k):
+                with self.assertRaises(ValidationError):
+                    TrainConfig(kernel_size=bad_k)
+                with self.assertRaises(ValidationError):
+                    TrainConfig(kernel_sizes=[bad_k])
+                with self.assertRaises(ValidationError):
+                    SecondStageTrainConfig(kernel_size=bad_k)
+
 
 if __name__ == "__main__":
     unittest.main()

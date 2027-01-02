@@ -354,6 +354,38 @@ class TestEvaluationMetrics(unittest.TestCase):
         self.assertEqual(len(df_per_sample), 1)
         self.assertAlmostEqual(df_per_sample["chebyshev_error_peak_normalized_percentage"].iloc[0], 0.0)
 
+    def test_peak_error_percentage_uses_signed_max_with_abs_denominator(self) -> None:
+        """peak_error_percentage computes |max(y_pred) - max(y_true)| / max(|y_true|) * 100 (B6)."""
+        from utility.evaluation import METRIC_REGISTRY
+
+        y_true = np.array([[-10.0, 0.0, 5.0]], dtype=np.float64)
+        y_pred = np.array([[0.0, 0.0, 5.0]], dtype=np.float64)
+        denom = np.max(np.abs(y_true), axis=1)
+        err = METRIC_REGISTRY["peak_error_percentage"].compute(y_true, y_pred, denom)
+        np.testing.assert_allclose(err, [0.0])
+
+    def test_overall_summary_row_formats_nan_as_na(self) -> None:
+        """Overall summary row renders NaN values as 'N/A' rather than 'nan ± nan' (B5)."""
+        from utility.reporting import format_split_comparison_table
+
+        df_data = pd.DataFrame([{"region": "Ti2p", "split": "train", "metric_a": np.nan, "metric_b": np.nan}])
+        tbl = format_split_comparison_table(
+            df_data,
+            group_col="region",
+            metric_specs=[
+                {"col": "metric_a", "label": "a", "formatter": lambda m, s: f"{m:.1f} ± {s:.1f}"},
+                {"col": "metric_b", "label": "b"},
+            ],
+            config={
+                "splits": ["train"],
+                "include_overall": True,
+                "overall_metrics": ["metric_a", "metric_b"],
+            },
+        )
+        overall = tbl.iloc[-1]
+        self.assertEqual(overall["a_train"], "N/A")
+        self.assertEqual(overall["b_train"], "N/A")
+
 
 class TestMatchPredictionSourceTargetIndices(unittest.TestCase):
     """Test suite for match_prediction_source_target_indices helper."""

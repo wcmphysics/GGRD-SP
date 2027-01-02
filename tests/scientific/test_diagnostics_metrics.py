@@ -69,6 +69,30 @@ class TestPeakEnergyEstimator(unittest.TestCase):
         )
         np.testing.assert_array_equal(batch_res, scalar_res)
 
+    def test_unsorted_and_leading_tie_descending_energy_grids(self) -> None:
+        """Handles unsorted grids with e[1] >= e[0] and descending grids with leading tie (B9)."""
+        e_sorted = np.linspace(450.0, 460.0, 21)
+        y_sorted = 10.0 + 80.0 * np.exp(-0.5 * ((e_sorted - 455.2) / 0.8) ** 2)
+        ref = estimate_peak_energy(y_sorted, e_sorted)
+
+        # Unsorted array where e[1] >= e[0] still sorts before smoothing.
+        perm = np.array([10, 12, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20])
+        est_unsorted = estimate_peak_energy(y_sorted[perm], e_sorted[perm])
+        self.assertAlmostEqual(est_unsorted, ref, places=10)
+
+        # Batch descending grid starting with equal first two energies matches scalar.
+        e_tie_desc = e_sorted[::-1].copy()
+        e_tie_desc[1] = e_tie_desc[0]
+        y_tie_desc = 10.0 + 80.0 * np.exp(-0.5 * ((e_tie_desc - 455.2) / 0.8) ** 2)
+        batch_val = _estimate_peak_energies_batch(
+            y_tie_desc[None, :],
+            e_tie_desc[None, :],
+            smooth_window_ev=0.8,
+            top_fraction=0.85,
+        )
+        scalar_val = estimate_peak_energy(y_tie_desc, e_tie_desc)
+        np.testing.assert_allclose(batch_val, [scalar_val], atol=1e-12)
+
     def test_compute_paired_shifts_distinguishes_codes_and_signs(self) -> None:
         """Computes positive/negative delta_e and preserves material codes."""
         rows_meta: list[dict[str, object]] = []

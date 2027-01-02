@@ -55,7 +55,7 @@ METRIC_REGISTRY: dict[str, SpectralMetricSpec] = {
     "peak_error_percentage": _VectorizedMetric(
         "peak_error_percentage",
         "peak_error_percentage",
-        lambda _y_t, y_p, m: np.abs(np.max(y_p, axis=1) - m) / m * 100.0,
+        lambda y_t, y_p, m: np.abs(np.max(y_p, axis=1) - np.max(y_t, axis=1)) / m * 100.0,
     ),
     "chebyshev_error_peak_normalized_percentage": _VectorizedMetric(
         "chebyshev_error_peak_normalized_percentage",

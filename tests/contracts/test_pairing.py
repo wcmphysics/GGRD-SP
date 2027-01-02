@@ -327,6 +327,55 @@ class TestPairing(unittest.TestCase):
         with self.assertRaises(ValidationError):
             PairingConfig(subject_time_threshold_hours={"NMG_QC": -2.0})
 
+    def test_parse_utc_timestamps_handles_mixed_timezones_and_naive(self) -> None:
+        """parse_utc_timestamps parses mixed Z/offset/naive strings strictly to UTC (D2)."""
+        from utility.pairing import parse_utc_timestamps
+
+        raw = pd.Series(["2026-01-01T00:00:00Z", "2026-01-01T02:00:00+02:00", "2026-01-01 00:00:00"])
+        parsed = parse_utc_timestamps(raw)
+        self.assertEqual(str(parsed.dt.tz), "UTC")
+        self.assertEqual(parsed.nunique(), 1)
+
+    def test_optimal_matching_rejects_nan_cost_and_duplicate_targets(self) -> None:
+        """Optimal matching rejects NaN costs (B21a) and duplicate/conflicting target rows (B21b)."""
+        from utility.pairing import _build_target_lookups, _match_sessions_optimal
+
+        with self.assertRaisesRegex(ValueError, "NaN"):
+            _match_sessions_optimal(["S1"], ["T1"], np.array([[np.nan]]), threshold=12.0)
+
+        dup_df = pd.DataFrame(
+            [
+                {
+                    "measurement_id": "T1",
+                    "tool": "J5",
+                    "die": 0,
+                    "region": "Ti2p",
+                    "spectrum_index": 0,
+                    "time": pd.Timestamp("2026-01-01"),
+                    "t7_code": "A",
+                    "recipe": "R1",
+                },
+                {
+                    "measurement_id": "T1",
+                    "tool": "J5",
+                    "die": 0,
+                    "region": "Ti2p",
+                    "spectrum_index": 1,
+                    "time": pd.Timestamp("2026-01-01"),
+                    "t7_code": "A",
+                    "recipe": "R1",
+                },
+            ]
+        )
+        with self.assertRaisesRegex(ValueError, "Duplicate target spectrum key"):
+            _build_target_lookups(dup_df, "J5")
+
+        conflict_df = dup_df.copy()
+        conflict_df.loc[1, "region"] = "O1s"
+        conflict_df.loc[1, "t7_code"] = "B"
+        with self.assertRaisesRegex(ValueError, "Inconsistent 't7_code'"):
+            _build_target_lookups(conflict_df, "J5")
+
 
 if __name__ == "__main__":
     unittest.main()

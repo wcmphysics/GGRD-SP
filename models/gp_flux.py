@@ -17,6 +17,7 @@ from models.gp_flux_kernel import DieFluxExactGPModel
 from schemas.common import resolve_subconfig
 from schemas.contracts import GPFluxGroupDataset, GPFluxResult, StandardScalerStats
 from schemas.gp_flux import GPFluxConfig, GPFluxTraining
+from utility.pairing import parse_utc_timestamps
 
 
 def get_default_gp_flux_config() -> dict[str, Any]:
@@ -83,7 +84,7 @@ def build_gp_flux_dataset(
 ) -> GPFluxGroupDataset:
     """Extract and prepare train/val/test die-flux GP tensors for a group."""
     cfg = resolve_subconfig(GPFluxConfig, config)
-    ref_date = pd.to_datetime(cfg.get("reference_date", "2026-01-01"))
+    ref_date = pd.to_datetime(cfg.get("reference_date", "2026-01-01"), utc=True)
     unpaired_split = str(cfg.get("unpaired_split", "train"))
     target_col = str(cfg.get("target_column", "total_flux_single_die"))
     df_tool, group_desc = _filter_gp_tool_group(df_meta, tool_name, subject, recipe, target_col)
@@ -96,7 +97,7 @@ def build_gp_flux_dataset(
         mask_unpaired = die_df["split"].isna() | (die_df["split"] == "none")
         die_df.loc[mask_unpaired, "split"] = unpaired_split
 
-    die_df["time"] = pd.to_datetime(die_df["time"])
+    die_df["time"] = parse_utc_timestamps(die_df["time"])
     die_df["time_days"] = ((die_df["time"] - ref_date).dt.total_seconds() / 86400.0).astype(float)
     die_df["die_idx"] = die_df["die"].astype(int)
 

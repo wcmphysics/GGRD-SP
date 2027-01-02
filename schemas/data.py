@@ -230,7 +230,7 @@ class ToolOffsetConfig(BaseModel):
         default_factory=lambda: [(0.0, 0.0)],
         min_length=1,
     )
-    scale: float = Field(10000.0, gt=0.0)
+    scale: float = Field(10000.0, gt=0.0, allow_inf_nan=False)
     model_config = ConfigDict(extra="allow")
 
     _strict_scale = field_validator("scale", mode="before")(_reject_bool_number)
@@ -248,7 +248,7 @@ class ShirleyGenerationConfig(BaseModel):
     """Configuration for synthetic Shirley background generation."""
 
     enabled: bool = True
-    step_ratio: float = Field(0.10, ge=0.0, le=1.0)
+    step_ratio: float = Field(0.10, ge=0.0, le=1.0, allow_inf_nan=False)
     model_config = ConfigDict(extra="allow")
 
     _strict_enabled = field_validator("enabled", mode="before")(_reject_non_bool)
@@ -644,14 +644,14 @@ class DataGenerationConfig(BaseModel):
     subject_recipes: dict[str, dict[str, dict[str, int]]] = Field(..., min_length=1)
     n_die: int = Field(9, ge=1)
     n_points: int = Field(100, gt=1)
-    region_point_variation_ratio: float = Field(0.0, ge=0.0, lt=1.0)
-    boundary_fluctuation_ev: float = Field(0.0, ge=0.0)
-    delta_e_ev: float | None = Field(None, gt=0.0)
+    region_point_variation_ratio: float = Field(0.0, ge=0.0, lt=1.0, allow_inf_nan=False)
+    boundary_fluctuation_ev: float = Field(0.0, ge=0.0, allow_inf_nan=False)
+    delta_e_ev: float | None = Field(None, gt=0.0, allow_inf_nan=False)
     measurements_per_t7_code: int = Field(10, gt=0)
     interval_hours_range: tuple[float, float] | list[float] = (4.0, 24.0)
-    die_variation_std: float = Field(0.03, ge=0.0)
-    noise_relative_std: float = Field(0.015, ge=0.0)
-    background_relative_strength: float = Field(0.5, gt=0.0)
+    die_variation_std: float = Field(0.03, ge=0.0, allow_inf_nan=False)
+    noise_relative_std: float = Field(0.015, ge=0.0, allow_inf_nan=False)
+    background_relative_strength: float = Field(0.5, gt=0.0, allow_inf_nan=False)
     seed: int | None = Field(None, ge=0)
     tool_offsets: dict[str, ToolOffsetConfig] = Field(default_factory=dict)
     shirley_background: ShirleyGenerationConfig = Field(default_factory=ShirleyGenerationConfig)
@@ -784,7 +784,7 @@ def compute_delta_e_point_count(
 class PairingConfig(BaseModel):
     """Source-to-target temporal bipartite matching parameters."""
 
-    time_threshold_hours: float = Field(12.0, gt=0.0)
+    time_threshold_hours: float = Field(12.0, gt=0.0, allow_inf_nan=False)
     subject_time_threshold_hours: dict[str, float] = Field(default_factory=dict)
     method: Literal["optimal", "greedy"] = "optimal"
     source_tool: str | None = None
@@ -795,6 +795,7 @@ class PairingConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     _strict_pairing_bool = field_validator("match_t7_code", "match_recipe", mode="before")(_reject_non_bool)
+    _strict_time_threshold = field_validator("time_threshold_hours", mode="before")(_reject_bool_number)
 
     @model_validator(mode="after")
     def validate_distinct_tools(self) -> Self:
@@ -803,16 +804,25 @@ class PairingConfig(BaseModel):
             raise ValueError(f"source_tool and target_tool cannot be identical ('{self.source_tool}').")
         return self
 
-    @field_validator("subject_time_threshold_hours")
+    @field_validator("subject_time_threshold_hours", mode="before")
     @classmethod
-    def validate_subject_time_thresholds(cls, val: dict[str, float]) -> dict[str, float]:
-        """Ensure per-subject pairing thresholds are positive floats."""
+    def validate_subject_time_thresholds(cls, val: Any) -> dict[str, float]:
+        """Ensure per-subject pairing thresholds are finite positive non-bool floats."""
+        if not isinstance(val, dict):
+            raise ValueError(f"subject_time_threshold_hours must be a dict, got {type(val).__name__}.")
+        cleaned: dict[str, float] = {}
         for subj, thresh in val.items():
             if not str(subj).strip():
                 raise ValueError("subject_time_threshold_hours keys must be non-empty strings.")
-            if thresh <= 0.0:
-                raise ValueError(f"subject_time_threshold_hours[{subj!r}] must be > 0.0, got {thresh}.")
-        return val
+            if isinstance(thresh, bool) or not isinstance(thresh, (int, float)):
+                raise ValueError(
+                    f"subject_time_threshold_hours[{subj!r}] must be a finite float > 0.0, got {thresh!r}."
+                )
+            f_thresh = float(thresh)
+            if not math.isfinite(f_thresh) or f_thresh <= 0.0:
+                raise ValueError(f"subject_time_threshold_hours[{subj!r}] must be finite and > 0.0, got {thresh!r}.")
+            cleaned[str(subj)] = f_thresh
+        return cleaned
 
 
 class NormalizationConfig(BaseModel):
@@ -825,25 +835,29 @@ class NormalizationConfig(BaseModel):
         "by_mean_intensity_single_die",
         "no_normalization",
     ] = "by_total_flux_single_die"
-    eps: float = Field(1e-6, gt=0.0)
+    eps: float = Field(1e-6, gt=0.0, allow_inf_nan=False)
     model_config = ConfigDict(extra="allow")
+
+    _strict_eps = field_validator("eps", mode="before")(_reject_bool_number)
 
 
 class StandardizationConfig(BaseModel):
     """Source-tool train-only spectral intensity RMS standardization options."""
 
     enabled: bool = False
-    eps: float = Field(1e-6, gt=0.0)
+    eps: float = Field(1e-6, gt=0.0, allow_inf_nan=False)
     source_tool: str | None = None
     model_config = ConfigDict(extra="allow")
+
+    _strict_eps = field_validator("eps", mode="before")(_reject_bool_number)
 
 
 class SubjectSplitRatios(BaseModel):
     """Per-subject train/val/test split ratios summing to 1.0."""
 
-    train: float = Field(0.0, ge=0.0, le=1.0)
-    val: float = Field(0.0, ge=0.0, le=1.0)
-    test: float = Field(0.0, ge=0.0, le=1.0)
+    train: float = Field(0.0, ge=0.0, le=1.0, allow_inf_nan=False)
+    val: float = Field(0.0, ge=0.0, le=1.0, allow_inf_nan=False)
+    test: float = Field(0.0, ge=0.0, le=1.0, allow_inf_nan=False)
     model_config = ConfigDict(extra="forbid")
 
     _strict_ratios = field_validator("train", "val", "test", mode="before")(_reject_bool_number)
@@ -900,9 +914,9 @@ class SplittingConfig(BaseModel):
     """Session-level train-val-test partitioning parameters."""
 
     method: Literal["random", "direct", "subject", "chronological"] = "random"
-    train_ratio: float = Field(0.5, ge=0.0, le=1.0)
-    val_ratio: float = Field(0.2, ge=0.0, le=1.0)
-    test_ratio: float = Field(0.3, ge=0.0, le=1.0)
+    train_ratio: float = Field(0.5, ge=0.0, le=1.0, allow_inf_nan=False)
+    val_ratio: float = Field(0.2, ge=0.0, le=1.0, allow_inf_nan=False)
+    test_ratio: float = Field(0.3, ge=0.0, le=1.0, allow_inf_nan=False)
     seed: int | None = Field(None, ge=0)
     source_tool: str | None = None
     target_tool: str | None = None

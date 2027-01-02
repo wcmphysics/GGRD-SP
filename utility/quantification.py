@@ -317,24 +317,6 @@ def populate_bundle_quantification_columns(
     return SpectralDataBundle(data.ary_intensity, data.ary_energy, df_out).validate()
 
 
-def has_explicit_shirley_override(config: dict[str, Any] | None) -> bool:
-    """Return True if caller passed explicit Shirley endpoint overrides."""
-    if not config:
-        return False
-    override_keys = (
-        "strategy",
-        "energy_endpoints",
-        "average_width_ev",
-        "default_endpoint_strategy",
-        "default_endpoint_average_ev",
-        "region_endpoint_config",
-        "smooth_search",
-        "max_iter",
-        "tol",
-    )
-    return any(k in config for k in override_keys)
-
-
 def _compute_scaled_peak_areas(
     ary_energy: np.ndarray,
     ary_intensity: np.ndarray,
@@ -468,6 +450,8 @@ def _summarize_per_die_atomic_percentages(
 def calculate_atomic_percentages(
     data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
+    *,
+    recompute_shirley: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Calculate atomic percentages in wide format (per-die and summary).
 
@@ -490,11 +474,7 @@ def calculate_atomic_percentages(
     _warn_if_distorted_normalization(cfg)
 
     has_recipe = "recipe" in filtered_df.columns and filtered_df["recipe"].notna().any()
-    use_precomp = (
-        not has_explicit_shirley_override(config)
-        and "area" in filtered_df.columns
-        and filtered_df["area"].notna().all()
-    )
+    use_precomp = not recompute_shirley and "area" in filtered_df.columns and filtered_df["area"].notna().all()
     rows_data = _compute_scaled_peak_areas(
         ary_energy,
         ary_intensity,
@@ -751,6 +731,8 @@ def calculate_atomic_percentage_split_statistics(
     data_original: SpectralDataBundle,
     data_predicted: SpectralDataBundle,
     config: dict[str, Any] | None = None,
+    *,
+    recompute_shirley: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Calculate atomic percentage statistics across data splits.
 
@@ -773,6 +755,8 @@ def calculate_atomic_percentage_split_statistics(
         - 'subject' (str | None): Target subject (default 'NMG_QC').
         - 'rsf_dict' (dict[str, float]): RSF mapping.
         - 'quantification_config' (dict | None): Extra quantification options.
+    recompute_shirley : bool, default False
+        When True, ignore precomputed ``area`` values and recompute Shirley areas.
 
     Returns
     -------
@@ -822,10 +806,15 @@ def calculate_atomic_percentage_split_statistics(
         ary_energy_pred,
         df_meta_pred[df_meta_pred["measurement_id"].astype(str).isin(pred_ids)],
     )
-    df_per_die_orig, _ = calculate_atomic_percentages(orig_filt, config=quant_cfg)
+    df_per_die_orig, _ = calculate_atomic_percentages(
+        orig_filt,
+        config=quant_cfg,
+        recompute_shirley=recompute_shirley,
+    )
     df_per_die_pred, _ = calculate_atomic_percentages(
         pred_filt,
         config=dict(quant_cfg, warn_normalization=False),
+        recompute_shirley=recompute_shirley,
     )
 
     has_recipe = "recipe" in df_per_die_orig.columns
@@ -1064,6 +1053,60 @@ def _collect_denoise_samples_from_columns(
     return out
 
 
+def _check_unique_key_series(series: pd.Series, label: str) -> None:
+    """Raise ValueError if a metadata alignment key contains duplicate values."""
+    dups = series[series.duplicated()]
+    if not dups.empty:
+        raise ValueError(f"{label} contains duplicate key value {dups.iloc[0]!r}; cannot align metadata.")
+
+
+def _verify_meta_row_keys_match(df_raw: pd.DataFrame, df_den: pd.DataFrame) -> None:
+    """Verify aligned raw and denoised frames share identical (measurement_id, die, region) keys."""
+    for col in ("measurement_id", "die", "region"):
+        if col not in df_raw.columns or col not in df_den.columns:
+            continue
+        raw_vals = df_raw[col].astype(str).tolist()
+        den_vals = df_den[col].astype(str).tolist()
+        if raw_vals != den_vals:
+            mismatch_pos = next(i for i, (r, d) in enumerate(zip(raw_vals, den_vals, strict=True)) if r != d)
+            raise ValueError(
+                f"Metadata alignment mismatch on column {col!r} at row {mismatch_pos}: "
+                f"raw={raw_vals[mismatch_pos]!r}, denoised={den_vals[mismatch_pos]!r}."
+            )
+
+
+def _align_denoised_meta(
+    df_raw: pd.DataFrame,
+    df_den: pd.DataFrame,
+    allowed_tools: set[str],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Filter raw and denoised metadata to allowed_tools and align row order."""
+    if "tool" not in df_den.columns:
+        raise ValueError("data_denoised.df_meta missing required column 'tool'.")
+    df_raw_filt = df_raw[df_raw["tool"].astype(str).isin(allowed_tools)].copy()
+    df_den_filt = df_den[df_den["tool"].astype(str).isin(allowed_tools)].copy()
+    if len(df_raw_filt) != len(df_den_filt):
+        raise ValueError(
+            f"Filtered row count mismatch between raw ({len(df_raw_filt)}) and "
+            f"denoised ({len(df_den_filt)}) for tools {sorted(allowed_tools)}."
+        )
+    if "spectrum_index" in df_raw_filt.columns and "spectrum_index" in df_den_filt.columns:
+        _check_unique_key_series(df_raw_filt["spectrum_index"], "data_non_denoised.df_meta['spectrum_index']")
+        _check_unique_key_series(df_den_filt["spectrum_index"], "data_denoised.df_meta['spectrum_index']")
+        raw_keys = set(df_raw_filt["spectrum_index"].tolist())
+        den_keys = set(df_den_filt["spectrum_index"].tolist())
+        if raw_keys != den_keys:
+            raise ValueError(
+                "spectrum_index mismatch between data_non_denoised and data_denoised "
+                f"(only_in_raw={sorted(raw_keys - den_keys)[:5]}, only_in_denoised={sorted(den_keys - raw_keys)[:5]})."
+            )
+        order = df_raw_filt["spectrum_index"].tolist()
+        df_den_filt = df_den_filt.set_index("spectrum_index", drop=False).loc[order].reset_index(drop=True)
+        df_raw_filt = df_raw_filt.reset_index(drop=True)
+    _verify_meta_row_keys_match(df_raw_filt, df_den_filt)
+    return df_raw_filt, df_den_filt
+
+
 def compare_denoised_atomic_percentages(
     data_non_denoised: SpectralDataBundle,
     data_denoised: SpectralDataBundle,
@@ -1083,21 +1126,20 @@ def compare_denoised_atomic_percentages(
     if not tool_mask.any():
         raise ValueError(f"No spectra found in df_meta for tools {sorted(allowed_tools)}.")
 
+    df_raw_filt, df_den_filt = _align_denoised_meta(df_meta, data_denoised.df_meta, allowed_tools)
+
     # Zero-Shirley fast path when 3-tier columns are already populated.
     if (
-        "atomic_percentage_raw" in data_non_denoised.df_meta.columns
-        and "atomic_percentage_denoised" in data_denoised.df_meta.columns
-        and data_non_denoised.df_meta.loc[tool_mask, "atomic_percentage_raw"].notna().all()
-        and data_denoised.df_meta.loc[tool_mask, "atomic_percentage_denoised"].notna().all()
+        "atomic_percentage_raw" in df_raw_filt.columns
+        and "atomic_percentage_denoised" in df_den_filt.columns
+        and df_raw_filt["atomic_percentage_raw"].notna().all()
+        and df_den_filt["atomic_percentage_denoised"].notna().all()
     ):
-        df_den_filt = data_denoised.df_meta.loc[tool_mask].copy()
-        df_den_filt["atomic_percentage_raw"] = data_non_denoised.df_meta.loc[
-            tool_mask, "atomic_percentage_raw"
-        ].to_numpy(dtype=np.float64)
-        df_samples = _collect_denoise_samples_from_columns(df_den_filt)
+        df_den_fast = df_den_filt.copy()
+        df_den_fast["atomic_percentage_raw"] = df_raw_filt["atomic_percentage_raw"].to_numpy(dtype=np.float64)
+        df_samples = _collect_denoise_samples_from_columns(df_den_fast)
         return df_samples, _summarize_denoise_atomic_samples(df_samples)
 
-    df_filtered = df_meta.loc[tool_mask].copy()
     quant_cfg: dict[str, Any] = {
         "subject": cfg.get("subject", global_defaults.subject),
     }
@@ -1107,13 +1149,25 @@ def compare_denoised_atomic_percentages(
         quant_cfg["rsf_table"] = cfg["rsf_table"]
     _require_non_empty_rsf_table(quant_cfg)
 
-    bundle_raw_filt = SpectralDataBundle(data_non_denoised.ary_intensity, data_non_denoised.ary_energy, df_filtered)
-    bundle_den_filt = SpectralDataBundle(data_denoised.ary_intensity, data_denoised.ary_energy, df_filtered)
+    df_den_fallback = df_den_filt.copy()
+    if "area_denoised" in df_den_fallback.columns and df_den_fallback["area_denoised"].notna().all():
+        df_den_fallback["area"] = df_den_fallback["area_denoised"].to_numpy(dtype=np.float64)
+        den_recompute = False
+    else:
+        df_den_fallback = df_den_fallback.drop(columns=["area"], errors="ignore")
+        den_recompute = True
+
+    bundle_raw_filt = SpectralDataBundle(data_non_denoised.ary_intensity, data_non_denoised.ary_energy, df_raw_filt)
+    bundle_den_filt = SpectralDataBundle(data_denoised.ary_intensity, data_denoised.ary_energy, df_den_fallback)
 
     # Quantify raw and denoised bundles and summarize regional differences.
     df_raw_die, _ = calculate_atomic_percentages(bundle_raw_filt, config=quant_cfg)
-    df_den_die, _ = calculate_atomic_percentages(bundle_den_filt, config=dict(quant_cfg, warn_normalization=False))
-    df_samples = _collect_denoise_atomic_samples(df_raw_die, df_den_die, df_filtered)
+    df_den_die, _ = calculate_atomic_percentages(
+        bundle_den_filt,
+        config=dict(quant_cfg, warn_normalization=False),
+        recompute_shirley=den_recompute,
+    )
+    df_samples = _collect_denoise_atomic_samples(df_raw_die, df_den_die, df_raw_filt)
     if df_samples.empty:
         return pd.DataFrame(), pd.DataFrame()
     return df_samples, _summarize_denoise_atomic_samples(df_samples)
@@ -1132,7 +1186,7 @@ def _select_shirley_measurement_id(subset: pd.DataFrame, cfg: dict[str, Any]) ->
             raise ValueError(
                 "No valid split session found for Shirley background plot (expected split in ('train', 'val', 'test'))."
             )
-        return str(np.random.default_rng().choice(candidates))
+        return str(np.random.default_rng(cfg.get("seed")).choice(candidates))
     candidates = subset["measurement_id"].dropna().astype(str).unique()
     if len(candidates) == 0:
         raise ValueError("No non-null measurement_id found for Shirley background plot.")

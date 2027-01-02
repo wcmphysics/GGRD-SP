@@ -151,6 +151,14 @@ class TestSpectralPatching(unittest.TestCase):
         self.assertEqual(plot_data.stride, 5)
         self.assertEqual(plot_data.x_label, "Data Point Index")
 
+    def test_reconstruct_from_patches_out_of_bounds_raises(self) -> None:
+        """Negative or overflowing start_indices fail fast instead of wrapping (B4)."""
+        patch = np.ones((1, 3), dtype=np.float32)
+        for bad_start in (-4, -1, 3, 5):
+            with self.subTest(start_index=bad_start):
+                with self.assertRaisesRegex(ValueError, "out of bounds"):
+                    reconstruct_from_patches(patch, [bad_start], original_length=5, config={"window_size": 3})
+
 
 if __name__ == "__main__":
     unittest.main()

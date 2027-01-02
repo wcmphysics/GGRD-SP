@@ -36,27 +36,6 @@ def parse_utc_timestamps(series: pd.Series) -> pd.Series:
     return pd.to_datetime(series, format="mixed", utc=True)
 
 
-def _safe_to_datetime(series: pd.Series) -> pd.Series:
-    """Safely convert a Series to datetime64 handling mixed formats/timezones.
-
-    Parameters
-    ----------
-    series : pd.Series
-        Series containing datetime strings, objects, or timestamps.
-
-    Returns
-    -------
-    pd.Series
-        Converted datetime Series.
-    """
-    if pd.api.types.is_datetime64_any_dtype(series):
-        return series
-    try:
-        return pd.to_datetime(series, format="mixed")
-    except ValueError:
-        return pd.to_datetime(series, format="mixed", utc=True)
-
-
 def _validate_runtime_pairing_config(config: dict[str, Any]) -> None:
     """Validate runtime-required tool and subject fields for pairing."""
     source_tool = config.get("source_tool")
@@ -121,6 +100,12 @@ def _match_sessions_optimal(
     """
     if cost_matrix.size == 0:
         return {}
+    if np.isnan(cost_matrix).any():
+        bad_r, bad_c = np.argwhere(np.isnan(cost_matrix))[0]
+        raise ValueError(
+            f"Pairing cost_matrix contains NaN at ({src_ids[int(bad_r)]!r}, {tgt_ids[int(bad_c)]!r}); "
+            "expected finite time differences (check for missing/NaT timestamps)."
+        )
 
     # Assign prohibitive penalty cost to pairs exceeding threshold
     penalty = 1e9
@@ -225,21 +210,36 @@ def _build_target_lookups(
 ) -> tuple[dict[tuple[str, int, str], tuple[int, pd.Timestamp]], dict[str, Any], dict[str, Any]]:
     """Build O(1) lookups for target spectra, t7_code, and recipe."""
     tgt_spectra = result_df[result_df["tool"] == target_tool]
-    tgt_lookup: dict[tuple[str, int, str], tuple[int, pd.Timestamp]] = {
-        (str(r.measurement_id), int(r.die), str(r.region)): (
-            int(r.spectrum_index),
-            pd.Timestamp(r.time),
-        )
-        for r in tgt_spectra.itertuples()
-    }
+    tgt_lookup: dict[tuple[str, int, str], tuple[int, pd.Timestamp]] = {}
+    for r in tgt_spectra.itertuples():
+        key = (str(r.measurement_id), int(r.die), str(r.region))
+        if key in tgt_lookup:
+            raise ValueError(f"Duplicate target spectrum key {key!r} found for tool {target_tool!r}.")
+        tgt_lookup[key] = (int(r.spectrum_index), pd.Timestamp(r.time))
     tgt_ids = tgt_spectra["measurement_id"].astype(str)
-    tgt_t7_lookup: dict[str, Any] = (
-        dict(zip(tgt_ids, tgt_spectra["t7_code"], strict=True)) if "t7_code" in result_df.columns else {}
-    )
-    tgt_recipe_lookup: dict[str, Any] = (
-        dict(zip(tgt_ids, tgt_spectra["recipe"], strict=True)) if "recipe" in result_df.columns else {}
-    )
+    tgt_t7_lookup = _build_unique_measurement_lookup(tgt_ids, tgt_spectra, "t7_code", target_tool)
+    tgt_recipe_lookup = _build_unique_measurement_lookup(tgt_ids, tgt_spectra, "recipe", target_tool)
     return tgt_lookup, tgt_t7_lookup, tgt_recipe_lookup
+
+
+def _build_unique_measurement_lookup(
+    tgt_ids: pd.Series,
+    tgt_spectra: pd.DataFrame,
+    col: str,
+    target_tool: str,
+) -> dict[str, Any]:
+    """Map target measurement_id to a single consistent attribute value."""
+    if col not in tgt_spectra.columns:
+        return {}
+    lookup: dict[str, Any] = {}
+    for mid, val in zip(tgt_ids, tgt_spectra[col], strict=True):
+        if mid in lookup and not (pd.isna(lookup[mid]) and pd.isna(val)) and lookup[mid] != val:
+            raise ValueError(
+                f"Inconsistent {col!r} for target measurement_id={mid!r} (tool={target_tool!r}): "
+                f"{lookup[mid]!r} vs {val!r}."
+            )
+        lookup[mid] = val
+    return lookup
 
 
 def _warn_if_no_session_pairs(
@@ -339,7 +339,7 @@ def _assemble_paired_columns(
     result_df["target_tool"] = pd.Series(col_tool, index=idx, dtype="object")
     result_df["target_measurement_id"] = pd.Series(cols["meas"], index=idx, dtype="object")
     result_df["target_spectrum_index"] = pd.Series(cols["spec"], index=idx, dtype="Int64")
-    result_df["target_time"] = pd.to_datetime(pd.Series(cols["time"], index=idx))
+    result_df["target_time"] = parse_utc_timestamps(pd.Series(cols["time"], index=idx))
     result_df["time_diff_hours"] = pd.Series(cols["diff"], index=idx, dtype="float64")
     if "t7_code" in result_df.columns:
         result_df["target_t7_code"] = pd.Series(cols["t7"], index=idx, dtype="object")
@@ -380,7 +380,7 @@ def _prepare_pairing_setup(
         raise KeyError(f"df_meta is missing required columns: {sorted(missing_cols)}")
 
     result_df = df_meta.copy()
-    result_df["time"] = _safe_to_datetime(result_df["time"])
+    result_df["time"] = parse_utc_timestamps(result_df["time"])
     has_t7 = "t7_code" in result_df.columns and bool(merged_config.get("match_t7_code", True))
     matcher = _match_sessions_optimal if merged_config["method"] == "optimal" else _match_sessions_greedy
 

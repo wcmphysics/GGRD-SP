@@ -339,6 +339,32 @@ class TestConfigCliAndRunOutputs(unittest.TestCase):
                 (run_dir / "terminal_output.log").read_text(encoding="utf-8"),
             )
 
+    def test_replace_dict_paths_cover_stage_and_region_overrides(self) -> None:
+        """Override replaces subject_splits, denoise.region_configs, and region_endpoint_config (B10)."""
+        from utility.config_io import REPLACE_DICT_PATHS, deep_merge_override
+
+        for expected_path in (
+            ("second_stage", "splitting", "subject_splits"),
+            ("denoise", "region_configs"),
+            ("quantification", "region_endpoint_config"),
+        ):
+            self.assertIn(expected_path, REPLACE_DICT_PATHS)
+
+        base: dict[str, Any] = {
+            "second_stage": {"splitting": {"subject_splits": {"OLD": {"train": 1.0}}}},
+            "denoise": {"region_configs": {"Ti2p": {"method": "savitzky_golay"}}},
+            "quantification": {"region_endpoint_config": {"Ti2p": {"strategy": "minima"}}},
+        }
+        override: dict[str, Any] = {
+            "second_stage": {"splitting": {"subject_splits": {"NEW": {"test": 1.0}}}},
+            "denoise": {"region_configs": {"O1s": {"method": "fourier"}}},
+            "quantification": {"region_endpoint_config": {"O1s": {"strategy": "edge"}}},
+        }
+        merged = deep_merge_override(base, override)
+        self.assertEqual(merged["second_stage"]["splitting"]["subject_splits"], {"NEW": {"test": 1.0}})
+        self.assertEqual(merged["denoise"]["region_configs"], {"O1s": {"method": "fourier"}})
+        self.assertEqual(merged["quantification"]["region_endpoint_config"], {"O1s": {"strategy": "edge"}})
+
 
 if __name__ == "__main__":
     unittest.main()

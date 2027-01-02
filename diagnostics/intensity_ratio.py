@@ -14,7 +14,6 @@ from scipy.interpolate import BSpline
 
 from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
 from utility.pairing import parse_utc_timestamps
-from utility.quantification import has_explicit_shirley_override
 from utility.shirley import calculate_shirley_backgrounds_batch
 
 __all__ = [
@@ -355,11 +354,13 @@ def _resolve_pair_areas(
     df_meta: pd.DataFrame,
     paired: pd.DataFrame,
     quant_cfg: dict[str, Any],
+    *,
+    recompute_shirley: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Read precomputed df_meta['area'] or compute via 2D batch Shirley."""
     src_indices = paired["spectrum_index"].to_numpy(dtype=int)
     tgt_indices = paired["target_spectrum_index"].to_numpy(dtype=int)
-    if "area" in df_meta.columns and not has_explicit_shirley_override(quant_cfg):
+    if "area" in df_meta.columns and not recompute_shirley:
         all_idx = df_meta["spectrum_index"].to_numpy(dtype=int)
         all_area = df_meta["area"].to_numpy(dtype=np.float64)
         area_map = dict(zip(all_idx.tolist(), all_area.tolist(), strict=True))
@@ -444,6 +445,8 @@ def _compute_paired_row_metrics(
 def compute_paired_intensity_ratios(
     data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
+    *,
+    recompute_shirley: bool = False,
 ) -> pd.DataFrame:
     """Compute anchor-normalized double ratios and diagnostics for paired data.
 
@@ -458,6 +461,8 @@ def compute_paired_intensity_ratios(
         ``target_region``, ``example_region``, ``excursion_window``,
         ``excursion_mad_threshold``, ``excursion_metric``, ``eps``, and
         ``quantification_config``.
+    recompute_shirley : bool, default False
+        When True, ignore precomputed ``df_meta['area']`` and recompute Shirley areas.
 
     Returns
     -------
@@ -487,7 +492,14 @@ def compute_paired_intensity_ratios(
     target_region = _resolve_target_region(avail_regions, anchor_region, cfg)
     lookups = _build_spectrum_lookups(df_meta)
     reuse_counts = _compute_t7_reuse_counts(paired)
-    src_areas, tgt_areas = _resolve_pair_areas(ary_intensity, ary_energy, df_meta, paired, quant_cfg)
+    src_areas, tgt_areas = _resolve_pair_areas(
+        ary_intensity,
+        ary_energy,
+        df_meta,
+        paired,
+        quant_cfg,
+        recompute_shirley=recompute_shirley,
+    )
     columns = set(paired.columns)
 
     # Extract peak heights, Shirley areas, signed lag, and spot offsets.

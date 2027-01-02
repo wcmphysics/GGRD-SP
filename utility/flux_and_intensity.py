@@ -11,6 +11,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from utility.pairing import parse_utc_timestamps
+
 
 def trapezoid_integral(
     y: np.ndarray,
@@ -276,7 +278,9 @@ def _standardize_feature_per_tool(
     tools = sorted(df_res["tool"].dropna().unique()) if has_tool else [None]
     df_res[target_column] = np.float32(0.0)
     all_ts = (
-        parsed_times if parsed_times is not None else (pd.to_datetime(df_res[source_column]) if is_datetime else None)
+        parsed_times
+        if parsed_times is not None
+        else (parse_utc_timestamps(df_res[source_column]) if is_datetime else None)
     )
 
     for tool_val in tools:
@@ -353,7 +357,7 @@ def _validate_time_standardization_inputs(df_res: pd.DataFrame, fit_split: str) 
             "null values when computing time_standardized."
         )
     try:
-        return pd.to_datetime(df_res["time"])
+        return parse_utc_timestamps(df_res["time"])
     except (ValueError, TypeError) as err:
         raise ValueError(f"Failed to parse timestamps in df_meta['time']: {err}") from err
 

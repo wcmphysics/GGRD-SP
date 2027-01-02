@@ -544,7 +544,38 @@ class TestPhase6QuantificationContract(unittest.TestCase):
         self.assertFalse(df_s.empty)
         self.assertFalse(df_r.empty)
 
-        # Explicit Shirley override bypasses df_meta['area'] fast path.
+        # Precomputed df_meta['area'] is reused even when full Shirley keys exist in config (B2).
+        full_shirley_cfg = {
+            **quant_cfg,
+            "default_endpoint_strategy": "minima",
+            "default_endpoint_average_ev": 1.0,
+            "smooth_search": False,
+            "max_iter": 50,
+            "tol": 1e-5,
+        }
+        with (
+            patch(
+                "utility.quantification.calculate_shirley_backgrounds_batch",
+                side_effect=AssertionError("Stage 13 Shirley call with full config"),
+            ),
+            patch(
+                "diagnostics.intensity_ratio.calculate_shirley_backgrounds_batch",
+                side_effect=AssertionError("Stage 14 Shirley call with full config"),
+            ),
+        ):
+            df_s_full, _ = calculate_atomic_percentage_split_statistics(
+                inv_bundle,
+                b_pred,
+                config={"quantification_config": full_shirley_cfg},
+            )
+            df_r_full = compute_paired_intensity_ratios(
+                inv_bundle,
+                config={"source_tool": "J4", "quantification_config": full_shirley_cfg},
+            )
+        self.assertFalse(df_s_full.empty)
+        self.assertFalse(df_r_full.empty)
+
+        # Explicit recompute_shirley=True bypasses df_meta['area'] fast path.
         with patch(
             "diagnostics.intensity_ratio.calculate_shirley_backgrounds_batch",
             side_effect=RuntimeError("override_used"),
@@ -556,6 +587,7 @@ class TestPhase6QuantificationContract(unittest.TestCase):
                         "source_tool": "J4",
                         "quantification_config": {"strategy": "edge"},
                     },
+                    recompute_shirley=True,
                 )
 
     def test_prediction_metadata_excludes_quantification_columns(self) -> None:
@@ -587,6 +619,122 @@ class TestPhase6QuantificationContract(unittest.TestCase):
         val_row = summary[summary["split"] == "val"].iloc[0]
         self.assertEqual(test_row["base_mae"], 1.0)
         self.assertTrue(pd.isna(val_row["base_mae"]))
+
+    def test_compare_denoised_fallback_recomputes_without_stale_raw_area(self) -> None:
+        """Fallback compares denoised intensities instead of reusing raw df_meta['area'] (B1)."""
+        energy = np.linspace(525.0, 535.0, 21, dtype=np.float64)
+        e_ti = np.linspace(453.0, 463.0, 21, dtype=np.float64)
+        o_peak = 100.0 * np.exp(-0.5 * ((energy - 530.0) / 1.0) ** 2)
+        ti_peak = 100.0 * np.exp(-0.5 * ((e_ti - 458.0) / 1.0) ** 2)
+        df_raw = pd.DataFrame(
+            {
+                "spectrum_index": [0, 1],
+                "measurement_id": ["M0", "M0"],
+                "subject": ["TiN", "TiN"],
+                "tool": ["J4", "J4"],
+                "die": [0, 0],
+                "region": ["O1s", "Ti2p"],
+                "area": [250.0, 250.0],
+            }
+        )
+        b_raw = SpectralDataBundle(np.vstack([o_peak, ti_peak]), np.vstack([energy, e_ti]), df_raw)
+        # Copy raw df_meta (stale 'area') onto denoised bundle whose O1s peak is scaled 0.1x.
+        b_den = SpectralDataBundle(np.vstack([o_peak * 0.1, ti_peak]), np.vstack([energy, e_ti]), df_raw.copy())
+        df_samples, _ = compare_denoised_atomic_percentages(
+            b_raw,
+            b_den,
+            {"source_tool": "J4", "target_tool": "J4", "rsf_table": {"O1s": 1.0, "Ti2p": 1.0}},
+        )
+        diffs = dict(zip(df_samples["region"], df_samples["diff_atomic_percentage"], strict=True))
+        self.assertLess(diffs["O1s"], -20.0)
+        self.assertGreater(diffs["Ti2p"], 20.0)
+
+    def test_compare_denoised_aligns_permuted_rows_and_rejects_mismatch(self) -> None:
+        """Fast path aligns by spectrum_index and fails fast on mismatched keys (B11)."""
+        ary_i = np.ones((2, 5), dtype=np.float64)
+        ary_e = np.tile(np.linspace(0.0, 4.0, 5), (2, 1))
+        df_raw = pd.DataFrame(
+            {
+                "spectrum_index": [0, 1],
+                "measurement_id": ["M0", "M0"],
+                "subject": ["TiN", "TiN"],
+                "tool": ["J4", "J4"],
+                "die": [0, 0],
+                "region": ["O1s", "Ti2p"],
+                "atomic_percentage_raw": [30.0, 70.0],
+            }
+        )
+        df_den_perm = pd.DataFrame(
+            {
+                "spectrum_index": [1, 0],
+                "measurement_id": ["M0", "M0"],
+                "subject": ["TiN", "TiN"],
+                "tool": ["J4", "J4"],
+                "die": [0, 0],
+                "region": ["Ti2p", "O1s"],
+                "atomic_percentage_denoised": [68.0, 32.0],
+            }
+        )
+        den_cfg = {"source_tool": "J4", "target_tool": "J4", "rsf_table": {"O1s": 1.0, "Ti2p": 1.0}}
+        df_samples, _ = compare_denoised_atomic_percentages(
+            SpectralDataBundle(ary_i, ary_e, df_raw),
+            SpectralDataBundle(ary_i, ary_e, df_den_perm),
+            den_cfg,
+        )
+        by_reg = dict(zip(df_samples["region"], df_samples["diff_atomic_percentage"], strict=True))
+        self.assertEqual(by_reg, {"O1s": 2.0, "Ti2p": -2.0})
+
+        df_den_bad = df_den_perm.copy()
+        df_den_bad.loc[0, "region"] = "C1s"
+        with self.assertRaisesRegex(ValueError, "alignment mismatch"):
+            compare_denoised_atomic_percentages(
+                SpectralDataBundle(ary_i, ary_e, df_raw),
+                SpectralDataBundle(ary_i, ary_e, df_den_bad),
+                den_cfg,
+            )
+
+    def test_select_shirley_measurement_id_is_seeded(self) -> None:
+        """_select_shirley_measurement_id produces deterministic choices when seed is given (B3)."""
+        from utility.quantification import _select_shirley_measurement_id
+
+        subset = pd.DataFrame(
+            {
+                "measurement_id": [f"M{i:02d}" for i in range(12)],
+                "split": ["train"] * 12,
+            }
+        )
+        picks_a = [_select_shirley_measurement_id(subset, {"seed": 7}) for _ in range(5)]
+        picks_b = [_select_shirley_measurement_id(subset, {"seed": 7}) for _ in range(5)]
+        self.assertEqual(picks_a, picks_b)
+
+    def test_calculate_atomic_percentages_reuses_sentinel_area_with_shirley_keys(self) -> None:
+        """calculate_atomic_percentages reuses precomputed area unless recompute_shirley=True (B2)."""
+        energy = np.linspace(525.0, 535.0, 11, dtype=np.float64)
+        e_ti = np.linspace(453.0, 463.0, 11, dtype=np.float64)
+        intens = np.vstack([np.ones(11), np.ones(11)])
+        df_meta = pd.DataFrame(
+            {
+                "spectrum_index": [0, 1],
+                "measurement_id": ["M0", "M0"],
+                "subject": ["TiN", "TiN"],
+                "die": [0, 0],
+                "region": ["O1s", "Ti2p"],
+                "area": [750.0, 250.0],
+            }
+        )
+        bundle = SpectralDataBundle(intens, np.vstack([energy, e_ti]), df_meta)
+        df_die, _ = calculate_atomic_percentages(
+            bundle,
+            config={"rsf_table": {"O1s": 1.0, "Ti2p": 1.0}, "default_endpoint_strategy": "minima", "max_iter": 50},
+        )
+        self.assertAlmostEqual(float(df_die["O1s_atomic_percentage"].iloc[0]), 75.0)
+        self.assertAlmostEqual(float(df_die["Ti2p_atomic_percentage"].iloc[0]), 25.0)
+        df_recomp, _ = calculate_atomic_percentages(
+            bundle,
+            config={"rsf_table": {"O1s": 1.0, "Ti2p": 1.0}},
+            recompute_shirley=True,
+        )
+        self.assertEqual(float(df_recomp["O1s_atomic_percentage"].iloc[0]), 0.0)
 
 
 if __name__ == "__main__":

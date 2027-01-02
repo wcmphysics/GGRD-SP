@@ -35,10 +35,10 @@ from schemas.reporting import MetricsReportConfig
 class DatasetConfig(BaseModel):
     """Dataset assembly and sliding window patch slicing options."""
 
-    window_size_ev: float = Field(6.0, gt=0.0)
-    sliding_stride_ev: float = Field(2.0, gt=0.0)
-    unified_window_size_ev: float = Field(6.0, gt=0.0)
-    unified_window_stride_ev: float = Field(2.0, gt=0.0)
+    window_size_ev: float = Field(6.0, gt=0.0, allow_inf_nan=False)
+    sliding_stride_ev: float = Field(2.0, gt=0.0, allow_inf_nan=False)
+    unified_window_size_ev: float = Field(6.0, gt=0.0, allow_inf_nan=False)
+    unified_window_stride_ev: float = Field(2.0, gt=0.0, allow_inf_nan=False)
     region_configs: dict[str, Any] = Field(default_factory=dict)
     source_tool: str | None = None
     target_tool: str | None = None
@@ -51,24 +51,24 @@ class DatasetConfig(BaseModel):
 class CostConfig(BaseModel):
     """Multi-component spectral transfer loss function weights."""
 
-    w_mse: float = Field(1.0, ge=0.0)
-    w_shape: float = Field(0.0, ge=0.0)
-    w_gradient: float = Field(0.0, ge=0.0)
-    l2_weight: float = Field(1e-6, ge=0.0)
-    film_l2_weight: float = Field(1e-5, ge=0.0)
+    w_mse: float = Field(1.0, ge=0.0, allow_inf_nan=False)
+    w_shape: float = Field(0.0, ge=0.0, allow_inf_nan=False)
+    w_gradient: float = Field(0.0, ge=0.0, allow_inf_nan=False)
+    l2_weight: float = Field(1e-6, ge=0.0, allow_inf_nan=False)
+    film_l2_weight: float = Field(1e-5, ge=0.0, allow_inf_nan=False)
     normalized_by_target_max: bool = True
     balance_sliding_window_loss: bool = True
     model_config = ConfigDict(extra="allow")
 
-    @field_validator("film_l2_weight", mode="before")
+    @field_validator("w_mse", "w_shape", "w_gradient", "l2_weight", "film_l2_weight", mode="before")
     @classmethod
-    def validate_film_l2_weight(cls, val: Any) -> float:
+    def validate_cost_weights(cls, val: Any, info: Any) -> float:
         """Reject booleans, non-numeric, non-finite, and negative weights."""
         if isinstance(val, bool) or not isinstance(val, (int, float)):
-            raise ValueError(f"cost.film_l2_weight must be a finite float >= 0, got {val!r}.")
+            raise ValueError(f"cost.{info.field_name} must be a finite float >= 0, got {val!r}.")
         weight = float(val)
         if not math.isfinite(weight) or weight < 0.0:
-            raise ValueError(f"cost.film_l2_weight must be a finite float >= 0, got {val!r}.")
+            raise ValueError(f"cost.{info.field_name} must be a finite float >= 0, got {val!r}.")
         return weight
 
 
@@ -89,19 +89,19 @@ class FiLMConfig(BaseModel):
     encode_chemical_composition: bool = False
     encode_thickness: bool = False
     encode_temperature: bool = False
-    die_position_scale_mm: float = Field(150.0, gt=0.0)
-    die_z_offset_mm: float = 0.0
-    die_z_scale_mm: float = Field(1.0, gt=0.0)
-    thickness_scale_nm: float = Field(10.0, gt=0.0)
-    temperature_offset_c: float = 400.0
-    temperature_scale_c: float = Field(1000.0, gt=0.0)
-    t7_elapsed_time_scale_hours: float = Field(24.0, gt=0.0)
-    energy_scale_ev: float = Field(1000.0, gt=0.0)
-    energy_span_scale_ev: float = Field(10.0, gt=0.0)
-    peak_shift_scale_ev: float = Field(1.0, gt=0.0)
+    die_position_scale_mm: float = Field(150.0, gt=0.0, allow_inf_nan=False)
+    die_z_offset_mm: float = Field(0.0, allow_inf_nan=False)
+    die_z_scale_mm: float = Field(1.0, gt=0.0, allow_inf_nan=False)
+    thickness_scale_nm: float = Field(10.0, gt=0.0, allow_inf_nan=False)
+    temperature_offset_c: float = Field(400.0, allow_inf_nan=False)
+    temperature_scale_c: float = Field(1000.0, gt=0.0, allow_inf_nan=False)
+    t7_elapsed_time_scale_hours: float = Field(24.0, gt=0.0, allow_inf_nan=False)
+    energy_scale_ev: float = Field(1000.0, gt=0.0, allow_inf_nan=False)
+    energy_span_scale_ev: float = Field(10.0, gt=0.0, allow_inf_nan=False)
+    peak_shift_scale_ev: float = Field(1.0, gt=0.0, allow_inf_nan=False)
     hidden_dim: int = Field(32, gt=0)
     num_hidden_layers: int = Field(2, ge=1)
-    relative_learning_rate: float = Field(0.1, gt=0.0)
+    relative_learning_rate: float = Field(0.1, gt=0.0, allow_inf_nan=False)
     model_config = ConfigDict(extra="allow")
 
     @field_validator("num_hidden_layers", mode="before")
@@ -433,12 +433,12 @@ class TrainConfig(
 
     epochs: int = Field(100, gt=0)
     batch_size: int = Field(16, gt=0)
-    sw_patch_cache_max_mb: float = Field(512.0, gt=0.0)
-    learning_rate: float = Field(0.0001, gt=0.0)
-    min_learning_rate: float = Field(1e-6, gt=0.0)
+    sw_patch_cache_max_mb: float = Field(512.0, gt=0.0, allow_inf_nan=False)
+    learning_rate: float = Field(0.0001, gt=0.0, allow_inf_nan=False)
+    min_learning_rate: float = Field(1e-6, gt=0.0, allow_inf_nan=False)
     kernel_size: int = Field(9, gt=0)
     use_learning_rate_scheduler: bool = True
-    learning_rate_reduce_factor: float = Field(0.9, gt=0.0, lt=1.0)
+    learning_rate_reduce_factor: float = Field(0.9, gt=0.0, lt=1.0, allow_inf_nan=False)
     learning_rate_scheduler_patience: int = Field(10, ge=1)
     early_stopping_patience: int = Field(20, ge=1)
     verbose: bool = True
@@ -446,10 +446,10 @@ class TrainConfig(
     film_shortcut: bool = False
     use_film: bool = False
     activation: str = "relu"
-    dropout: float = Field(0.0, ge=0.0, le=1.0)
+    dropout: float = Field(0.0, ge=0.0, le=1.0, allow_inf_nan=False)
     use_batch_norm: bool = True
     padding_mode: str = "reflect"
-    energy_scale_ev: float = Field(1000.0, gt=0.0)
+    energy_scale_ev: float = Field(1000.0, gt=0.0, allow_inf_nan=False)
     film_internal_layers: bool = True
     use_energy_input_channels: bool | None = None
     window_weight_mode: Literal["uniform", "hann"] = "uniform"
@@ -480,23 +480,25 @@ class TrainConfig(
             raise ValueError(f"Wavelength bounds must satisfy 0 < min_ev < max_ev with finite values, got {val!r}")
         return [low, high]
 
-    @field_validator("kernel_size", "resolution_kernel_points", "micro_refinement_kernel_size")
+    @field_validator("kernel_size", "resolution_kernel_points", "micro_refinement_kernel_size", mode="before")
     @classmethod
-    def validate_kernel_size_odd(cls, val: int, info: Any) -> int:
-        """Ensure conv/stencil kernel size is a positive odd integer."""
+    def validate_kernel_size_odd(cls, val: Any, info: Any) -> int:
+        """Ensure conv/stencil kernel size is a positive odd non-bool integer."""
+        if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+            raise ValueError(f"{info.field_name} must be a positive odd integer, got {val!r}")
         if val % 2 == 0:
             raise ValueError(f"{info.field_name} must be an odd integer, got {val}")
         return val
 
-    @field_validator("kernel_sizes")
+    @field_validator("kernel_sizes", mode="before")
     @classmethod
-    def validate_kernel_sizes_odd(cls, val: list[int]) -> list[int]:
-        """Ensure all convolutional kernel sizes are positive odd integers."""
-        if not val:
-            raise ValueError("kernel_sizes must not be empty.")
+    def validate_kernel_sizes_odd(cls, val: Any) -> list[int]:
+        """Ensure all convolutional kernel sizes are positive odd non-bool integers."""
+        if not isinstance(val, list) or not val:
+            raise ValueError("kernel_sizes must be a non-empty list of positive odd integers.")
         for k in val:
-            if not isinstance(k, int) or k <= 0 or k % 2 == 0:
-                raise ValueError(f"All kernel_sizes must be positive odd integers, got {val}")
+            if isinstance(k, bool) or not isinstance(k, int) or k <= 0 or k % 2 == 0:
+                raise ValueError(f"All kernel_sizes must be positive odd integers, got {val!r}")
         return val
 
 
@@ -531,12 +533,12 @@ class SecondStageTrainConfig(BaseModel):
     resnet_channel: int = Field(16, gt=0)
     num_layers: int = Field(2, ge=1)
     kernel_size: int = Field(5, gt=0)
-    dropout: float = Field(0.0, ge=0.0, lt=1.0)
+    dropout: float = Field(0.0, ge=0.0, lt=1.0, allow_inf_nan=False)
     use_batch_norm: bool = False
     padding_mode: Literal["reflect", "zeros"] = "reflect"
     use_film: bool = True
     use_energy_input_channels: bool = False
-    learning_rate: float = Field(0.001, gt=0.0)
+    learning_rate: float = Field(0.001, gt=0.0, allow_inf_nan=False)
     epochs: int = Field(100, gt=0)
     batch_size: int = Field(32, gt=0)
     patience: int = Field(20, ge=0)
@@ -551,12 +553,12 @@ class SecondStageTrainConfig(BaseModel):
         """Reject booleans and non-integers when seed is set."""
         return validate_strict_optional_seed(val, "second_stage.train_config.seed")
 
-    @field_validator("kernel_size")
+    @field_validator("kernel_size", mode="before")
     @classmethod
-    def validate_odd_kernel_size(cls, val: int) -> int:
-        """Ensure convolution kernel size is an odd integer."""
-        if val % 2 == 0:
-            raise ValueError(f"second_stage.train_config.kernel_size must be odd, got {val}.")
+    def validate_odd_kernel_size(cls, val: Any) -> int:
+        """Ensure convolution kernel size is a positive odd non-bool integer."""
+        if isinstance(val, bool) or not isinstance(val, int) or val <= 0 or val % 2 == 0:
+            raise ValueError(f"second_stage.train_config.kernel_size must be a positive odd integer, got {val!r}.")
         return val
 
     @model_validator(mode="after")

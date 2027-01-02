@@ -96,11 +96,12 @@ def _calculate_overall_summary_row(
             val_mean, val_std = _extract_metric_mean_std(split_df, col_name, None)
             if format_str:
                 fmt_fn = spec.get("formatter")
-                overall_row[f"{label}_{split}"] = (
-                    fmt_fn(val_mean, val_std)
-                    if fmt_fn is not None and not np.isnan(val_mean)
-                    else f"{val_mean:.2f} ± {val_std:.2f}"
-                )
+                if np.isnan(val_mean):
+                    overall_row[f"{label}_{split}"] = "N/A"
+                elif fmt_fn is not None:
+                    overall_row[f"{label}_{split}"] = fmt_fn(val_mean, val_std)
+                else:
+                    overall_row[f"{label}_{split}"] = f"{val_mean:.2f} ± {val_std:.2f}"
             else:
                 overall_row[m_key] = val_mean
                 overall_row[s_key] = val_std

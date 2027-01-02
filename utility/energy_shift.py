@@ -82,7 +82,7 @@ def estimate_peak_energy(
     y, e = y[valid], e[valid]
 
     # Sort by ascending energy so smoothing and slicing are consistent.
-    if e.size > 1 and e[1] < e[0]:
+    if e.size > 1 and not np.all(np.diff(e) > 0.0):
         order = np.argsort(e)
         e, y = e[order], y[order]
 
@@ -220,8 +220,8 @@ def _estimate_peak_energies_batch(
     finite = np.all(np.isfinite(y_arr), axis=1) & np.all(np.isfinite(e_arr), axis=1)
     if n_pts >= 5:
         diffs = np.diff(e_arr, axis=1)
-        asc = np.all(diffs >= 0.0, axis=1)
-        desc = np.all(diffs <= 0.0, axis=1) & (e_arr[:, 1] < e_arr[:, 0])
+        asc = np.all(diffs > 0.0, axis=1)
+        desc = np.all(diffs <= 0.0, axis=1) & (e_arr[:, -1] < e_arr[:, 0])
         fast_mask = finite & (asc | desc)
     else:
         desc = np.zeros(n_rows, dtype=bool)
