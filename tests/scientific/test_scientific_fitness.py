@@ -1,5 +1,6 @@
 """Scientific numerical baseline and invariance fitness tests for GGRD-SP."""
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,38 +18,87 @@ from schemas.model_specs import ONE_HOMO_MODEL_TYPES
 from schemas.stage_contracts import freeze_config
 from tests.helpers import make_film_config
 
-_SINGLE_STAGE_BASELINE: dict[str, Any] = {
-    "raw_shape": (300, 32),
-    "pred_shape": (150, 32),
-    "std_rms": 1.4355334713712604,
-    "gp_k4_mae_train": 33105.82,
-    "gp_k4_mae_val": 41128.69,
-    "gp_j5_mae_train": 19588.79,
-    "gp_j5_mae_val": 29242.49,
-    "pred_intensity_mean": 0.9971590042114258,
-    "peak_error_percentage_mean": 5.0092345123613615,
-    "norm_mse_mean": 0.055044933457042866,
-    "atomic_percentage_mae_mean": 1.2471,
+_SINGLE_STAGE_BASELINE: dict[str, dict[str, Any]] = {
+    "win32": {
+        "raw_shape": (300, 32),
+        "pred_shape": (150, 32),
+        "std_rms": 1.4355334713712604,
+        "gp_k4_mae_train": 33105.82,
+        "gp_k4_mae_val": 41128.69,
+        "gp_j5_mae_train": 19588.79,
+        "gp_j5_mae_val": 29242.49,
+        "pred_intensity_mean": 0.9971590042114258,
+        "peak_error_percentage_mean": 5.0092345123613615,
+        "norm_mse_mean": 0.055044933457042866,
+        "atomic_percentage_mae_mean": 1.2471,
+    },
+    "linux": {
+        "raw_shape": (300, 32),
+        "pred_shape": (150, 32),
+        "std_rms": 1.4355334713712604,
+        "gp_k4_mae_train": 33105.82,
+        "gp_k4_mae_val": 41128.71,
+        "gp_j5_mae_train": 19588.77,
+        "gp_j5_mae_val": 29242.51,
+        "pred_intensity_mean": 0.997158944606781,
+        "peak_error_percentage_mean": 5.009233795071559,
+        "norm_mse_mean": 0.05504493389981681,
+        "atomic_percentage_mae_mean": 1.2471,
+    },
 }
 
-_TWO_STAGE_BASELINE: dict[str, Any] = {
-    "raw_shape": (420, 32),
-    "pred_shape": (210, 32),
-    "pred2_shape": (210, 32),
-    "std_rms": 1.4355334713712604,
-    "gp_k4_mae_train": 33105.82,
-    "gp_k4_mae_val": 41128.69,
-    "gp_j5_mae_train": 19588.79,
-    "gp_j5_mae_val": 29242.49,
-    "pred_intensity_mean": 0.9762559533119202,
-    "peak_error_percentage_mean": 8.458843115878585,
-    "norm_mse_mean": 0.04998240556744724,
-    "atomic_percentage_mae_mean": 1.7286666666666666,
-    "pred2_intensity_mean": 1.0059263706207275,
-    "s2_peak_error_percentage_mean": 14.852289294994284,
-    "s2_norm_mse_mean": 0.0771142699555436,
-    "s2_atomic_percentage_mae_mean": 1.6662,
+_TWO_STAGE_BASELINE: dict[str, dict[str, Any]] = {
+    "win32": {
+        "raw_shape": (420, 32),
+        "pred_shape": (210, 32),
+        "pred2_shape": (210, 32),
+        "std_rms": 1.4355334713712604,
+        "gp_k4_mae_train": 33105.82,
+        "gp_k4_mae_val": 41128.69,
+        "gp_j5_mae_train": 19588.79,
+        "gp_j5_mae_val": 29242.49,
+        "pred_intensity_mean": 0.9762559533119202,
+        "peak_error_percentage_mean": 8.458843115878585,
+        "norm_mse_mean": 0.04998240556744724,
+        "atomic_percentage_mae_mean": 1.7286666666666666,
+        "pred2_intensity_mean": 1.0059263706207275,
+        "s2_peak_error_percentage_mean": 14.852289294994284,
+        "s2_norm_mse_mean": 0.0771142699555436,
+        "s2_atomic_percentage_mae_mean": 1.6662,
+    },
+    "linux": {
+        "raw_shape": (420, 32),
+        "pred_shape": (210, 32),
+        "pred2_shape": (210, 32),
+        "std_rms": 1.4355334713712604,
+        "gp_k4_mae_train": 33105.82,
+        "gp_k4_mae_val": 41128.71,
+        "gp_j5_mae_train": 19588.77,
+        "gp_j5_mae_val": 29242.51,
+        "pred_intensity_mean": 0.9763402342796326,
+        "peak_error_percentage_mean": 8.469635223930306,
+        "norm_mse_mean": 0.05000532927540593,
+        "atomic_percentage_mae_mean": 1.728,
+        "pred2_intensity_mean": 1.0060051679611206,
+        "s2_peak_error_percentage_mean": 14.862591351938795,
+        "s2_norm_mse_mean": 0.07717662807914484,
+        "s2_atomic_percentage_mae_mean": 1.6654666666666664,
+    },
 }
+
+
+def _select_platform_baseline(
+    baselines: dict[str, dict[str, Any]],
+    platform: str | None = None,
+) -> dict[str, Any]:
+    """Return pinned baseline metrics for the active CPU platform or raise ValueError."""
+    active_platform = sys.platform if platform is None else platform
+    if active_platform not in baselines:
+        supported = sorted(baselines)
+        raise ValueError(
+            f"Unsupported platform {active_platform!r} for CPU numerical baseline; expected one of {supported}."
+        )
+    return baselines[active_platform]
 
 
 def make_mini_experiment_config(
@@ -213,14 +263,19 @@ class TestScientificFitness(unittest.TestCase):
         cfg = make_mini_experiment_config("experiments/pmg_pmg_e.yaml")
         with tempfile.TemporaryDirectory() as tmpdir:
             staged = _run_staged_mini_pipeline(cfg, Path(tmpdir))
-        self._assert_matches_baseline(staged, _SINGLE_STAGE_BASELINE)
+        self._assert_matches_baseline(staged, _select_platform_baseline(_SINGLE_STAGE_BASELINE))
 
     def test_two_stage_residual_numerical_baseline(self) -> None:
         """Two-stage residual miniature pipeline matches pinned baseline."""
         cfg = make_mini_experiment_config("experiments/pmg_2nd_stage.yaml", second_stage_epochs=2)
         with tempfile.TemporaryDirectory() as tmpdir:
             staged = _run_staged_mini_pipeline(cfg, Path(tmpdir))
-        self._assert_matches_baseline(staged, _TWO_STAGE_BASELINE)
+        self._assert_matches_baseline(staged, _select_platform_baseline(_TWO_STAGE_BASELINE))
+
+    def test_select_platform_baseline_rejects_unsupported_platform(self) -> None:
+        """Unsupported platform names fail fast with ValueError."""
+        with self.assertRaisesRegex(ValueError, "darwin"):
+            _select_platform_baseline(_SINGLE_STAGE_BASELINE, platform="darwin")
 
     def test_no_train_to_val_test_leakage(self) -> None:
         """Perturbing val/test rows leaves train scalers bit-identical."""

@@ -196,7 +196,7 @@ class TestAuditTestsScript(unittest.TestCase):
             )
 
     def test_baseline_integrity_rule_b001(self) -> None:
-        """Pass unchanged baselines and flag tampered pinned values."""
+        """Pass unchanged baselines and flag tampered pinned values including nested platform dicts."""
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             _make_clean_repo(root)
@@ -204,7 +204,8 @@ class TestAuditTestsScript(unittest.TestCase):
             _write_file(
                 root,
                 fit_rel,
-                "_SINGLE_STAGE_BASELINE = {'x': 1.0}\n_TWO_STAGE_BASELINE = {'y': 2.0}\n",
+                "_SINGLE_STAGE_BASELINE = {'win32': {'x': 1.0}, 'linux': {'x': 1.1}}\n"
+                "_TWO_STAGE_BASELINE = {'win32': {'y': 2.0}, 'linux': {'y': 2.1}}\n",
             )
             subprocess.run(["git", "init"], cwd=str(root), check=True, capture_output=True)
             subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(root), check=True)
@@ -219,7 +220,8 @@ class TestAuditTestsScript(unittest.TestCase):
             _write_file(
                 root,
                 fit_rel,
-                "_SINGLE_STAGE_BASELINE = {'x': 9.9}\n_TWO_STAGE_BASELINE = {'y': 2.0}\n",
+                "_SINGLE_STAGE_BASELINE = {'win32': {'x': 1.0}, 'linux': {'x': 9.9}}\n"
+                "_TWO_STAGE_BASELINE = {'win32': {'y': 2.0}, 'linux': {'y': 2.1}}\n",
             )
             tampered = _AUDIT._run_static_audit(root, rules, baseline_ref="HEAD", diff_ref=None)
             self.assertTrue(any(f.rule_id == "B001" and f.path == fit_rel and f.line == 1 for f in tampered))
