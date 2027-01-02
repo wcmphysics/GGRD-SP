@@ -5,10 +5,11 @@ from typing import Any, NamedTuple, Protocol
 import numpy as np
 import pandas as pd
 
+from utility.config_io import resolve_allowed_tools
+
 _VALID_SPLITS: tuple[str, ...] = ("train", "val", "test")
 _SNR_DEFINITIONS: tuple[str, ...] = ("range", "std")
 _VALID_METHODS: tuple[str, ...] = ("savgol", "wavelet", "fourier", "gp")
-_VALID_APPLY_TO: tuple[str, ...] = ("both", "source", "target")
 
 
 class ValidatedSpectrum(NamedTuple):
@@ -197,19 +198,7 @@ def select_spectra(
 
 def resolve_allowed_denoise_tools(cfg: dict[str, Any]) -> set[str]:
     """Resolve allowed tool names for denoising from apply_to and tool keys."""
-    apply_to = str(cfg.get("apply_to", "both")).lower()
-    if apply_to not in _VALID_APPLY_TO:
-        raise ValueError(f"Invalid apply_to={apply_to!r}; choose one of {_VALID_APPLY_TO}.")
-    from schemas.common import GlobalConfig
-
-    global_defaults = GlobalConfig()
-    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
-    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
-    if apply_to == "source":
-        return {source_tool}
-    if apply_to == "target":
-        return {target_tool}
-    return {source_tool, target_tool}
+    return resolve_allowed_tools(cfg, allow_override_list=False)
 
 
 def select_denoise_rows(

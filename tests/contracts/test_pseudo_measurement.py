@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from schemas.contracts import RaggedSpectralData
-from utility.material_profiles import resolve_material_region_profile
+from utility.material_profiles import pseudo_voigt, resolve_material_region_profile
 from utility.pseudo_measurement import (
     _calculate_shirley_step,
     _synthesize_regional_spectrum,
@@ -21,7 +21,6 @@ from utility.pseudo_measurement import (
     interpolate_ragged_spectra_to_common_grids,
     invert_tool_energy_calibration,
     pad_ragged_spectra_to_bundle,
-    pseudo_voigt,
     synthesize_fluctuated_raw_spectra,
 )
 

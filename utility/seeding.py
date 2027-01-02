@@ -9,12 +9,12 @@ import torch
 
 
 @contextmanager
-def scoped_cpu_threads(num_threads: int) -> Iterator[None]:
-    """Temporarily set PyTorch CPU thread count and restore on exit."""
+def scoped_cpu_threads(num_threads: int, *, cap_only: bool = False) -> Iterator[None]:
+    """Temporarily set (or cap when cap_only=True) PyTorch CPU threads."""
     if isinstance(num_threads, bool) or num_threads < 1:
         raise ValueError(f"num_threads must be a positive integer, got {num_threads!r}.")
     previous = torch.get_num_threads()
-    if previous == num_threads:
+    if previous == num_threads or (cap_only and previous < num_threads):
         yield
         return
     torch.set_num_threads(num_threads)

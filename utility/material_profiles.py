@@ -382,6 +382,54 @@ def resolve_material_region_strength(
     return float(raw_val)
 
 
+def pseudo_voigt(
+    energy: np.ndarray,
+    peak_params: dict[str, Any],
+) -> np.ndarray:
+    """Calculate a pseudo-Voigt profile (Gaussian + Lorentzian combination).
+
+    Parameters
+    ----------
+    energy : np.ndarray
+        1D array of binding energy points.
+    peak_params : dict[str, Any]
+        Dictionary packaging peak configuration:
+        - 'center' (float): Peak center position in eV.
+        - 'amplitude' (float): Peak height/amplitude.
+        - 'fwhm' (float): Full width at half maximum in eV (must be > 0).
+        - 'eta' (float, optional): Lorentzian fraction in [0.0, 1.0] (def 0.3).
+
+    Returns
+    -------
+    np.ndarray
+        Evaluated peak intensity profile.
+
+    Raises
+    ------
+    ValueError
+        If fwhm is not strictly positive or required keys are missing.
+    """
+    for req_key in ("center", "amplitude", "fwhm"):
+        if req_key not in peak_params:
+            raise ValueError(f"Missing required key '{req_key}' in peak_params")
+
+    center = float(peak_params["center"])
+    amplitude = float(peak_params["amplitude"])
+    fwhm = float(peak_params["fwhm"])
+    eta = float(peak_params.get("eta", 0.3))
+
+    if fwhm <= 0.0:
+        raise ValueError(f"fwhm must be strictly positive, got {fwhm}")
+
+    sigma = fwhm / (2.0 * np.sqrt(2.0 * np.log(2.0)))
+    gamma = fwhm / 2.0
+
+    gaussian = np.exp(-0.5 * ((energy - center) / sigma) ** 2)
+    lorentzian = 1.0 / (1.0 + ((energy - center) / gamma) ** 2)
+
+    return amplitude * ((1.0 - eta) * gaussian + eta * lorentzian)
+
+
 def compute_intrinsic_profile_max(profile: dict[str, Any]) -> float:
     """Compute the intrinsic peak + baseline maximum of a region profile.
 
@@ -402,15 +450,7 @@ def compute_intrinsic_profile_max(profile: dict[str, Any]) -> float:
 
     intensity = np.full_like(e_dense, baseline)
     for peak in peaks:
-        fwhm = float(peak["fwhm"])
-        center = float(peak["center"])
-        amplitude = float(peak["amplitude"])
-        eta = float(peak.get("eta", 0.3))
-        sigma = fwhm / (2.0 * np.sqrt(2.0 * np.log(2.0)))
-        gamma = fwhm / 2.0
-        gaussian = np.exp(-0.5 * ((e_dense - center) / sigma) ** 2)
-        lorentzian = 1.0 / (1.0 + ((e_dense - center) / gamma) ** 2)
-        intensity += amplitude * ((1.0 - eta) * gaussian + eta * lorentzian)
+        intensity += pseudo_voigt(e_dense, peak)
 
     peak_max = float(np.max(intensity))
     return peak_max if peak_max > 0.0 else 1.0
@@ -420,6 +460,7 @@ __all__ = [
     "BUILTIN_MATERIAL_PROFILES",
     "BUILTIN_MATERIAL_STRENGTHS",
     "compute_intrinsic_profile_max",
+    "pseudo_voigt",
     "resolve_material_region_profile",
     "resolve_material_region_strength",
 ]

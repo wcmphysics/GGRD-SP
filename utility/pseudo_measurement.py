@@ -28,6 +28,7 @@ from schemas.stage_contracts import thaw_config_copy
 from schemas.subjects import get_subject_elements
 from utility.material_profiles import (
     compute_intrinsic_profile_max,
+    pseudo_voigt,
     resolve_material_region_profile,
     resolve_material_region_strength,
 )
@@ -54,54 +55,6 @@ DIE_POSITION_JITTER_MM: float = 0.75
 def _parse_start_time(start_time: str | datetime) -> datetime:
     """Parse start_time string or return datetime directly."""
     return datetime.fromisoformat(start_time) if isinstance(start_time, str) else start_time
-
-
-def pseudo_voigt(
-    energy: np.ndarray,
-    peak_params: dict[str, Any],
-) -> np.ndarray:
-    """Calculate a pseudo-Voigt profile (Gaussian + Lorentzian combination).
-
-    Parameters
-    ----------
-    energy : np.ndarray
-        1D array of binding energy points.
-    peak_params : dict[str, Any]
-        Dictionary packaging peak configuration:
-        - 'center' (float): Peak center position in eV.
-        - 'amplitude' (float): Peak height/amplitude.
-        - 'fwhm' (float): Full width at half maximum in eV (must be > 0).
-        - 'eta' (float, optional): Lorentzian fraction in [0.0, 1.0] (def 0.3).
-
-    Returns
-    -------
-    np.ndarray
-        Evaluated peak intensity profile.
-
-    Raises
-    ------
-    ValueError
-        If fwhm is not strictly positive or required keys are missing.
-    """
-    for req_key in ("center", "amplitude", "fwhm"):
-        if req_key not in peak_params:
-            raise ValueError(f"Missing required key '{req_key}' in peak_params")
-
-    center = float(peak_params["center"])
-    amplitude = float(peak_params["amplitude"])
-    fwhm = float(peak_params["fwhm"])
-    eta = float(peak_params.get("eta", 0.3))
-
-    if fwhm <= 0.0:
-        raise ValueError(f"fwhm must be strictly positive, got {fwhm}")
-
-    sigma = fwhm / (2.0 * np.sqrt(2.0 * np.log(2.0)))
-    gamma = fwhm / 2.0
-
-    gaussian = np.exp(-0.5 * ((energy - center) / sigma) ** 2)
-    lorentzian = 1.0 / (1.0 + ((energy - center) / gamma) ** 2)
-
-    return amplitude * ((1.0 - eta) * gaussian + eta * lorentzian)
 
 
 def _resolve_cycle_base_level(
@@ -1387,6 +1340,26 @@ def _validate_production_float_col(df_out: pd.DataFrame, col: str) -> None:
             raise ValueError(f"Production df_meta['{col}'] contains non-finite value {val!r} at row {pos}.")
 
 
+def _validate_production_subjects(
+    subject_col: pd.Series,
+    subjects: Mapping[str, Any] | None,
+) -> None:
+    """Ensure every unique subject in production metadata is known."""
+    for subj in dict.fromkeys(str(s).strip() for s in subject_col.tolist()):
+        if subjects is not None and subj in subjects:
+            continue
+        get_subject_elements(subj)
+
+
+def _validate_spectrum_index_permutation(index_col: pd.Series, n_rows: int) -> np.ndarray:
+    """Validate that spectrum_index is a unique permutation of [0, n_rows)."""
+    idx_vals = _validate_strict_int_array(index_col, "spectrum_index")
+    out_of_bounds = n_rows > 0 and bool((idx_vals < 0).any() or (idx_vals >= n_rows).any())
+    if len(np.unique(idx_vals)) != n_rows or out_of_bounds:
+        raise ValueError(f"Production df_meta['spectrum_index'] must be a unique permutation covering [0, {n_rows}).")
+    return idx_vals
+
+
 def _validate_production_meta(
     df_out: pd.DataFrame,
     subjects: Mapping[str, Any] | None,
@@ -1404,20 +1377,8 @@ def _validate_production_meta(
         bad_row = int(np.flatnonzero(df_out["time"].isna().to_numpy())[0])
         raise ValueError(f"Production df_meta['time'] contains NaN at row {bad_row}.")
     df_out["time"] = parse_utc_timestamps(df_out["time"])
-
-    for subj in dict.fromkeys(str(s).strip() for s in df_out["subject"].tolist()):
-        if subjects is not None and subj in subjects:
-            continue
-        get_subject_elements(subj)
-
-    idx_vals = _validate_strict_int_array(df_out["spectrum_index"], "spectrum_index")
-    if len(np.unique(idx_vals)) != len(df_out) or (
-        len(idx_vals) > 0 and ((idx_vals < 0).any() or (idx_vals >= len(df_out)).any())
-    ):
-        raise ValueError(
-            f"Production df_meta['spectrum_index'] must be a unique permutation covering [0, {len(df_out)})."
-        )
-    return idx_vals
+    _validate_production_subjects(df_out["subject"], subjects)
+    return _validate_spectrum_index_permutation(df_out["spectrum_index"], len(df_out))
 
 
 def _extract_ragged_spectrum_tuples(

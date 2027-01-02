@@ -1,5 +1,6 @@
 """Shared global schema, subconfig resolver, and JSON Schema helpers."""
 
+import re
 from collections.abc import Mapping
 from typing import Any, Self
 
@@ -7,6 +8,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from schemas.model_specs import validate_model_capabilities
 from schemas.stage_contracts import thaw_config_copy
+
+
+def sanitize_filename_token(value: str, fallback: str = "run") -> str:
+    """Sanitize a metadata or experiment name for safe cross-platform filenames."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value).strip())
+    return cleaned.strip("_") or fallback
 
 
 def validate_strict_optional_seed(val: Any, field_label: str) -> int | None:

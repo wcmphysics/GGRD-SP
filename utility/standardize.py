@@ -117,6 +117,32 @@ def fit_intensity_standardization(
     return raw_rms
 
 
+def _apply_rms_scale(
+    ary_out: np.ndarray,
+    df_out: pd.DataFrame,
+    active_mask: pd.Series,
+    rms_val: float,
+    *,
+    inverse: bool,
+) -> None:
+    """Scale active intensity rows and quantification area columns in-place."""
+    df_out[_RMS_COLUMN] = np.float64(1.0)
+    idx = df_out.loc[active_mask, "spectrum_index"].to_numpy(dtype=int)
+    if idx.size == 0:
+        return
+    scale_f32 = np.float32(rms_val)
+    scale_f64 = np.float64(rms_val)
+    if inverse:
+        ary_out[idx] *= scale_f32
+    else:
+        ary_out[idx] /= scale_f32
+    df_out.loc[active_mask, _RMS_COLUMN] = scale_f64
+    for col in ("net_area", "area"):
+        if col in df_out.columns:
+            values = df_out.loc[active_mask, col].to_numpy(dtype=np.float64)
+            df_out.loc[active_mask, col] = values * scale_f64 if inverse else values / scale_f64
+
+
 def standardize_spectral_intensity(
     data: SpectralDataBundle,
     config: dict[str, Any] | None = None,
@@ -145,19 +171,11 @@ def standardize_spectral_intensity(
 
     # Fit scalar RMS on source-train rows and scale all active split spectra.
     rms = fit_intensity_standardization(data, config=cfg)
-    df_out[_RMS_COLUMN] = np.float64(1.0)
-
     n_total = len(ary_out)
     active_mask = (
         df_out["split"].isin(_ACTIVE_SPLITS) & (df_out["spectrum_index"] >= 0) & (df_out["spectrum_index"] < n_total)
     )
-    idx = df_out.loc[active_mask, "spectrum_index"].to_numpy(dtype=int)
-    if idx.size > 0:
-        ary_out[idx] /= np.float32(rms)
-        df_out.loc[active_mask, _RMS_COLUMN] = np.float64(rms)
-        for col in ("net_area", "area"):
-            if col in df_out.columns:
-                df_out.loc[active_mask, col] = df_out.loc[active_mask, col].to_numpy(dtype=np.float64) / np.float64(rms)
+    _apply_rms_scale(ary_out, df_out, active_mask, rms, inverse=False)
 
     bundle_out = SpectralDataBundle(ary_out, ary_energy, df_out).validate()
     return StandardizationResult(bundle=bundle_out, enabled=True, rms=rms)
@@ -192,17 +210,7 @@ def inverse_standardize_spectral_intensity(
     valid_mask = (df_out["spectrum_index"] >= 0) & (df_out["spectrum_index"] < n_total)
     _validate_unique_spectrum_indices(df_out, valid_mask, "inverse_standardize_spectral_intensity")
     active_mask = valid_mask & df_out["split"].isin(_ACTIVE_SPLITS)
-
-    df_out[_RMS_COLUMN] = np.float64(1.0)
-    idx = df_out.loc[active_mask, "spectrum_index"].to_numpy(dtype=int)
-    if idx.size > 0:
-        ary_inv[idx] *= np.float32(rms_val)
-        df_out.loc[active_mask, _RMS_COLUMN] = np.float64(rms_val)
-        for col in ("net_area", "area"):
-            if col in df_out.columns:
-                df_out.loc[active_mask, col] = df_out.loc[active_mask, col].to_numpy(dtype=np.float64) * np.float64(
-                    rms_val
-                )
+    _apply_rms_scale(ary_inv, df_out, active_mask, rms_val, inverse=True)
 
     return SpectralDataBundle(ary_inv, ary_energy, df_out).validate()
 

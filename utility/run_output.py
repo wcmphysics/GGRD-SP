@@ -1,6 +1,5 @@
 """Per-run timestamped output directory, metadata, and log management."""
 
-import re
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -12,16 +11,11 @@ import pandas as pd
 import torch
 import yaml
 
+from schemas.common import sanitize_filename_token
 from schemas.contracts import RunContext
 from schemas.reporting import PlotMode, is_plot_active
 from schemas.stage_contracts import freeze_config, thaw_config_copy
 from utility.config_loader import load_config, resolve_experiment_path
-
-
-def _sanitize_run_token(value: str) -> str:
-    """Sanitize experiment name for safe directory naming."""
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value).strip())
-    return cleaned.strip("_") or "run"
 
 
 def _run_git_command(args: list[str], repo_dir: Path) -> str | None:
@@ -68,7 +62,7 @@ def create_run_output_directory(
     """Create a unique output/YYYYMMDD_HHMMSS_<experiment> directory."""
     exp_path = Path(experiment_path)
     exp_stem = "base" if exp_path.parent.name == "base" and exp_path.stem == "config" else exp_path.stem
-    exp_token = _sanitize_run_token(exp_stem)
+    exp_token = sanitize_filename_token(exp_stem)
     base_dir = Path(base_output_dir)
     base_dir.mkdir(parents=True, exist_ok=True)
 

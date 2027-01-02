@@ -26,6 +26,7 @@ from schemas.model_specs import (
     INTENSITY_COUPLED_FILM_KEYS,
     ONE_HOMO_MODEL_TYPES,
     any_region_flag_enabled,
+    compute_effective_sliding_window,
     validate_effective_pipeline_capabilities,
 )
 from schemas.reporting import (
@@ -159,11 +160,10 @@ class PipelineConfig(BaseModel):
         effective_unified = (
             self.dataset.unified_model if self.dataset.unified_model is not None else self.global_.unified_model
         )
-        effective_sw = bool(
-            self.global_.use_sliding_window
-            or dataset_sec.get("use_sliding_window")
-            or any_region_flag_enabled(self.dataset.region_configs, "use_sliding_window")
-            or any_region_flag_enabled(self.training.region_configs, "use_sliding_window")
+        effective_sw = compute_effective_sliding_window(
+            self.global_.use_sliding_window,
+            dataset_sec,
+            {"region_configs": self.training.region_configs},
         )
         _validate_unseen_region_behavior(
             model_type,

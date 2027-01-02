@@ -21,7 +21,6 @@ __all__ = [
     "DenoiseResult",
     "DiagnosticsRequest",
     "DiagnosticsResult",
-    "DispatchContext",
     "FourierComparisonData",
     "FourierFilterComparisonEntry",
     "GPFluxGroupDataset",
@@ -818,19 +817,6 @@ class SWValidationCache:
     window_weights: Any | None = None
     cond_val: Any | None = None
     energy_val: Any | None = None
-
-
-@dataclass(frozen=True)
-class DispatchContext:
-    """Resolved shared display defaults for a visualization dispatch pass."""
-
-    source_tool: str
-    target_tool: str
-    example_region: str
-    die: int
-    output_dir: str
-    raw_config: dict[str, Any]
-    seed: int | None = None
 
 
 @dataclass(frozen=True)

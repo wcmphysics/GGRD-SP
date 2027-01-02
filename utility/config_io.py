@@ -8,7 +8,27 @@ from typing import Any
 
 import yaml
 
+from schemas.common import GlobalConfig
 from schemas.model_specs import MODEL_CONFIG_MAP
+
+_VALID_APPLY_TO: tuple[str, ...] = ("both", "source", "target")
+
+
+def resolve_allowed_tools(cfg: dict[str, Any], *, allow_override_list: bool = False) -> set[str]:
+    """Resolve allowed tool names from apply_to and source/target tool keys."""
+    if allow_override_list and cfg.get("allowed_tools") is not None:
+        return {str(t) for t in cfg["allowed_tools"]}
+    apply_to = str(cfg.get("apply_to", "both")).lower()
+    if apply_to not in _VALID_APPLY_TO:
+        raise ValueError(f"Invalid apply_to={apply_to!r}; choose one of {_VALID_APPLY_TO}.")
+    global_defaults = GlobalConfig()
+    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
+    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
+    if apply_to == "source":
+        return {source_tool}
+    if apply_to == "target":
+        return {target_tool}
+    return {source_tool, target_tool}
 
 
 def parse_element_symbol(region_name: str) -> str:

@@ -11,131 +11,11 @@ from typing import Any
 
 import numpy as np
 
-from utility.flux_and_intensity import trapezoid_integral
-
 __all__ = [
     "determine_shirley_endpoints",
     "calculate_shirley_background",
     "calculate_shirley_backgrounds_batch",
 ]
-
-
-def _calculate_endpoint_intensity(
-    intensity: np.ndarray,
-    energy: np.ndarray,
-    idx: int,
-    average_width_ev: float | None = 1.0,
-) -> float:
-    """Calculate boundary intensity averaged over a mirror-padded eV window.
-
-    If the averaging window extends outside available spectral data, reflection
-    padding without edge repetition (matching CNN ReflectionPad1d / np.pad
-    mode='reflect') is used.
-
-    Parameters
-    ----------
-    intensity : np.ndarray
-        Measured intensity array.
-    energy : np.ndarray
-        Binding energy array (ascending order).
-    idx : int
-        Index of the endpoint (0 <= idx < len(intensity)).
-    average_width_ev : float | None, optional
-        Averaging window width in eV. If None or <= 0.0, raw intensity at idx
-        is returned. Default is 1.0 eV.
-
-    Returns
-    -------
-    float
-        Averaged intensity value.
-    """
-    if average_width_ev is None or average_width_ev <= 0.0 or len(intensity) < 2:
-        return float(intensity[idx])
-
-    half_w = float(average_width_ev) / 2.0
-    de = float(np.mean(np.abs(np.diff(energy))))
-    if de <= 0.0:
-        return float(intensity[idx])
-
-    n_half = max(1, int(round(half_w / de)))
-    pad_len = min(n_half, len(intensity) - 1)
-    if pad_len < 1:
-        return float(intensity[idx])
-
-    padded_i = np.pad(intensity, pad_len, mode="reflect")
-    e_left = energy[0] - np.arange(pad_len, 0, -1) * de
-    e_right = energy[-1] + np.arange(1, pad_len + 1) * de
-    padded_e = np.concatenate([e_left, energy, e_right])
-
-    target_e = float(energy[idx])
-    mask = (padded_e >= target_e - half_w - 1e-9) & (padded_e <= target_e + half_w + 1e-9)
-    if not np.any(mask):
-        return float(intensity[idx])
-    return float(np.mean(padded_i[mask]))
-
-
-def _find_minima_endpoints(
-    intensity: np.ndarray,
-    energy: np.ndarray,
-    smooth_search: bool = False,
-    region: str = "",
-) -> tuple[int, int]:
-    """Determine low and high BE endpoints via directional minima search.
-
-    Procedure:
-    1. Locate maximum intensity index in the regional spectrum.
-    2. Search in the high BE direction for the lowest intensity -> E2 index.
-    3. Search in the low BE direction for the lowest intensity -> E1 index.
-    If E1 >= E2:
-        Fallback to full spectrum bounds [0, n_pts - 1] with a warning.
-
-    Parameters
-    ----------
-    intensity : np.ndarray
-        Intensity array.
-    energy : np.ndarray
-        Binding energy array (ascending order).
-    smooth_search : bool, optional
-        Whether to apply a 3-point moving average filter before minima search.
-    region : str, optional
-        Region identifier for warning messages.
-
-    Returns
-    -------
-    tuple[int, int]
-        (idx_1, idx_2) where idx_1 < idx_2.
-    """
-    del energy
-    n_pts = len(intensity)
-    if n_pts < 2:
-        return 0, max(0, n_pts - 1)
-
-    if smooth_search and n_pts >= 3:
-        kernel = np.array([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0])
-        padded = np.pad(intensity, 1, mode="edge")
-        i_search = np.convolve(padded, kernel, mode="valid")
-    else:
-        i_search = intensity
-
-    # Flat spectrum edge case
-    if np.max(i_search) == np.min(i_search):
-        return 0, n_pts - 1
-
-    idx_max = int(np.argmax(i_search))
-    idx_1 = int(np.argmin(i_search[: idx_max + 1]))
-    idx_2 = idx_max + int(np.argmin(i_search[idx_max:]))
-
-    if idx_1 >= idx_2:
-        region_label = f" for '{region}'" if region else ""
-        warnings.warn(
-            f"Degenerate minima{region_label} endpoints detected "
-            f"(idx_1={idx_1} >= idx_2={idx_2}). "
-            f"Falling back to full spectrum bounds [0, {n_pts - 1}].",
-            stacklevel=2,
-        )
-        return 0, n_pts - 1
-
-    return idx_1, idx_2
 
 
 def _extract_direct_endpoint_pair(
@@ -240,31 +120,6 @@ def determine_shirley_endpoints(
 
     All strategies support optional boundary intensity averaging over an energy
     window centered at each endpoint with mirror reflection padding.
-
-    Parameters
-    ----------
-    intensity : np.ndarray
-        Measured intensity array.
-    energy : np.ndarray
-        Binding energy array (ascending order).
-    config : dict[str, Any] | None, optional
-        Configuration dictionary:
-        - 'region' (str): Name of spectral region (e.g. 'Ti2p', 'Al2p').
-        - 'strategy' (str): Strategy ('minima', 'edge', or 'direct').
-        - 'energy_endpoints' (tuple[float, float] | None): Energy
-          coordinates (e_start, e_end) for the 'direct' strategy.
-        - 'average_width_ev' (float | None): Window width in eV
-          for intensity averaging (default 1.0 eV).
-        - 'smooth_search' (bool): Smooth curve before minima search.
-        - 'region_endpoint_config' (dict[str, dict[str, Any]] | None):
-          Per-region overrides.
-
-    Returns
-    -------
-    tuple[int, int, float, float]
-        (idx_1, idx_2, i_1, i_2) where:
-        - idx_1, idx_2: Start and end indices (idx_1 < idx_2).
-        - i_1, i_2: Baseline intensities at idx_1 and idx_2 after averaging.
     """
     cfg = dict(config or {})
     region = str(cfg.get("region", ""))
@@ -273,75 +128,10 @@ def determine_shirley_endpoints(
         val = float(intensity[0]) if n_pts == 1 else 0.0
         return 0, max(0, n_pts - 1), val, val
 
-    # Resolve per-region endpoint strategy and averaging width options.
-    region_cfg, strategy, avg_ev, smooth_search = _resolve_region_endpoint_options(cfg, region)
-
-    # Locate endpoint indices via strategy and average boundary intensities.
-    norm_strategy = str(strategy).lower().strip()
-    if norm_strategy == "minima":
-        idx_1, idx_2 = _find_minima_endpoints(intensity, energy, smooth_search=smooth_search, region=region)
-    elif norm_strategy == "edge":
-        idx_1, idx_2 = 0, n_pts - 1
-    elif norm_strategy == "direct":
-        idx_1, idx_2 = _resolve_direct_endpoints(energy, cfg, region_cfg, str(strategy))
-    else:
-        raise ValueError(
-            f"Unknown endpoint strategy '{strategy}' for region '{region}'. "
-            "Supported strategies are: 'minima', 'edge', 'direct'."
-        )
-
-    i_1 = _calculate_endpoint_intensity(intensity, energy, idx_1, average_width_ev=avg_ev)
-    i_2 = _calculate_endpoint_intensity(intensity, energy, idx_2, average_width_ev=avg_ev)
-    return idx_1, idx_2, i_1, i_2
-
-
-def _solve_shirley_subwindow(
-    e_sub: np.ndarray,
-    i_sub: np.ndarray,
-    i_1: float,
-    i_2: float,
-    max_iter: int,
-    tol: float,
-) -> tuple[np.ndarray, float]:
-    """Iteratively solve Shirley background and subtracted area in [E1, E2]."""
-    e_span = float(e_sub[-1] - e_sub[0])
-    if e_span == 0.0 or len(e_sub) < 2:
-        return i_sub.copy(), 0.0
-
-    # Scale tol relative to subwindow amplitude for strict 1-homogeneity.
-    effective_tol = tol * max(float(np.max(np.abs(i_sub))), 1e-12)
-    b_sub = i_1 + (i_2 - i_1) * (e_sub - e_sub[0]) / e_span
-    dx = np.diff(e_sub)
-    max_change = 0.0
-    converged = False
-    for _ in range(max_iter):
-        peak = np.maximum(0.0, i_sub - b_sub)
-        trap_steps = 0.5 * (peak[:-1] + peak[1:]) * dx
-        cum_area = np.concatenate(([0.0], np.cumsum(trap_steps)))
-        total_peak_area = float(cum_area[-1])
-        if total_peak_area <= 0.0:
-            converged = True
-            break
-        b_new = i_1 + (i_2 - i_1) * (cum_area / total_peak_area)
-        max_change = float(np.max(np.abs(b_new - b_sub)))
-        b_sub = b_new
-        if max_change < effective_tol:
-            converged = True
-            break
-
-    if not converged:
-        warnings.warn(
-            f"Shirley background failed to converge within {max_iter} "
-            f"iterations (max_change={max_change:.3e} >= "
-            f"effective_tol={effective_tol:.3e}).",
-            UserWarning,
-            stacklevel=3,
-        )
-
-    # Physical safeguard: background cannot exceed measured intensity.
-    b_sub = np.minimum(b_sub, i_sub)
-    area = float(trapezoid_integral(np.maximum(0.0, i_sub - b_sub), e_sub))
-    return b_sub, area
+    i_2d = np.asarray(intensity, dtype=np.float64)[None, :]
+    e_2d = np.asarray(energy, dtype=np.float64)[None, :]
+    idx_1, idx_2, i_1, i_2 = _compute_batch_endpoints(i_2d, e_2d, cfg, region)
+    return int(idx_1[0]), int(idx_2[0]), float(i_1[0]), float(i_2[0])
 
 
 def _compute_batch_endpoint_intensities(
@@ -463,7 +253,9 @@ def _solve_shirley_batch_core(
     idx_2: np.ndarray,
     endpoints_i: tuple[np.ndarray, np.ndarray],
     iter_cfg: tuple[int, float],
-) -> np.ndarray:
+    *,
+    return_backgrounds: bool = False,
+) -> tuple[np.ndarray, np.ndarray]:
     """Solve masked 2D Shirley iteration with active-row compaction."""
     i_1, i_2 = endpoints_i
     max_iter, tol = iter_cfg
@@ -477,7 +269,7 @@ def _solve_shirley_batch_core(
     e_span = e_end - e_start
     valid = (e_span != 0.0) & (idx_2 > idx_1)
     if not np.any(valid):
-        return areas
+        return (i_mat.copy() if return_backgrounds else np.empty((0, 0), dtype=np.float64)), areas
 
     # Initialize linear baseline and precompute masked dx intervals.
     sub_amp = np.max(np.where(win_mask, np.abs(i_mat), 0.0), axis=1)
@@ -535,7 +327,7 @@ def _solve_shirley_batch_core(
     peak_final = np.where(win_mask, np.maximum(0.0, i_mat - b_final), 0.0)
     trap_final = np.where(step_mask, 0.5 * (peak_final[:, :-1] + peak_final[:, 1:]) * dx, 0.0)
     areas[valid] = np.maximum(0.0, np.sum(trap_final[valid], axis=1))
-    return areas
+    return (b_final if return_backgrounds else np.empty((0, 0), dtype=np.float64)), areas
 
 
 def calculate_shirley_backgrounds_batch(
@@ -574,7 +366,8 @@ def calculate_shirley_backgrounds_batch(
         e_work, i_work = e_arr, i_arr
 
     idx_1, idx_2, i_1, i_2 = _compute_batch_endpoints(i_work, e_work, cfg, region)
-    return _solve_shirley_batch_core(i_work, e_work, idx_1, idx_2, (i_1, i_2), (max_iter, tol))
+    _, areas = _solve_shirley_batch_core(i_work, e_work, idx_1, idx_2, (i_1, i_2), (max_iter, tol))
+    return areas
 
 
 def calculate_shirley_background(
@@ -584,34 +377,7 @@ def calculate_shirley_background(
 ) -> tuple[np.ndarray, float]:
     """Calculate the Shirley background and net integrated area for a spectrum.
 
-    Parameters
-    ----------
-    intensity : np.ndarray
-        1D array of measured intensities.
-    energy : np.ndarray
-        1D array of binding energies.
-    config : dict[str, Any] | None, optional
-        Dictionary bundling options:
-        - 'region' (str): Name of the spectral region (e.g. 'Ti2p', 'Al2p').
-        - 'strategy' (str): 'minima', 'edge', or 'direct' (default 'minima').
-        - 'energy_endpoints' (tuple[float, float] | None): Energy endpoints
-          for 'direct'.
-        - 'average_width_ev' (float | None): Averaging width in eV (def 1.0).
-        - 'region_endpoint_config' (dict | None): Per-region overrides.
-        - 'max_iter' (int): Maximum Shirley iterations (default 50).
-        - 'tol' (float): Convergence threshold (default 1e-5).
-
-    Returns
-    -------
-    tuple[np.ndarray, float]
-        - background: 1D array of the same shape as intensity. Outside active
-          [E1, E2], background equals intensity B(E) = I(E).
-        - area: Background-subtracted peak area integral(max(0, I - B) dE).
-
-    Raises
-    ------
-    ValueError
-        If energy and intensity arrays have mismatched lengths.
+    Wraps the vectorized 2D Shirley core so 1D and batch paths stay identical.
     """
     if len(energy) != len(intensity):
         raise ValueError(
@@ -620,26 +386,28 @@ def calculate_shirley_background(
     if not np.all(np.isfinite(energy)) or not np.all(np.isfinite(intensity)):
         raise ValueError("energy and intensity arrays must contain only finite values.")
 
+    if len(intensity) < 2:
+        return np.asarray(intensity).copy(), 0.0
+
     cfg = config or {}
     max_iter = int(cfg.get("max_iter", 50))
     tol = float(cfg.get("tol", 1e-5))
+    region = str(cfg.get("region", ""))
 
-    if len(intensity) < 2:
-        return intensity.copy(), 0.0
+    # Ensure internal calculations operate on ascending energy order.
+    is_descending = bool(energy[0] > energy[-1])
+    e_work = np.asarray(energy[::-1] if is_descending else energy, dtype=np.float64)[None, :]
+    i_work = np.asarray(intensity[::-1] if is_descending else intensity, dtype=np.float64)[None, :]
 
-    # Ensure internal calculations operate on ascending energy order
-    is_descending = energy[0] > energy[-1]
-    e_work = energy[::-1] if is_descending else energy
-    i_work = intensity[::-1] if is_descending else intensity
-
-    idx_1, idx_2, i_1, i_2 = determine_shirley_endpoints(i_work, e_work, config=cfg)
-    e_sub = e_work[idx_1 : idx_2 + 1]
-    i_sub = i_work[idx_1 : idx_2 + 1]
-    b_sub, net_area = _solve_shirley_subwindow(e_sub, i_sub, i_1, i_2, max_iter, tol)
-
-    # Construct full background array: B(E) = I(E) outside [E1, E2]
-    b_work = i_work.copy()
-    b_work[idx_1 : idx_2 + 1] = b_sub
-    background = b_work[::-1] if is_descending else b_work
-
-    return background, max(0.0, net_area)
+    idx_1, idx_2, i_1, i_2 = _compute_batch_endpoints(i_work, e_work, cfg, region)
+    b_work, areas = _solve_shirley_batch_core(
+        i_work,
+        e_work,
+        idx_1,
+        idx_2,
+        (i_1, i_2),
+        (max_iter, tol),
+        return_backgrounds=True,
+    )
+    background = b_work[0, ::-1].copy() if is_descending else b_work[0]
+    return background, float(max(0.0, areas[0]))

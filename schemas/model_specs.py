@@ -263,6 +263,22 @@ def validate_model_capabilities(
         )
 
 
+def compute_effective_sliding_window(
+    global_use_sliding_window: bool,
+    dataset_sec: dict[str, Any] | None = None,
+    training_sec: dict[str, Any] | None = None,
+) -> bool:
+    """Return True when global, stage, or per-region config enables sliding window."""
+    dataset = dataset_sec if isinstance(dataset_sec, dict) else {}
+    training = training_sec if isinstance(training_sec, dict) else {}
+    return bool(
+        global_use_sliding_window
+        or dataset.get("use_sliding_window")
+        or any_region_flag_enabled(dataset.get("region_configs"), "use_sliding_window")
+        or any_region_flag_enabled(training.get("region_configs"), "use_sliding_window")
+    )
+
+
 def validate_effective_pipeline_capabilities(
     model_type: str,
     *,
@@ -277,14 +293,8 @@ def validate_effective_pipeline_capabilities(
     train_sub = training.get("train_config")
     train_subcfg = train_sub if isinstance(train_sub, dict) else {}
     train_reg_cfgs = training.get("region_configs")
-    dataset_reg_cfgs = dataset.get("region_configs")
 
-    effective_sw = bool(
-        global_use_sliding_window
-        or dataset.get("use_sliding_window")
-        or any_region_flag_enabled(dataset_reg_cfgs, "use_sliding_window")
-        or any_region_flag_enabled(train_reg_cfgs, "use_sliding_window")
-    )
+    effective_sw = compute_effective_sliding_window(global_use_sliding_window, dataset, training)
     effective_energy_ch = bool(
         global_use_energy_input_channels
         or training.get("use_energy_input_channels")

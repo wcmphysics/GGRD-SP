@@ -14,7 +14,6 @@ import numpy as np
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
-from schemas.protocols import SpectralMetricSpec
 from utility.reporting import format_split_comparison_table
 
 
@@ -24,6 +23,8 @@ class _VectorizedMetric:
 
     name: str
     column: str
+    label: str
+    format_summary: Any
     _fn: Any
 
     def compute(
@@ -36,30 +37,40 @@ class _VectorizedMetric:
         return self._fn(target_2d, predicted_2d, target_max_1d)
 
 
-METRIC_REGISTRY: dict[str, SpectralMetricSpec] = {
+METRIC_REGISTRY: dict[str, _VectorizedMetric] = {
     "mse": _VectorizedMetric(
         "mse",
         "MSE",
+        "MSE",
+        lambda m, s: f"{m:.6f} ± {s:.6f}",
         lambda y_t, y_p, _m: np.mean((y_p - y_t) ** 2, axis=1),
     ),
     "mse_normalized_by_target": _VectorizedMetric(
         "mse_normalized_by_target",
         "MSE_normalized_by_target",
+        "norm_mse",
+        lambda m, s: f"{m:.4f} ± {s:.4f}",
         lambda y_t, y_p, m: np.mean(((y_p - y_t) / m[:, None]) ** 2, axis=1),
     ),
     "rmse": _VectorizedMetric(
         "rmse",
         "rmse",
+        "rmse",
+        lambda m, s: f"{m:.2f} ± {s:.2f}",
         lambda y_t, y_p, _m: np.sqrt(np.mean((y_p - y_t) ** 2, axis=1)),
     ),
     "peak_error_percentage": _VectorizedMetric(
         "peak_error_percentage",
         "peak_error_percentage",
+        "peak_error_percentage",
+        lambda m, s: f"{m:.2f}% ± {s:.2f}%",
         lambda y_t, y_p, m: np.abs(np.max(y_p, axis=1) - np.max(y_t, axis=1)) / m * 100.0,
     ),
     "chebyshev_error_peak_normalized_percentage": _VectorizedMetric(
         "chebyshev_error_peak_normalized_percentage",
         "chebyshev_error_peak_normalized_percentage",
+        "chebyshev_error_peak_normalized_percentage",
+        lambda m, s: f"{m:.2f}% ± {s:.2f}%",
         lambda y_t, y_p, m: np.max(np.abs(y_p - y_t), axis=1) / m * 100.0,
     ),
 }
@@ -515,30 +526,8 @@ def calculate_prediction_metrics(
     return df_per_sample, df_summary
 
 
-_MSE_SPEC = ("MSE", "MSE", lambda m, s: f"{m:.6f} ± {s:.6f}")
-_NORM_MSE_SPEC = (
-    "MSE_normalized_by_target",
-    "norm_mse",
-    lambda m, s: f"{m:.4f} ± {s:.4f}",
-)
-_RMSE_SPEC = ("rmse", "rmse", lambda m, s: f"{m:.2f} ± {s:.2f}")
-_PEAK_ERR_SPEC = (
-    "peak_error_percentage",
-    "peak_error_percentage",
-    lambda m, s: f"{m:.2f}% ± {s:.2f}%",
-)
-_CHEBYSHEV_ERR_SPEC = (
-    "chebyshev_error_peak_normalized_percentage",
-    "chebyshev_error_peak_normalized_percentage",
-    lambda m, s: f"{m:.2f}% ± {s:.2f}%",
-)
-
 METRIC_SPECS: dict[str, tuple[str, str, Any]] = {
-    "mse": _MSE_SPEC,
-    "mse_normalized_by_target": _NORM_MSE_SPEC,
-    "rmse": _RMSE_SPEC,
-    "peak_error_percentage": _PEAK_ERR_SPEC,
-    "chebyshev_error_peak_normalized_percentage": _CHEBYSHEV_ERR_SPEC,
+    name: (spec.column, spec.label, spec.format_summary) for name, spec in METRIC_REGISTRY.items()
 }
 
 

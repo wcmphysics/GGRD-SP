@@ -145,24 +145,7 @@ def extract_sliding_windows(
     """
     spectrum_1d = np.asarray(spectrum).ravel()
     n_points = len(spectrum_1d)
-    if window_size < 1:
-        raise ValueError(f"window_size must be >= 1, got {window_size}")
-    if window_size > n_points:
-        raise ValueError(f"window_size ({window_size}) cannot exceed spectrum length ({n_points})")
-    if stride < 1:
-        raise ValueError(f"stride must be >= 1, got {stride}")
-    if stride > window_size:
-        raise ValueError(
-            f"stride ({stride}) cannot exceed window_size ({window_size}) as it creates reconstruction gaps."
-        )
-
-    start_indices = list(range(0, n_points - window_size + 1, stride))
-
-    # Ensure the rightmost edge of the spectrum is fully covered
-    last_possible = n_points - window_size
-    if start_indices and start_indices[-1] < last_possible:
-        start_indices.append(last_possible)
-
+    start_indices = compute_right_anchored_window_starts(n_points, window_size, stride)
     windows_list = [spectrum_1d[j : j + window_size] for j in start_indices]
     windows = np.vstack(windows_list).astype(np.float32)
 

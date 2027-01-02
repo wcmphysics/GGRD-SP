@@ -15,6 +15,7 @@ from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
 from schemas.common import GlobalConfig, resolve_subconfig
 from schemas.contracts import ShirleyBackgroundPlotData, ShirleyPanelData
 from schemas.reporting import QuantificationConfig
+from utility.config_io import resolve_allowed_tools
 from utility.config_loader import load_rsf_from_yaml
 from utility.flux_and_intensity import integrate_spectral_flux
 from utility.reporting import format_split_comparison_table
@@ -649,6 +650,81 @@ def _resolve_subject_recipe_groups(df_samples: pd.DataFrame, has_recipe: bool) -
     return [(None, None)]
 
 
+def _build_atomic_sample_buckets(
+    df_samples: pd.DataFrame,
+    sr_pairs: list[tuple[str | None, str | None]],
+    has_recipe: bool,
+) -> tuple[dict[tuple[str, str | None, str | None, str], list[int]], list[str], list[str]]:
+    """Group sample row positions by (split, subject, recipe, element)."""
+    splits_list = df_samples["split"].tolist()
+    elems_list = df_samples["element"].tolist()
+    use_subj = has_recipe or bool(sr_pairs and sr_pairs[0][0] is not None)
+    subjs_list = df_samples["subject"].tolist() if use_subj else None
+    rcps_list = df_samples["recipe"].tolist() if has_recipe else None
+    buckets: dict[tuple[str, str | None, str | None, str], list[int]] = {}
+    for pos, (sp, el) in enumerate(zip(splits_list, elems_list, strict=True)):
+        sv = subjs_list[pos] if subjs_list is not None else None
+        rv = rcps_list[pos] if rcps_list is not None else None
+        buckets.setdefault((sp, sv, rv, el), []).append(pos)
+    return buckets, splits_list, elems_list
+
+
+def _build_atomic_summary_record(
+    key: tuple[str, str | None, str | None, str],
+    rows: list[int],
+    arrays: dict[str, np.ndarray],
+) -> dict[str, Any]:
+    """Compute one summary dict row for a grouped atomic-% bucket."""
+    split, subj_val, rcp_val, elem = key
+    idx = np.asarray(rows, dtype=np.intp)
+    src_mean, src_std = _mean_std(arrays["source_atomic_percentage"][idx], decimals=3)
+    tgt_mean, tgt_std = _mean_std(arrays["target_atomic_percentage"][idx], decimals=3)
+    pred_mean, pred_std = _mean_std(arrays["predicted_atomic_percentage"][idx], decimals=3)
+    diff_mean, diff_std = _mean_std(arrays["diff_atomic_percentage"][idx], decimals=3)
+    mae, mae_std = _mean_std(arrays["abs_diff_atomic_percentage"][idx], decimals=3)
+    base_vals = arrays["base_abs_diff_atomic_percentage"][idx]
+    base_valid = base_vals[~np.isnan(base_vals)] if np.isnan(base_vals).any() else base_vals
+    base_mae = round(float(base_valid.mean()), 3) if base_valid.size > 0 else np.nan
+    s_rec: dict[str, Any] = {"split": split}
+    if subj_val is not None:
+        s_rec["subject"] = subj_val
+    if rcp_val is not None:
+        s_rec["recipe"] = rcp_val
+    s_rec.update(
+        {
+            "element": elem,
+            "n_samples": len(rows),
+            "source_mean": src_mean,
+            "source_std": src_std,
+            "target_mean": tgt_mean,
+            "target_std": tgt_std,
+            "predicted_mean": pred_mean,
+            "predicted_std": pred_std,
+            "diff_mean": diff_mean,
+            "diff_std": diff_std,
+            "mae": mae,
+            "mae_std": mae_std,
+            "base_mae": base_mae,
+        }
+    )
+    return s_rec
+
+
+def _ordered_present_keys(
+    splits_filter: list[str],
+    element_cols: list[str],
+    splits_list: list[str],
+    elems_list: list[str],
+) -> tuple[list[str], list[str]]:
+    """Return ordered split and element names present in the sample frame."""
+    present_splits = set(splits_list)
+    present_elems = set(elems_list)
+    suffix_len = len("_atomic_percentage")
+    ordered_splits = [s for s in splits_filter if s in present_splits]
+    ordered_elements = [c[:-suffix_len] for c in element_cols if c[:-suffix_len] in present_elems]
+    return ordered_splits, ordered_elements
+
+
 def _summarize_split_atomic_samples(
     df_samples: pd.DataFrame,
     splits_filter: list[str],
@@ -656,13 +732,7 @@ def _summarize_split_atomic_samples(
     has_recipe: bool,
 ) -> pd.DataFrame:
     """Aggregate sample-level atomic-% errors by split, group, and element."""
-    splits_list = df_samples["split"].tolist()
-    elems_list = df_samples["element"].tolist()
     sr_pairs = _resolve_subject_recipe_groups(df_samples, has_recipe)
-    use_subj = has_recipe or (sr_pairs and sr_pairs[0][0] is not None)
-    subjs_list = df_samples["subject"].tolist() if use_subj else None
-    rcps_list = df_samples["recipe"].tolist() if has_recipe else None
-
     metric_cols = (
         "source_atomic_percentage",
         "target_atomic_percentage",
@@ -672,58 +742,15 @@ def _summarize_split_atomic_samples(
         "base_abs_diff_atomic_percentage",
     )
     arrays = {col: df_samples[col].to_numpy(dtype=np.float64, copy=False) for col in metric_cols}
-
-    buckets: dict[tuple[str, str | None, str | None, str], list[int]] = {}
-    for pos, (sp, el) in enumerate(zip(splits_list, elems_list, strict=True)):
-        sv = subjs_list[pos] if subjs_list is not None else None
-        rv = rcps_list[pos] if rcps_list is not None else None
-        buckets.setdefault((sp, sv, rv, el), []).append(pos)
-
-    present_splits = set(splits_list)
-    ordered_splits = [s for s in splits_filter if s in present_splits]
-    present_elems = set(elems_list)
-    suffix_len = len("_atomic_percentage")
-    ordered_elements = [c[:-suffix_len] for c in element_cols if c[:-suffix_len] in present_elems]
-
-    summary_records: list[dict[str, Any]] = []
-    for split in ordered_splits:
-        for subj_val, rcp_val in sr_pairs:
-            for elem in ordered_elements:
-                rows = buckets.get((split, subj_val, rcp_val, elem))
-                if not rows:
-                    continue
-                idx = np.asarray(rows, dtype=np.intp)
-                src_mean, src_std = _mean_std(arrays["source_atomic_percentage"][idx], decimals=3)
-                tgt_mean, tgt_std = _mean_std(arrays["target_atomic_percentage"][idx], decimals=3)
-                pred_mean, pred_std = _mean_std(arrays["predicted_atomic_percentage"][idx], decimals=3)
-                diff_mean, diff_std = _mean_std(arrays["diff_atomic_percentage"][idx], decimals=3)
-                mae, mae_std = _mean_std(arrays["abs_diff_atomic_percentage"][idx], decimals=3)
-                base_vals = arrays["base_abs_diff_atomic_percentage"][idx]
-                base_valid = base_vals[~np.isnan(base_vals)] if np.isnan(base_vals).any() else base_vals
-                base_mae = round(float(base_valid.mean()), 3) if base_valid.size > 0 else np.nan
-                s_rec: dict[str, Any] = {"split": split}
-                if subj_val is not None:
-                    s_rec["subject"] = subj_val
-                if rcp_val is not None:
-                    s_rec["recipe"] = rcp_val
-                s_rec.update(
-                    {
-                        "element": elem,
-                        "n_samples": len(rows),
-                        "source_mean": src_mean,
-                        "source_std": src_std,
-                        "target_mean": tgt_mean,
-                        "target_std": tgt_std,
-                        "predicted_mean": pred_mean,
-                        "predicted_std": pred_std,
-                        "diff_mean": diff_mean,
-                        "diff_std": diff_std,
-                        "mae": mae,
-                        "mae_std": mae_std,
-                        "base_mae": base_mae,
-                    }
-                )
-                summary_records.append(s_rec)
+    buckets, splits_list, elems_list = _build_atomic_sample_buckets(df_samples, sr_pairs, has_recipe)
+    ordered_splits, ordered_elements = _ordered_present_keys(splits_filter, element_cols, splits_list, elems_list)
+    summary_records = [
+        _build_atomic_summary_record(key, rows, arrays)
+        for split in ordered_splits
+        for subj_val, rcp_val in sr_pairs
+        for elem in ordered_elements
+        if (rows := buckets.get(key := (split, subj_val, rcp_val, elem)))
+    ]
     return pd.DataFrame(summary_records)
 
 
@@ -916,23 +943,6 @@ def format_side_by_side_atomic_percentages(
     )
 
 
-def _resolve_allowed_comparison_tools(cfg: dict[str, Any]) -> set[str]:
-    """Resolve allowed tool names from apply_to and source/target keys."""
-    if cfg.get("allowed_tools") is not None:
-        return {str(t) for t in cfg["allowed_tools"]}
-    apply_to = str(cfg.get("apply_to", "both")).lower()
-    if apply_to not in ("both", "source", "target"):
-        raise ValueError(f"Invalid apply_to={apply_to!r}; choose one of ('both', 'source', 'target').")
-    global_defaults = GlobalConfig()
-    source_tool = str(cfg.get("source_tool", global_defaults.source_tool))
-    target_tool = str(cfg.get("target_tool", global_defaults.target_tool))
-    if apply_to == "source":
-        return {source_tool}
-    if apply_to == "target":
-        return {target_tool}
-    return {source_tool, target_tool}
-
-
 def _extract_row_denoise_records(
     row: pd.Series,
     session_info: pd.DataFrame,
@@ -1120,7 +1130,7 @@ def compare_denoised_atomic_percentages(
     """
     cfg = dict(config or {})
     global_defaults = GlobalConfig()
-    allowed_tools = _resolve_allowed_comparison_tools(cfg)
+    allowed_tools = resolve_allowed_tools(cfg, allow_override_list=True)
     df_meta = data_non_denoised.df_meta
     tool_mask = df_meta["tool"].astype(str).isin(allowed_tools)
     if not tool_mask.any():
