@@ -1,0 +1,3 @@
+{
+  "install": "set -euo pipefail; [ -x .venv/bin/python ] || uv venv --python 3.12 .venv; uv pip install --python .venv/bin/python --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match \"torch==2.9.1\"; uv pip install --python .venv/bin/python --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match -e \".[dev]\"; sed -i '/case \\$- in/,/esac/d' ~/.bashrc 2>/dev/null || true; grep -qxF '[ -n \"${DISPLAY:-}\" ] || export MPLBACKEND=\"${MPLBACKEND:-Agg}\"' ~/.bashrc 2>/dev/null || printf '\\n[ -n \"${DISPLAY:-}\" ] || export MPLBACKEND=\"${MPLBACKEND:-Agg}\"\\n' >> ~/.bashrc"
+}
