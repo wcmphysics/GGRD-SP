@@ -10,6 +10,7 @@ Implements the six diagnostic figures specified in
 6. Progressive cross-validated R^2 variance decomposition bar chart.
 """
 
+import warnings
 from typing import Any
 
 import matplotlib.dates as mdates
@@ -188,21 +189,25 @@ def _draw_spatial_date_panel(
 ) -> None:
     """Render Panel A: (X, Y) scatter colored by calendar date."""
     # Plot normal points with circles and excursion points with triangles.
-    sc_a = ax.scatter(
-        sub.loc[~exc_mask, "source_die_x"],
-        sub.loc[~exc_mask, "source_die_y"],
-        c=t_days[~exc_mask],
-        cmap="viridis",
-        marker="o",
-        s=32,
-        alpha=0.85,
-        label="Normal",
-    )
+    finite_t = t_days[np.isfinite(t_days)]
+    vmin = float(np.min(finite_t)) if finite_t.size else None
+    vmax = float(np.max(finite_t)) if finite_t.size else None
+    cbar_sc = None
+    if np.any(~exc_mask):
+        cbar_sc = ax.scatter(
+            sub.loc[~exc_mask, "source_die_x"],
+            sub.loc[~exc_mask, "source_die_y"],
+            c=t_days[~exc_mask],
+            cmap="viridis",
+            vmin=vmin,
+            vmax=vmax,
+            marker="o",
+            s=32,
+            alpha=0.85,
+            label="Normal",
+        )
     if np.any(exc_mask):
-        finite_t = t_days[np.isfinite(t_days)]
-        vmin = float(np.min(finite_t)) if finite_t.size else None
-        vmax = float(np.max(finite_t)) if finite_t.size else None
-        ax.scatter(
+        exc_sc = ax.scatter(
             sub.loc[exc_mask, "source_die_x"],
             sub.loc[exc_mask, "source_die_y"],
             c=t_days[exc_mask],
@@ -215,8 +220,11 @@ def _draw_spatial_date_panel(
             s=48,
             label="Excursion",
         )
+        if cbar_sc is None:
+            cbar_sc = exc_sc
         ax.legend(loc="best", fontsize=8)
-    fig.colorbar(sc_a, ax=ax, label="Days since start")
+    if cbar_sc is not None:
+        fig.colorbar(cbar_sc, ax=ax, label="Days since start")
     ax.set_title("A: (X, Y) by Calendar Date", fontsize=10, fontweight="bold")
     ax.set_xlabel("source_die_x (mm)")
     ax.set_ylabel("source_die_y (mm)")
@@ -297,7 +305,7 @@ def _draw_spatial_region_row(
     region: str,
     cols: dict[str, str],
     req_die: int,
-) -> None:
+) -> int | None:
     """Render one 3-panel spatial diagnostic row for a single region."""
     sub_reg = df_ratios[(df_ratios["region"] == region) & df_ratios["die"].notna()].copy()
     avail_dies = sorted(sub_reg["die"].astype(int).unique())
@@ -308,10 +316,19 @@ def _draw_spatial_region_row(
             (row_axes[2], f"{region} — C: Ratio vs. d"),
         ):
             render_spatial_placeholder(ax, ttl, f"No die rows for '{region}'")
-        return
+        return None
 
     # Select requested die (or first available) and verify coordinates exist.
-    chosen_die = req_die if req_die in avail_dies else avail_dies[0]
+    if req_die in avail_dies:
+        chosen_die = req_die
+    else:
+        chosen_die = avail_dies[0]
+        warnings.warn(
+            f"Requested die {req_die} not available for region '{region}'; "
+            f"falling back to die {chosen_die} (available: {avail_dies}).",
+            UserWarning,
+            stacklevel=2,
+        )
     sub = sub_reg[sub_reg["die"].astype(int) == chosen_die].copy()
     has_xy = (
         {"source_die_x", "source_die_y"}.issubset(sub.columns)
@@ -325,7 +342,7 @@ def _draw_spatial_region_row(
             (row_axes[2], f"{region} — C: Ratio vs. d"),
         ):
             render_spatial_placeholder(ax, ttl, "die_x / die_y coordinates\nnot available")
-        return
+        return chosen_die
 
     # Render Panels A, B, C and prepend the region label to each title.
     exc_mask = resolve_excursion_mask(sub)
@@ -342,6 +359,7 @@ def _draw_spatial_region_row(
     )
     row_axes[1].set_title(f"{region} — B: (X, Y) Normal", fontsize=10, fontweight="bold")
     row_axes[2].set_title(f"{region} — C: Ratio vs. d", fontsize=10, fontweight="bold")
+    return chosen_die
 
 
 def plot_ratio_spatial_xy(
@@ -358,15 +376,24 @@ def plot_ratio_spatial_xy(
     n_rows = len(plot_regions)
 
     fig, axes = plt.subplots(n_rows, 3, figsize=(15.0, 4.2 * n_rows), squeeze=False)
+    chosen_dies: list[int] = []
     for row_idx, region in enumerate(plot_regions):
-        _draw_spatial_region_row(fig, axes[row_idx], df_ratios, region, cols, req_die)
+        chosen = _draw_spatial_region_row(fig, axes[row_idx], df_ratios, region, cols, req_die)
+        if chosen is not None and chosen not in chosen_dies:
+            chosen_dies.append(chosen)
 
+    if len(chosen_dies) == 1:
+        die_label = f"Die {chosen_dies[0]}"
+    elif len(chosen_dies) > 1:
+        die_label = f"Dies {chosen_dies}"
+    else:
+        die_label = f"Die {req_die}"
     finish_fig(
         fig,
         cfg,
         title=cfg.get(
             "title",
-            f"Spatial (X, Y) Time-Confounding & Overlap (All Non-Anchor Regions, Die {req_die})",
+            f"Spatial (X, Y) Time-Confounding & Overlap (All Non-Anchor Regions, {die_label})",
         ),
         tight_layout_rect=(0.0, 0.0, 1.0, 0.96),
     )

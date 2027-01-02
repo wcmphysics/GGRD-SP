@@ -6,6 +6,7 @@ reuse counts (grouped by ``t7_code``), inter-tool spot offsets, excursion
 flagging, and progressive cross-validated R^2 decomposition.
 """
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -93,12 +94,9 @@ def _resolve_target_region(
     return non_anchor[0] if non_anchor else available_regions[0]
 
 
-def _safe_to_datetime(series: pd.Series) -> pd.Series:
-    """Parse timestamps robustly, handling mixed tz-aware/naive strings."""
-    try:
-        return parse_utc_timestamps(series)
-    except (ValueError, TypeError):
-        return pd.to_datetime(series, format="mixed", utc=True, errors="coerce")
+def _parse_utc_timestamp(value: Any) -> pd.Timestamp:
+    """Parse a single timestamp scalar strictly to timezone-aware UTC."""
+    return parse_utc_timestamps(pd.Series([value])).iloc[0]
 
 
 def _build_spectrum_lookups(
@@ -106,7 +104,7 @@ def _build_spectrum_lookups(
 ) -> tuple[dict[int, pd.Timestamp], dict[int, float], dict[int, float]]:
     """Build O(1) lookups by spectrum_index for time, die_x, and die_y."""
     spec_idx = df_meta["spectrum_index"].to_numpy(dtype=int)
-    times = _safe_to_datetime(df_meta["time"])
+    times = parse_utc_timestamps(df_meta["time"])
     time_map = dict(zip(spec_idx, times, strict=True))
     x_map = (
         dict(zip(spec_idx, pd.to_numeric(df_meta["die_x"], errors="coerce"), strict=True))
@@ -128,7 +126,7 @@ def _compute_t7_reuse_counts(paired: pd.DataFrame) -> pd.Series:
 
     # Use measurement_id when present, falling back per-row to timestamp.
     work = paired.copy()
-    work["time_dt"] = pd.to_datetime(work["time"])
+    work["time_dt"] = parse_utc_timestamps(work["time"])
     if "measurement_id" in work.columns:
         work["session_key"] = np.where(
             work["measurement_id"].notna(),
@@ -242,8 +240,8 @@ def _resolve_target_timestamp(
 ) -> pd.Timestamp:
     """Resolve paired target measurement timestamp from row or lookup map."""
     if "target_time" in columns and pd.notna(row.target_time):
-        return pd.to_datetime(row.target_time)
-    return pd.to_datetime(time_map.get(tgt_idx, pd.NaT))
+        return _parse_utc_timestamp(row.target_time)
+    return _parse_utc_timestamp(time_map.get(tgt_idx, pd.NaT))
 
 
 def _attach_double_ratios(
@@ -323,8 +321,8 @@ def _flag_excursion_rows(
     if excursion_window is not None:
         if not isinstance(excursion_window, (list, tuple)) or len(excursion_window) != 2:
             raise ValueError(f"excursion_window must be a 2-element [start, end] pair, got {excursion_window!r}.")
-        t_start = pd.to_datetime(excursion_window[0])
-        t_end = pd.to_datetime(excursion_window[1])
+        t_start = _parse_utc_timestamp(excursion_window[0])
+        t_end = _parse_utc_timestamp(excursion_window[1])
         return (df_out["time"] >= t_start) & (df_out["time"] <= t_end)
 
     # Auto-detect excursion sessions using MAD on target log double ratio.
@@ -418,7 +416,7 @@ def _compute_paired_row_metrics(
     src_area, tgt_area = pair_areas
 
     # Resolve source/target timestamps and signed inter-tool lag in hours.
-    src_time = pd.to_datetime(row.time)
+    src_time = _parse_utc_timestamp(row.time)
     tgt_time = _resolve_target_timestamp(row, columns, tgt_idx, time_map)
     signed_dt_h = (
         float((tgt_time - src_time).total_seconds() / 3600.0) if pd.notna(tgt_time) and pd.notna(src_time) else np.nan
@@ -523,7 +521,7 @@ def _extract_unique_shots(df_meta: pd.DataFrame) -> pd.DataFrame:
     """Extract one row per physical (measurement, die) shot across tools."""
     # Normalize timestamps, coordinates, and shot identifiers across tools.
     work = df_meta.copy()
-    work["time_dt"] = _safe_to_datetime(work["time"])
+    work["time_dt"] = parse_utc_timestamps(work["time"])
     work["die_x_num"] = pd.to_numeric(work["die_x"], errors="coerce")
     work["die_y_num"] = pd.to_numeric(work["die_y"], errors="coerce")
     tool_s = work["tool"].astype(str) if "tool" in work.columns else "unknown"
@@ -591,7 +589,7 @@ def _compute_die_center_distances(shots: pd.DataFrame) -> dict[Any, float]:
 def _build_shot_key_by_spectrum(df_meta: pd.DataFrame) -> dict[int, tuple[Any, Any]]:
     """Map spectrum_index to (shot_key, die) matching _extract_unique_shots."""
     work = df_meta.copy()
-    time_s = _safe_to_datetime(work["time"]).astype(str)
+    time_s = parse_utc_timestamps(work["time"]).astype(str)
     tool_s = work["tool"].astype(str) if "tool" in work.columns else "unknown"
     if "measurement_id" in work.columns:
         keys = np.where(
@@ -809,74 +807,125 @@ def compute_spot_distance_spread_summary(
     return _compute_spread_bin_rows(dist_all, log_all, ratio_all, subsets, edges, n_bootstrap, rng)
 
 
-def _build_bspline_basis(values_1d: np.ndarray, n_knots: int, degree: int = 3) -> np.ndarray:
-    """Build B-spline basis (no bias) matching sklearn SplineTransformer."""
-    lo = float(np.min(values_1d))
-    hi = float(np.max(values_1d))
+def _fit_transform_bspline_basis(
+    train_vals: np.ndarray,
+    val_vals: np.ndarray,
+    n_knots: int,
+    degree: int = 3,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fit B-spline knots strictly on train_vals and transform both folds."""
+    lo = float(np.min(train_vals))
+    hi = float(np.max(train_vals))
     if hi <= lo:
-        return np.zeros((len(values_1d), 1), dtype=np.float64)
+        return (
+            np.zeros((len(train_vals), 1), dtype=np.float64),
+            np.zeros((len(val_vals), 1), dtype=np.float64),
+        )
     base_knots = np.linspace(lo, hi, n_knots)
     step = float(base_knots[1] - base_knots[0])
     left = base_knots[0] - step * np.arange(degree, 0, -1)
     right = base_knots[-1] + step * np.arange(1, degree + 1)
     knots = np.concatenate([left, base_knots, right])
-    design = BSpline.design_matrix(values_1d, knots, degree).toarray()
-    # Drop trailing basis column to match SplineTransformer(include_bias=False).
-    return design[:, :-1]
+    # Clip validation coordinates to training domain to avoid spline extrapolation errors.
+    tr_design = BSpline.design_matrix(train_vals, knots, degree).toarray()[:, :-1]
+    va_design = BSpline.design_matrix(np.clip(val_vals, lo, hi), knots, degree).toarray()[:, :-1]
+    return tr_design, va_design
 
 
-def _build_time_features(df_sub: pd.DataFrame) -> np.ndarray:
-    """Build smooth calendar-time spline features (or linear fallback)."""
-    t_dt = _safe_to_datetime(df_sub["time"])
-    valid_dt = t_dt.dropna()
-    if valid_dt.empty:
-        return np.empty((len(df_sub), 0), dtype=np.float64)
-    t_days = (t_dt - valid_dt.min()).dt.total_seconds().to_numpy(dtype=np.float64) / 86400.0
-    finite = t_days[np.isfinite(t_days)]
-    t_rel = np.where(np.isfinite(t_days), t_days, float(np.median(finite)))
-    n_unique = len(np.unique(finite))
+def _fit_transform_time_features(
+    time_dt: pd.Series,
+    train_idx: np.ndarray,
+    val_idx: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fit calendar-time anchor, median, and spline knots strictly on train fold."""
+    t_train = time_dt.iloc[train_idx]
+    t_val = time_dt.iloc[val_idx]
+    valid_train = t_train.dropna()
+    if valid_train.empty:
+        return (
+            np.empty((len(train_idx), 0), dtype=np.float64),
+            np.empty((len(val_idx), 0), dtype=np.float64),
+        )
+    origin = valid_train.min()
+    tr_days = (t_train - origin).dt.total_seconds().to_numpy(dtype=np.float64) / 86400.0
+    va_days = (t_val - origin).dt.total_seconds().to_numpy(dtype=np.float64) / 86400.0
+    finite_tr = tr_days[np.isfinite(tr_days)]
+    med = float(np.median(finite_tr))
+    tr_rel = np.where(np.isfinite(tr_days), tr_days, med)
+    va_rel = np.where(np.isfinite(va_days), va_days, med)
+    n_unique = len(np.unique(finite_tr))
     if n_unique >= 4:
         n_knots = min(6, max(3, n_unique // 3 + 1))
-        return _build_bspline_basis(t_rel, n_knots=n_knots, degree=3)
-    return t_rel.reshape(-1, 1)
+        return _fit_transform_bspline_basis(tr_rel, va_rel, n_knots=n_knots, degree=3)
+    return tr_rel.reshape(-1, 1), va_rel.reshape(-1, 1)
 
 
-def _build_numeric_block(df_sub: pd.DataFrame, cols: list[str]) -> np.ndarray:
-    """Extract finite numeric block, dropping missing or constant columns."""
-    blocks: list[np.ndarray] = []
+def _fit_transform_numeric_block(
+    df_sub: pd.DataFrame,
+    cols: list[str],
+    train_idx: np.ndarray,
+    val_idx: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fit median imputation and constant-column filtering strictly on train fold."""
+    tr_blocks: list[np.ndarray] = []
+    va_blocks: list[np.ndarray] = []
     for col in cols:
         if col not in df_sub.columns:
             continue
         arr = pd.to_numeric(df_sub[col], errors="coerce").to_numpy(dtype=np.float64)
-        finite = arr[np.isfinite(arr)]
-        if finite.size == 0 or np.nanstd(finite) <= 1e-12:
+        tr_arr = arr[train_idx]
+        va_arr = arr[val_idx]
+        finite_tr = tr_arr[np.isfinite(tr_arr)]
+        if finite_tr.size == 0 or np.nanstd(finite_tr) <= 1e-12:
             continue
-        filled = np.where(np.isfinite(arr), arr, float(np.median(finite)))
-        blocks.append(filled.reshape(-1, 1))
-    return np.hstack(blocks) if blocks else np.empty((len(df_sub), 0), dtype=np.float64)
+        med = float(np.median(finite_tr))
+        tr_blocks.append(np.where(np.isfinite(tr_arr), tr_arr, med).reshape(-1, 1))
+        va_blocks.append(np.where(np.isfinite(va_arr), va_arr, med).reshape(-1, 1))
+    if not tr_blocks:
+        return (
+            np.empty((len(train_idx), 0), dtype=np.float64),
+            np.empty((len(val_idx), 0), dtype=np.float64),
+        )
+    return np.hstack(tr_blocks), np.hstack(va_blocks)
 
 
-def _build_one_hot_block(df_sub: pd.DataFrame, col: str) -> np.ndarray:
-    """One-hot encode a categorical column if it has at least 2 categories."""
+def _fit_transform_one_hot_block(
+    df_sub: pd.DataFrame,
+    col: str,
+    train_idx: np.ndarray,
+    val_idx: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fit one-hot categories strictly on train fold (unseen val -> all zeros)."""
     if col not in df_sub.columns:
-        return np.empty((len(df_sub), 0), dtype=np.float64)
-    valid_vals = df_sub[col].dropna()
-    if valid_vals.nunique() < 2:
-        return np.empty((len(df_sub), 0), dtype=np.float64)
-    dummies = pd.get_dummies(df_sub[col].astype(str), drop_first=True, dtype=float)
-    return dummies.to_numpy(dtype=np.float64)
+        return (
+            np.empty((len(train_idx), 0), dtype=np.float64),
+            np.empty((len(val_idx), 0), dtype=np.float64),
+        )
+    tr_series = df_sub[col].iloc[train_idx]
+    categories = sorted(tr_series.dropna().astype(str).unique())
+    if len(categories) < 2:
+        return (
+            np.empty((len(train_idx), 0), dtype=np.float64),
+            np.empty((len(val_idx), 0), dtype=np.float64),
+        )
+    kept_cats = categories[1:]
+    tr_vals = tr_series.astype(str).to_numpy()
+    va_vals = df_sub[col].iloc[val_idx].astype(str).to_numpy()
+    tr_enc = np.column_stack([(tr_vals == cat).astype(np.float64) for cat in kept_cats])
+    va_enc = np.column_stack([(va_vals == cat).astype(np.float64) for cat in kept_cats])
+    return tr_enc, va_enc
 
 
-def _build_source_ratio_block(
+def _prepare_source_ratio_frame(
     df_all: pd.DataFrame,
     df_sub: pd.DataFrame,
     target_region: str,
     metric: str,
-) -> np.ndarray:
-    """Build pivoted source anchor-normalized intensities of other regions."""
+) -> tuple[pd.DataFrame, list[str]]:
+    """Pivot per-shot source anchor-normalized intensities of other regions."""
     src_col = f"source_anchor_normalized_{metric}"
     if src_col not in df_all.columns:
-        return np.empty((len(df_sub), 0), dtype=np.float64)
+        return df_sub.iloc[:, 0:0], []
     key_cols = (
         ["measurement_id", "die"]
         if "measurement_id" in df_all.columns and df_all["measurement_id"].notna().all()
@@ -885,11 +934,11 @@ def _build_source_ratio_block(
     anchor_reg = str(df_all["anchor_region"].iloc[0]) if "anchor_region" in df_all.columns else ""
     other = df_all[(df_all["region"] != target_region) & (df_all["region"] != anchor_reg)]
     if other.empty:
-        return np.empty((len(df_sub), 0), dtype=np.float64)
+        return df_sub.iloc[:, 0:0], []
     pivoted = other.pivot_table(index=key_cols, columns="region", values=src_col, aggfunc="mean").reset_index()
     merged = df_sub[key_cols].merge(pivoted, on=key_cols, how="left")
     ratio_cols = [c for c in merged.columns if c not in key_cols]
-    return _build_numeric_block(merged, ratio_cols)
+    return merged, ratio_cols
 
 
 def _fit_predict_scaled_ridge(
@@ -913,115 +962,138 @@ def _fit_predict_scaled_ridge(
     return z_val @ weights + y_mean
 
 
-def _kfold_indices(n_samples: int, n_splits: int, seed: int = 42) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Generate deterministic shuffled K-fold (train_idx, val_idx) splits."""
-    rng = np.random.default_rng(seed)
-    perm = rng.permutation(n_samples)
-    folds = np.array_split(perm, n_splits)
+def _resolve_session_groups(df_sub: pd.DataFrame) -> np.ndarray:
+    """Build session group keys (measurement_id with timestamp fallback)."""
+    if "measurement_id" in df_sub.columns and df_sub["measurement_id"].notna().all():
+        return df_sub["measurement_id"].astype(str).to_numpy()
+    if "time" in df_sub.columns:
+        t_dt = parse_utc_timestamps(df_sub["time"])
+        fallback = np.where(t_dt.notna(), t_dt.astype(str), df_sub.index.astype(str))
+        if "measurement_id" in df_sub.columns:
+            return np.where(df_sub["measurement_id"].notna(), df_sub["measurement_id"].astype(str), fallback)
+        return fallback
+    return np.arange(len(df_sub)).astype(str)
+
+
+def _group_kfold_indices(
+    groups: np.ndarray,
+    max_splits: int,
+    seed: int = 42,
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Generate deterministic session-grouped K-fold (train_idx, val_idx) splits."""
+    unique_groups = np.unique(groups)
+    if len(unique_groups) < 2:
+        return []
+    n_splits = max(2, min(max_splits, len(unique_groups)))
+    perm_groups = np.random.default_rng(seed).permutation(unique_groups)
+    group_folds = np.array_split(perm_groups, n_splits)
     splits: list[tuple[np.ndarray, np.ndarray]] = []
     for k in range(n_splits):
-        val_idx = folds[k]
-        train_idx = np.concatenate([folds[j] for j in range(n_splits) if j != k])
-        splits.append((train_idx, val_idx))
+        val_mask = np.isin(groups, group_folds[k])
+        splits.append((np.flatnonzero(~val_mask), np.flatnonzero(val_mask)))
     return splits
 
 
-def _cv_ridge_r2(
-    features: np.ndarray,
-    target: np.ndarray,
-    alpha: float,
-    max_splits: int,
-) -> float:
-    """Evaluate K-fold cross-validated R^2 with scaled Ridge regression."""
-    n_samples = len(target)
-    if features.shape[1] == 0 or n_samples < 4 or np.std(target) <= 1e-12:
-        return 0.0
-    n_splits = max(2, min(max_splits, n_samples // 2))
-    preds = np.empty(n_samples, dtype=np.float64)
-    for train_idx, val_idx in _kfold_indices(n_samples, n_splits, seed=42):
-        preds[val_idx] = _fit_predict_scaled_ridge(features[train_idx], target[train_idx], features[val_idx], alpha)
-    ss_res = float(np.sum((target - preds) ** 2))
-    ss_tot = float(np.sum((target - np.mean(target)) ** 2))
-    if ss_tot <= 1e-12:
-        return 0.0
-    return float(1.0 - ss_res / ss_tot)
+_FoldBuilder = Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]
 
 
-def _concat_feature_blocks(blocks: list[np.ndarray]) -> np.ndarray:
-    """Horizontally stack non-empty 2D feature arrays."""
-    non_empty = [b for b in blocks if b.shape[1] > 0]
+def _concat_feature_pair(blocks: list[tuple[np.ndarray, np.ndarray]]) -> tuple[np.ndarray, np.ndarray]:
+    """Horizontally stack non-empty (train, val) 2D feature block pairs."""
+    non_empty = [(tr, va) for tr, va in blocks if tr.shape[1] > 0]
     if not non_empty:
-        return np.empty((0, 0), dtype=np.float64)
-    return np.hstack(non_empty)
+        return (
+            np.empty((0, 0), dtype=np.float64),
+            np.empty((0, 0), dtype=np.float64),
+        )
+    return (
+        np.hstack([tr for tr, _ in non_empty]),
+        np.hstack([va for _, va in non_empty]),
+    )
 
 
-def _build_variance_step_specs(
+def _build_variance_step_builders(
     df_ratios: pd.DataFrame,
     df_sub: pd.DataFrame,
     target_region: str,
     metric_prefix: str,
-) -> list[tuple[str, np.ndarray]]:
-    """Build the 6 ordered cumulative feature blocks for R^2 decomposition."""
-    # Combine calendar time, reuse metadata, spatial offsets, and ratios.
+) -> list[tuple[str, _FoldBuilder]]:
+    """Build the 6 leak-free per-fold feature builders for R^2 decomposition."""
+    time_dt = (
+        parse_utc_timestamps(df_sub["time"]) if "time" in df_sub.columns else pd.Series(pd.NaT, index=df_sub.index)
+    )
+    ratio_frame, ratio_cols = _prepare_source_ratio_frame(df_ratios, df_sub, target_region, metric_prefix)
+    spatial_cols = ["source_die_x", "source_die_y", "delta_die_x", "delta_die_y", "inter_tool_spot_distance"]
     return [
-        ("smooth(time)", _build_time_features(df_sub)),
+        ("smooth(time)", lambda tr, va: _fit_transform_time_features(time_dt, tr, va)),
         (
             "+ t7_code & reuse",
-            _concat_feature_blocks(
+            lambda tr, va: _concat_feature_pair(
                 [
-                    _build_one_hot_block(df_sub, "t7_code"),
-                    _build_numeric_block(df_sub, ["t7_reuse_count"]),
+                    _fit_transform_one_hot_block(df_sub, "t7_code", tr, va),
+                    _fit_transform_numeric_block(df_sub, ["t7_reuse_count"], tr, va),
                 ]
             ),
         ),
-        ("+ die", _build_one_hot_block(df_sub, "die")),
-        (
-            "+ signed Δt",
-            _build_numeric_block(df_sub, ["signed_time_diff_hours"]),
-        ),
-        (
-            "+ (X, Y) & offset",
-            _build_numeric_block(
-                df_sub,
-                [
-                    "source_die_x",
-                    "source_die_y",
-                    "delta_die_x",
-                    "delta_die_y",
-                    "inter_tool_spot_distance",
-                ],
-            ),
-        ),
-        (
-            "+ source ratios",
-            _build_source_ratio_block(df_ratios, df_sub, target_region, metric_prefix),
-        ),
+        ("+ die", lambda tr, va: _fit_transform_one_hot_block(df_sub, "die", tr, va)),
+        ("+ signed Δt", lambda tr, va: _fit_transform_numeric_block(df_sub, ["signed_time_diff_hours"], tr, va)),
+        ("+ (X, Y) & offset", lambda tr, va: _fit_transform_numeric_block(df_sub, spatial_cols, tr, va)),
+        ("+ source ratios", lambda tr, va: _fit_transform_numeric_block(ratio_frame, ratio_cols, tr, va)),
     ]
 
 
-def _evaluate_cumulative_r2_steps(
-    step_specs: list[tuple[str, np.ndarray]],
+def _score_cumulative_grouped_cv(
+    active_builders: list[_FoldBuilder],
     y: np.ndarray,
+    folds: list[tuple[np.ndarray, np.ndarray]],
     alpha: float,
-    n_splits: int,
+) -> tuple[bool, int, float]:
+    """Fit all active builders strictly inside each training fold and score OOF R^2."""
+    if not folds or len(y) < 4 or np.std(y) <= 1e-12:
+        return False, 0, float("nan")
+    ss_tot = float(np.sum((y - np.mean(y)) ** 2))
+    if ss_tot <= 1e-12:
+        return False, 0, float("nan")
+    preds = np.empty(len(y), dtype=np.float64)
+    step_active = False
+    max_features = 0
+    for train_idx, val_idx in folds:
+        pairs = [builder(train_idx, val_idx) for builder in active_builders]
+        step_active = step_active or pairs[-1][0].shape[1] > 0
+        x_tr, x_va = _concat_feature_pair(pairs)
+        if x_tr.shape[1] == 0:
+            preds[val_idx] = float(np.mean(y[train_idx]))
+        else:
+            max_features = max(max_features, int(x_tr.shape[1]))
+            preds[val_idx] = _fit_predict_scaled_ridge(x_tr, y[train_idx], x_va, alpha)
+    if not step_active:
+        return False, max_features, float("nan")
+    ss_res = float(np.sum((y - preds) ** 2))
+    return True, max_features, float(1.0 - ss_res / ss_tot)
+
+
+def _evaluate_cumulative_r2_steps(
+    step_builders: list[tuple[str, _FoldBuilder]],
+    y: np.ndarray,
+    folds: list[tuple[np.ndarray, np.ndarray]],
+    alpha: float,
 ) -> pd.DataFrame:
-    """Evaluate cumulative cross-validated R^2 and delta_r2 across steps."""
-    accumulated: list[np.ndarray] = []
-    prev_r2 = 0.0
+    """Evaluate leak-free cumulative session-grouped CV R^2 across steps."""
+    accumulated: list[_FoldBuilder] = []
+    prev_r2 = float("nan")
+    prev_n_feat = 0
     rows: list[dict[str, Any]] = []
-    for idx, (label, block) in enumerate(step_specs, start=1):
-        is_active = block.ndim == 2 and block.shape[1] > 0
+    for idx, (label, builder) in enumerate(step_builders, start=1):
+        accumulated.append(builder)
+        is_active, n_feat, r2_val = _score_cumulative_grouped_cv(accumulated, y, folds, alpha)
         if is_active:
-            accumulated.append(block)
-            x_mat = np.hstack(accumulated)
-            r2_val = _cv_ridge_r2(x_mat, y, alpha=alpha, max_splits=n_splits)
-            n_feat = int(x_mat.shape[1])
-            delta_r2 = r2_val - prev_r2
-            prev_r2 = r2_val
+            baseline = prev_r2 if np.isfinite(prev_r2) else 0.0
+            delta_r2 = r2_val - baseline if np.isfinite(r2_val) else float("nan")
+            prev_r2 = r2_val if np.isfinite(r2_val) else prev_r2
+            prev_n_feat = n_feat
         else:
             r2_val = prev_r2
-            delta_r2 = 0.0
-            n_feat = int(sum(b.shape[1] for b in accumulated))
+            delta_r2 = 0.0 if np.isfinite(prev_r2) else float("nan")
+            n_feat = prev_n_feat
         rows.append(
             {
                 "step_index": idx,
@@ -1055,7 +1127,7 @@ def compute_ratio_variance_decomposition(
     pd.DataFrame
         Progressive variance-explained table with columns ``step_index``,
         ``step_label``, ``r2_score``, ``delta_r2``, ``n_features``,
-        ``n_samples``, and ``active``.
+        ``n_samples``, and ``active``. Degenerate CV splits return ``NaN``.
     """
     if df_ratios.empty:
         return pd.DataFrame()
@@ -1079,7 +1151,8 @@ def compute_ratio_variance_decomposition(
     if df_sub.empty:
         return pd.DataFrame()
     y = df_sub[target_col].to_numpy(dtype=np.float64)
+    folds = _group_kfold_indices(_resolve_session_groups(df_sub), max_splits=n_splits, seed=42)
 
-    # Assemble cumulative feature blocks and score cross-validated R^2.
-    step_specs = _build_variance_step_specs(df_ratios, df_sub, target_region, metric_prefix)
-    return _evaluate_cumulative_r2_steps(step_specs, y, alpha, n_splits)
+    # Fit transforms strictly inside each training fold and score grouped CV R^2.
+    step_builders = _build_variance_step_builders(df_ratios, df_sub, target_region, metric_prefix)
+    return _evaluate_cumulative_r2_steps(step_builders, y, folds, alpha)

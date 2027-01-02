@@ -603,23 +603,77 @@ class TestSpotOverlapMetrics(unittest.TestCase):
 
     def test_bspline_ridge_parity_against_normal_equations(self) -> None:
         """SciPy BSpline + SVD Ridge matches exact closed-form Ridge to < 1e-12."""
-        from diagnostics.intensity_ratio import _build_bspline_basis, _fit_predict_scaled_ridge
+        from diagnostics.intensity_ratio import _fit_predict_scaled_ridge, _fit_transform_bspline_basis
 
         rng = np.random.default_rng(7)
         x = np.linspace(0.0, 10.0, 40)
         y = np.sin(x) + 0.1 * rng.standard_normal(40)
-        basis = _build_bspline_basis(x, n_knots=5, degree=3)
         tr, te = np.arange(0, 30), np.arange(30, 40)
-        pred_svd = _fit_predict_scaled_ridge(basis[tr], y[tr], basis[te], alpha=1.5)
-        mu = basis[tr].mean(axis=0)
-        sd = basis[tr].std(axis=0)
+        x_tr_b, x_te_b = _fit_transform_bspline_basis(x[tr], x[te], n_knots=5, degree=3)
+        pred_svd = _fit_predict_scaled_ridge(x_tr_b, y[tr], x_te_b, alpha=1.5)
+        mu = x_tr_b.mean(axis=0)
+        sd = x_tr_b.std(axis=0)
         keep = sd > 0.0
-        x_tr = (basis[tr][:, keep] - mu[keep]) / sd[keep]
-        x_te = (basis[te][:, keep] - mu[keep]) / sd[keep]
+        x_tr = (x_tr_b[:, keep] - mu[keep]) / sd[keep]
+        x_te = (x_te_b[:, keep] - mu[keep]) / sd[keep]
         y_mu = y[tr].mean()
         weights = np.linalg.solve(x_tr.T @ x_tr + 1.5 * np.eye(x_tr.shape[1]), x_tr.T @ (y[tr] - y_mu))
         pred_ref = x_te @ weights + y_mu
         np.testing.assert_allclose(pred_svd, pred_ref, rtol=1e-12, atol=1e-12)
+
+    def test_variance_decomposition_groups_sessions_and_degenerate_returns_nan(self) -> None:
+        """Grouped CV isolates sessions across folds and returns NaN on degenerate inputs (D1)."""
+        from diagnostics.intensity_ratio import _group_kfold_indices, _resolve_session_groups
+
+        ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
+        df_ratios = compute_paired_intensity_ratios(
+            SpectralDataBundle(ary_i, ary_e, df_meta),
+            config={"source_tool": "K4"},
+        )
+        df_sub = df_ratios[df_ratios["region"] == "C1s"].copy()
+        groups = _resolve_session_groups(df_sub)
+        folds = _group_kfold_indices(groups, max_splits=5, seed=42)
+        self.assertGreaterEqual(len(folds), 2)
+        for tr_idx, va_idx in folds:
+            self.assertTrue(set(groups[tr_idx]).isdisjoint(set(groups[va_idx])))
+
+        # Single session cannot form grouped folds and yields NaN rather than 0.0.
+        one_sess = df_sub[df_sub["measurement_id"] == df_sub["measurement_id"].iloc[0]].copy()
+        r2_one = compute_ratio_variance_decomposition(one_sess, config={"target_region": "C1s"})
+        self.assertTrue(r2_one["r2_score"].isna().all())
+
+        # Constant target across multiple sessions also yields NaN rather than 0.0.
+        const_df = df_sub.copy()
+        const_df["log_peak_double_ratio"] = 0.0
+        r2_const = compute_ratio_variance_decomposition(const_df, config={"target_region": "C1s"})
+        self.assertTrue(r2_const["r2_score"].isna().all())
+
+    def test_intensity_ratio_handles_mixed_tz_timestamps(self) -> None:
+        """Mixed UTC Z, offset, and naive timestamps parse cleanly in D2."""
+        ary_i, ary_e, df_meta = _build_synthetic_paired_dataset()
+        df_mixed = df_meta.copy()
+        df_mixed["time"] = df_mixed["time"].astype(str)
+        df_mixed["target_time"] = df_mixed["target_time"].astype(str)
+        mask_src = df_mixed["target_spectrum_index"].notna()
+        src_pos = np.flatnonzero(mask_src.to_numpy())
+        for k, pos in enumerate(src_pos):
+            base = pd.Timestamp(df_meta.iloc[pos]["time"])
+            if k % 3 == 0:
+                df_mixed.iat[pos, df_mixed.columns.get_loc("time")] = base.strftime("%Y-%m-%dT%H:%M:%SZ")
+                df_mixed.iat[pos, df_mixed.columns.get_loc("target_time")] = (base + pd.Timedelta(hours=2)).strftime(
+                    "%Y-%m-%dT%H:%M:%S+02:00"
+                )
+            elif k % 3 == 1:
+                df_mixed.iat[pos, df_mixed.columns.get_loc("time")] = base.strftime("%Y-%m-%d %H:%M:%S")
+                df_mixed.iat[pos, df_mixed.columns.get_loc("target_time")] = (base + pd.Timedelta(hours=1)).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
+                )
+        df_ratios = compute_paired_intensity_ratios(
+            SpectralDataBundle(ary_i, ary_e, df_mixed),
+            config={"source_tool": "K4", "excursion_window": ["2026-01-10T00:00:00Z", "2026-01-20"]},
+        )
+        self.assertGreater(len(df_ratios), 0)
+        self.assertTrue(np.all(np.isfinite(df_ratios["signed_time_diff_hours"].to_numpy(dtype=np.float64))))
 
 
 if __name__ == "__main__":

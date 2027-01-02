@@ -439,12 +439,13 @@ def plot_denoise_spectrum_comparison(
             grid_alpha=0.5,
         )
 
-    fig.suptitle(
-        f"Non-Denoised vs. Denoised Spectra | {meas_id} (Die {die})",
-        fontsize=13,
-        fontweight="bold",
+    top = max(0.5, 1.0 - 0.55 / max(float(fig.get_size_inches()[1]), 1.0))
+    finish_fig(
+        fig,
+        cfg,
+        title=cfg.get("title", f"Non-Denoised vs. Denoised Spectra | {meas_id} (Die {die})"),
+        tight_layout_rect=(0.0, 0.0, 1.0, top),
     )
-    finish_fig(fig, cfg)
     return fig, axes
 
 

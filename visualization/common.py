@@ -130,12 +130,9 @@ def finalize_plot(
     fig: plt.Figure | None = None,
     **kwargs: Any,
 ) -> None:
-    """Apply standard plot styling, labels, inverted x-axis, and display."""
+    """Apply standard plot styling and labels (config overrides kwargs defaults)."""
     raw_cfg = config or {}
     cfg = {**kwargs, **raw_cfg}
-    for key in ("title", "xlabel", "ylabel"):
-        if kwargs.get(key):
-            cfg[key] = kwargs[key]
     _apply_axis_formatting(ax, cfg)
     if fig is not None:
         fig.tight_layout()

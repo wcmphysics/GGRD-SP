@@ -463,11 +463,12 @@ def plot_second_stage_atomic_comparison(
         xlabel="Absolute Error |Predicted − Target| (at. %)",
         reference_percentile=float(cfg.get("reference_percentile", 90.0)),
     )
-    fig.suptitle(
-        cfg.get("title", "1st vs 2nd Model — Atomic Percentage Error Change"),
-        fontsize=12,
+    finish_fig(
+        fig,
+        cfg,
+        title=cfg.get("title", "1st vs 2nd Model — Atomic Percentage Error Change"),
+        tight_layout_rect=(0.0, 0.0, 1.0, 0.94),
     )
-    finish_fig(fig, cfg, tight_layout_rect=(0.0, 0.0, 1.0, 0.94))
     return fig, (ax_bar, ax_ecdf)
 
 
@@ -514,11 +515,12 @@ def plot_second_stage_chebyshev_comparison(
         xlabel="Chebyshev Error (% of Target Max)",
         reference_percentile=float(cfg.get("reference_percentile", 90.0)),
     )
-    fig.suptitle(
-        cfg.get("title", "1st vs 2nd Model — Chebyshev Error Change"),
-        fontsize=12,
+    finish_fig(
+        fig,
+        cfg,
+        title=cfg.get("title", "1st vs 2nd Model — Chebyshev Error Change"),
+        tight_layout_rect=(0.0, 0.0, 1.0, 0.94),
     )
-    finish_fig(fig, cfg, tight_layout_rect=(0.0, 0.0, 1.0, 0.94))
     return fig, (ax_bar, ax_ecdf)
 
 
@@ -741,15 +743,16 @@ def plot_second_stage_spectrum_comparison(
                 invert_x=bool(cfg.get("invert_x", True)),
             )
         split_tag = f"[{cfg['split']}] " if cfg.get("split") else ""
-        fig.suptitle(
-            cfg.get(
-                "title",
-                f"1st vs 2nd Model — Raw Spectrum & Error | {split_tag}Die {die}\nSource: {meas_id} -> Target: {tgt_m}",
-            ),
-            fontsize=11.5,
-        )
         top = max(0.5, 1.0 - 0.78 / max(float(fig.get_size_inches()[1]), 1.0))
-        finish_fig(fig, cfg, tight_layout_rect=(0.0, 0.0, 1.0, top))
+        default_title = (
+            f"1st vs 2nd Model — Raw Spectrum & Error | {split_tag}Die {die}\nSource: {meas_id} -> Target: {tgt_m}"
+        )
+        finish_fig(
+            fig,
+            cfg,
+            title=cfg.get("title", default_title),
+            tight_layout_rect=(0.0, 0.0, 1.0, top),
+        )
     except Exception:
         plt.close(fig)
         raise

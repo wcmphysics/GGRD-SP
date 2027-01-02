@@ -522,24 +522,27 @@ class TestVisualizationDispatcher(unittest.TestCase):
             ),
             df_atomic_percentage_samples_2nd=pd.DataFrame({"Al": [50.0], "O": [50.0]}),
         )
-        cfg = {
-            "show_plots": True,
-            "output_directory": "out_test",
-            "session_splits": splits_1st,
-            "session_splits_2nd": splits_2nd,
-            "plots": {
-                k: k
-                in {
-                    "training_history",
-                    "prediction_comparison",
-                    "regional_spectrum_distribution",
-                    "atomic_percentage_distributions",
-                    "atomic_percentage_mae",
-                }
-                for k in DEFAULT_PLOT_TOGGLES
-            },
-        }
-        rendered = dispatch_visualizations(pipeline_data, config=cfg)
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = {
+                "show_plots": True,
+                "output_directory": tmpdir,
+                "session_splits": splits_1st,
+                "session_splits_2nd": splits_2nd,
+                "plots": {
+                    k: k
+                    in {
+                        "training_history",
+                        "prediction_comparison",
+                        "regional_spectrum_distribution",
+                        "atomic_percentage_distributions",
+                        "atomic_percentage_mae",
+                    }
+                    for k in DEFAULT_PLOT_TOGGLES
+                },
+            }
+            rendered = dispatch_visualizations(pipeline_data, config=cfg)
 
         for base_key in (
             "training_history",
@@ -573,32 +576,35 @@ class TestVisualizationDispatcher(unittest.TestCase):
         mock_atom_mae: unittest.mock.MagicMock,
     ) -> None:
         """Verify atomic_percentage.splits filters both 1st and 2nd models."""
+        import tempfile
+
         data = replace(
             self.pipeline_data,
             df_atomic_percentage_samples_2nd=pd.DataFrame({"Al": [50.0], "O": [50.0]}),
         )
-        cfg = {
-            "show_plots": True,
-            "output_directory": "out_test",
-            "atomic_percentage": {"splits": ["train", "test"]},
-            "plots": {
-                k: k in {"atomic_percentage_distributions", "atomic_percentage_mae"} for k in DEFAULT_PLOT_TOGGLES
-            },
-        }
-        dispatch_visualizations(data, config=cfg)
-        self.assertEqual(mock_atom_dist.call_count, 2)
-        self.assertEqual(mock_atom_mae.call_count, 2)
-        for call in mock_atom_dist.call_args_list + mock_atom_mae.call_args_list:
-            self.assertEqual(call.kwargs["plot_config"]["splits"], ["train", "test"])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = {
+                "show_plots": True,
+                "output_directory": tmpdir,
+                "atomic_percentage": {"splits": ["train", "test"]},
+                "plots": {
+                    k: k in {"atomic_percentage_distributions", "atomic_percentage_mae"} for k in DEFAULT_PLOT_TOGGLES
+                },
+            }
+            dispatch_visualizations(data, config=cfg)
+            self.assertEqual(mock_atom_dist.call_count, 2)
+            self.assertEqual(mock_atom_mae.call_count, 2)
+            for call in mock_atom_dist.call_args_list + mock_atom_mae.call_args_list:
+                self.assertEqual(call.kwargs["plot_config"]["splits"], ["train", "test"])
 
-        mock_atom_dist.reset_mock()
-        mock_atom_mae.reset_mock()
-        dispatch_visualizations(data, config={**cfg, "atomic_percentage": {"splits": None}})
-        for call in mock_atom_dist.call_args_list + mock_atom_mae.call_args_list:
-            self.assertNotIn("splits", call.kwargs["plot_config"])
+            mock_atom_dist.reset_mock()
+            mock_atom_mae.reset_mock()
+            dispatch_visualizations(data, config={**cfg, "atomic_percentage": {"splits": None}})
+            for call in mock_atom_dist.call_args_list + mock_atom_mae.call_args_list:
+                self.assertNotIn("splits", call.kwargs["plot_config"])
 
-    def test_denoise_plots_save_exactly_once(self) -> None:
-        """Verify denoise comparison and MAE plots call savefig only once."""
+    def test_denoise_plot_builders_do_not_call_savefig_directly(self) -> None:
+        """Verify denoise comparison and MAE renderers never call savefig directly."""
         import tempfile
         from pathlib import Path
 
@@ -922,6 +928,112 @@ class TestVisualizationDispatcher(unittest.TestCase):
         )
         self.assertEqual(override_a["seed"], 99)
         self.assertEqual(override_a["example"]["measurement_id"], override_b["example"]["measurement_id"])
+
+    def test_dispatcher_closes_figures_on_error_when_not_save_only(self) -> None:
+        """Dispatcher closes newly allocated figures on error even when save_only=False (V1)."""
+        import matplotlib.pyplot as plt
+
+        from visualization.registry import PlotSpec
+
+        def _boom(_data: Any, _ctx: Any) -> list[str]:
+            plt.figure()
+            raise RuntimeError("boom")
+
+        spec = PlotSpec(
+            name="boom_plot",
+            order=999,
+            required_inputs=(),
+            render_fn=_boom,
+        )
+        before = set(plt.get_fignums())
+        cfg = {"show_plots": True, "plots": {**dict.fromkeys(DEFAULT_PLOT_TOGGLES, False), "boom_plot": True}}
+        try:
+            with self.assertRaisesRegex(RuntimeError, "boom"):
+                dispatch_visualizations(self.pipeline_data, config=cfg, extra_specs=[spec])
+            self.assertEqual(set(plt.get_fignums()), before)
+        finally:
+            plt.close("all")
+
+    def test_finalize_plot_config_overrides_kwargs(self) -> None:
+        """finalize_plot lets config labels override kwargs defaults (V2)."""
+        import matplotlib.pyplot as plt
+
+        from visualization.common import finalize_plot
+
+        fig, ax = plt.subplots()
+        try:
+            finalize_plot(
+                ax,
+                {"title": "Custom Title", "xlabel": "Custom X", "ylabel": "Custom Y"},
+                title="Default Title",
+                xlabel="Default X",
+                ylabel="Default Y",
+            )
+            self.assertEqual(ax.get_title(), "Custom Title")
+            self.assertEqual(ax.get_xlabel(), "Custom X")
+            self.assertEqual(ax.get_ylabel(), "Custom Y")
+        finally:
+            plt.close(fig)
+
+    def test_all_excursion_scatter_and_die_fallback_warning(self) -> None:
+        """All-excursion spatial/overlap plots render colorbars and die fallback warns & updates suptitle (V3/V4)."""
+        import matplotlib.pyplot as plt
+
+        from visualization.plot_intensity_ratio import plot_ratio_spatial_xy
+        from visualization.plot_spot_overlap import plot_overlap_distance_vs_time
+
+        df_ratios = pd.DataFrame(
+            {
+                "region": ["C1s", "C1s"],
+                "target_region": ["C1s", "C1s"],
+                "anchor_region": ["O1s", "O1s"],
+                "die": [3, 3],
+                "time": pd.to_datetime(["2026-01-01", "2026-01-02"], utc=True),
+                "peak_double_ratio": [1.5, 2.0],
+                "log_peak_double_ratio": [np.log(1.5), np.log(2.0)],
+                "inter_tool_spot_distance": [0.1, 0.4],
+                "source_die_x": [0.0, 0.2],
+                "source_die_y": [0.0, 0.3],
+                "is_excursion": [True, True],
+            }
+        )
+        with self.assertWarnsRegex(UserWarning, "falling back to die 3"):
+            fig_xy = plot_ratio_spatial_xy(df_ratios, {"die": 0, "anchor_region": "O1s"})
+        try:
+            self.assertIn("Die 3", fig_xy.get_suptitle())
+        finally:
+            plt.close(fig_xy)
+
+        fig_ov = plot_overlap_distance_vs_time(df_ratios, {"anchor_region": "O1s"})
+        try:
+            self.assertGreater(len(fig_ov.axes), 2)
+        finally:
+            plt.close(fig_ov)
+
+    def test_exploded_spectrum_mode_marks_only_first_curve_as_reference(self) -> None:
+        """_prepare_spectrum_curves sets is_reference=True only on the first curve per t7_code (V5)."""
+        from visualization.plot_exploded_spectra import _prepare_spectrum_curves, _RegionCurve
+
+        energy = np.linspace(280.0, 290.0, 5)
+        intensity = np.array([1.0, 2.0, 5.0, 2.0, 1.0])
+        curves = [
+            _RegionCurve(
+                measurement_id="M1",
+                t7_code="T1",
+                energy=energy,
+                intensity=intensity,
+                peak_energy_ev=285.0,
+            ),
+            _RegionCurve(
+                measurement_id="M2",
+                t7_code="T1",
+                energy=energy,
+                intensity=intensity * 1.1,
+                peak_energy_ev=285.0,
+            ),
+        ]
+        prepared = _prepare_spectrum_curves(curves, "C1s")
+        self.assertEqual([c.is_reference for c in prepared], [True, False])
 
 
 if __name__ == "__main__":

@@ -424,29 +424,41 @@ def plot_overlap_distance_vs_time(
         sub = df_ratios[df_ratios["region"] == region].sort_values("time").copy()
         exc_mask = resolve_excursion_mask(sub)
         r_vals = sub[cols["double_ratio"]].to_numpy(dtype=np.float64)
-        sc = ax_t.scatter(
-            sub.loc[~exc_mask, "time"],
-            sub.loc[~exc_mask, "inter_tool_spot_distance"],
-            c=r_vals[~exc_mask],
-            cmap="coolwarm",
-            s=26,
-            alpha=0.85,
-            label="Normal",
-        )
+        finite_r = r_vals[np.isfinite(r_vals)]
+        vmin = float(np.min(finite_r)) if finite_r.size else None
+        vmax = float(np.max(finite_r)) if finite_r.size else None
+        cbar_sc = None
+        if np.any(~exc_mask):
+            cbar_sc = ax_t.scatter(
+                sub.loc[~exc_mask, "time"],
+                sub.loc[~exc_mask, "inter_tool_spot_distance"],
+                c=r_vals[~exc_mask],
+                cmap="coolwarm",
+                vmin=vmin,
+                vmax=vmax,
+                s=26,
+                alpha=0.85,
+                label="Normal",
+            )
         if np.any(exc_mask):
-            ax_t.scatter(
+            exc_sc = ax_t.scatter(
                 sub.loc[exc_mask, "time"],
                 sub.loc[exc_mask, "inter_tool_spot_distance"],
                 c=r_vals[exc_mask],
                 cmap="coolwarm",
+                vmin=vmin,
+                vmax=vmax,
                 marker="^",
                 edgecolors="red",
                 linewidths=0.8,
                 s=40,
                 label="Excursion",
             )
+            if cbar_sc is None:
+                cbar_sc = exc_sc
             ax_t.legend(loc="best", fontsize=7)
-        fig.colorbar(sc, ax=ax_t, label="Double Ratio R_r")
+        if cbar_sc is not None:
+            fig.colorbar(cbar_sc, ax=ax_t, label="Double Ratio R_r")
         ax_t.axhline(threshold, color="red", linestyle="--", linewidth=1.0)
         ax_t.xaxis.set_major_formatter(mdates.DateFormatter("%m-%d"))
         ax_t.tick_params(axis="x", rotation=25)

@@ -421,6 +421,7 @@ def _prepare_spectrum_curves(curves: list[_RegionCurve], region: str) -> list[_D
                 f"measurement_id='{curve.measurement_id}'; expected finite values."
             )
         ref = ref_by_t7.get(curve.t7_code)
+        is_ref = ref is None
         if ref is None:
             ref_by_t7[curve.t7_code] = curve
             label = f"{curve.measurement_id} [{curve.t7_code}]"
@@ -433,7 +434,7 @@ def _prepare_spectrum_curves(curves: list[_RegionCurve], region: str) -> list[_D
                 t7_code=curve.t7_code,
                 energy=curve.energy,
                 display_y=curve.intensity,
-                is_reference=True,
+                is_reference=is_ref,
                 label_text=label,
             )
         )

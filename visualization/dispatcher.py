@@ -937,10 +937,12 @@ def dispatch_visualizations(
             continue
         existing_figs = set(plt.get_fignums())
         save_only = is_save_only_mode(global_mode, mode)
+        succeeded = False
         try:
             names = _execute_plot_spec(spec, pipeline_data, ctx, save_figures=save_figures)
+            succeeded = True
         finally:
-            if save_only:
+            if save_only or not succeeded:
                 for fignum in set(plt.get_fignums()) - existing_figs:
                     plt.close(fignum)
         rendered.extend(names)

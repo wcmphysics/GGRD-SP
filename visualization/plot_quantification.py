@@ -97,11 +97,15 @@ def plot_shirley_background(
             cfg,
         )
     if not is_single:
-        fig.suptitle(
-            f"Shirley Background Subtraction | {data.measurement_id} (Die {data.die})",
-            fontsize=13,
+        top = max(0.5, 1.0 - 0.55 / max(float(fig.get_size_inches()[1]), 1.0))
+        finish_fig(
+            fig,
+            cfg,
+            title=cfg.get("title", f"Shirley Background Subtraction | {data.measurement_id} (Die {data.die})"),
+            tight_layout_rect=(0.0, 0.0, 1.0, top),
         )
-    finish_fig(fig, cfg)
+    else:
+        finish_fig(fig, cfg)
     return fig, axes
 
 
