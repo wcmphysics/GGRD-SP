@@ -120,6 +120,19 @@ def _check_taxonomy(root: Path, rules: dict[str, Any]) -> list[AuditFinding]:
             )
         )
 
+    for child in sorted(test_dir.iterdir()):
+        if child.is_dir() and child.name != "__pycache__" and child.name not in allowed:
+            rel_dir = _rel_posix(child, root)
+            findings.append(
+                AuditFinding(
+                    "ERROR",
+                    rel_dir,
+                    1,
+                    "T001",
+                    f"Disallowed test subpackage '{child.name}'; allowed subpackages: {sorted(allowed)}.",
+                )
+            )
+
     dirs_with_tests = {p.parent for p in test_dir.rglob("test_*.py") if p.parent != test_dir}
     for subdir in sorted(dirs_with_tests):
         if not (subdir / "__init__.py").is_file():

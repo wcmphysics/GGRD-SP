@@ -67,7 +67,7 @@ class TestRaggedBundleRendering(unittest.TestCase):
             plt.close(fig_den)
 
     def test_energy_shift_diagnostics_renders_binding_energy_figure(self) -> None:
-        """Verify binding-energy shift figure builds and requests save cleanly."""
+        """Verify binding-energy shift figure builds without calling savefig directly."""
         df_shifts = pd.DataFrame(
             {
                 "subject": ["PMG_QC", "PMG_QC", "PMG_QC", "PMG_E", "PMG_E", "PMG_E"],

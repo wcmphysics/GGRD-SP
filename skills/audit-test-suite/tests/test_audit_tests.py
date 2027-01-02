@@ -94,10 +94,21 @@ class TestAuditTestsScript(unittest.TestCase):
                 '    """Heavy call."""\n'
                 "    plot_energy_shift_diagnostics(None)\n",
             )
+            _write_file(
+                root,
+                "tests/misc/__init__.py",
+                "",
+            )
+            _write_file(
+                root,
+                "tests/misc/test_extra.py",
+                'def test_extra() -> None:\n    """Extra."""\n',
+            )
             rules = _AUDIT._load_rules(_RULES_PATH)
             findings = _AUDIT._run_static_audit(root, rules, baseline_ref="none", diff_ref=None)
             by_rule = {(f.rule_id, f.path, f.line, f.severity) for f in findings}
             self.assertIn(("T001", "tests/test_stray.py", 1, "ERROR"), by_rule)
+            self.assertIn(("T001", "tests/misc", 1, "ERROR"), by_rule)
             self.assertIn(("T002", "tests/contracts/__init__.py", 1, "ERROR"), by_rule)
             self.assertIn(("T003", "tests/scientific/test_bad_imp.py", 1, "ERROR"), by_rule)
             self.assertIn(("T004", "tests/rendering/test_heavy.py", 5, "WARNING"), by_rule)

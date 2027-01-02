@@ -214,6 +214,27 @@ class ArchitectureCheckTests(unittest.TestCase):
         self.assertIn("subscript mutation", dirty.stdout)
         self.assertIn("If branch inside 'main()'", dirty.stdout)
 
+    def test_main_unions_exclude_directories_and_skips_skills(self) -> None:
+        """main() unions default exclusions with rules['exclude_directories'] and skips skills/ (S1)."""
+        self.write(
+            "rules.json",
+            json.dumps(
+                {
+                    "tiers": [{"pattern": "^app$", "tier": 0, "label": "App"}],
+                    "exclude_directories": ["custom_skip"],
+                }
+            ),
+        )
+        self.write("app.py", "x = 1\n")
+        self.write("skills/helper_tool.py", "import os\n")
+        self.write("custom_skip/ignored.py", "import sys\n")
+        self.write(".venv/site_pkg.py", "import math\n")
+        proc = self.run_checker()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("skills", proc.stdout)
+        self.assertNotIn("custom_skip", proc.stdout)
+        self.assertNotIn(".venv", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

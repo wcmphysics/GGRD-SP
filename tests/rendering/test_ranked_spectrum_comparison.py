@@ -281,7 +281,10 @@ class TestRankedSpectrumComparison(unittest.TestCase):
         toggles: dict[str, PlotMode] = {k: False for k in DEFAULT_PLOT_TOGGLES}
         toggles["ranked_spectrum_comparison"] = "save_only"
 
+        import tempfile
+
         with (
+            tempfile.TemporaryDirectory() as tmpdir,
             patch("visualization.dispatcher.plot_ranked_spectrum_comparison") as mock_plot,
             patch("visualization.dispatcher.save_figure") as mock_save,
         ):
@@ -295,7 +298,7 @@ class TestRankedSpectrumComparison(unittest.TestCase):
                 ),
                 config={
                     "show_plots": "save_only",
-                    "output_directory": "mem_1st",
+                    "output_directory": tmpdir,
                     "plots": toggles,
                 },
             )
@@ -321,7 +324,7 @@ class TestRankedSpectrumComparison(unittest.TestCase):
                 ),
                 config={
                     "show_plots": "save_only",
-                    "output_directory": "mem_2nd",
+                    "output_directory": tmpdir,
                     "plots": toggles,
                 },
             )

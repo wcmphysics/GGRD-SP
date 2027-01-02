@@ -373,7 +373,10 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
         )
         toggles: dict[str, PlotMode] = {k: False for k in DEFAULT_PLOT_TOGGLES}
         toggles["second_stage_comparison"] = "save_only"
+        import tempfile
+
         with (
+            tempfile.TemporaryDirectory() as tmpdir,
             patch("visualization.dispatcher.plot_second_stage_atomic_comparison") as mock_at,
             patch("visualization.dispatcher.plot_second_stage_chebyshev_comparison") as mock_ch,
             patch("visualization.dispatcher.plot_second_stage_spectrum_comparison") as mock_sp,
@@ -382,7 +385,7 @@ class TestSecondStageComparisonPlots(unittest.TestCase):
                 inputs,
                 config={
                     "show_plots": "save_only",
-                    "output_directory": "mem_2nd",
+                    "output_directory": tmpdir,
                     "session_splits_2nd": {
                         "train": ["PMG_E1-TiN_RCP-M-K4-00000"],
                         "val": [],

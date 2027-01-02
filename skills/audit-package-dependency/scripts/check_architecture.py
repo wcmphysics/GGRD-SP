@@ -11,7 +11,7 @@ from typing import Any
 
 from analyze_dependencies import Module, discover_modules, import_base, read_rules
 
-EXCLUDED_DIRECTORIES = [".venv", ".git", "__pycache__", "output", ".pytest_cache", ".agents", "tests"]
+EXCLUDED_DIRECTORIES = [".venv", ".git", "__pycache__", "output", ".pytest_cache", ".agents", "tests", "skills"]
 
 
 @dataclass(frozen=True)
@@ -278,7 +278,7 @@ def main() -> int:
         if not root.is_dir():
             raise ValueError(f"Invalid root {root}: expected an existing directory")
         rules = read_rules(args.rules)
-        rules["exclude_directories"] = EXCLUDED_DIRECTORIES
+        rules["exclude_directories"] = sorted(set(EXCLUDED_DIRECTORIES) | set(rules.get("exclude_directories", [])))
         modules = discover_modules(root, rules)
         dependencies, errors = collect_dependencies(modules, root)
         return print_report(check_architecture(modules, dependencies, rules), errors, modules)
