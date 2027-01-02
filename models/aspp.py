@@ -24,43 +24,18 @@ from models.halo import HaloBounds, apply_halo_conv1d, crop_center_halo
 from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
+    apply_film_modulation,
     build_conv1d_layer,
+    build_conv_norm_act_block,
     fuse_conv_bn_module,
-    prepare_energy_stem_input,
+    prepare_validated_stem_input,
     resolve_optional_bool,
-    validate_3d_spectrum_tensor,
     validate_common_model_config,
     validate_odd_kernel_size,
     validate_positive_finite_float,
     validate_positive_int,
 )
-
-
-def _conv_block(
-    in_channels: int,
-    out_channels: int,
-    kernel_size: int = 1,
-    dilation: int = 1,
-    padding_mode: str = "reflect",
-    use_batch_norm: bool = True,
-    dropout: float = 0.0,
-    bias: bool = True,
-) -> nn.Sequential:
-    """Build a Conv-BN-ReLU sequential block with optional dropout."""
-    conv = (
-        nn.Conv1d(in_channels, out_channels, 1, bias=bias)
-        if kernel_size == 1
-        else build_conv1d_layer(
-            (in_channels, out_channels),
-            kernel_size,
-            dilation,
-            padding_mode,
-            bias=bias,
-        )
-    )
-    bn = SafeBatchNorm1d(out_channels) if use_batch_norm else nn.Identity()
-    drop = [nn.Dropout(dropout)] if dropout > 0.0 else []
-    return nn.Sequential(conv, bn, nn.ReLU(inplace=True), *drop)
+from schemas.training import TrainConfig
 
 
 def _space_to_batch_conv1d(
@@ -191,7 +166,7 @@ class ResNet1DBackbone(nn.Module):
         if not multi_grid:
             raise ValueError("multi_grid sequence must not be empty.")
         self.padding_mode = str(padding_mode)
-        self.stem = _conv_block(
+        self.stem = build_conv_norm_act_block(
             in_channels,
             out_channels,
             kernel_size,
@@ -269,10 +244,12 @@ class ASPPModule1D(nn.Module):
         self.kernel_size = int(kernel_size)
         self.padding_mode = str(padding_mode)
 
-        self.branch_1x1 = _conv_block(in_channels, out_channels, use_batch_norm=use_batch_norm, bias=False)
+        self.branch_1x1 = build_conv_norm_act_block(
+            in_channels, out_channels, use_batch_norm=use_batch_norm, bias=False
+        )
         self.atrous_branches = nn.ModuleList(
             [
-                _conv_block(
+                build_conv_norm_act_block(
                     in_channels,
                     out_channels,
                     kernel_size,
@@ -286,7 +263,7 @@ class ASPPModule1D(nn.Module):
         )
         self.global_pooling = nn.Sequential(
             nn.AdaptiveAvgPool1d(1),
-            *_conv_block(in_channels, out_channels, use_batch_norm=use_batch_norm, bias=False),
+            *build_conv_norm_act_block(in_channels, out_channels, use_batch_norm=use_batch_norm, bias=False),
         )
         total_in = out_channels * (2 + len(aspp_rates))
         self.project_conv = nn.Conv1d(total_in, out_channels, 1, bias=False)
@@ -312,11 +289,7 @@ class ASPPModule1D(nn.Module):
         glob_feat = self.global_pooling(x).expand(-1, -1, x.shape[-1])
         projected = self.project_bn(self.project_conv(torch.cat([feat_1x1, *atrous_feats, glob_feat], dim=1)))
         if project_film is not None:
-            gamma, beta = project_film
-            if scale_only:
-                projected = gamma.unsqueeze(-1) * projected
-            else:
-                projected = gamma.unsqueeze(-1) * projected + beta.unsqueeze(-1)
+            projected = apply_film_modulation(projected, project_film, scale_only=scale_only)
         return self.project_dropout(self.project_relu(projected))
 
     def forward_halo(
@@ -348,11 +321,7 @@ class ASPPModule1D(nn.Module):
         glob_feat = self.global_pooling(x_center).expand(-1, -1, x_center.shape[-1])
         projected = self.project_bn(self.project_conv(torch.cat([feat_1x1, *atrous_feats, glob_feat], dim=1)))
         if project_film is not None:
-            gamma, beta = project_film
-            if scale_only:
-                projected = gamma.unsqueeze(-1) * projected
-            else:
-                projected = gamma.unsqueeze(-1) * projected + beta.unsqueeze(-1)
+            projected = apply_film_modulation(projected, project_film, scale_only=scale_only)
         return self.project_dropout(self.project_relu(projected))
 
 
@@ -397,9 +366,6 @@ class ASPP1D(BaseSpectralModel1D):
         self.use_film = bool(cfg.get("use_film", False))
         self.n_points = int(n_points)
         max_allowed_k = validate_common_model_config(cfg, self.n_points)
-
-        from schemas.training import TrainConfig
-
         defaults = TrainConfig()
         backbone_channels = validate_positive_int(
             cfg.get(
@@ -494,15 +460,7 @@ class ASPP1D(BaseSpectralModel1D):
         halo_bounds: HaloBounds | None = None,
     ) -> torch.Tensor:
         """Transform input spectrum x to target spectrum y."""
-        validate_3d_spectrum_tensor(x)
-        stem_in = prepare_energy_stem_input(
-            x,
-            energy,
-            use_energy_input_channels=self.use_energy_input_channels,
-            energy_scale_ev=self.energy_scale_ev,
-            model_name=type(self).__name__,
-            halo_bounds=halo_bounds,
-        )
+        stem_in = prepare_validated_stem_input(self, x, energy, halo_bounds=halo_bounds)
         halo = self.get_context_halo_radius()
         use_halo = halo_bounds is not None and halo > 0
         if use_halo:

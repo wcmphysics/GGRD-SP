@@ -60,7 +60,7 @@ def _slice_energy_windows(
     if len(energy_np) != spectrum_len:
         raise ValueError(f"Length mismatch: spectrum has {spectrum_len} points but energy has {len(energy_np)} points.")
     if halo > 0:
-        starts = _right_anchored_starts(spectrum_len, w_size, s_step)
+        starts = compute_right_anchored_window_starts(spectrum_len, w_size, s_step)
         energy_windows, _, _ = extract_halo_windows_1d(energy_np, starts, w_size, halo)
     else:
         energy_windows, _ = extract_sliding_windows(energy_np, window_size=w_size, stride=s_step)
@@ -350,7 +350,7 @@ def prepare_sw_precomputed_patches(
             "device": device,
         }
 
-    start_indices = _right_anchored_starts(seq_len, w_size, s_step)
+    start_indices = compute_right_anchored_window_starts(seq_len, w_size, s_step)
     flat_halo_bounds: HaloBounds | None = None
     if halo > 0:
         flat_patches, flat_halo_bounds = extract_batched_halo_patches(x_dev, start_indices, w_size, halo)
@@ -417,11 +417,6 @@ def predict_sw_from_precomputed(
     )
 
 
-def _right_anchored_starts(seq_len: int, w_size: int, s_step: int) -> list[int]:
-    """Build right-edge-anchored window start indices for 100% coverage."""
-    return compute_right_anchored_window_starts(seq_len, w_size, s_step)
-
-
 def _validate_batched_sw_input(x: torch.Tensor, w_size: int) -> tuple[torch.Tensor, int, int]:
     """Validate (N, 1, L) or (N, L) tensor and window bound."""
     x_tensor = x.unsqueeze(1) if x.dim() == 2 else x
@@ -482,7 +477,7 @@ def predict_sliding_window_tensor(
             return torch.clamp(out_full, min=0.0) if clamp_non_negative else out_full
 
     # Extract patches, expand FiLM cond, evaluate in mini-batches, and average.
-    start_indices = _right_anchored_starts(seq_len, w_size, s_step)
+    start_indices = compute_right_anchored_window_starts(seq_len, w_size, s_step)
     flat_halo_bounds: HaloBounds | None = None
     if halo > 0:
         flat_patches, flat_halo_bounds = extract_batched_halo_patches(x_dev, start_indices, w_size, halo)

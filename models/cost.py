@@ -14,6 +14,7 @@ from models.layers import (
     validate_non_negative_finite_float,
     validate_positive_finite_float,
 )
+from schemas.training import CostConfig
 
 
 def format_loss_log10(loss_val: float) -> str:
@@ -133,8 +134,6 @@ class SpectralLoss(nn.Module):
         config: dict[str, Any] | None = None,
     ) -> None:
         super().__init__()
-        from schemas.training import CostConfig
-
         defaults = CostConfig()
         cfg = config or {}
         self.w_mse = float(cfg.get("w_mse", defaults.w_mse))
@@ -199,6 +198,33 @@ class SpectralLoss(nn.Module):
         t_norm = torch.linalg.vector_norm(norm_true, dim=-1, keepdim=True).clamp(min=self.eps)
         return norm_true / t_norm, None, None, None, None
 
+    def _prepare_target_scale(
+        self,
+        y_true: torch.Tensor,
+        max_val: torch.Tensor | None,
+    ) -> tuple[torch.Tensor | None, torch.Tensor] | None:
+        """Compute static normalization scale and normalized target, or None to fall back."""
+        if not self.normalized_by_target_max:
+            return None, y_true
+        raw_scale = _compute_raw_target_scale(y_true, max_val, y_true.device, y_true.dtype, y_true.dim())
+        raw_min, raw_max = torch.aminmax(raw_scale)
+        global_max = max(abs(float(raw_min.item())), abs(float(raw_max.item())))
+        # Fall back to dynamic per-batch scale_ref when relative floor can exceed self.eps.
+        if 1e-7 * global_max > self.eps:
+            return None
+        if float(raw_min.item()) <= self.eps:
+            warnings.warn(
+                f"Denominator scale <= eps ({self.eps:.4e}) encountered in loss "
+                "normalization; denominator is tiny/near-zero and dynamic "
+                "eps was used.",
+                UserWarning,
+                stacklevel=3,
+            )
+        scale = torch.clamp(raw_scale, min=self.eps)
+        if scale.shape[0] != y_true.shape[0]:
+            scale = scale.expand(y_true.shape[0], *scale.shape[1:])
+        return scale, y_true / scale
+
     def prepare_target_loss_cache(
         self,
         y_true: torch.Tensor,
@@ -209,30 +235,10 @@ class SpectralLoss(nn.Module):
         """Precompute static target tensors for repeated SpectralLoss calls."""
         validate_3d_spectrum_tensor(y_true, "y_true")
         with torch.no_grad():
-            if self.normalized_by_target_max:
-                raw_scale = _compute_raw_target_scale(y_true, max_val, y_true.device, y_true.dtype, y_true.dim())
-                raw_min, raw_max = torch.aminmax(raw_scale)
-                global_max = max(abs(float(raw_min.item())), abs(float(raw_max.item())))
-                # Fall back to dynamic per-batch scale_ref when relative floor can exceed self.eps.
-                if 1e-7 * global_max > self.eps:
-                    return None
-                if float(raw_min.item()) <= self.eps:
-                    warnings.warn(
-                        f"Denominator scale <= eps ({self.eps:.4e}) encountered in loss "
-                        "normalization; denominator is tiny/near-zero and dynamic "
-                        "eps was used.",
-                        UserWarning,
-                        stacklevel=2,
-                    )
-                scale: torch.Tensor | None = torch.clamp(raw_scale, min=self.eps)
-                assert scale is not None
-                if scale.shape[0] != y_true.shape[0]:
-                    scale = scale.expand(y_true.shape[0], *scale.shape[1:])
-                norm_true = y_true / scale
-            else:
-                scale = None
-                norm_true = y_true
-
+            scaled = self._prepare_target_scale(y_true, max_val)
+            if scaled is None:
+                return None
+            scale, norm_true = scaled
             pw = (
                 point_weights.to(device=y_true.device, dtype=y_true.dtype)
                 if (self.balance_sliding_window_loss and isinstance(point_weights, torch.Tensor))
@@ -241,9 +247,8 @@ class SpectralLoss(nn.Module):
             if pw is not None and pw.shape != norm_true.shape:
                 pw = pw.expand_as(norm_true)
             t_unit, sqrt_w, wt, t_norm_w, patch_mass = self._precompute_shape_cache(norm_true, pw)
-            g_true = (
-                torch.gradient(norm_true, dim=-1)[0] if (self.w_gradient > 0.0 and norm_true.shape[-1] >= 2) else None
-            )
+            need_grad = self.w_gradient > 0.0 and norm_true.shape[-1] >= 2
+            g_true = torch.gradient(norm_true, dim=-1)[0] if need_grad else None
             return TargetLossCache(
                 scale=scale,
                 norm_true=norm_true,
@@ -301,6 +306,35 @@ class SpectralLoss(nn.Module):
         cos_sim = torch.sum((norm_pred / p_norm) * t_unit, dim=-1).clamp(-1.0, 1.0)
         return self.w_shape * torch.mean(1.0 - cos_sim)
 
+    def _compute_mse_term(
+        self,
+        norm_pred: torch.Tensor,
+        norm_true: torch.Tensor,
+        pw: torch.Tensor | None,
+    ) -> torch.Tensor:
+        """Compute weighted or unweighted MSE loss term."""
+        sq_err = (norm_pred - norm_true) ** 2
+        mse_val = torch.mean(sq_err) if pw is None else torch.mean(torch.sum(pw * sq_err, dim=-1))
+        return self.w_mse * mse_val
+
+    def _compute_gradient_term(
+        self,
+        norm_pred: torch.Tensor,
+        norm_true: torch.Tensor,
+        pw: torch.Tensor | None,
+        target_cache: TargetLossCache | None,
+    ) -> torch.Tensor:
+        """Compute weighted or unweighted central-difference gradient loss term."""
+        g_pred = torch.gradient(norm_pred, dim=-1)[0]
+        g_true = (
+            target_cache.g_true
+            if (target_cache is not None and target_cache.g_true is not None)
+            else torch.gradient(norm_true, dim=-1)[0]
+        )
+        g_sq = (g_pred - g_true) ** 2
+        grad_val = torch.mean(g_sq) if pw is None else torch.mean(torch.sum(pw * g_sq, dim=-1))
+        return self.w_gradient * grad_val
+
     def _compute_data_loss(
         self,
         norm_pred: torch.Tensor,
@@ -310,29 +344,24 @@ class SpectralLoss(nn.Module):
     ) -> torch.Tensor:
         """Sum weighted MSE, cosine shape, and central-difference gradient."""
         pw = point_weights.to(device=norm_pred.device, dtype=norm_pred.dtype) if point_weights is not None else None
-        total: torch.Tensor | None = None
+        terms: list[torch.Tensor] = []
         if self.w_mse > 0.0:
-            sq_err = (norm_pred - norm_true) ** 2
-            mse_val = torch.mean(sq_err) if pw is None else torch.mean(torch.sum(pw * sq_err, dim=-1))
-            total = self.w_mse * mse_val
+            terms.append(self._compute_mse_term(norm_pred, norm_true, pw))
         if self.w_shape > 0.0:
-            if pw is not None:
-                term = self._compute_weighted_shape_loss(norm_pred, norm_true, pw, target_cache=target_cache)
-            else:
-                term = self._compute_unweighted_shape_loss(norm_pred, norm_true, target_cache=target_cache)
-            total = term if total is None else total + term
-        if self.w_gradient > 0.0 and norm_pred.shape[-1] >= 2:
-            g_pred = torch.gradient(norm_pred, dim=-1)[0]
-            g_true = (
-                target_cache.g_true
-                if (target_cache is not None and target_cache.g_true is not None)
-                else torch.gradient(norm_true, dim=-1)[0]
+            shape_term = (
+                self._compute_weighted_shape_loss(norm_pred, norm_true, pw, target_cache=target_cache)
+                if pw is not None
+                else self._compute_unweighted_shape_loss(norm_pred, norm_true, target_cache=target_cache)
             )
-            g_sq = (g_pred - g_true) ** 2
-            grad_val = torch.mean(g_sq) if pw is None else torch.mean(torch.sum(pw * g_sq, dim=-1))
-            term = self.w_gradient * grad_val
-            total = term if total is None else total + term
-        return total if total is not None else 0.0 * torch.sum(norm_pred)
+            terms.append(shape_term)
+        if self.w_gradient > 0.0 and norm_pred.shape[-1] >= 2:
+            terms.append(self._compute_gradient_term(norm_pred, norm_true, pw, target_cache))
+        if not terms:
+            return 0.0 * torch.sum(norm_pred)
+        total = terms[0]
+        for term in terms[1:]:
+            total = total + term
+        return total
 
     @staticmethod
     def _compute_model_l2(model: nn.Module) -> torch.Tensor:
@@ -388,6 +417,22 @@ class SpectralLoss(nn.Module):
                 return False
         return _target_cache_tensors_match(raw_cache, y_pred)
 
+    def _unpack_loss_context(
+        self,
+        loss_context: dict[str, Any] | torch.Tensor | None,
+    ) -> tuple[Any, Any, torch.Tensor | None, Any]:
+        """Extract (max_val, region, point_weights, target_cache) from loss_context."""
+        if not isinstance(loss_context, dict):
+            return loss_context, None, None, None
+        raw_pw = loss_context.get("point_weights")
+        use_pw = self.balance_sliding_window_loss and isinstance(raw_pw, torch.Tensor)
+        return (
+            loss_context.get("max_val"),
+            loss_context.get("region"),
+            raw_pw if use_pw else None,
+            loss_context.get("target_cache"),
+        )
+
     def forward(
         self,
         y_pred: torch.Tensor,
@@ -407,11 +452,7 @@ class SpectralLoss(nn.Module):
                 f"Shape mismatch in SpectralLoss: y_pred {tuple(y_pred.shape)} != y_true {tuple(y_true.shape)}."
             )
 
-        max_val = loss_context.get("max_val") if isinstance(loss_context, dict) else loss_context
-        region = loss_context.get("region") if isinstance(loss_context, dict) else None
-        raw_pw = loss_context.get("point_weights") if isinstance(loss_context, dict) else None
-        point_weights = raw_pw if (self.balance_sliding_window_loss and isinstance(raw_pw, torch.Tensor)) else None
-        raw_cache = loss_context.get("target_cache") if isinstance(loss_context, dict) else None
+        max_val, region, point_weights, raw_cache = self._unpack_loss_context(loss_context)
         if self._should_use_target_cache(raw_cache, y_pred, max_val, point_weights):
             assert isinstance(raw_cache, TargetLossCache)
             norm_pred = y_pred / raw_cache.scale if raw_cache.scale is not None else y_pred

@@ -1,9 +1,8 @@
 """Shared epoch execution, tensor caching, optimizer, and training loop."""
 
-import contextlib
 import math
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import Any
 
 import torch
@@ -25,6 +24,7 @@ from models.dataset import (
 from models.film import FiLMGenerator, build_model_film_condition
 from models.halo import HaloBounds, resolve_effective_halo_radius
 from models.layers import BaseSpectralModel1D, forward_spectral_model, resolve_model_device
+from utility.seeding import scoped_cpu_threads
 
 
 def bounds_from_batch_energy(batch: dict[str, Any]) -> Any:
@@ -126,20 +126,6 @@ def calculate_batch_loss(
         )
         total_loss = total_loss + regional_loss * (len(indices) / len(y_pred))
     return criterion._apply_regularization_penalties(total_loss, model)
-
-
-@contextlib.contextmanager
-def scoped_cpu_threads(max_threads: int = 4) -> Iterator[None]:
-    """Temporarily cap PyTorch CPU threads without raising current count."""
-    prev_threads = torch.get_num_threads()
-    capped = max_threads >= 1 and prev_threads > max_threads
-    if capped:
-        torch.set_num_threads(max_threads)
-    try:
-        yield
-    finally:
-        if capped:
-            torch.set_num_threads(prev_threads)
 
 
 def clone_state_dict(model: nn.Module) -> dict[str, torch.Tensor]:
@@ -734,6 +720,42 @@ def _create_lr_scheduler(
     raise ValueError(f"Unknown scheduler_type {sched_type!r}. Expected 'plateau' or 'cosine'.")
 
 
+def _collect_param_group_tensors(
+    model: nn.Module,
+) -> tuple[list[torch.Tensor], list[torch.nn.Parameter], list[torch.nn.Parameter]]:
+    """Collect unique (conv_weights, other_params, film_params) lists."""
+    film_map: dict[int, torch.nn.Parameter] = {}
+    for mod in model.modules():
+        if isinstance(mod, FiLMGenerator):
+            for param in mod.parameters():
+                film_map[id(param)] = param
+    conv_map: dict[int, torch.Tensor] = {}
+    for mod in model.modules():
+        if isinstance(mod, nn.Conv1d) and id(mod.weight) not in film_map:
+            conv_map[id(mod.weight)] = mod.weight
+    excluded_ids = set(film_map) | set(conv_map)
+    other_map = {id(p): p for p in model.parameters() if id(p) not in excluded_ids}
+    return list(conv_map.values()), list(other_map.values()), list(film_map.values())
+
+
+def _build_film_param_group(
+    film_params: list[torch.nn.Parameter],
+    learning_rate: float,
+    rel_lr: float,
+    min_learning_rate: float,
+) -> dict[str, Any]:
+    """Build Adam param group for FiLM parameters with minimum LR check."""
+    film_lr = learning_rate * rel_lr
+    if film_lr < min_learning_rate:
+        raise ValueError(
+            f"Initial FiLM learning rate ({film_lr:.2e}) "
+            f"is lower than min_learning_rate ({min_learning_rate:.2e}). "
+            "Increase 'learning_rate' or 'relative_learning_rate', or "
+            "decrease 'min_learning_rate'."
+        )
+    return {"params": film_params, "lr": film_lr, "weight_decay": 0.0}
+
+
 def _partition_optimizer_param_groups(
     model: nn.Module,
     learning_rate: float,
@@ -742,42 +764,14 @@ def _partition_optimizer_param_groups(
     min_learning_rate: float,
 ) -> list[dict[str, Any]]:
     """Split parameters into (Conv1d L2 / Other / FiLM) Adam groups."""
-    film_params = list(
-        {id(p): p for mod in model.modules() if isinstance(mod, FiLMGenerator) for p in mod.parameters()}.values()
-    )
-    film_ids = {id(p) for p in film_params}
-    conv_weights = list(
-        {
-            id(mod.weight): mod.weight
-            for mod in model.modules()
-            if isinstance(mod, nn.Conv1d) and id(mod.weight) not in film_ids
-        }.values()
-    )
-    conv_ids = {id(p) for p in conv_weights}
-    excluded_ids = film_ids | conv_ids
-    other_params = list({id(p): p for p in model.parameters() if id(p) not in excluded_ids}.values())
-
+    conv_weights, other_params, film_params = _collect_param_group_tensors(model)
     param_groups: list[dict[str, Any]] = []
     if conv_weights:
-        param_groups.append(
-            {
-                "params": conv_weights,
-                "lr": learning_rate,
-                "weight_decay": weight_decay,
-            }
-        )
+        param_groups.append({"params": conv_weights, "lr": learning_rate, "weight_decay": weight_decay})
     if other_params:
         param_groups.append({"params": other_params, "lr": learning_rate, "weight_decay": 0.0})
     if film_params:
-        film_lr = learning_rate * rel_lr
-        if film_lr < min_learning_rate:
-            raise ValueError(
-                f"Initial FiLM learning rate ({film_lr:.2e}) "
-                f"is lower than min_learning_rate ({min_learning_rate:.2e}). "
-                "Increase 'learning_rate' or 'relative_learning_rate', or "
-                "decrease 'min_learning_rate'."
-            )
-        param_groups.append({"params": film_params, "lr": film_lr, "weight_decay": 0.0})
+        param_groups.append(_build_film_param_group(film_params, learning_rate, rel_lr, min_learning_rate))
     return param_groups
 
 
@@ -1070,7 +1064,7 @@ def run_training_loop(
     train_ctx, eval_ctx = _build_loop_contexts(device, optimizer, batch_size, has_val, config)
 
     # Iterate epochs with divergence guard, LR scheduling, and early stopping.
-    with scoped_cpu_threads(4):
+    with scoped_cpu_threads(4, cap_only=True):
         for epoch in range(1, epochs + 1):
             # Evaluate folded L2 pre-step to match unfolded per-batch forward L2 loss logging.
             folded_l2 = _compute_folded_l2_logging_penalty(model, criterion)

@@ -7,6 +7,12 @@ import numpy as np
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
+from visualization.common import (
+    build_pred_modes_by_idx,
+    normalize_die_mask,
+    resolve_unseen_style,
+    validate_dpi,
+)
 
 __all__ = ["plot_regional_spectrum_distribution"]
 
@@ -21,7 +27,7 @@ def _filter_distribution_metadata(
     if split and str(split).lower() != "all" and "split" in p_df.columns:
         p_df = p_df[p_df["split"].astype(str).str.lower() == str(split).lower()]
     if die_filter is not None:
-        p_df = p_df[p_df["die"].astype(str) == str(die_filter)]
+        p_df = p_df[normalize_die_mask(p_df, die_filter)]
     if p_df.empty:
         raise ValueError(
             f"No predicted spectra found for split='{split}'"
@@ -113,13 +119,8 @@ def _compute_regional_distribution_statistics(
 
 def _resolve_dist_pred_style(pred_mode: str) -> tuple[str, str]:
     """Return (color, title_tag) for a regional distribution prediction mode."""
-    if pred_mode == "use_source_for_prediction":
-        return "green", " [unseen: source]"
-    if pred_mode == "use_target_for_prediction":
-        return "green", " [unseen: target]"
-    if pred_mode == "just_predict":
-        return "blue", " [unseen: model]"
-    return "blue", ""
+    color, _, tag = resolve_unseen_style(pred_mode)
+    return color, tag
 
 
 def _resolve_group_pred_mode(
@@ -310,8 +311,7 @@ def _finish_distribution_figure(
         hspace=row_gap_in / max(axes_h_in, 1e-6),
     )
     dpi = int(cfg.get("dpi", 300))
-    if dpi <= 0:
-        raise ValueError(f"dpi must be a positive integer, got {dpi}")
+    validate_dpi(dpi)
 
 
 def _create_distribution_canvas(regions: list[str], cfg: dict[str, Any]) -> tuple[plt.Figure, np.ndarray, int]:
@@ -319,8 +319,7 @@ def _create_distribution_canvas(regions: list[str], cfg: dict[str, Any]) -> tupl
     n_rows = len(regions)
     figsize = cfg.get("figsize", (10.0, 1.5 + 2.4 * n_rows + 0.8 * (n_rows - 1)))
     dpi = int(cfg.get("dpi", 300))
-    if dpi <= 0:
-        raise ValueError(f"dpi must be a positive integer, got {dpi}")
+    validate_dpi(dpi)
     fig, axes = plt.subplots(n_rows, 1, figsize=figsize, dpi=dpi, squeeze=False)
     return fig, axes[:, 0], n_rows
 
@@ -420,18 +419,7 @@ def plot_regional_spectrum_distribution(
     row_entries = _build_distribution_row_entries(meta_orig, regions, matched_by_region)
 
     # Allocate row axes and render per-region distributions.
-    pred_modes_by_idx: dict[int, str] = (
-        {
-            int(idx): str(mode) if pd.notna(mode) else "trained_model"
-            for idx, mode in zip(
-                meta_pred["spectrum_index"],
-                meta_pred["prediction_mode"],
-                strict=True,
-            )
-        }
-        if "prediction_mode" in meta_pred.columns
-        else {}
-    )
+    pred_modes_by_idx = build_pred_modes_by_idx(meta_pred)
     fig, axes_col, n_rows = _create_distribution_canvas([lbl for lbl, _ in row_entries], cfg)
     err_col = str(cfg.get("error_color", "#EFC934"))
     inv_x = bool(cfg.get("invert_x", True))

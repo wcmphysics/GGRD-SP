@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
+from visualization.common import normalize_die_mask, validate_dpi
 
 SPLIT_ORDER: tuple[str, ...] = ("train", "val", "test")
 SPLIT_COLORS: dict[str, str] = {
@@ -31,7 +32,7 @@ def _filter_paired_split_rows(df_meta: pd.DataFrame, die_filter: int | None) -> 
     df = df[df["split_norm"].isin(SPLIT_ORDER)]
     df = df[df["target_spectrum_index"].notna()]
     if die_filter is not None:
-        df = df[df["die"].astype(str) == str(die_filter)]
+        df = df[normalize_die_mask(df, die_filter)]
     if df.empty:
         suffix = f" for die={die_filter}" if die_filter is not None else ""
         raise ValueError(f"No paired train/val/test spectra found{suffix}.")
@@ -184,8 +185,7 @@ def _finish_split_figure(
 
     # Save figure with validated positive DPI and optional display.
     dpi = int(cfg.get("dpi", 300))
-    if dpi <= 0:
-        raise ValueError(f"dpi must be a positive integer, got {dpi}")
+    validate_dpi(dpi)
 
 
 def _render_split_region_row(
@@ -286,8 +286,7 @@ def plot_split_spectrum_distribution(
     regions, grouped = _collect_paired_indices_by_region_split(df_meta, die_filter, cfg.get("regions"))
     n_rows = len(regions)
     dpi = int(cfg.get("dpi", 300))
-    if dpi <= 0:
-        raise ValueError(f"dpi must be a positive integer, got {dpi}")
+    validate_dpi(dpi)
     figsize = cfg.get("figsize", (12.0, 1.5 + 2.4 * n_rows + 0.75 * (n_rows - 1)))
     fig, axes = plt.subplots(n_rows, 2, figsize=figsize, dpi=dpi, squeeze=False)
     die_desc = f"Die {die_filter}" if die_filter is not None else "All Dies"

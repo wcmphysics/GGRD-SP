@@ -1,6 +1,7 @@
 """Common plotting infrastructure, canvas management, and style utilities."""
 
 import colorsys
+import warnings
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -10,17 +11,28 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from schemas.bundle import SpectralDataBundle
+
 __all__ = [
     "build_category_color_map",
+    "build_orig_lookup",
+    "build_pred_modes_by_idx",
     "check_meta",
     "derive_tool_die_shades",
     "finalize_plot",
     "finish_fig",
     "format_gp_group_label",
+    "match_comparison_indices",
+    "normalize_die_mask",
     "prepare_canvas",
     "resolve_gp_plot_die",
+    "resolve_raw_intensity_mode",
+    "resolve_unseen_style",
+    "row_norm_scale",
     "save_figure",
     "setup_subplot_grid",
+    "slice_valid_spectrum",
+    "validate_dpi",
 ]
 
 
@@ -143,14 +155,115 @@ def finish_fig(
     cfg: dict[str, Any],
     title: str | None = None,
     tight_layout_rect: tuple[float, float, float, float] | None = None,
+    *,
+    header_in: float | None = None,
+    title_fontsize: float = 12,
+    title_fontweight: str | None = "bold",
 ) -> None:
-    """Apply figure suptitle, tight layout, optional save, and optional show."""
+    """Apply figure suptitle and tight layout with optional reserved header."""
     if t := (title if title is not None else cfg.get("title")):
-        fig.suptitle(t, fontsize=12, fontweight="bold")
-    if tight_layout_rect is not None:
-        fig.tight_layout(rect=tight_layout_rect)
+        title_kwargs: dict[str, Any] = {"fontsize": title_fontsize}
+        if title_fontweight is not None:
+            title_kwargs["fontweight"] = title_fontweight
+        fig.suptitle(t, **title_kwargs)
+    rect = tight_layout_rect
+    if rect is None and header_in is not None:
+        fig_height = float(fig.get_size_inches()[1])
+        rect = (0.0, 0.0, 1.0, max(0.5, 1.0 - header_in / max(fig_height, 1.0)))
+    if rect is not None:
+        fig.tight_layout(rect=rect)
     else:
         fig.tight_layout()
+
+
+def validate_dpi(dpi: int, name: str = "dpi") -> int:
+    """Validate that a figure DPI value is strictly positive."""
+    if isinstance(dpi, bool) or dpi <= 0:
+        raise ValueError(f"{name} must be > 0, got {dpi!r}.")
+    return dpi
+
+
+def normalize_die_mask(df: pd.DataFrame, die_filter: int | str) -> pd.Series:
+    """Return boolean mask selecting rows matching die_filter as string."""
+    return df["die"].astype(str) == str(die_filter)
+
+
+def slice_valid_spectrum(
+    ary_energy: np.ndarray,
+    ary_intensity: np.ndarray,
+    idx: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Slice finite leading prefix of one (energy, intensity) row pair."""
+    n_pts = int(np.sum(np.isfinite(ary_energy[idx])))
+    return ary_energy[idx, :n_pts], ary_intensity[idx, :n_pts]
+
+
+def build_orig_lookup(df_meta: pd.DataFrame) -> dict[int, Any]:
+    """Index metadata namedtuples by integer spectrum_index."""
+    return {int(row.spectrum_index): row for row in df_meta.itertuples()}
+
+
+def build_pred_modes_by_idx(meta_pred: pd.DataFrame) -> dict[int, str]:
+    """Map predicted spectrum_index to normalized prediction_mode string."""
+    if "prediction_mode" not in meta_pred.columns:
+        return {}
+    return {
+        int(idx): str(mode) if pd.notna(mode) else "trained_model"
+        for idx, mode in zip(meta_pred["spectrum_index"], meta_pred["prediction_mode"], strict=True)
+    }
+
+
+def resolve_unseen_style(pred_mode: str) -> tuple[str, str, str]:
+    """Return (color, linestyle, title_tag) for an unseen/trained prediction mode."""
+    if pred_mode == "use_source_for_prediction":
+        return "green", ":", " [unseen: source]"
+    if pred_mode == "use_target_for_prediction":
+        return "green", ":", " [unseen: target]"
+    if pred_mode == "just_predict":
+        return "blue", ":", " [unseen: model]"
+    return "blue", ":", ""
+
+
+def match_comparison_indices(
+    matched_indices: dict[str, list[tuple[int, int, int]]],
+    meta_pred: pd.DataFrame,
+    meas_id: str,
+    die: int | str,
+    regions: list[str],
+) -> dict[str, list[tuple[int, int, int]]]:
+    """Filter precomputed triplets to one source measurement session and die."""
+    pred_subset = meta_pred[
+        (meta_pred["source_measurement_id"].astype(str) == str(meas_id)) & normalize_die_mask(meta_pred, die)
+    ]
+    valid_pred_indices = set(pred_subset["spectrum_index"].astype(int))
+    return {
+        reg: [triplet for triplet in matched_indices.get(reg, ()) if triplet[2] in valid_pred_indices]
+        for reg in regions
+        if any(t[2] in valid_pred_indices for t in matched_indices.get(reg, ()))
+    }
+
+
+def row_norm_scale(row: Any) -> float:
+    """Return normalization_scale for a metadata row (defaulting to 1.0)."""
+    if row is None:
+        return 1.0
+    norm_s = getattr(row, "normalization_scale", 1.0)
+    return 1.0 if norm_s is None or pd.isna(norm_s) else float(norm_s)
+
+
+def resolve_raw_intensity_mode(data_original: SpectralDataBundle, cfg: dict[str, Any]) -> tuple[bool, str]:
+    """Resolve raw-count rescaling flag and y-axis label with warning check."""
+    use_raw = bool(cfg.get("use_original_intensity", True))
+    if use_raw and "normalization_scale" not in data_original.df_meta.columns:
+        warnings.warn(
+            "use_original_intensity=True requested, but 'normalization_scale' "
+            "is missing from data_original metadata; plotting unscaled values.",
+            UserWarning,
+            stacklevel=3,
+        )
+        use_raw = False
+    ylabel = "Intensity (counts)" if use_raw else "Normalized Intensity"
+    return use_raw, ylabel
 
 
 def check_meta(

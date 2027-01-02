@@ -1,6 +1,5 @@
 """Stage 14 comparison plots for 1st-stage vs 2nd-stage residual models."""
 
-import warnings
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -12,16 +11,18 @@ from matplotlib.patches import Patch
 
 from schemas.bundle import SpectralDataBundle
 from visualization.common import (
+    build_orig_lookup,
     check_meta,
     finalize_plot,
     finish_fig,
+    match_comparison_indices,
     prepare_canvas,
+    resolve_raw_intensity_mode,
+    row_norm_scale,
 )
 from visualization.plot_prediction_comparison import (
-    _match_comparison_indices,
     _resolve_comparison_regions,
     _resolve_comparison_session_data,
-    _row_norm_scale,
 )
 
 __all__ = [
@@ -551,8 +552,8 @@ def _extract_rescaled_pair(
         raise ValueError(
             f"Target and prediction length mismatch (target_idx={idx_t}, predicted_idx={idx_p}): {n_t} vs {n_p}."
         )
-    src_scale = _row_norm_scale(orig_by_idx.get(idx_s)) if use_raw_counts else 1.0
-    tgt_scale = _row_norm_scale(orig_by_idx.get(idx_t)) if use_raw_counts else 1.0
+    src_scale = row_norm_scale(orig_by_idx.get(idx_s)) if use_raw_counts else 1.0
+    tgt_scale = row_norm_scale(orig_by_idx.get(idx_t)) if use_raw_counts else 1.0
     source_energy = np.asarray(data_original.ary_energy[idx_s, :n_s], dtype=np.float64)
     source = np.asarray(data_original.ary_intensity[idx_s, :n_s], dtype=np.float64) * src_scale
     target_energy = np.asarray(data_original.ary_energy[idx_t, :n_t], dtype=np.float64)
@@ -648,21 +649,6 @@ def _find_aligned_region_pairs(
     return aligned
 
 
-def _resolve_raw_intensity_mode(data_original: SpectralDataBundle, cfg: dict[str, Any]) -> tuple[bool, str]:
-    """Resolve raw-count rescaling flag and y-axis label with warning check."""
-    use_raw = bool(cfg.get("use_original_intensity", True))
-    if use_raw and "normalization_scale" not in data_original.df_meta.columns:
-        warnings.warn(
-            "use_original_intensity=True requested, but 'normalization_scale' "
-            "is missing from data_original metadata; plotting unscaled values.",
-            UserWarning,
-            stacklevel=3,
-        )
-        use_raw = False
-    ylabel = "Intensity (counts)" if use_raw else "Normalized Intensity"
-    return use_raw, ylabel
-
-
 def _resolve_dual_matched_indices(
     cfg: dict[str, Any],
     data_predicted_first: SpectralDataBundle,
@@ -683,14 +669,14 @@ def _resolve_dual_matched_indices(
             "config['matched_indices_1st'] and config['matched_indices_2nd']."
         )
     return (
-        _match_comparison_indices(
+        match_comparison_indices(
             matched_first_all,
             data_predicted_first.df_meta,
             meas_id,
             die,
             regions,
         ),
-        _match_comparison_indices(
+        match_comparison_indices(
             matched_second_all,
             data_predicted_second.df_meta,
             meas_id,
@@ -717,8 +703,8 @@ def plot_second_stage_spectrum_comparison(
         cfg, data_predicted_1st, data_predicted_2nd, meas_id, die, regions
     )
     aligned = _find_aligned_region_pairs(matched_first, matched_second, regions, meas_id, die)
-    use_raw, ylabel = _resolve_raw_intensity_mode(data_original, cfg)
-    orig_by_idx = {int(row.spectrum_index): row for row in data_original.df_meta.itertuples()}
+    use_raw, ylabel = resolve_raw_intensity_mode(data_original, cfg)
+    orig_by_idx = build_orig_lookup(data_original.df_meta)
     n_rows = len(aligned)
     fig, axes = plt.subplots(
         n_rows,

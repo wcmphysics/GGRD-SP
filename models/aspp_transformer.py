@@ -29,8 +29,8 @@ from models.aspp import ResNet1DBackbone, fuse_resnet_backbone_blocks_in_place
 from models.film import FiLMGenerator
 from models.layers import (
     BaseSpectralModel1D,
-    SafeBatchNorm1d,
-    build_conv1d_layer,
+    apply_film_modulation,
+    build_conv_norm_act_block,
     build_energy_stem_input,
     compute_conv1d_l2_reg,
     resolve_optional_bool,
@@ -41,31 +41,7 @@ from models.layers import (
     validate_positive_finite_float,
     validate_positive_int,
 )
-
-
-def _build_conv_block(
-    in_channels: int,
-    out_channels: int,
-    kernel_size: int = 1,
-    dilation: int = 1,
-    padding_mode: str = "reflect",
-    use_batch_norm: bool = True,
-    bias: bool = True,
-) -> nn.Sequential:
-    """Build a Conv1d-SafeBatchNorm1d-ReLU block with optional dilation."""
-    conv = (
-        nn.Conv1d(in_channels, out_channels, kernel_size=1, bias=bias)
-        if kernel_size == 1
-        else build_conv1d_layer(
-            (in_channels, out_channels),
-            kernel_size=kernel_size,
-            dilation=dilation,
-            padding_mode=padding_mode,
-            bias=bias,
-        )
-    )
-    bn = SafeBatchNorm1d(out_channels) if use_batch_norm else nn.Identity()
-    return nn.Sequential(conv, bn, nn.ReLU(inplace=True))
+from schemas.training import TrainConfig
 
 
 def _validate_dropout(val: Any, name: str) -> float:
@@ -78,24 +54,29 @@ def _validate_dropout(val: Any, name: str) -> float:
     return prob
 
 
+_MHA_PROJ_ATTRS: tuple[str, ...] = ("in_proj_weight", "q_proj_weight", "k_proj_weight", "v_proj_weight")
+
+
+def _module_projection_l2(module: nn.Module) -> torch.Tensor | None:
+    """Return sum of squared trainable projection weights for one submodule."""
+    if isinstance(module, nn.Linear) and module.weight.requires_grad:
+        return torch.sum(module.weight**2)
+    if not isinstance(module, nn.MultiheadAttention):
+        return None
+    params = [getattr(module, attr, None) for attr in _MHA_PROJ_ATTRS]
+    terms = [torch.sum(param**2) for param in params if param is not None and param.requires_grad]
+    return torch.stack(terms).sum() if terms else None
+
+
 def _compute_transformer_block_l2(blocks: nn.ModuleList) -> torch.Tensor:
     """Compute sum of squared 2D projection weights in Transformer blocks."""
     device = next((p.device for p in blocks.parameters()), torch.device("cpu"))
     reg = torch.tensor(0.0, device=device)
     for block in blocks:
         for module in block.modules():
-            if isinstance(module, nn.MultiheadAttention):
-                for attr in (
-                    "in_proj_weight",
-                    "q_proj_weight",
-                    "k_proj_weight",
-                    "v_proj_weight",
-                ):
-                    param = getattr(module, attr, None)
-                    if param is not None and param.requires_grad:
-                        reg = reg + torch.sum(param**2)
-            elif isinstance(module, nn.Linear) and module.weight.requires_grad:
-                reg = reg + torch.sum(module.weight**2)
+            term = _module_projection_l2(module)
+            if term is not None:
+                reg = reg + term
     return reg
 
 
@@ -400,7 +381,7 @@ class ASPPBranches1D(nn.Module):
         padding_mode = str(config.get("padding_mode", "reflect"))
 
         # Build parallel 1x1, dilated atrous, and global average pool branches.
-        self.branch_1x1 = _build_conv_block(
+        self.branch_1x1 = build_conv_norm_act_block(
             in_channels,
             out_channels,
             kernel_size=1,
@@ -409,7 +390,7 @@ class ASPPBranches1D(nn.Module):
         )
         self.atrous_branches = nn.ModuleList(
             [
-                _build_conv_block(
+                build_conv_norm_act_block(
                     in_channels,
                     out_channels,
                     kernel_size=kernel_size,
@@ -422,7 +403,7 @@ class ASPPBranches1D(nn.Module):
         )
         self.global_pooling = nn.Sequential(
             nn.AdaptiveAvgPool1d(1),
-            *_build_conv_block(
+            *build_conv_norm_act_block(
                 in_channels,
                 out_channels,
                 kernel_size=1,
@@ -579,8 +560,6 @@ def _parse_energy_encoding_config(
 
 def _parse_aspp_transformer_config(n_points: int, cfg: dict[str, Any]) -> dict[str, Any]:
     """Validate and resolve hyperparameters for ASPPWithTransformer1D."""
-    from schemas.training import TrainConfig
-
     defaults = TrainConfig()
 
     # Validate backbone, ASPP, and convolution kernel hyperparameters.
@@ -807,8 +786,7 @@ class ASPPWithTransformer1D(BaseSpectralModel1D):
             fused = self.channel_attn(fused)
 
         if self.use_film and cond is not None and self.film_gen is not None:
-            gamma, beta = self.film_gen(cond)[0]
-            fused = gamma.unsqueeze(-1) * fused + beta.unsqueeze(-1)
+            fused = apply_film_modulation(fused, self.film_gen(cond)[0])
 
         tokens = self._apply_energy_transformer(fused, energy_2d)
         delta = self.head(tokens.transpose(1, 2))

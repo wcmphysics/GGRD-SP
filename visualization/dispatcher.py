@@ -507,36 +507,33 @@ def _atomic_base_plot_config(ctx: DispatchContext) -> dict[str, Any]:
     return {"splits": list(splits)} if splits is not None else {}
 
 
-def _build_atomic_percentage_distributions(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
-    """Build pure atomic-% distribution boxplots for Stage 9 and 11."""
+def _build_atomic_percentage_figures(
+    inputs: VisualizationInputs,
+    ctx: DispatchContext,
+    plot_fn: Any,
+    stem_prefix: str,
+) -> list[NamedFigure]:
+    """Build atomic-% Stage 9 and Stage 11 figures using a shared loop."""
     base_cfg = _atomic_base_plot_config(ctx)
     named: list[NamedFigure] = []
     for view in _stage_views(inputs, ctx):
         if view.df_atomic is None:
             continue
-        result = plot_atomic_percentage_distributions(view.df_atomic, plot_config={**base_cfg})
-        named.append(
-            NamedFigure(
-                stem=f"atomic_percentage_distributions{view.suffix}",
-                figure=_extract_figure(result),
-                save_dpi=150,
-            )
-        )
+        result = plot_fn(view.df_atomic, plot_config={**base_cfg})
+        named.append(NamedFigure(stem=f"{stem_prefix}{view.suffix}", figure=_extract_figure(result), save_dpi=150))
     return named
+
+
+def _build_atomic_percentage_distributions(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
+    """Build pure atomic-% distribution boxplots for Stage 9 and 11."""
+    return _build_atomic_percentage_figures(
+        inputs, ctx, plot_atomic_percentage_distributions, "atomic_percentage_distributions"
+    )
 
 
 def _build_atomic_percentage_mae(inputs: VisualizationInputs, ctx: DispatchContext) -> list[NamedFigure]:
     """Build pure atomic-% MAE charts for Stage 9 and Stage 11."""
-    base_cfg = _atomic_base_plot_config(ctx)
-    named: list[NamedFigure] = []
-    for view in _stage_views(inputs, ctx):
-        if view.df_atomic is None:
-            continue
-        result = plot_atomic_percentage_mae(view.df_atomic, plot_config={**base_cfg})
-        named.append(
-            NamedFigure(stem=f"atomic_percentage_mae{view.suffix}", figure=_extract_figure(result), save_dpi=150)
-        )
-    return named
+    return _build_atomic_percentage_figures(inputs, ctx, plot_atomic_percentage_mae, "atomic_percentage_mae")
 
 
 def _build_single_second_stage_spectrum_split(

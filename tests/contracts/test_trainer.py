@@ -440,9 +440,9 @@ class TestCPUExecution(unittest.TestCase):
         from models.epoch_runner import (
             prepare_tensor_epoch_cache,
             run_cached_epoch,
-            scoped_cpu_threads,
         )
         from models.resnet import ResNet1D
+        from utility.seeding import scoped_cpu_threads
 
         rng = np.random.default_rng(3)
         x_arr = rng.uniform(0.5, 2.0, (6, 16)).astype(np.float32)
@@ -506,18 +506,18 @@ class TestCPUExecution(unittest.TestCase):
         orig_threads = torch.get_num_threads()
         try:
             torch.set_num_threads(4)
-            with scoped_cpu_threads(2):
+            with scoped_cpu_threads(2, cap_only=True):
                 self.assertEqual(torch.get_num_threads(), 2)
             self.assertEqual(torch.get_num_threads(), 4)
 
             with self.assertRaises(RuntimeError):
-                with scoped_cpu_threads(1):
+                with scoped_cpu_threads(1, cap_only=True):
                     self.assertEqual(torch.get_num_threads(), 1)
                     raise RuntimeError("boom")
             self.assertEqual(torch.get_num_threads(), 4)
 
             torch.set_num_threads(2)
-            with scoped_cpu_threads(4):
+            with scoped_cpu_threads(4, cap_only=True):
                 self.assertEqual(torch.get_num_threads(), 2)
             self.assertEqual(torch.get_num_threads(), 2)
         finally:

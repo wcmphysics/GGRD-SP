@@ -15,11 +15,11 @@ from models.halo import HaloBounds, apply_halo_conv1d, crop_center_halo
 from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
+    apply_film_modulation,
     build_conv1d_layer,
     fuse_conv_bn_module,
-    prepare_energy_stem_input,
+    prepare_validated_stem_input,
     resolve_optional_bool,
-    validate_3d_spectrum_tensor,
     validate_positive_finite_float,
 )
 
@@ -227,11 +227,11 @@ class ResNet1D(BaseSpectralModel1D):
         for layer_index, (conv_layer, batch_norm_layer) in enumerate(layer_pairs):
             hidden_features = batch_norm_layer(conv_layer(hidden_features))
             if film_modulations is not None:
-                gamma, beta = film_modulations[layer_index]
-                if self._film_scale_only:
-                    hidden_features = gamma.unsqueeze(-1) * hidden_features
-                else:
-                    hidden_features = gamma.unsqueeze(-1) * hidden_features + beta.unsqueeze(-1)
+                hidden_features = apply_film_modulation(
+                    hidden_features,
+                    film_modulations[layer_index],
+                    scale_only=self._film_scale_only,
+                )
             hidden_features = self.dropout(self.activation(hidden_features))
 
         return self.conv_out(hidden_features)
@@ -260,11 +260,11 @@ class ResNet1D(BaseSpectralModel1D):
             hidden_features, cur_bounds = apply_halo_conv1d(hidden_features, conv_layer, cur_bounds, self.padding_mode)
             hidden_features = batch_norm_layer(hidden_features)
             if film_modulations is not None:
-                gamma, beta = film_modulations[layer_index]
-                if self._film_scale_only:
-                    hidden_features = gamma.unsqueeze(-1) * hidden_features
-                else:
-                    hidden_features = gamma.unsqueeze(-1) * hidden_features + beta.unsqueeze(-1)
+                hidden_features = apply_film_modulation(
+                    hidden_features,
+                    film_modulations[layer_index],
+                    scale_only=self._film_scale_only,
+                )
             hidden_features = self.dropout(self.activation(hidden_features))
         out, _ = apply_halo_conv1d(hidden_features, self.conv_out, cur_bounds, self.padding_mode)
         return out
@@ -278,15 +278,7 @@ class ResNet1D(BaseSpectralModel1D):
         halo_bounds: HaloBounds | None = None,
     ) -> torch.Tensor:
         """Apply residual or FiLM-scaled shortcut transformation."""
-        validate_3d_spectrum_tensor(x)
-        stem_in = prepare_energy_stem_input(
-            x,
-            energy,
-            use_energy_input_channels=self.use_energy_input_channels,
-            energy_scale_ev=self.energy_scale_ev,
-            model_name=type(self).__name__,
-            halo_bounds=halo_bounds,
-        )
+        stem_in = prepare_validated_stem_input(self, x, energy, halo_bounds=halo_bounds)
         if self.film_shortcut and not isinstance(cond, dict) and not isinstance(shortcut_cond, dict):
             got_type = type(cond).__name__ if cond is not None else "None"
             raise ValueError(

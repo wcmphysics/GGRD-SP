@@ -8,7 +8,15 @@ import numpy as np
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
-from visualization.common import finalize_plot, finish_fig
+from visualization.common import (
+    build_orig_lookup,
+    build_pred_modes_by_idx,
+    finalize_plot,
+    finish_fig,
+    match_comparison_indices,
+    resolve_unseen_style,
+    row_norm_scale,
+)
 
 __all__ = [
     "has_paired_split_session",
@@ -116,13 +124,8 @@ def _format_comparison_panel_text(
 def _resolve_prediction_curve_style(pred_mode: str, src_t: str, tgt_t: str) -> tuple[str, str, str]:
     """Return (label, color, linestyle) for the predicted comparison curve."""
     base_label = f"Transformed ({src_t}->{tgt_t})"
-    if pred_mode == "use_source_for_prediction":
-        return f"{base_label} [unseen: source]", "green", ":"
-    if pred_mode == "use_target_for_prediction":
-        return f"{base_label} [unseen: target]", "green", ":"
-    if pred_mode == "just_predict":
-        return f"{base_label} [unseen: model]", "blue", ":"
-    return base_label, "blue", ":"
+    color, linestyle, tag = resolve_unseen_style(pred_mode)
+    return f"{base_label}{tag}", color, linestyle
 
 
 def _render_comparison_curves(
@@ -346,20 +349,9 @@ def _render_all_comparison_panels(
         data_orig.df_meta,
     )
     ary_i_pred, ary_e_pred = data_pred.ary_intensity, data_pred.ary_energy
-    orig_by_idx = {int(r.spectrum_index): r for r in meta_orig.itertuples()}
+    orig_by_idx = build_orig_lookup(meta_orig)
     meta_pred = data_pred.df_meta
-    pred_modes_by_idx: dict[int, str] = (
-        {
-            int(idx): str(mode) if pd.notna(mode) else "trained_model"
-            for idx, mode in zip(
-                meta_pred["spectrum_index"],
-                meta_pred["prediction_mode"],
-                strict=True,
-            )
-        }
-        if "prediction_mode" in meta_pred.columns
-        else {}
-    )
+    pred_modes_by_idx = build_pred_modes_by_idx(meta_pred)
     plotted = sum(
         1
         for idx, reg in enumerate(regions)
@@ -381,25 +373,6 @@ def _render_all_comparison_panels(
         raise ValueError(f"No matching target or predicted spectra for source session '{meas_id}', die={die}.")
 
 
-def _match_comparison_indices(
-    matched_indices: dict[str, list[tuple[int, int, int]]],
-    meta_pred: pd.DataFrame,
-    meas_id: str,
-    die: int | str,
-    regions: list[str],
-) -> dict[str, list[tuple[int, int, int]]]:
-    """Filter precomputed triplets to one source measurement session and die."""
-    pred_subset = meta_pred[
-        (meta_pred["source_measurement_id"].astype(str) == str(meas_id)) & (meta_pred["die"].astype(str) == str(die))
-    ]
-    valid_pred_indices = set(pred_subset["spectrum_index"].astype(int))
-    return {
-        reg: [triplet for triplet in matched_indices.get(reg, ()) if triplet[2] in valid_pred_indices]
-        for reg in regions
-        if any(t[2] in valid_pred_indices for t in matched_indices.get(reg, ()))
-    }
-
-
 def _finish_comparison_figure(
     fig: plt.Figure,
     is_single: bool,
@@ -407,26 +380,21 @@ def _finish_comparison_figure(
     cfg: dict[str, Any],
 ) -> None:
     """Apply supertitle and finish figure configuration."""
-    tight_rect: tuple[float, float, float, float] | None = None
-    if not is_single:
-        meas_id, die = info["meas_id"], info["die"]
-        tgt_m = str(info.get("tgt_m", ""))
-        split_tag = f"[{cfg['split']}] " if cfg.get("split") else ""
-        default_title = f"Spectral Transfer Comparison | {split_tag}Die {die}\nSource: {meas_id} -> Target: {tgt_m}"
-        fig.suptitle(cfg.get("title", default_title), fontsize=11)
-        # Reserve constant header height so suptitle never overlaps row 0.
-        fig_height = float(fig.get_size_inches()[1])
-        top = max(0.5, 1.0 - 0.75 / max(fig_height, 1.0))
-        tight_rect = (0.0, 0.0, 1.0, top)
-    finish_fig(fig, cfg, tight_layout_rect=tight_rect)
-
-
-def _row_norm_scale(row: Any) -> float:
-    """Return normalization_scale for a metadata row (defaulting to 1.0)."""
-    if row is None:
-        return 1.0
-    norm_s = getattr(row, "normalization_scale", 1.0)
-    return 1.0 if norm_s is None or pd.isna(norm_s) else float(norm_s)
+    if is_single:
+        finish_fig(fig, cfg)
+        return
+    meas_id, die = info["meas_id"], info["die"]
+    tgt_m = str(info.get("tgt_m", ""))
+    split_tag = f"[{cfg['split']}] " if cfg.get("split") else ""
+    default_title = f"Spectral Transfer Comparison | {split_tag}Die {die}\nSource: {meas_id} -> Target: {tgt_m}"
+    finish_fig(
+        fig,
+        cfg,
+        title=cfg.get("title", default_title),
+        header_in=0.75,
+        title_fontsize=11,
+        title_fontweight=None,
+    )
 
 
 def _rescale_comparison_to_original(
@@ -456,7 +424,7 @@ def _rescale_comparison_to_original(
 
     orig_scaled = np.array(ary_i_orig, dtype=np.float64, copy=True)
     pred_scaled = np.array(ary_i_pred, dtype=np.float64, copy=True)
-    orig_by_idx = {int(r.spectrum_index): r for r in meta_orig.itertuples()}
+    orig_by_idx = build_orig_lookup(meta_orig)
 
     # Scale each referenced source, target, and predicted spectrum once.
     scaled_orig_indices: set[int] = set()
@@ -464,9 +432,9 @@ def _rescale_comparison_to_original(
     for triplets in matched.values():
         for i_s, i_t, i_p in triplets:
             if i_s not in scaled_orig_indices:
-                orig_scaled[i_s] *= _row_norm_scale(orig_by_idx.get(i_s))
+                orig_scaled[i_s] *= row_norm_scale(orig_by_idx.get(i_s))
                 scaled_orig_indices.add(i_s)
-            tgt_norm_val = _row_norm_scale(orig_by_idx.get(i_t))
+            tgt_norm_val = row_norm_scale(orig_by_idx.get(i_t))
             if i_t not in scaled_orig_indices:
                 orig_scaled[i_t] *= tgt_norm_val
                 scaled_orig_indices.add(i_t)
@@ -508,7 +476,7 @@ def plot_prediction_comparison(
             "config['matched_indices'] dict from "
             "utility.match_prediction_source_target_indices."
         )
-    matched = _match_comparison_indices(matched_indices, meta_pred, meas_id, die, regions)
+    matched = match_comparison_indices(matched_indices, meta_pred, meas_id, die, regions)
     if bool(cfg.get("use_original_intensity", False)):
         data_original, data_predicted = _rescale_comparison_to_original(data_original, data_predicted, matched)
     info = {

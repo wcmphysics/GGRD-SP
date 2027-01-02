@@ -23,6 +23,7 @@ from models.layers import (
     SafeBatchNorm1d,
     prepare_energy_stem_input,
     resolve_optional_bool,
+    validate_1homo_model_config,
     validate_3d_spectrum_tensor,
     validate_positive_finite_float,
     validate_positive_int,
@@ -49,33 +50,7 @@ def _make_activation(activation: str, *, require_1homo: bool) -> nn.Module:
 
 def _validate_mlp_1homo_config(cfg: dict[str, Any], model_label: str) -> None:
     """Enforce strict 1-homogeneity constraints on MLP configuration."""
-    if resolve_optional_bool(cfg, "use_energy_input_channels", False):
-        raise ValueError(
-            f"Early coordinate input (use_energy_input_channels=True) is not "
-            f"supported for {model_label}; expected False."
-        )
-    if bool(cfg.get("use_batch_norm", False)):
-        raise ValueError(
-            f"Batch normalization (use_batch_norm=True) is forbidden for "
-            f"{model_label} because it breaks 1-homogeneity; expected False."
-        )
-    if bool(cfg.get("use_film", False)):
-        forbidden = [
-            key
-            for key in (
-                "encode_relative_intensity",
-                "encode_flux",
-                "encode_chemical_composition",
-            )
-            if bool(cfg.get(key, False))
-        ]
-        if forbidden:
-            raise ValueError(
-                f"{model_label} forbids intensity-coupled FiLM features "
-                f"{forbidden} when use_film=True because they break "
-                "1-homogeneity. Set encode_relative_intensity=False, "
-                "encode_flux=False, and encode_chemical_composition=False."
-            )
+    validate_1homo_model_config(cfg, model_label)
 
 
 def _validate_dropout(raw_dropout: Any) -> float:
@@ -214,6 +189,38 @@ def _check_film_shortcut_dict(model: nn.Module, cond: dict[str, torch.Tensor] | 
         )
 
 
+def _build_mlp_trunk_and_film(
+    model: "ResidualMLP1D | BasisMLP1D",
+    io_dim: int,
+    cfg: dict[str, Any],
+) -> tuple[_ResidualMLPTrunk, FiLMGenerator | None]:
+    """Build shared MLP trunk and optional FiLM generator."""
+    mlp_cfg = _parse_shared_mlp_settings(cfg, is_1homo=model._is_1homo)
+    in_dim = (3 if model.use_energy_input_channels else 1) * io_dim
+    trunk = _ResidualMLPTrunk(
+        in_dim=in_dim,
+        out_dim=io_dim,
+        hidden_dim=mlp_cfg["hidden_dim"],
+        num_layers=mlp_cfg["num_layers"],
+        bias=model._linear_bias,
+        use_batch_norm=mlp_cfg["use_batch_norm"],
+        dropout=mlp_cfg["dropout"],
+        activation=mlp_cfg["activation"],
+        is_1homo=model._is_1homo,
+        film_scale_only=model._film_scale_only,
+    )
+    film_gen = (
+        FiLMGenerator(
+            [mlp_cfg["hidden_dim"]] * (mlp_cfg["num_layers"] - 1),
+            config=cfg,
+            scale_only=model._film_scale_only,
+        )
+        if model.use_film
+        else None
+    )
+    return trunk, film_gen
+
+
 class ResidualMLP1D(BaseSpectralModel1D):
     """Fixed-length residual MLP for sliding windows or single-region scans."""
 
@@ -236,30 +243,7 @@ class ResidualMLP1D(BaseSpectralModel1D):
         self.use_energy_input_channels = resolve_optional_bool(cfg, "use_energy_input_channels", False)
         self.accepts_energy = True
         self.requires_energy = self.use_energy_input_channels
-
-        mlp_cfg = _parse_shared_mlp_settings(cfg, is_1homo=self._is_1homo)
-        in_channels = 3 if self.use_energy_input_channels else 1
-        self.trunk = _ResidualMLPTrunk(
-            in_dim=in_channels * self.seq_len,
-            out_dim=self.seq_len,
-            hidden_dim=mlp_cfg["hidden_dim"],
-            num_layers=mlp_cfg["num_layers"],
-            bias=self._linear_bias,
-            use_batch_norm=mlp_cfg["use_batch_norm"],
-            dropout=mlp_cfg["dropout"],
-            activation=mlp_cfg["activation"],
-            is_1homo=self._is_1homo,
-            film_scale_only=self._film_scale_only,
-        )
-        self.film_gen = (
-            FiLMGenerator(
-                [mlp_cfg["hidden_dim"]] * (mlp_cfg["num_layers"] - 1),
-                config=cfg,
-                scale_only=self._film_scale_only,
-            )
-            if self.use_film
-            else None
-        )
+        self.trunk, self.film_gen = _build_mlp_trunk_and_film(self, self.seq_len, cfg)
         self._init_film_shortcut(cfg)
 
     def forward(
@@ -331,29 +315,7 @@ class BasisMLP1D(BaseSpectralModel1D):
         self.use_energy_input_channels = False
         self.accepts_energy = True
         self.requires_energy = False
-
-        mlp_cfg = _parse_shared_mlp_settings(cfg, is_1homo=self._is_1homo)
-        self.trunk = _ResidualMLPTrunk(
-            in_dim=self.basis_modes,
-            out_dim=self.basis_modes,
-            hidden_dim=mlp_cfg["hidden_dim"],
-            num_layers=mlp_cfg["num_layers"],
-            bias=self._linear_bias,
-            use_batch_norm=mlp_cfg["use_batch_norm"],
-            dropout=mlp_cfg["dropout"],
-            activation=mlp_cfg["activation"],
-            is_1homo=self._is_1homo,
-            film_scale_only=self._film_scale_only,
-        )
-        self.film_gen = (
-            FiLMGenerator(
-                [mlp_cfg["hidden_dim"]] * (mlp_cfg["num_layers"] - 1),
-                config=cfg,
-                scale_only=self._film_scale_only,
-            )
-            if self.use_film
-            else None
-        )
+        self.trunk, self.film_gen = _build_mlp_trunk_and_film(self, self.basis_modes, cfg)
         self._init_film_shortcut(cfg)
 
     def forward(

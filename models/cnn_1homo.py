@@ -14,13 +14,10 @@ positive 1-homogeneity ``f(c * x) == c * f(x)`` for all ``c > 0`` by:
 from typing import Any
 
 from models.aspp import ASPP1D
-from models.layers import resolve_optional_bool
+from models.layers import validate_1homo_model_config
 from models.resnet import ResNet1D
 from models.unet import UNet1D
-from schemas.model_specs import (
-    CNN_1HOMO_MODEL_TYPES,
-    INTENSITY_COUPLED_FILM_KEYS,
-)
+from schemas.model_specs import CNN_1HOMO_MODEL_TYPES
 
 
 def _validate_cnn_1homo_config(
@@ -28,26 +25,7 @@ def _validate_cnn_1homo_config(
     model_label: str,
 ) -> None:
     """Validate strict 1-homogeneity constraints on CNN configuration."""
-    if resolve_optional_bool(cfg, "use_energy_input_channels", False):
-        raise ValueError(
-            f"Early coordinate input (use_energy_input_channels=True) is not "
-            f"supported for {model_label}; expected use_energy_input_channels=False."
-        )
-    if bool(cfg.get("use_batch_norm", False)):
-        raise ValueError(
-            f"Batch normalization (use_batch_norm=True) is forbidden for "
-            f"{model_label} because it breaks strict 1-homogeneity; expected "
-            "use_batch_norm=False."
-        )
-    if bool(cfg.get("use_film", False)):
-        forbidden = [key for key in sorted(INTENSITY_COUPLED_FILM_KEYS) if bool(cfg.get(key, False))]
-        if forbidden:
-            raise ValueError(
-                f"{model_label} forbids intensity-coupled FiLM features "
-                f"{forbidden} when use_film=True because they break "
-                "1-homogeneity. Set encode_relative_intensity=False, "
-                "encode_flux=False, and encode_chemical_composition=False."
-            )
+    validate_1homo_model_config(cfg, model_label)
 
 
 class ResNet1Homo1D(ResNet1D):

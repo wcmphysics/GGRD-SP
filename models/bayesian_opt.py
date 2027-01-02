@@ -18,6 +18,8 @@ from torch.utils.data import Dataset
 if TYPE_CHECKING:
     from ax.service.ax_client import AxClient
 
+from models import dataset as _dataset_mod
+from models import trainer as _trainer_mod
 from models.bo_search_space import (
     SearchSpaceContext,
     build_ax_search_space,
@@ -622,13 +624,11 @@ def _make_sw_cached_train_fn(
     full_len: int,
 ) -> _TrialTrainFn:
     """Wrap train_fn to cache SpectrumPatchDataset by (window_size, stride)."""
-    from models.dataset import SpectrumPairDataset, SpectrumPatchDataset
-
-    sw_patch_cache: dict[tuple[int, int], SpectrumPatchDataset] = {}
+    sw_patch_cache: dict[tuple[int, int], _dataset_mod.SpectrumPatchDataset] = {}
 
     def _cached_train_fn(train_dataset: Any, val_dataset: Any, config: dict[str, Any]) -> RegionTrainResult:
         eff_train = train_dataset
-        if use_sw and isinstance(train_dataset, SpectrumPairDataset):
+        if use_sw and isinstance(train_dataset, _dataset_mod.SpectrumPairDataset):
             raw_ws = config.get("window_size_choice", config.get("window_size"))
             w_size = min(full_len, 15 if raw_ws is None else int(raw_ws))
             raw_stride = config.get("stride")
@@ -642,7 +642,9 @@ def _make_sw_cached_train_fn(
             )
             geo = (w_size, s_step)
             if geo not in sw_patch_cache:
-                sw_patch_cache[geo] = SpectrumPatchDataset(train_dataset, window_size=w_size, stride=s_step)
+                sw_patch_cache[geo] = _dataset_mod.SpectrumPatchDataset(
+                    train_dataset, window_size=w_size, stride=s_step
+                )
             eff_train = sw_patch_cache[geo]
         return train_fn(eff_train, val_dataset, config=config)
 
@@ -703,8 +705,6 @@ def optimize_model_hyperparameters(
     Pure search math: notifies ``observer`` (implementing ``TrialObserver``)
     when provided and performs zero direct filesystem I/O.
     """
-    from models.trainer import train_model_region
-
     # Validate mode, partition search_space, and enumerate valid combinations.
     cfg = dict(config or {})
     model_type = str(cfg.get("model_type", "resnet")).lower()
@@ -713,9 +713,7 @@ def optimize_model_hyperparameters(
 
     if isinstance(train_dataset, Sized) and len(train_dataset) == 0:
         raise ValueError("optimize_model_hyperparameters requires a non-empty train_dataset.")
-    from models.trainer import _validate_fixed_length_compat
-
-    _validate_fixed_length_compat(model_type, use_sw, train_dataset, val_dataset, "run BO")
+    _trainer_mod._validate_fixed_length_compat(model_type, use_sw, train_dataset, val_dataset, "run BO")
     full_len = int(getattr(train_dataset, "min_length", train_dataset[0]["x"].shape[-1]))
     raw_space = cfg.get("search_space")
     if raw_space is None:
@@ -800,7 +798,7 @@ def optimize_model_hyperparameters(
     opt_cfg = {**cfg, "num_trials": num_trials}
     opt_cfg.setdefault("experiment_name", f"{model_type}_spectral_transfer_optimization")
     return run_ax_search(
-        train_fn=_make_sw_cached_train_fn(train_model_region, use_sw, full_len),
+        train_fn=_make_sw_cached_train_fn(_trainer_mod.train_model_region, use_sw, full_len),
         train_dataset=train_dataset,
         val_dataset=val_dataset,
         parameters=parameters,

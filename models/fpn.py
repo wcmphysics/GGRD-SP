@@ -10,10 +10,12 @@ from models.film import FiLMGenerator
 from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
+    apply_film_modulation,
     build_conv1d_layer,
     fuse_conv_bn_module,
     validate_3d_spectrum_tensor,
     validate_common_model_config,
+    validate_no_sliding_window,
     validate_odd_kernel_size,
     validate_positive_int,
 )
@@ -88,12 +90,7 @@ class FPN1D(BaseSpectralModel1D):
     ) -> None:
         super().__init__()
         cfg = config or {}
-        if bool(cfg.get("use_sliding_window", False)):
-            raise ValueError(
-                "Sliding window mode (use_sliding_window=True) is not supported "
-                "for FPN1D. Multi-field-of-view architectures process "
-                "full regional spectra directly."
-            )
+        validate_no_sliding_window(cfg, "FPN1D")
 
         self.n_points = int(n_points)
         max_allowed_k = validate_common_model_config(cfg, self.n_points)
@@ -222,8 +219,7 @@ class FPN1D(BaseSpectralModel1D):
             fused = self.fuse_drop(fused)
 
         if self.use_film and cond is not None and self.film_gen is not None:
-            gamma, beta = self.film_gen(cond)[0]
-            fused = gamma.unsqueeze(-1) * fused + beta.unsqueeze(-1)
+            fused = apply_film_modulation(fused, self.film_gen(cond)[0])
 
         delta = self.head(fused)
         return self._apply_shortcut(x, delta, cond=cond, shortcut_cond=shortcut_cond)

@@ -12,9 +12,10 @@ from models.layers import (
     SafeBatchNorm1d,
     SafeReflectionPad1d,
     build_conv1d_layer,
+    forward_block_stack_with_film,
     fuse_conv_bn_module,
-    validate_3d_spectrum_tensor,
     validate_common_model_config,
+    validate_no_sliding_window,
     validate_odd_kernel_size,
     validate_positive_int,
 )
@@ -185,12 +186,7 @@ class InceptionTime1D(BaseSpectralModel1D):
     ) -> None:
         super().__init__()
         cfg = config or {}
-        if bool(cfg.get("use_sliding_window", False)):
-            raise ValueError(
-                "Sliding window mode (use_sliding_window=True) is not supported "
-                "for InceptionTime1D. Multi-field-of-view architectures process "
-                "full regional spectra directly."
-            )
+        validate_no_sliding_window(cfg, "InceptionTime1D")
 
         self.n_points = int(n_points)
         max_allowed_k = validate_common_model_config(cfg, self.n_points)
@@ -225,17 +221,7 @@ class InceptionTime1D(BaseSpectralModel1D):
     ) -> torch.Tensor:
         """Forward pass through InceptionTime blocks and output head."""
         _ = energy
-        validate_3d_spectrum_tensor(x)
-        h = x
-        for block in self.blocks:
-            h = block(h)
-
-        if self.use_film and cond is not None and self.film_gen is not None:
-            gamma, beta = self.film_gen(cond)[0]
-            h = gamma.unsqueeze(-1) * h + beta.unsqueeze(-1)
-
-        delta = self.head(h)
-        return self._apply_shortcut(x, delta, cond=cond, shortcut_cond=shortcut_cond)
+        return forward_block_stack_with_film(self, x, self.blocks, self.head, cond, shortcut_cond)
 
     def fuse_for_eval(self) -> Self:
         """Return an eval-mode copy with Inception and shortcut BatchNorm1d fused."""

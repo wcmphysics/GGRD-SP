@@ -2,7 +2,6 @@
 
 import colorsys
 import math
-import re
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -14,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
+from schemas.common import sanitize_filename_token
 from schemas.protocols import NamedFigure
 from visualization.common import build_category_color_map, check_meta
 
@@ -197,7 +197,7 @@ def _resolve_options(plot_config: dict[str, Any] | None) -> _ExplodedPlotOptions
 
 def _sanitize_filename_token(token: str) -> str:
     """Sanitize a metadata identifier for safe cross-platform filenames."""
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", token).strip("_") or "group"
+    return sanitize_filename_token(token, fallback="group")
 
 
 def _build_readable_t7_colors(t7_codes: Sequence[str]) -> dict[str, str]:
@@ -540,28 +540,32 @@ def _compute_pairwise_clearance(prev_curve: _DisplayCurve, curr_curve: _DisplayC
     )
 
 
-def _compute_difference_offsets(curves: list[_DisplayCurve], opts: _ExplodedPlotOptions) -> tuple[list[float], str]:
-    """Compute 1:1 adaptive envelope-clearance offsets for difference mode."""
-    ref_spans = [float(np.ptp(c.display_y)) for c in curves if c.is_reference]
-    ref_abs = [float(np.max(np.abs(c.display_y))) for c in curves if c.is_reference]
-    ref_span = max(ref_spans, default=0.0)
+def _compute_reference_span(curves: list[_DisplayCurve]) -> float:
+    """Return positive reference vertical span falling back to amplitude or 1.0."""
+    ref_curves = [c.display_y for c in curves if c.is_reference]
+    ref_span = max((float(np.ptp(y)) for y in ref_curves), default=0.0)
     if ref_span <= 1e-9:
-        ref_span = max(ref_abs, default=1.0)
-    if ref_span <= 1e-9:
-        ref_span = 1.0
-    has_diffs = any(not c.is_reference for c in curves)
-    diff_span = max(
-        (float(np.ptp(c.display_y)) for c in curves if not c.is_reference),
-        default=0.0,
-    )
-    diff_gap = opts.offset_ratio * max(diff_span, 0.10 * ref_span)
-    ref_gap = opts.offset_ratio * max(diff_span, 0.18 * ref_span)
+        ref_span = max((float(np.max(np.abs(y))) for y in ref_curves), default=1.0)
+    return ref_span if ref_span > 1e-9 else 1.0
+
+
+def _resolve_diff_gap_sizes(curves: list[_DisplayCurve], offset_ratio: float) -> tuple[float, float, bool]:
+    """Compute adaptive (diff_gap, ref_gap, has_diffs) spacing values."""
+    ref_span = _compute_reference_span(curves)
+    diff_curves = [c.display_y for c in curves if not c.is_reference]
+    diff_span = max((float(np.ptp(y)) for y in diff_curves), default=0.0)
+    diff_gap = offset_ratio * max(diff_span, 0.10 * ref_span)
+    ref_gap = offset_ratio * max(diff_span, 0.18 * ref_span)
     if not (math.isfinite(diff_gap) and math.isfinite(ref_gap)):
         raise ValueError(
-            f"offset_ratio={opts.offset_ratio!r} overflowed adaptive spacing "
+            f"offset_ratio={offset_ratio!r} overflowed adaptive spacing "
             f"(ref_span={ref_span!r}, diff_span={diff_span!r})."
         )
+    return diff_gap, ref_gap, bool(diff_curves)
 
+
+def _accumulate_curve_offsets(curves: list[_DisplayCurve], diff_gap: float, ref_gap: float) -> list[float]:
+    """Accumulate cumulative vertical curve offsets with pairwise clearance."""
     offsets = [0.0]
     for idx in range(1, len(curves)):
         clearance = _compute_pairwise_clearance(curves[idx - 1], curves[idx])
@@ -570,15 +574,29 @@ def _compute_difference_offsets(curves: list[_DisplayCurve], opts: _ExplodedPlot
         if not math.isfinite(next_offset):
             raise ValueError(f"Adaptive vertical offset overflowed at curve index {idx}.")
         offsets.append(next_offset)
+    return offsets
 
+
+def _format_difference_spacing_tag(
+    has_diffs: bool,
+    diff_gap: float,
+    ref_gap: float,
+    difference_scale: float,
+) -> str:
+    """Format descriptive title spacing tag for difference-mode plots."""
     if not has_diffs:
-        return offsets, f"adaptive 1:1, Δy_ref={ref_gap:.3g}"
-    scale_note = (
-        ""
-        if math.isclose(opts.difference_scale, 1.0, rel_tol=1e-9, abs_tol=1e-12)
-        else f", scale={opts.difference_scale:g}×"
-    )
-    return offsets, f"adaptive 1:1, Δy_diff={diff_gap:.3g}{scale_note}"
+        return f"adaptive 1:1, Δy_ref={ref_gap:.3g}"
+    is_unit = math.isclose(difference_scale, 1.0, rel_tol=1e-9, abs_tol=1e-12)
+    scale_note = "" if is_unit else f", scale={difference_scale:g}×"
+    return f"adaptive 1:1, Δy_diff={diff_gap:.3g}{scale_note}"
+
+
+def _compute_difference_offsets(curves: list[_DisplayCurve], opts: _ExplodedPlotOptions) -> tuple[list[float], str]:
+    """Compute 1:1 adaptive envelope-clearance offsets for difference mode."""
+    diff_gap, ref_gap, has_diffs = _resolve_diff_gap_sizes(curves, opts.offset_ratio)
+    offsets = _accumulate_curve_offsets(curves, diff_gap, ref_gap)
+    tag = _format_difference_spacing_tag(has_diffs, diff_gap, ref_gap, opts.difference_scale)
+    return offsets, tag
 
 
 def _compute_curve_offsets(

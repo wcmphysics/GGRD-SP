@@ -20,10 +20,10 @@ from models.halo import (
 from models.layers import (
     BaseSpectralModel1D,
     SafeBatchNorm1d,
+    apply_film_modulation,
     build_conv1d_layer,
-    prepare_energy_stem_input,
+    prepare_validated_stem_input,
     resolve_optional_bool,
-    validate_3d_spectrum_tensor,
     validate_common_model_config,
     validate_odd_kernel_size,
     validate_positive_finite_float,
@@ -361,11 +361,7 @@ class UNet1D(BaseSpectralModel1D):
         feat, cur_bounds = self.bottleneck.forward_halo_unpadded(feat, cur_bounds)
         cur_halo -= 2 * r0
         if self.use_film and cond is not None and self.film_gen is not None:
-            gamma, beta = self.film_gen(cond)[0]
-            if self._film_scale_only:
-                feat = gamma.unsqueeze(-1) * feat
-            else:
-                feat = gamma.unsqueeze(-1) * feat + beta.unsqueeze(-1)
+            feat = apply_film_modulation(feat, self.film_gen(cond)[0], scale_only=self._film_scale_only)
 
         for (skip, skip_bounds, skip_halo), up_conv, decoder in zip(
             reversed(skips), self.up_convs, self.decoders, strict=True
@@ -405,15 +401,7 @@ class UNet1D(BaseSpectralModel1D):
         halo_bounds: HaloBounds | None = None,
     ) -> torch.Tensor:
         """Forward pass through 1D U-Net."""
-        validate_3d_spectrum_tensor(x)
-        feat = prepare_energy_stem_input(
-            x,
-            energy,
-            use_energy_input_channels=self.use_energy_input_channels,
-            energy_scale_ev=self.energy_scale_ev,
-            model_name=type(self).__name__,
-            halo_bounds=halo_bounds,
-        )
+        feat = prepare_validated_stem_input(self, x, energy, halo_bounds=halo_bounds)
         if halo_bounds is not None and self.get_context_halo_radius() > 0:
             return self._forward_halo(x, feat, halo_bounds, cond, shortcut_cond)
 
@@ -425,11 +413,7 @@ class UNet1D(BaseSpectralModel1D):
 
         feat = self.bottleneck(feat)
         if self.use_film and cond is not None and self.film_gen is not None:
-            gamma, beta = self.film_gen(cond)[0]
-            if self._film_scale_only:
-                feat = gamma.unsqueeze(-1) * feat
-            else:
-                feat = gamma.unsqueeze(-1) * feat + beta.unsqueeze(-1)
+            feat = apply_film_modulation(feat, self.film_gen(cond)[0], scale_only=self._film_scale_only)
 
         for skip, up_conv, decoder in zip(reversed(skips), self.up_convs, self.decoders, strict=True):
             feat = F.interpolate(feat, size=skip.shape[-1], mode="linear", align_corners=False)

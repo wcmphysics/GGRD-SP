@@ -16,28 +16,10 @@ from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
 from schemas.contracts import DatasetBundle
 from utility.patching import (
     calculate_window_points,
+    compute_right_anchored_window_starts,
     compute_window_overlap_counts,
 )
 from utility.seeding import make_torch_generator
-
-
-def _compute_window_starts(n_points: int, window_size: int, stride: int) -> list[int]:
-    """Compute right-anchored sliding window start indices without slicing."""
-    if window_size < 1:
-        raise ValueError(f"window_size must be >= 1, got {window_size}")
-    if window_size > n_points:
-        raise ValueError(f"window_size ({window_size}) cannot exceed spectrum length ({n_points})")
-    if stride < 1:
-        raise ValueError(f"stride must be >= 1, got {stride}")
-    if stride > window_size:
-        raise ValueError(
-            f"stride ({stride}) cannot exceed window_size ({window_size}) as it creates reconstruction gaps."
-        )
-    starts = list(range(0, n_points - window_size + 1, stride))
-    last_possible = n_points - window_size
-    if starts and starts[-1] < last_possible:
-        starts.append(last_possible)
-    return starts
 
 
 def _as_3d_tensor(arr: np.ndarray | torch.Tensor) -> torch.Tensor:
@@ -268,7 +250,7 @@ class SpectrumPatchDataset(Dataset):
             x_t = item["x"]
             y_t = item["y"]
             spec_len = int(x_t.shape[-1])
-            start_indices = _compute_window_starts(spec_len, window_size, stride)
+            start_indices = compute_right_anchored_window_starts(spec_len, window_size, stride)
             n_win = len(start_indices)
             counts = compute_window_overlap_counts(spec_len, start_indices, window_size)
 
@@ -1077,6 +1059,54 @@ def _ensure_pair_region_index(
     return df_out, reg_map
 
 
+def _build_single_split_bundle(
+    key_str: str,
+    df_group: pd.DataFrame,
+    bundle_x: SpectralDataBundle,
+    bundle_y: SpectralDataBundle,
+    split_col: str,
+    target_lookup: dict[int, int],
+    reg_map: dict[str, int] | None,
+    *,
+    unified_model: bool,
+) -> DatasetBundle | None:
+    """Build one DatasetBundle for a single unified or per-region group."""
+    df_train_grp = df_group[df_group[split_col] == "train"]
+    if not unified_model and df_train_grp.empty:
+        warnings.warn(
+            f"Skipping Stage 11 region {key_str!r} with 0 training pairs ({split_col} == 'train').",
+            UserWarning,
+            stacklevel=3,
+        )
+        return None
+    ds_train = _make_bundle_pair_dataset(df_train_grp, bundle_x, bundle_y, target_lookup)
+    if ds_train is None or len(ds_train) == 0:
+        raise ValueError(f"Dataset group {key_str!r} has 0 training samples ({split_col} == 'train').")
+    regions = (
+        tuple(sorted(df_train_grp["region"].dropna().astype(str).unique())) if "region" in df_train_grp.columns else ()
+    )
+    filter_eval = unified_model and bool(regions) and "region" in df_group.columns
+    df_eval_grp = df_group[df_group["region"].isin(regions)] if filter_eval else df_group
+    ds_val = _make_bundle_pair_dataset(df_eval_grp[df_eval_grp[split_col] == "val"], bundle_x, bundle_y, target_lookup)
+    ds_test = _make_bundle_pair_dataset(
+        df_eval_grp[df_eval_grp[split_col] == "test"], bundle_x, bundle_y, target_lookup
+    )
+    spectrum_lengths = _collect_split_lengths((ds_train, ds_val, ds_test), bundle_x.ary_intensity.shape[1])
+    seq_len = min(spectrum_lengths)
+    return DatasetBundle(
+        dataset_train=ds_train,
+        dataset_val=ds_val,
+        dataset_test=ds_test,
+        dataset_train_full=ds_train,
+        window_size_points=seq_len,
+        sliding_stride_points=seq_len,
+        full_spectrum_length=seq_len,
+        regions=regions,
+        region_index_mapping=reg_map,
+        spectrum_lengths=spectrum_lengths,
+    )
+
+
 def build_pair_datasets_for_split_column(
     bundle_x: SpectralDataBundle,
     bundle_y: SpectralDataBundle,
@@ -1101,58 +1131,18 @@ def build_pair_datasets_for_split_column(
     bundles: dict[str, DatasetBundle] = {}
     for key, df_group in groups:
         key_str = str(key)
-        df_train_grp = df_group[df_group[split_col] == "train"]
-        if not unified_model and df_train_grp.empty:
-            warnings.warn(
-                f"Skipping Stage 11 region {key_str!r} with 0 training pairs ({split_col} == 'train').",
-                UserWarning,
-                stacklevel=2,
-            )
-            continue
-        ds_train = _make_bundle_pair_dataset(
-            df_train_grp,
+        bundle = _build_single_split_bundle(
+            key_str,
+            df_group,
             bundle_x,
             bundle_y,
+            split_col,
             target_lookup,
+            reg_map,
+            unified_model=unified_model,
         )
-        if ds_train is None or len(ds_train) == 0:
-            raise ValueError(f"Dataset group {key_str!r} has 0 training samples ({split_col} == 'train').")
-        regions = (
-            tuple(sorted(df_train_grp["region"].dropna().astype(str).unique()))
-            if "region" in df_train_grp.columns
-            else ()
-        )
-        df_eval_grp = (
-            df_group[df_group["region"].isin(regions)]
-            if unified_model and regions and "region" in df_group.columns
-            else df_group
-        )
-        ds_val = _make_bundle_pair_dataset(
-            df_eval_grp[df_eval_grp[split_col] == "val"],
-            bundle_x,
-            bundle_y,
-            target_lookup,
-        )
-        ds_test = _make_bundle_pair_dataset(
-            df_eval_grp[df_eval_grp[split_col] == "test"],
-            bundle_x,
-            bundle_y,
-            target_lookup,
-        )
-        spectrum_lengths = _collect_split_lengths((ds_train, ds_val, ds_test), bundle_x.ary_intensity.shape[1])
-        seq_len = min(spectrum_lengths)
-        bundles[key_str] = DatasetBundle(
-            dataset_train=ds_train,
-            dataset_val=ds_val,
-            dataset_test=ds_test,
-            dataset_train_full=ds_train,
-            window_size_points=seq_len,
-            sliding_stride_points=seq_len,
-            full_spectrum_length=seq_len,
-            regions=regions,
-            region_index_mapping=reg_map,
-            spectrum_lengths=spectrum_lengths,
-        )
+        if bundle is not None:
+            bundles[key_str] = bundle
     if not bundles:
         raise ValueError(f"No Stage 11 dataset group had >= 1 training sample ({split_col} == 'train').")
     return bundles

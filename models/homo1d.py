@@ -25,6 +25,7 @@ from models.layers import (
     SafeReflectionPad1d,
     compute_conv1d_l2_reg,
     resolve_optional_bool,
+    validate_1homo_model_config,
     validate_3d_spectrum_tensor,
     validate_and_format_energy,
     validate_odd_kernel_size,
@@ -618,22 +619,12 @@ def _build_micro_refinement(
 
 def _validate_homo_film_config(cfg: dict[str, Any]) -> None:
     """Reject stoichiometry-coupled FiLM features that break 1-homogeneity."""
-    forbidden = [
-        key
-        for key in (
-            "encode_relative_intensity",
-            "encode_flux",
-            "encode_chemical_composition",
-        )
-        if bool(cfg.get(key, False))
-    ]
-    if forbidden:
-        raise ValueError(
-            f"Homo1D ('1homo') forbids stoichiometry-coupled FiLM features "
-            f"{forbidden} when use_film=True because they break 1-homogeneity "
-            "across composition shifts. Set encode_relative_intensity=False, "
-            "encode_flux=False, and encode_chemical_composition=False."
-        )
+    validate_1homo_model_config(
+        cfg,
+        "Homo1D ('1homo')",
+        check_batch_norm=False,
+        check_energy_channels=False,
+    )
 
 
 def _extract_homo_film_params(

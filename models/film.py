@@ -53,18 +53,22 @@ def _is_nested_vector_seq(val: Any) -> bool:
     return len(val) > 0 and any(_is_sequence_like(item) for item in val)
 
 
+def _matches_expected_len(length: int, expected_n: int | None) -> bool:
+    """Return True if expected_n is None or equals length."""
+    return expected_n is None or length == expected_n
+
+
 def _is_batched_vector_entry(val: Any, expected_n: int | None = None) -> bool:
     """Return True if val is a 2D array or nested sequence of row vectors."""
     if isinstance(val, torch.Tensor):
-        return val.ndim >= 2 and (expected_n is None or int(val.shape[0]) == expected_n)
+        return val.ndim >= 2 and _matches_expected_len(int(val.shape[0]), expected_n)
     if isinstance(val, np.ndarray):
         if val.ndim >= 2:
-            return expected_n is None or int(val.shape[0]) == expected_n
-        if val.ndim == 1 and val.dtype == object and _is_nested_vector_seq(val):
-            return expected_n is None or len(val) == expected_n
-        return False
+            return _matches_expected_len(int(val.shape[0]), expected_n)
+        is_obj_nested = val.ndim == 1 and val.dtype == object and _is_nested_vector_seq(val)
+        return is_obj_nested and _matches_expected_len(len(val), expected_n)
     if isinstance(val, (list, tuple)) and _is_nested_vector_seq(val):
-        return expected_n is None or len(val) == expected_n
+        return _matches_expected_len(len(val), expected_n)
     return False
 
 
@@ -81,23 +85,30 @@ def _is_unbatched_vector_entry(val: Any) -> bool:
     return False
 
 
+def _extract_vector_column(val: Any, n: int) -> list[Any]:
+    """Extract a length-n list for vector-valued metadata entries."""
+    if val is None:
+        return [None] * n
+    if _is_batched_vector_entry(val, expected_n=n):
+        return list(val)
+    if _is_unbatched_vector_entry(val) and n == 1:
+        return [val]
+    return list(val) if _is_batched_vector_entry(val) else [val] * n
+
+
 def _extract_dict_column(meta: dict[str, Any], key: str, n: int) -> list[Any]:
     """Extract a length-n list for a metadata key stored in a dict."""
     val = meta.get(key)
     if key in _VECTOR_META_KEYS:
-        if val is None:
-            return [None] * n
-        if _is_batched_vector_entry(val, expected_n=n):
-            return list(val)
-        if _is_unbatched_vector_entry(val) and n == 1:
-            return [val]
-        return list(val) if _is_batched_vector_entry(val) else [val] * n
+        return _extract_vector_column(val, n)
+    if val is None:
+        return [None] * n
     is_seq = _is_sequence_like(val) and getattr(val, "ndim", 1) >= 1
-    if val is not None and is_seq and len(val) == n:
+    if is_seq and len(val) == n:
         return list(val)
     if n == 1:
         return [val]
-    return list(val) if (val is not None and is_seq) else [val] * n
+    return list(val) if is_seq else [val] * n
 
 
 def _extract_meta_column(meta: Any, key: str, n: int) -> list[Any]:
@@ -863,6 +874,34 @@ def _build_film_mlp(in_dim: int, hidden_dim: int, num_hidden_layers: int) -> nn.
     return nn.Sequential(*layers)
 
 
+def _resolve_scale_only_mask(scale_only: bool | Sequence[bool], num_layers: int) -> list[bool]:
+    """Normalize bool or per-layer bool sequence into a validated mask list."""
+    if isinstance(scale_only, bool):
+        return [scale_only] * num_layers
+    if len(scale_only) != num_layers or not all(isinstance(v, bool) for v in scale_only):
+        raise ValueError(
+            f"scale_only sequence must contain one bool per channel entry (expected {num_layers}, got {scale_only!r})."
+        )
+    return list(scale_only)
+
+
+def _build_beta_projections(
+    channels_list: list[int],
+    scale_only_mask: list[bool],
+    hidden_dim: int,
+) -> tuple[nn.ModuleList, list[int]]:
+    """Create shift linear heads only for non-scale-only modulation layers."""
+    beta_modules: list[nn.Module] = []
+    beta_indices: list[int] = []
+    for channels, is_scale_only in zip(channels_list, scale_only_mask, strict=True):
+        if is_scale_only:
+            beta_indices.append(-1)
+        else:
+            beta_indices.append(len(beta_modules))
+            beta_modules.append(nn.Linear(hidden_dim, channels))
+    return nn.ModuleList(beta_modules), beta_indices
+
+
 class FiLMGenerator(nn.Module):
     """Generates feature-wise linear modulation parameters via dense MLP.
 
@@ -907,27 +946,13 @@ class FiLMGenerator(nn.Module):
         self.config = dict(config)
 
         # Resolve per-layer scale_only mask and build only live affine heads.
-        if isinstance(scale_only, bool):
-            self.scale_only_mask = [scale_only] * len(self.channels_list)
-        else:
-            if len(scale_only) != len(self.channels_list) or not all(isinstance(v, bool) for v in scale_only):
-                raise ValueError(
-                    "scale_only sequence must contain one bool per channel entry "
-                    f"(expected {len(self.channels_list)}, got {scale_only!r})."
-                )
-            self.scale_only_mask = list(scale_only)
+        self.scale_only_mask = _resolve_scale_only_mask(scale_only, len(self.channels_list))
         self.scale_only = all(self.scale_only_mask)
         self.mlp = _build_film_mlp(in_dim, hidden_dim, num_hidden_layers)
         self.gamma_projs = nn.ModuleList([nn.Linear(hidden_dim, c) for c in self.channels_list])
-        beta_modules: list[nn.Module] = []
-        self._beta_proj_indices: list[int] = []
-        for c, is_so in zip(self.channels_list, self.scale_only_mask, strict=True):
-            if is_so:
-                self._beta_proj_indices.append(-1)
-            else:
-                self._beta_proj_indices.append(len(beta_modules))
-                beta_modules.append(nn.Linear(hidden_dim, c))
-        self.beta_projs = nn.ModuleList(beta_modules)
+        self.beta_projs, self._beta_proj_indices = _build_beta_projections(
+            self.channels_list, self.scale_only_mask, hidden_dim
+        )
         for proj in (*self.gamma_projs, *self.beta_projs):
             nn.init.zeros_(proj.weight)
             nn.init.zeros_(proj.bias)

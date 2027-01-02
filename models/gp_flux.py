@@ -8,7 +8,6 @@ import gpytorch
 import pandas as pd
 import torch
 
-from models.epoch_runner import scoped_cpu_threads
 from models.gp_flux_analysis import (
     evaluate_gp_die_flux_models,
     precompute_gp_plot_data,
@@ -18,6 +17,7 @@ from schemas.common import resolve_subconfig
 from schemas.contracts import GPFluxGroupDataset, GPFluxResult, StandardScalerStats
 from schemas.gp_flux import GPFluxConfig, GPFluxTraining
 from utility.pairing import parse_utc_timestamps
+from utility.seeding import scoped_cpu_threads
 
 
 def get_default_gp_flux_config() -> dict[str, Any]:
@@ -195,7 +195,7 @@ def train_gp_die_flux_model(
     stable_steps = 0
 
     with (
-        scoped_cpu_threads(max_threads),
+        scoped_cpu_threads(max_threads, cap_only=True),
         gpytorch.settings.cholesky_jitter(1e-4),
     ):
         for step_idx in range(num_iter):

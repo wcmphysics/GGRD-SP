@@ -9,13 +9,15 @@ import numpy as np
 import pandas as pd
 
 from schemas.bundle import SpectralDataBundle
-from visualization.common import check_meta, finalize_plot, finish_fig
-from visualization.plot_prediction_comparison import (
-    _match_comparison_indices,
-    _row_norm_scale,
-)
-from visualization.plot_second_stage_comparison import (
-    _resolve_raw_intensity_mode,
+from visualization.common import (
+    build_orig_lookup,
+    check_meta,
+    finalize_plot,
+    finish_fig,
+    match_comparison_indices,
+    resolve_raw_intensity_mode,
+    row_norm_scale,
+    slice_valid_spectrum,
 )
 
 __all__ = ["plot_ranked_spectrum_comparison"]
@@ -387,23 +389,25 @@ def _extract_region_arrays_and_chebyshev(
 ) -> _RegionCellEntry:
     """Extract display curves and normalized-space Chebyshev errors."""
     idx_s, idx_t, idx_p1 = trip_1st
-    n_s = int(np.sum(np.isfinite(data_original.ary_energy[idx_s])))
-    n_t = int(np.sum(np.isfinite(data_original.ary_energy[idx_t])))
-    n_p1 = int(np.sum(np.isfinite(data_pred_1st.ary_energy[idx_p1])))
-    if n_t != n_p1:
-        raise ValueError(f"Target and 1st-prediction length mismatch for {region}: {n_t} vs {n_p1}.")
-    src_e = np.asarray(data_original.ary_energy[idx_s, :n_s], dtype=np.float64)
-    tgt_e = np.asarray(data_original.ary_energy[idx_t, :n_t], dtype=np.float64)
-    src_norm = np.asarray(data_original.ary_intensity[idx_s, :n_s], dtype=np.float64)
-    tgt_norm = np.asarray(data_original.ary_intensity[idx_t, :n_t], dtype=np.float64)
-    p1_norm = np.asarray(data_pred_1st.ary_intensity[idx_p1, :n_p1], dtype=np.float64)
+    src_e_raw, src_i_raw = slice_valid_spectrum(data_original.ary_energy, data_original.ary_intensity, idx_s)
+    tgt_e_raw, tgt_i_raw = slice_valid_spectrum(data_original.ary_energy, data_original.ary_intensity, idx_t)
+    p1_e_raw, p1_i_raw = slice_valid_spectrum(data_pred_1st.ary_energy, data_pred_1st.ary_intensity, idx_p1)
+    if len(tgt_e_raw) != len(p1_e_raw):
+        raise ValueError(
+            f"Target and 1st-prediction length mismatch for {region}: {len(tgt_e_raw)} vs {len(p1_e_raw)}."
+        )
+    src_e = np.asarray(src_e_raw, dtype=np.float64)
+    tgt_e = np.asarray(tgt_e_raw, dtype=np.float64)
+    src_norm = np.asarray(src_i_raw, dtype=np.float64)
+    tgt_norm = np.asarray(tgt_i_raw, dtype=np.float64)
+    p1_norm = np.asarray(p1_i_raw, dtype=np.float64)
     src_on_tgt = _interpolate_to_target_grid(src_e, src_norm, tgt_e)
     src_cheb = _compute_peak_normalized_chebyshev(tgt_norm, src_on_tgt)
     cheb_1st = _lookup_metric_chebyshev(df_metrics_1st, session, region, die, "df_metrics_1st")
     if cheb_1st is None:
         cheb_1st = _compute_peak_normalized_chebyshev(tgt_norm, p1_norm)
-    src_scale = _row_norm_scale(orig_by_idx.get(idx_s)) if use_raw else 1.0
-    tgt_scale = _row_norm_scale(orig_by_idx.get(idx_t)) if use_raw else 1.0
+    src_scale = row_norm_scale(orig_by_idx.get(idx_s)) if use_raw else 1.0
+    tgt_scale = row_norm_scale(orig_by_idx.get(idx_t)) if use_raw else 1.0
     p2_display, cheb_2nd = _extract_second_stage_curve(
         data_pred_2nd,
         trip_2nd,
@@ -494,11 +498,11 @@ def _build_all_column_payloads(
     use_raw: bool,
 ) -> list[_ColumnPayload]:
     """Precompute atomic stats, display curves, and Chebyshev per column."""
-    orig_by_idx = {int(row.spectrum_index): row for row in data_original.df_meta.itertuples()}
+    orig_by_idx = build_orig_lookup(data_original.df_meta)
     columns: list[_ColumnPayload] = []
     for session in sessions:
         at_stats = _compute_session_atomic_stats(df_atomic_1st, df_atomic_2nd, session, major_element, die)
-        m1 = _match_comparison_indices(
+        m1 = match_comparison_indices(
             matched_1st_all,
             data_pred_1st.df_meta,
             session.source_measurement_id,
@@ -506,7 +510,7 @@ def _build_all_column_payloads(
             regions,
         )
         m2 = (
-            _match_comparison_indices(
+            match_comparison_indices(
                 matched_2nd_all,
                 data_pred_2nd.df_meta,
                 session.source_measurement_id,
@@ -720,7 +724,7 @@ def plot_ranked_spectrum_comparison(
         **cfg,
         "use_original_intensity": bool(cfg.get("use_original_intensity", False)),
     }
-    use_raw, ylabel = _resolve_raw_intensity_mode(data_original, raw_cfg)
+    use_raw, ylabel = resolve_raw_intensity_mode(data_original, raw_cfg)
     columns = _build_all_column_payloads(
         sessions,
         ordered_regions,

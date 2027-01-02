@@ -4,19 +4,13 @@ import csv
 import json
 import math
 import os
-import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from schemas.common import sanitize_filename_token
 from schemas.protocols import TrialRecord
-
-
-def _sanitize_filename_token(value: str) -> str:
-    """Sanitize a string for safe inclusion in output filenames."""
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value).strip())
-    return cleaned.strip("_") or "unknown"
 
 
 def _json_safe_value(value: Any) -> Any:
@@ -82,8 +76,8 @@ class BayesianOptTrialRecorder:
         self.epochs_per_trial = int(cfg.get("epochs_per_trial", 0))
 
         # Allocate non-colliding timestamped output paths and state.
-        model_tok = _sanitize_filename_token(self.model_type)
-        region_tok = _sanitize_filename_token(self.region)
+        model_tok = sanitize_filename_token(self.model_type, fallback="unknown")
+        region_tok = sanitize_filename_token(self.region, fallback="unknown")
         self.timestamp, self.json_path, self.csv_path = _allocate_run_paths(self.output_dir, model_tok, region_tok)
 
         self.param_columns = sorted(set(self.fixed_parameters.keys()) | set(self.search_space.keys()))

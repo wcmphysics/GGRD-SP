@@ -11,6 +11,7 @@ import torch.nn.functional as F
 from torch.nn.utils.fusion import fuse_conv_bn_eval
 
 from models.film import FiLMGenerator, compute_film_l2_reg
+from schemas.model_specs import INTENSITY_COUPLED_FILM_KEYS
 
 
 class SafeReflectionPad1d(nn.Module):
@@ -497,3 +498,121 @@ def forward_spectral_model(
     if cond is not None or kwargs:
         return model(x, cond=cond, **kwargs)
     return model(x)
+
+
+def apply_film_modulation(
+    features: torch.Tensor,
+    modulation: tuple[torch.Tensor, torch.Tensor],
+    *,
+    scale_only: bool = False,
+) -> torch.Tensor:
+    """Apply FiLM scale (and optional shift) modulation to a (B, C, L) feature map."""
+    gamma, beta = modulation
+    if scale_only:
+        return gamma.unsqueeze(-1) * features
+    return gamma.unsqueeze(-1) * features + beta.unsqueeze(-1)
+
+
+def build_conv_norm_act_block(
+    in_channels: int,
+    out_channels: int,
+    kernel_size: int = 1,
+    dilation: int = 1,
+    padding_mode: str = "reflect",
+    use_batch_norm: bool = True,
+    dropout: float = 0.0,
+    bias: bool = True,
+) -> nn.Sequential:
+    """Build a Conv1d-SafeBatchNorm1d-ReLU sequential block with optional dropout."""
+    conv = (
+        nn.Conv1d(in_channels, out_channels, kernel_size=1, bias=bias)
+        if kernel_size == 1
+        else build_conv1d_layer(
+            (in_channels, out_channels),
+            kernel_size=kernel_size,
+            dilation=dilation,
+            padding_mode=padding_mode,
+            bias=bias,
+        )
+    )
+    bn = SafeBatchNorm1d(out_channels) if use_batch_norm else nn.Identity()
+    drop = [nn.Dropout(dropout)] if dropout > 0.0 else []
+    return nn.Sequential(conv, bn, nn.ReLU(inplace=True), *drop)
+
+
+def validate_no_sliding_window(cfg: dict[str, Any], model_label: str) -> None:
+    """Reject sliding-window mode for full-spectrum multi-field-of-view models."""
+    if bool(cfg.get("use_sliding_window", False)):
+        raise ValueError(
+            f"Sliding window mode (use_sliding_window=True) is not supported "
+            f"for {model_label}. Multi-field-of-view architectures process "
+            "full regional spectra directly."
+        )
+
+
+def validate_1homo_model_config(
+    cfg: dict[str, Any],
+    model_label: str,
+    *,
+    check_batch_norm: bool = True,
+    check_energy_channels: bool = True,
+) -> None:
+    """Enforce strict 1-homogeneity constraints on model configuration."""
+    if check_energy_channels and resolve_optional_bool(cfg, "use_energy_input_channels", False):
+        raise ValueError(
+            f"Early coordinate input (use_energy_input_channels=True) is not "
+            f"supported for {model_label}; expected use_energy_input_channels=False."
+        )
+    if check_batch_norm and bool(cfg.get("use_batch_norm", False)):
+        raise ValueError(
+            f"Batch normalization (use_batch_norm=True) is forbidden for "
+            f"{model_label} because it breaks strict 1-homogeneity; expected "
+            "use_batch_norm=False."
+        )
+    if not check_batch_norm or bool(cfg.get("use_film", False)):
+        forbidden = [key for key in sorted(INTENSITY_COUPLED_FILM_KEYS) if bool(cfg.get(key, False))]
+        if forbidden:
+            raise ValueError(
+                f"{model_label} forbids intensity-coupled FiLM features "
+                f"{forbidden} when use_film=True because they break "
+                "1-homogeneity. Set encode_relative_intensity=False, "
+                "encode_flux=False, and encode_chemical_composition=False."
+            )
+
+
+def prepare_validated_stem_input(
+    model: BaseSpectralModel1D,
+    x: torch.Tensor,
+    energy: torch.Tensor | None,
+    halo_bounds: tuple[torch.Tensor, torch.Tensor] | None = None,
+) -> torch.Tensor:
+    """Validate 3D spectrum input and optionally append coordinate energy channels."""
+    validate_3d_spectrum_tensor(x)
+    return prepare_energy_stem_input(
+        x,
+        energy,
+        use_energy_input_channels=bool(getattr(model, "use_energy_input_channels", False)),
+        energy_scale_ev=float(getattr(model, "energy_scale_ev", 1000.0)),
+        model_name=type(model).__name__,
+        halo_bounds=halo_bounds,
+    )
+
+
+def forward_block_stack_with_film(
+    model: BaseSpectralModel1D,
+    x: torch.Tensor,
+    blocks: nn.ModuleList,
+    head: nn.Module,
+    cond: dict[str, torch.Tensor] | torch.Tensor | None,
+    shortcut_cond: dict[str, torch.Tensor] | None,
+) -> torch.Tensor:
+    """Run sequential blocks -> optional FiLM modulation -> head -> shortcut."""
+    validate_3d_spectrum_tensor(x)
+    h = x
+    for block in blocks:
+        h = block(h)
+    film_gen = getattr(model, "film_gen", None)
+    if bool(getattr(model, "use_film", False)) and cond is not None and film_gen is not None:
+        h = apply_film_modulation(h, film_gen(cond)[0], scale_only=bool(getattr(model, "_film_scale_only", False)))
+    delta = head(h)
+    return model._apply_shortcut(x, delta, cond=cond, shortcut_cond=shortcut_cond)
