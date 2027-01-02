@@ -433,8 +433,8 @@ class TestSlidingWindowPipeline(unittest.TestCase):
         )
         self.assertIsNone(ds_empty.energy_bounds)
 
-    def test_film_sw_eval_missing_energy_falls_back_cleanly(self) -> None:
-        """Verify encode_energy=True FiLM SW eval falls back when energy absent."""
+    def test_film_sw_eval_missing_energy_raises_value_error(self) -> None:
+        """Verify encode_energy=True FiLM SW eval raises ValueError when energy is absent."""
         ds_no_e = SpectrumPairDataset(
             np.ones((2, 20), dtype=np.float32),
             np.ones((2, 20), dtype=np.float32),

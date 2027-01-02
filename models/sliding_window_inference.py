@@ -121,14 +121,16 @@ def predict_sliding_window_spectrum(
     clamp_non_negative = bool(cfg.get("clamp_non_negative", True))
     device = resolve_model_device(model, cfg)
     bs = int(cfg.get("batch_size", 64))
-    windows, start_indices = extract_sliding_windows(spectrum_1d, window_size=w_size, stride=s_step)
     halo = resolve_effective_halo_radius(model, resolve_sw_context_halo(cfg))
     b_left_t: torch.Tensor | None = None
     b_right_t: torch.Tensor | None = None
     if halo > 0:
+        start_indices = compute_right_anchored_window_starts(len(spectrum_1d), w_size, s_step)
         windows, b_left_np, b_right_np = extract_halo_windows_1d(spectrum_1d, start_indices, w_size, halo)
         b_left_t = torch.as_tensor(b_left_np, dtype=torch.long, device=device)
         b_right_t = torch.as_tensor(b_right_np, dtype=torch.long, device=device)
+    else:
+        windows, start_indices = extract_sliding_windows(spectrum_1d, window_size=w_size, stride=s_step)
     energy_np, energy_windows = _slice_energy_windows(energy, len(spectrum_1d), w_size, s_step, halo=halo)
 
     # Evaluate window batches with optional FiLM bounds and energy coordinates.

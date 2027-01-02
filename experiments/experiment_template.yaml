@@ -401,6 +401,8 @@ cost:
   normalized_by_target_max: true
   # Weight SW patch points by M_mean / (N_region * overlap_count)
   balance_sliding_window_loss: true
+  # Positive denominator floor for target-max normalization (> 0)
+  eps: 1.0e-04
 
 # ==============================================================================
 # Stage 4: Noise analysis, spectral de-noising, and diagnostic noise plots
@@ -1054,6 +1056,7 @@ second_stage:
     film_l2_weight: 1.0e-05
     normalized_by_target_max: true
     balance_sliding_window_loss: true
+    eps: 1.0e-04
   # Inference settings for Stage 11
   prediction:
     clamp_non_negative: true

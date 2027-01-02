@@ -608,7 +608,7 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
         self.assertEqual(searched, {})
 
     def test_phase6_tuple_keys_1homo_mlp_dedup_csv_and_sw_reuse(self) -> None:
-        """Verify tuple keys, 1homo MLP 7119 combos, append CSV, SW reuse."""
+        """Verify tuple keys, 1homo MLP combo collapse (12->7), append CSV, and SW reuse."""
         import csv
         from unittest.mock import patch
 
@@ -708,6 +708,20 @@ class TestListDrivenBayesianOptimization(unittest.TestCase):
         self.assertEqual(seen_ds[3].window_size, 6)
         self.assertEqual(seen_ds[3].stride, 3)
         self.assertEqual(spy_init.call_count, 3)
+
+    def test_execute_trial_propagates_invalid_result_type_error(self) -> None:
+        """_execute_trial propagates TypeError instead of swallowing non-RegionTrainResult returns (M3)."""
+        import torch
+
+        from models.bayesian_opt import _execute_trial
+
+        def _bad_train_fn(train_dataset: Any, val_dataset: Any, config: dict[str, Any]) -> Any:
+            del train_dataset, val_dataset, config
+            return {"best_val_loss": 0.1}
+
+        dummy = torch.utils.data.TensorDataset(torch.zeros(2, 1))
+        with self.assertRaisesRegex(TypeError, "RegionTrainResult"):
+            _execute_trial(_bad_train_fn, dummy, dummy, {}, None)
 
 
 if __name__ == "__main__":

@@ -58,6 +58,7 @@ class CostConfig(BaseModel):
     film_l2_weight: float = Field(1e-5, ge=0.0, allow_inf_nan=False)
     normalized_by_target_max: bool = True
     balance_sliding_window_loss: bool = True
+    eps: float = Field(1e-4, gt=0.0, allow_inf_nan=False)
     model_config = ConfigDict(extra="allow")
 
     @field_validator("w_mse", "w_shape", "w_gradient", "l2_weight", "film_l2_weight", mode="before")
@@ -70,6 +71,17 @@ class CostConfig(BaseModel):
         if not math.isfinite(weight) or weight < 0.0:
             raise ValueError(f"cost.{info.field_name} must be a finite float >= 0, got {val!r}.")
         return weight
+
+    @field_validator("eps", mode="before")
+    @classmethod
+    def validate_cost_eps(cls, val: Any) -> float:
+        """Reject booleans, non-numeric, non-finite, and non-positive eps."""
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            raise ValueError(f"cost.eps must be a finite float > 0, got {val!r}.")
+        eps_val = float(val)
+        if not math.isfinite(eps_val) or eps_val <= 0.0:
+            raise ValueError(f"cost.eps must be a finite float > 0, got {val!r}.")
+        return eps_val
 
 
 class FiLMConfig(BaseModel):

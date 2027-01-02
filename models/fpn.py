@@ -181,18 +181,18 @@ class FPN1D(BaseSpectralModel1D):
 
     def _top_down_pass(self, features: list[torch.Tensor]) -> list[torch.Tensor]:
         """Build feature pyramid levels from coarsest to finest."""
-        pyramid_levels: list[torch.Tensor] = [None] * self.depth  # type: ignore
-        pyramid_levels[-1] = self.laterals[-1](features[-1])
+        pyramid_levels: list[torch.Tensor] = [self.laterals[-1](features[-1])]
 
         for i in range(self.depth - 2, -1, -1):
             lat = self.laterals[i](features[i])
             up = F.interpolate(
-                pyramid_levels[i + 1],
+                pyramid_levels[-1],
                 size=lat.shape[-1],
                 mode="linear",
                 align_corners=False,
             )
-            pyramid_levels[i] = self.smooth_convs[i](lat + up)
+            pyramid_levels.append(self.smooth_convs[i](lat + up))
+        pyramid_levels.reverse()
         return pyramid_levels
 
     def forward(

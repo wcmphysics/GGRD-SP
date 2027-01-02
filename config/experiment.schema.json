@@ -1032,6 +1032,12 @@
           "default": true,
           "title": "Balance Sliding Window Loss",
           "type": "boolean"
+        },
+        "eps": {
+          "default": 0.0001,
+          "exclusiveMinimum": 0.0,
+          "title": "Eps",
+          "type": "number"
         }
       },
       "title": "CostConfig",

@@ -14,10 +14,12 @@ from models.film import FiLMGenerator, compute_film_l2_reg
 
 
 class SafeReflectionPad1d(nn.Module):
-    """Dynamically applies reflection padding when sequence length L > pad.
+    """Dynamically applies boundary-excluded mirror reflection padding.
 
-    Falls back gracefully to constant zero padding when L <= pad to prevent
-    PyTorch runtime assertion crashes on short sequences or large kernels.
+    Uses ``F.pad(..., mode="reflect")`` when ``L > pad``, exact periodic
+    mirror indexing matching ``np.pad(..., mode="reflect")`` when
+    ``1 < L <= pad``, replicate padding when ``L == 1``, and raises
+    ``ValueError`` when ``L == 0``.
 
     Parameters
     ----------
@@ -30,10 +32,23 @@ class SafeReflectionPad1d(nn.Module):
         self.pad = int(pad)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Apply safe symmetric padding along the sequence dimension."""
-        if x.shape[-1] > self.pad:
+        """Apply safe symmetric mirror padding along the sequence dimension."""
+        seq_len = int(x.shape[-1])
+        if seq_len == 0:
+            raise ValueError(
+                f"SafeReflectionPad1d requires sequence length >= 1, got shape {tuple(x.shape)} (pad={self.pad})."
+            )
+        if self.pad == 0:
+            return x
+        if seq_len > self.pad:
             return F.pad(x, (self.pad, self.pad), mode="reflect")
-        return F.pad(x, (self.pad, self.pad), mode="constant", value=0.0)
+        if seq_len == 1:
+            return F.pad(x, (self.pad, self.pad), mode="replicate")
+        # Periodic mirror reflection matching numpy mode="reflect" (scipy mode="mirror").
+        period = 2 * (seq_len - 1)
+        coords = torch.arange(-self.pad, seq_len + self.pad, device=x.device) % period
+        idx = torch.where(coords < seq_len, coords, period - coords)
+        return x.index_select(-1, idx)
 
 
 class SafeBatchNorm1d(nn.BatchNorm1d):
@@ -66,13 +81,25 @@ def _extract_and_clamp_shortcut_gain(
     shortcut_mods: list[tuple[torch.Tensor, torch.Tensor]],
     model_name: str,
 ) -> torch.Tensor:
-    """Extract scalar shortcut gain gamma_out with softplus clamping."""
+    """Extract scalar shortcut gain gamma_out with finite check and softplus clamping."""
     gamma_out, _ = shortcut_mods[0]
+    if not torch.isfinite(gamma_out).all():
+        finite_vals = gamma_out[torch.isfinite(gamma_out)]
+        nonfinite_count = int((~torch.isfinite(gamma_out)).sum().item())
+        stats = (
+            f"min={finite_vals.min().item():.4g}, max={finite_vals.max().item():.4g}"
+            if finite_vals.numel() > 0
+            else "no finite values"
+        )
+        raise ValueError(
+            f"Non-finite shortcut gain gamma_out detected in {model_name}: "
+            f"shape={tuple(gamma_out.shape)}, nonfinite_count={nonfinite_count}, {stats}."
+        )
     if (gamma_out >= 0.0).all():
         return gamma_out
 
     warnings.warn(
-        f"Negative shortcut or NaN scaling detected in {model_name}; "
+        f"Negative shortcut scaling detected in {model_name}; "
         "applying softplus to gamma_out to prevent dead-gradient freeze.",
         UserWarning,
         stacklevel=3,

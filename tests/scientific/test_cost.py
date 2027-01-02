@@ -253,6 +253,18 @@ class TestCostFunctions(unittest.TestCase):
             rtol=0.0,
         )
 
+    def test_cost_config_exposes_validated_eps(self) -> None:
+        """CostConfig exposes eps and SpectralLoss adopts configured eps (M6)."""
+        from schemas.training import CostConfig
+
+        self.assertEqual(CostConfig().eps, 1e-4)
+        self.assertEqual(SpectralLoss().eps, 1e-4)
+        self.assertEqual(SpectralLoss({"eps": 1e-2}).eps, 1e-2)
+        for bad_eps in (0.0, -1e-4, float("nan"), float("inf"), True):
+            with self.subTest(bad_eps=bad_eps):
+                with self.assertRaises(ValueError):
+                    CostConfig(eps=bad_eps)
+
 
 if __name__ == "__main__":
     unittest.main()

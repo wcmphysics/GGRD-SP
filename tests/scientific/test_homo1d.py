@@ -372,6 +372,38 @@ class TestHomo1DConfigBOAndOODRecovery(unittest.TestCase):
         out_nu_c = _interpolate_1d_on_energy(x_base.detach() * 3.5, e_nonunif, q_base.detach(), padding_mode="clamp")
         torch.testing.assert_close(out_nu_c, out_nu_1 * 3.5, rtol=1e-6, atol=1e-6)
 
+    def test_homo1d_film_beta_projs_live_only_on_shift_and_gain(self) -> None:
+        """Homo1D keeps beta_projs[0..1] live and omits dead beta_projs[2:] (M2)."""
+        cfg = {
+            **_make_hardware_film_config(),
+            "micro_refinement_type": "cnn",
+            "micro_refinement_channels": 4,
+            "micro_refinement_layers": 2,
+        }
+        model = Homo1D(20, config=cfg)
+        self.assertIsNotNone(model.film_gen)
+        assert model.film_gen is not None
+        self.assertEqual(len(model.film_gen.beta_projs), 2)
+        self.assertEqual(model.film_gen.scale_only_mask[:3], [False, False, True])
+        self.assertTrue(all(model.film_gen.scale_only_mask[3:]))
+
+        # Perturb zero-initialized heads so every live parameter receives gradient.
+        with torch.no_grad():
+            for param in model.film_gen.parameters():
+                param.add_(0.05)
+        e = torch.linspace(450.0, 460.0, 20).unsqueeze(0).expand(2, -1)
+        x = torch.rand(2, 1, 20) + 0.2
+        cond = _make_hardware_cond(2)
+        out = model(x, cond=cond, energy=e)
+        out.pow(2).mean().backward()
+        for idx, proj in enumerate(model.film_gen.beta_projs):
+            assert isinstance(proj, nn.Linear)
+            self.assertIsNotNone(proj.weight.grad, msg=f"beta_projs[{idx}].weight has no grad")
+            assert proj.weight.grad is not None
+            self.assertGreater(float(proj.weight.grad.abs().sum().item()), 0.0)
+        dead_params = [name for name, p in model.film_gen.named_parameters() if p.grad is None]
+        self.assertEqual(dead_params, [])
+
 
 if __name__ == "__main__":
     unittest.main()

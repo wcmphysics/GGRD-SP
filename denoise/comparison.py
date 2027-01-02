@@ -6,9 +6,14 @@ import numpy as np
 import pandas as pd
 import pywt
 from scipy.fft import dct
-from scipy.signal import butter, freqz
+from scipy.signal import butter, sosfreqz
 
-from denoise.fourier import denoise_spectrum_fourier
+from denoise.common import validate_spectrum
+from denoise.fourier import (
+    denoise_spectrum_fourier,
+    resolve_effective_fourier_config,
+    resolve_fourier_config,
+)
 from denoise.gp import trace_gp_hyperparameter_convergence
 from denoise.savgol import denoise_spectrum_savgol
 from denoise.wavelet import (
@@ -69,8 +74,13 @@ def select_comparison_spectrum(
     )
 
 
-def _resolve_comparison_selector(metadata: pd.DataFrame, selector: dict[str, Any]) -> dict[str, Any]:
-    """Fill missing measurement_id with a random train/val/test session."""
+def _resolve_comparison_selector(
+    metadata: pd.DataFrame,
+    selector: dict[str, Any],
+    *,
+    seed: int | None = None,
+) -> dict[str, Any]:
+    """Fill missing measurement_id with a deterministic-when-seeded split session."""
     if selector.get("measurement_id") is not None:
         return dict(selector)
     if "measurement_id" not in metadata.columns:
@@ -86,8 +96,17 @@ def _resolve_comparison_selector(metadata: pd.DataFrame, selector: dict[str, Any
     candidates = subset["measurement_id"].dropna().astype(str).unique()
     if len(candidates) == 0:
         raise ValueError(f"No split spectrum matches denoise comparison selector {selector}.")
-    chosen = str(np.random.default_rng().choice(candidates))
+    chosen = str(np.random.default_rng(seed).choice(candidates))
     return {**selector, "measurement_id": chosen}
+
+
+def _compute_dct_response(frequencies: np.ndarray, cutoff: float, order: int, rolloff_type: str) -> np.ndarray:
+    """Compute theoretical DCT low-pass gain matching denoise/fourier.py."""
+    if rolloff_type == "butterworth":
+        return np.asarray(1.0 / (1.0 + (frequencies / cutoff) ** (2 * order)), dtype=np.float64)
+    if rolloff_type == "gaussian":
+        return np.asarray(np.exp(-0.5 * (frequencies / cutoff) ** 2), dtype=np.float64)
+    return (frequencies <= cutoff).astype(np.float64)
 
 
 def _compute_fourier_filter_entry(
@@ -98,18 +117,21 @@ def _compute_fourier_filter_entry(
     settings: dict[str, Any],
 ) -> FourierFilterComparisonEntry:
     """Compute theoretical gain curve and filtered spectrum for one filter."""
-    cutoff = settings["cutoff_ratio"]
-    order = settings["filter_order"]
-    kind = settings["filter_type"]
+    resolved = resolve_fourier_config(settings)
+    spec = validate_spectrum(raw, energies, "denoise comparison spectrum")
+    effective = resolve_effective_fourier_config(resolved, spec.point_spacing)
+    cutoff = float(effective["cutoff_ratio"])
+    order = int(effective["filter_order"])
+    kind = str(effective["filter_type"])
     if kind == "dct":
-        response = 1.0 / (1.0 + (frequencies / cutoff) ** (2 * order))
+        response = _compute_dct_response(frequencies, cutoff, order, str(effective["rolloff_type"]))
         marker = float(cutoff * (len(raw) - 1) / len(raw))
     else:
-        numerator, denominator = butter(order, cutoff)
-        _, transfer = freqz(numerator, denominator, worN=physical_frequencies * np.pi)
+        sos = butter(N=order, Wn=cutoff, btype="low", analog=False, output="sos")
+        _, transfer = sosfreqz(sos, worN=physical_frequencies * np.pi)
         response = np.abs(transfer) ** 2
-        marker = float(cutoff)
-    filtered, _, _ = denoise_spectrum_fourier(raw, energies, settings)
+        marker = cutoff
+    filtered, _, _ = denoise_spectrum_fourier(raw, energies, resolved)
     label = f"{kind}: cutoff={cutoff:g}, order={order}"
     return FourierFilterComparisonEntry(
         label=label,
@@ -258,7 +280,7 @@ def _compute_wavelet_comparison_data(
 def compute_denoise_comparison_data(data: SpectralDataBundle, config: dict[str, Any]) -> DenoiseComparisonResult:
     """Precompute Fourier, Savgol, and Wavelet comparison plot payloads."""
     bundle = _require_bundle(data, "compute_denoise_comparison_data")
-    selector = _resolve_comparison_selector(bundle.df_meta, config["spectrum"])
+    selector = _resolve_comparison_selector(bundle.df_meta, config["spectrum"], seed=config.get("seed"))
     raw, energy = select_comparison_spectrum(bundle, selector, label="Denoise")
     fourier = _compute_fourier_from_arrays(selector, raw, energy, config["fourier"])
     savgol = _compute_savgol_comparison_data(energy, raw, config["savgol"])
@@ -273,8 +295,10 @@ def compute_denoise_comparison_data(data: SpectralDataBundle, config: dict[str, 
 
 def _pick_convergence_measurement_id(
     matching_df: pd.DataFrame,
+    *,
+    seed: int | None = None,
 ) -> str:
-    """Pick a random valid split measurement_id, failing fast if none exist."""
+    """Pick a deterministic-when-seeded valid split measurement_id."""
     if "split" in matching_df.columns:
         subset = matching_df[matching_df["split"].isin(_VALID_SPLITS)]
         candidates = subset["measurement_id"].dropna().astype(str).unique()
@@ -282,11 +306,11 @@ def _pick_convergence_measurement_id(
             raise ValueError(
                 f"No valid split session found for GP convergence tracing (expected split in {_VALID_SPLITS})."
             )
-        return str(np.random.default_rng().choice(candidates))
+        return str(np.random.default_rng(seed).choice(candidates))
     candidates = matching_df["measurement_id"].dropna().astype(str).unique()
     if len(candidates) == 0:
         raise ValueError("No non-null measurement_id found in matching spectra for GP convergence tracing.")
-    return str(np.random.default_rng().choice(candidates))
+    return str(np.random.default_rng(seed).choice(candidates))
 
 
 def _select_convergence_session_rows(
@@ -306,7 +330,7 @@ def _select_convergence_session_rows(
     if matching_df.empty:
         raise ValueError(f"No matching spectra found for measurement_id={meas_id!r}, die={die}, tool={tool!r}.")
     if meas_id is None:
-        meas_id = _pick_convergence_measurement_id(matching_df)
+        meas_id = _pick_convergence_measurement_id(matching_df, seed=cfg.get("seed"))
         matching_df = matching_df[matching_df["measurement_id"] == meas_id]
     # Validate requested regions exist inside the selected session.
     available = list(matching_df["region"].unique())

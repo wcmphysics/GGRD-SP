@@ -196,7 +196,6 @@ def _run_regional_bo(
             model_type=region_model_type,
             region=region,
             config={
-                "fixed_parameters": {},
                 "search_space": dict(bo_run_cfg.get("search_space") or {}),
                 "num_trials_requested": int(bo_run_cfg.get("num_trials", 0)),
                 "epochs_per_trial": int(bo_run_cfg.get("epochs_per_trial", 0)),

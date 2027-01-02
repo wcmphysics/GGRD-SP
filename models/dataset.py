@@ -11,6 +11,7 @@ import pandas as pd
 import torch
 from torch.utils.data import DataLoader, Dataset, Sampler
 
+from models.prediction_metadata import resolve_region_index_mapping
 from schemas.bundle import SpectralDataBundle, resolve_row_valid_lengths
 from schemas.contracts import DatasetBundle
 from utility.patching import (
@@ -246,7 +247,7 @@ class SpectrumPatchDataset(Dataset):
     ) -> None:
         source_datasets = _iter_source_pair_datasets(full_dataset)
         self.full_datasets: list[SpectrumPairDataset] = source_datasets
-        self.full_dataset = source_datasets[0]
+        self.full_dataset: SpectrumPairDataset | None = source_datasets[0]
         cum_sizes: list[int] = []
         running = 0
         for fd in source_datasets:
@@ -392,11 +393,11 @@ class SpectrumPatchDataset(Dataset):
     @staticmethod
     def _build_merged_full_dataset(
         full_datasets: list[SpectrumPairDataset],
-    ) -> SpectrumPairDataset:
+    ) -> SpectrumPairDataset | None:
         """Build a combined SpectrumPairDataset when sequence lengths match."""
         lengths = {int(fd.x.shape[-1]) for fd in full_datasets}
         if len(lengths) != 1:
-            return full_datasets[0]
+            return None
         merged_x = torch.cat([fd.x for fd in full_datasets], dim=0)
         merged_y = torch.cat([fd.y for fd in full_datasets], dim=0)
         has_all_e = all(fd.energy is not None for fd in full_datasets)
@@ -742,7 +743,9 @@ def _filter_regions_with_train_rows(
         return regions
     train_regs = set(df_paired.loc[df_paired[split_col] == "train", "region"].dropna().astype(str).unique())
     if not train_regs:
-        return regions
+        raise ValueError(
+            f"No regions have training rows (split_col={split_col!r} == 'train') among requested regions {regions}."
+        )
     kept = [r for r in regions if r in train_regs]
     skipped = [r for r in regions if r not in train_regs]
     if skipped:
@@ -752,7 +755,11 @@ def _filter_regions_with_train_rows(
             UserWarning,
             stacklevel=3,
         )
-    return kept if kept else regions
+    if not kept:
+        raise ValueError(
+            f"None of requested regions {regions} have training rows; available train regions: {sorted(train_regs)}."
+        )
+    return kept
 
 
 def _warn_unified_window_spans(
@@ -817,9 +824,9 @@ def create_regional_datasets(
         return {"all": _create_unified_dataset_impl(df_meta, ary_intensity, ary_energy, cfg, warn_stacklevel=4)}
 
     if "region_index" not in df_meta.columns:
-        unique_regs = sorted(df_meta["region"].dropna().astype(str).unique())
+        reg_map = resolve_region_index_mapping(df_meta, cfg.get("region_index_mapping"))
         df_meta = df_meta.copy()
-        df_meta["region_index"] = df_meta["region"].map({r: i for i, r in enumerate(unique_regs)})
+        df_meta["region_index"] = df_meta["region"].map(reg_map)
 
     # Build train/val/test dataset bundles independently per region.
     base_mask = _build_paired_tool_mask(df_meta, source_tool, target_tool)
@@ -858,7 +865,7 @@ def _create_unified_dataset_impl(
     # Filter paired multi-region records and attach canonical region_index.
     paired_mask = _build_paired_tool_mask(df_meta, source_tool, target_tool)
     regions = _resolve_active_regions(df_meta, paired_mask, cfg.get("regions"), source_tool, target_tool)
-    region_index_mapping = cfg.get("region_index_mapping") or {r: i for i, r in enumerate(regions)}
+    region_index_mapping = resolve_region_index_mapping(df_meta, cfg.get("region_index_mapping"))
     df_candidate = df_meta[paired_mask & df_meta["region"].isin(regions)].copy()
     trained_regions = _filter_regions_with_train_rows(df_candidate, regions)
     df_paired = df_candidate[df_candidate["region"].isin(trained_regions)].copy()
@@ -1062,8 +1069,7 @@ def _ensure_pair_region_index(
     """Populate deterministic region_index on df_active when absent."""
     if "region" not in df_full.columns:
         return df_active, None
-    unique_regs = sorted(df_full["region"].dropna().astype(str).unique())
-    reg_map = {r: i for i, r in enumerate(unique_regs)}
+    reg_map = resolve_region_index_mapping(df_full)
     if "region_index" in df_active.columns:
         return df_active, reg_map
     df_out = df_active.copy()

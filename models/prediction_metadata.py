@@ -1,5 +1,6 @@
 """Prediction session ID formatting, metadata assembly, and source filtering."""
 
+from collections.abc import Mapping
 from typing import Any
 
 import pandas as pd
@@ -108,6 +109,17 @@ def assemble_prediction_metadata(
     return pd.DataFrame(records)
 
 
+def resolve_region_index_mapping(
+    df: pd.DataFrame,
+    configured_map: Any = None,
+) -> dict[str, int]:
+    """Return configured region index mapping or a sorted fallback mapping."""
+    if isinstance(configured_map, Mapping) and configured_map:
+        return {str(k): int(v) for k, v in configured_map.items()}
+    unique_regs = sorted(df["region"].dropna().astype(str).unique())
+    return {r: i for i, r in enumerate(unique_regs)}
+
+
 def filter_source_metadata(
     df_meta: pd.DataFrame,
     source_tool: str,
@@ -125,8 +137,7 @@ def filter_source_metadata(
         raise ValueError(f"No source spectra found for {source_tool=} in train/val/test splits")
 
     if "region_index" not in source_df.columns and "region" in source_df.columns:
-        unique_regs = sorted(source_df["region"].dropna().astype(str).unique())
-        reg_map = cfg.get("region_index_mapping") or {r: i for i, r in enumerate(unique_regs)}
+        reg_map = resolve_region_index_mapping(source_df, cfg.get("region_index_mapping"))
         source_df["region_index"] = source_df["region"].map(reg_map)
 
     return source_df

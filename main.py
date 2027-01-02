@@ -88,6 +88,7 @@ def _run_stage14_visualization(
         apply_denoise=config["denoise"]["apply_denoise"],
         die=dispatch_cfg["die"],
         plots_active=is_plot_active(run_ctx.show_plots),
+        seed=dispatch_cfg.get("seed"),
     )
     return visualization.run_stage14_visualization(viz_inputs, config=dispatch_cfg)
 

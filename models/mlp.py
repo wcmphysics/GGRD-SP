@@ -255,6 +255,7 @@ class ResidualMLP1D(BaseSpectralModel1D):
             FiLMGenerator(
                 [mlp_cfg["hidden_dim"]] * (mlp_cfg["num_layers"] - 1),
                 config=cfg,
+                scale_only=self._film_scale_only,
             )
             if self.use_film
             else None
@@ -348,6 +349,7 @@ class BasisMLP1D(BaseSpectralModel1D):
             FiLMGenerator(
                 [mlp_cfg["hidden_dim"]] * (mlp_cfg["num_layers"] - 1),
                 config=cfg,
+                scale_only=self._film_scale_only,
             )
             if self.use_film
             else None

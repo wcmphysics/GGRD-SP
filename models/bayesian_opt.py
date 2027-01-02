@@ -117,8 +117,11 @@ def _execute_trial(
             return "invalid_combination", None, float("inf"), 0, incompat
     try:
         result = train_fn(train_dataset, val_dataset, config=trial_cfg)
-        if not isinstance(result, RegionTrainResult):
-            raise TypeError(f"BO train_fn must return a RegionTrainResult instance, got {type(result).__name__}.")
+    except Exception as exc:
+        return "failed", None, float("inf"), 0, str(exc)
+    if not isinstance(result, RegionTrainResult):
+        raise TypeError(f"BO train_fn must return a RegionTrainResult instance, got {type(result).__name__}.")
+    try:
         val_loss = float(result.best_val_loss)
         best_epoch = int(result.best_epoch)
         train_loss = _extract_trial_train_loss(result, best_epoch)

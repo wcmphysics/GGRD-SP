@@ -179,7 +179,10 @@ def select_spectra(
     unpaired_split = cfg.get("unpaired_split")
     split = _resolve_effective_splits(df_meta, unpaired_split)
 
-    splits = cfg.get("splits") or list(_VALID_SPLITS)
+    raw_splits = cfg.get("splits")
+    splits = list(_VALID_SPLITS) if raw_splits is None else list(raw_splits)
+    if not splits:
+        raise ValueError(f"splits cannot be empty; valid splits: {_VALID_SPLITS}.")
     bad_splits = [s for s in splits if s not in _VALID_SPLITS]
     if bad_splits:
         raise ValueError(f"Invalid splits {bad_splits}; valid splits: {_VALID_SPLITS}.")

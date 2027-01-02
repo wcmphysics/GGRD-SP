@@ -8,6 +8,7 @@ wafer properties, and energy bounds) with a configurable MLP depth and zero
 target leakage.
 """
 
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -874,7 +875,7 @@ class FiLMGenerator(nn.Module):
         channels_list: list[int],
         config: dict[str, Any] | None = None,
         *,
-        scale_only: bool = False,
+        scale_only: bool | Sequence[bool] = False,
     ) -> None:
         super().__init__()
         if config is None:
@@ -905,15 +906,28 @@ class FiLMGenerator(nn.Module):
         self.channels_list = list(channels_list)
         self.config = dict(config)
 
-        # Build shared configurable MLP trunk and zero-initialized affine heads.
-        self.scale_only = bool(scale_only)
+        # Resolve per-layer scale_only mask and build only live affine heads.
+        if isinstance(scale_only, bool):
+            self.scale_only_mask = [scale_only] * len(self.channels_list)
+        else:
+            if len(scale_only) != len(self.channels_list) or not all(isinstance(v, bool) for v in scale_only):
+                raise ValueError(
+                    "scale_only sequence must contain one bool per channel entry "
+                    f"(expected {len(self.channels_list)}, got {scale_only!r})."
+                )
+            self.scale_only_mask = list(scale_only)
+        self.scale_only = all(self.scale_only_mask)
         self.mlp = _build_film_mlp(in_dim, hidden_dim, num_hidden_layers)
         self.gamma_projs = nn.ModuleList([nn.Linear(hidden_dim, c) for c in self.channels_list])
-        self.beta_projs = (
-            nn.ModuleList()
-            if self.scale_only
-            else nn.ModuleList([nn.Linear(hidden_dim, c) for c in self.channels_list])
-        )
+        beta_modules: list[nn.Module] = []
+        self._beta_proj_indices: list[int] = []
+        for c, is_so in zip(self.channels_list, self.scale_only_mask, strict=True):
+            if is_so:
+                self._beta_proj_indices.append(-1)
+            else:
+                self._beta_proj_indices.append(len(beta_modules))
+                beta_modules.append(nn.Linear(hidden_dim, c))
+        self.beta_projs = nn.ModuleList(beta_modules)
         for proj in (*self.gamma_projs, *self.beta_projs):
             nn.init.zeros_(proj.weight)
             nn.init.zeros_(proj.bias)
@@ -955,9 +969,21 @@ class FiLMGenerator(nn.Module):
                 (1.0 + gamma_proj(h), torch.zeros(h.shape[0], c, device=h.device, dtype=h.dtype))
                 for gamma_proj, c in zip(self.gamma_projs, self.channels_list, strict=True)
             ]
+        if len(self.beta_projs) == len(self.channels_list):
+            return [
+                (1.0 + gamma_proj(h), beta_proj(h))
+                for gamma_proj, beta_proj in zip(self.gamma_projs, self.beta_projs, strict=True)
+            ]
         return [
-            (1.0 + gamma_proj(h), beta_proj(h))
-            for gamma_proj, beta_proj in zip(self.gamma_projs, self.beta_projs, strict=True)
+            (
+                1.0 + gamma_proj(h),
+                torch.zeros(h.shape[0], c, device=h.device, dtype=h.dtype)
+                if beta_idx < 0
+                else self.beta_projs[beta_idx](h),
+            )
+            for gamma_proj, c, beta_idx in zip(
+                self.gamma_projs, self.channels_list, self._beta_proj_indices, strict=True
+            )
         ]
 
     def get_l2_regularization(self) -> torch.Tensor:

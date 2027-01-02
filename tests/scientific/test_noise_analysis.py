@@ -143,6 +143,55 @@ class TestNoiseAnalysisAndDenoising(unittest.TestCase):
         for key in ("loss", "noise_sigma", "lengthscale"):
             self.assertEqual(len(conv.traces["Ti2p"][key]), 2)
 
+    def test_fourier_comparison_matches_rolloff_cutoff_ev_and_seed(self) -> None:
+        """Fourier comparison honors rolloff_type, cutoff_ev, and seed determinism (M5)."""
+        from denoise.common import select_spectra
+        from denoise.comparison import _compute_fourier_filter_entry, _resolve_comparison_selector
+
+        energy = np.linspace(450.0, 460.0, 51)
+        raw = 10.0 + 50.0 * np.exp(-0.5 * ((energy - 455.0) / 0.8) ** 2)
+        freqs = np.arange(len(raw)) / max(len(raw) - 1, 1)
+        phys_freqs = np.arange(len(raw)) / len(raw)
+        entry_gauss = _compute_fourier_filter_entry(
+            raw,
+            energy,
+            freqs,
+            phys_freqs,
+            {"filter_type": "dct", "rolloff_type": "gaussian", "cutoff_ev": 1.0},
+        )
+        expected_ratio = (2.0 * float(energy[1] - energy[0])) / 1.0
+        np.testing.assert_allclose(
+            entry_gauss.response,
+            np.exp(-0.5 * (freqs / expected_ratio) ** 2),
+            rtol=1e-10,
+            atol=1e-12,
+        )
+        entry_bw = _compute_fourier_filter_entry(
+            raw,
+            energy,
+            freqs,
+            phys_freqs,
+            {"filter_type": "butterworth", "cutoff_ratio": 0.25, "filter_order": 3},
+        )
+        self.assertEqual(entry_bw.marker, 0.25)
+        self.assertEqual(len(entry_bw.response), len(raw))
+
+        df_meta = pd.DataFrame(
+            {
+                "spectrum_index": [0, 1, 2],
+                "measurement_id": ["M0", "M1", "M2"],
+                "die": [0, 0, 0],
+                "region": ["Ti2p", "Ti2p", "Ti2p"],
+                "split": ["train", "val", "test"],
+            }
+        )
+        sel_a = _resolve_comparison_selector(df_meta, {"die": 0, "region": "Ti2p"}, seed=123)
+        sel_b = _resolve_comparison_selector(df_meta, {"die": 0, "region": "Ti2p"}, seed=123)
+        self.assertEqual(sel_a["measurement_id"], sel_b["measurement_id"])
+
+        with self.assertRaisesRegex(ValueError, "cannot be empty"):
+            select_spectra(df_meta, {"splits": []})
+
 
 if __name__ == "__main__":
     unittest.main()

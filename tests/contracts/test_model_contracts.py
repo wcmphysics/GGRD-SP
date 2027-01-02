@@ -3,6 +3,7 @@
 import unittest
 import warnings
 
+import numpy as np
 import torch
 import torch.nn as nn
 
@@ -502,6 +503,106 @@ class TestModelContracts(unittest.TestCase):
         out_conv, out_bn = fuse_conv_bn_module(conv, bn_no_stats)
         self.assertIs(out_conv, conv)
         self.assertIs(out_bn, bn_no_stats)
+
+    def test_shortcut_gain_rejects_nonfinite_values(self) -> None:
+        """Non-finite shortcut gains raise ValueError instead of propagating NaN (M1)."""
+        for bad_val in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(bad_val=bad_val):
+                gains = torch.tensor([[1.0], [bad_val]])
+                with self.assertRaisesRegex(ValueError, "Non-finite shortcut gain"):
+                    _extract_and_clamp_shortcut_gain([(gains, torch.zeros_like(gains))], "TestNet")
+
+    def test_safe_reflection_pad1d_mirror_parity_and_empty_error(self) -> None:
+        """SafeReflectionPad1d matches numpy mode='reflect' across short lengths and rejects L=0 (M7/Q9c)."""
+        from models.layers import SafeReflectionPad1d
+
+        pad = 4
+        padder = SafeReflectionPad1d(pad)
+        for length in (1, 2, 3, pad, pad + 1):
+            with self.subTest(length=length):
+                arr = np.arange(1.0, float(length) + 1.0, dtype=np.float32)
+                x = torch.from_numpy(arr).view(1, 1, length)
+                actual = padder(x).squeeze().numpy()
+                expected = np.pad(arr, (pad, pad), mode="reflect")
+                np.testing.assert_allclose(actual, expected, atol=0.0, rtol=0.0)
+        with self.assertRaisesRegex(ValueError, "length >= 1"):
+            padder(torch.empty(1, 1, 0))
+
+    def test_region_index_mapping_sorted_and_mixed_length_and_empty_train(self) -> None:
+        """Verify sorted region_index mapping (M4), mixed-length merge=None, and empty train error (M8)."""
+        import pandas as pd
+
+        from models.dataset import (
+            SpectrumPairDataset,
+            SpectrumPatchDataset,
+            _filter_regions_with_train_rows,
+            create_regional_datasets,
+        )
+        from models.prediction_metadata import resolve_region_index_mapping
+
+        df_meta = pd.DataFrame(
+            {
+                "spectrum_index": [0, 1, 2, 3],
+                "target_spectrum_index": [1, np.nan, 3, np.nan],
+                "tool": ["K4", "J5", "K4", "J5"],
+                "target_tool": ["J5", np.nan, "J5", np.nan],
+                "region": ["Ti2p", "Ti2p", "Al2p", "Al2p"],
+                "split": ["train", "train", "train", "train"],
+                "die": [0, 0, 0, 0],
+                "measurement_id": ["M1", "T1", "M1", "T1"],
+                "target_measurement_id": ["T1", np.nan, "T1", np.nan],
+                "subject": ["S", "S", "S", "S"],
+                "time": pd.to_datetime(["2026-01-01"] * 4, utc=True),
+            }
+        )
+        self.assertEqual(resolve_region_index_mapping(df_meta), {"Al2p": 0, "Ti2p": 1})
+        ary_i = np.ones((4, 8), dtype=np.float32)
+        ary_e = np.tile(np.linspace(1.0, 8.0, 8, dtype=np.float32), (4, 1))
+        uni = create_regional_datasets(
+            df_meta,
+            ary_i,
+            ary_e,
+            {"source_tool": "K4", "target_tool": "J5", "unified_model": True, "regions": ["Ti2p", "Al2p"]},
+        )
+        uni_meta = uni["all"].dataset_train.metadata
+        idx_by_reg = {m["region"]: m["region_index"] for m in uni_meta}
+        self.assertEqual(idx_by_reg, {"Al2p": 0, "Ti2p": 1})
+
+        p_short = SpectrumPatchDataset(
+            SpectrumPairDataset(np.ones((1, 8), dtype=np.float32), np.ones((1, 8), dtype=np.float32)),
+            window_size=4,
+            stride=2,
+        )
+        p_long = SpectrumPatchDataset(
+            SpectrumPairDataset(np.ones((1, 10), dtype=np.float32), np.ones((1, 10), dtype=np.float32)),
+            window_size=4,
+            stride=2,
+        )
+        self.assertIsNone(SpectrumPatchDataset.concatenate([p_short, p_long]).full_dataset)
+
+        with self.assertRaises(ValueError):
+            _filter_regions_with_train_rows(df_meta.assign(split="val"), ["Al2p", "Ti2p"])
+        with self.assertRaises(ValueError):
+            _filter_regions_with_train_rows(df_meta, ["O1s"])
+
+    def test_resnet_shortcut_cond_only_and_mlp_1homo_scale_only(self) -> None:
+        """ResNet1D accepts shortcut_cond without cond, and MLP 1homo models omit beta_projs (M2)."""
+        from models.film import FiLMGenerator
+
+        cond = _make_cond(batch_size=2)
+        cfg = {**_model_cfg("resnet", use_film=True), "film_shortcut": True}
+        net = instantiate_model("resnet", 16, cfg)
+        y = net(torch.randn(2, 1, 16), cond=None, shortcut_cond=cond)
+        self.assertEqual(y.shape, (2, 1, 16))
+
+        for model_type in ("mlp_1homo", "basis_mlp_1homo"):
+            with self.subTest(model_type=model_type):
+                m_cfg = _model_cfg(model_type, use_film=True)
+                model = instantiate_model(model_type, 16, m_cfg)
+                self.assertIsInstance(model.film_gen, FiLMGenerator)
+                assert isinstance(model.film_gen, FiLMGenerator)
+                self.assertTrue(model.film_gen.scale_only)
+                self.assertEqual(len(model.film_gen.beta_projs), 0)
 
 
 if __name__ == "__main__":

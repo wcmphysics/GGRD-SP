@@ -276,6 +276,8 @@ def _build_gather_patch_cache(
     if len(lengths) != 1:
         return None
     full_ds = full_datasets[0] if len(full_datasets) == 1 else dataset.full_dataset
+    if full_ds is None:
+        return None
     seq_len = int(full_ds.x.shape[-1])
     w_size = int(dataset.window_size)
     spec_idx = torch.tensor([p[0] for p in dataset.patch_indices], dtype=torch.long, device=device)
@@ -1070,6 +1072,7 @@ def run_training_loop(
     # Iterate epochs with divergence guard, LR scheduling, and early stopping.
     with scoped_cpu_threads(4):
         for epoch in range(1, epochs + 1):
+            # Evaluate folded L2 pre-step to match unfolded per-batch forward L2 loss logging.
             folded_l2 = _compute_folded_l2_logging_penalty(model, criterion)
             tr_loss = _run_train_epoch_step(model, train_loader, train_cache, optimizer, criterion, train_ctx)
             tr_loss += folded_l2

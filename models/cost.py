@@ -12,6 +12,7 @@ from models.film import compute_film_l2_reg
 from models.layers import (
     validate_3d_spectrum_tensor,
     validate_non_negative_finite_float,
+    validate_positive_finite_float,
 )
 
 
@@ -145,7 +146,7 @@ class SpectralLoss(nn.Module):
             cfg.get("film_l2_weight", defaults.film_l2_weight),
             "film_l2_weight",
         )
-        self.eps = float(cfg.get("eps", 1e-4))
+        self.eps = validate_positive_finite_float(cfg.get("eps", defaults.eps), "eps")
         self.region_weights = dict(cfg.get("region_weights") or {})
         self.normalized_by_target_max = bool(cfg.get("normalized_by_target_max", defaults.normalized_by_target_max))
         self.balance_sliding_window_loss = bool(

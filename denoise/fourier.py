@@ -78,6 +78,23 @@ def _apply_butterworth_filtfilt(
     )
 
 
+def resolve_effective_fourier_config(cfg: dict[str, Any], point_spacing: float) -> dict[str, Any]:
+    """Apply cutoff_ev override to derive effective cutoff_ratio."""
+    if cfg.get("cutoff_ev") is None:
+        return cfg
+    cutoff_ev = float(cfg["cutoff_ev"])
+    if not np.isfinite(cutoff_ev) or cutoff_ev <= 0.0:
+        raise ValueError(f"cutoff_ev must be finite and > 0.0, got {cutoff_ev!r}.")
+    computed_ratio = (2.0 * point_spacing) / cutoff_ev
+    if not np.isfinite(computed_ratio) or not (0.0 < computed_ratio < 1.0):
+        raise ValueError(
+            f"cutoff_ev={cutoff_ev} yields out-of-range cutoff_ratio="
+            f"{computed_ratio:.4f} (expected in (0, 1) for point_spacing="
+            f"{point_spacing:.4f} eV)."
+        )
+    return {**cfg, "cutoff_ratio": computed_ratio}
+
+
 def denoise_spectrum_fourier(
     intensity: np.ndarray,
     energy: np.ndarray,
@@ -109,19 +126,7 @@ def denoise_spectrum_fourier(
     intensity_arr = spec.intensity
     point_spacing = spec.point_spacing
 
-    effective_cfg = cfg
-    if cfg.get("cutoff_ev") is not None:
-        cutoff_ev = float(cfg["cutoff_ev"])
-        if not np.isfinite(cutoff_ev) or cutoff_ev <= 0.0:
-            raise ValueError(f"cutoff_ev must be finite and > 0.0, got {cutoff_ev!r}.")
-        computed_ratio = (2.0 * point_spacing) / cutoff_ev
-        if not np.isfinite(computed_ratio) or not (0.0 < computed_ratio < 1.0):
-            raise ValueError(
-                f"cutoff_ev={cutoff_ev} yields out-of-range cutoff_ratio="
-                f"{computed_ratio:.4f} (expected in (0, 1) for point_spacing="
-                f"{point_spacing:.4f} eV)."
-            )
-        effective_cfg = {**cfg, "cutoff_ratio": computed_ratio}
+    effective_cfg = resolve_effective_fourier_config(cfg, point_spacing)
 
     if effective_cfg["filter_type"] == "dct":
         denoised_signal = _apply_dct_lowpass(intensity_arr, effective_cfg)

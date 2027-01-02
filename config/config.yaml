@@ -9,6 +9,7 @@ bayesian_opt:
   output_directory: "output"
 cost:
   balance_sliding_window_loss: true
+  eps: 1.0e-04
   film_l2_weight: 1.0e-05
   l2_weight: 1.0e-06
   normalized_by_target_max: true
@@ -126,6 +127,7 @@ quantification:
 second_stage:
   cost:
     balance_sliding_window_loss: true
+    eps: 1.0e-04
     film_l2_weight: 1.0e-05
     l2_weight: 1.0e-05
     normalized_by_target_max: true

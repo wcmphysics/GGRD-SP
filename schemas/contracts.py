@@ -679,6 +679,7 @@ class Stage11ResidualSummary:
     enabled: bool
     bundle_predicted_2nd: SpectralDataBundle | None = None
     training_results_2nd: SecondStageResult | None = None
+    ary_residual: np.ndarray | None = None
 
 
 @dataclass(frozen=True)

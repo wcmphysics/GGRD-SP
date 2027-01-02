@@ -204,14 +204,18 @@ class EnergyCurveEvaluator1D(nn.Module):
     ) -> torch.Tensor:
         """Evaluate smooth (B, L) curve at binding energies energy_2d."""
         if self.mode == "chebyshev":
+            if self.proj is None:
+                raise RuntimeError("EnergyCurveEvaluator1D in 'chebyshev' mode is missing projection layer.")
             if precomputed_basis is not None:
                 basis = precomputed_basis[..., : self.degree + 1]
             else:
                 norm_e = 2.0 * (energy_2d / self.energy_scale_ev) - 1.0
                 basis = _chebyshev_basis(norm_e, self.degree)
-            return self.proj(basis).squeeze(-1)  # type: ignore[misc]
+            return self.proj(basis).squeeze(-1)
+        if self.net is None:
+            raise RuntimeError("EnergyCurveEvaluator1D in 'mlp' mode is missing MLP network.")
         norm_e = 2.0 * (energy_2d / self.energy_scale_ev) - 1.0
-        return self.net(norm_e.unsqueeze(-1)).squeeze(-1)  # type: ignore[misc]
+        return self.net(norm_e.unsqueeze(-1)).squeeze(-1)
 
     def get_l2_regularization(self) -> torch.Tensor:
         """Return sum of squared weights for smooth curve regularization."""
@@ -222,7 +226,7 @@ class EnergyCurveEvaluator1D(nn.Module):
                 (torch.sum(m.weight**2) for m in self.net if isinstance(m, nn.Linear)),
                 torch.tensor(0.0, device=energy_device(self)),
             )
-        return torch.tensor(0.0)
+        return torch.tensor(0.0, device=energy_device(self))
 
 
 def energy_device(module: nn.Module) -> torch.device:
@@ -736,7 +740,8 @@ class Homo1D(BaseSpectralModel1D):
             _validate_homo_film_config(cfg)
             micro_film_channels = self.micro_refinement.film_channels if self.micro_refinement is not None else []
             film_channels = [1, 1, 1] + micro_film_channels
-            self.film_gen: FiLMGenerator | None = FiLMGenerator(film_channels, config=cfg)
+            scale_only_mask = [False, False, True] + [True] * len(micro_film_channels)
+            self.film_gen: FiLMGenerator | None = FiLMGenerator(film_channels, config=cfg, scale_only=scale_only_mask)
         else:
             self.film_gen = None
 

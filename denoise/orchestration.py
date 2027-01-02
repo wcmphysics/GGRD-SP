@@ -634,6 +634,7 @@ def prepare_stage14_denoise_payloads(
     apply_denoise: bool,
     die: int,
     plots_active: bool,
+    seed: int | None = None,
 ) -> None:
     """Populate Stage 14 denoise plot payloads and warn if denoise disabled."""
     if not plots_active:
@@ -660,10 +661,14 @@ def prepare_stage14_denoise_payloads(
             )
         else:
             gp_conv_cfg = {**base_noise_cfg, "die": die, "regions": None}
+            if gp_conv_cfg.get("seed") is None and seed is not None:
+                gp_conv_cfg["seed"] = seed
             viz_inputs.gp_hyperparameter_convergence = compute_gp_hyperparameter_convergence_data(
                 viz_inputs.data_original,
                 config=gp_conv_cfg,
             )
     comp_cfg = thaw_config_copy(denoise_comparison_config) if denoise_comparison_config else None
     if is_plot_active(plots_cfg["denoise_comparison"]) and isinstance(comp_cfg, dict) and comp_cfg:
+        if comp_cfg.get("seed") is None and seed is not None:
+            comp_cfg["seed"] = seed
         viz_inputs.denoise_comparison = compute_denoise_comparison_data(viz_inputs.data_original, comp_cfg)

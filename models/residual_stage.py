@@ -32,6 +32,7 @@ from models.inference import (
     resolve_target_fallback_indices,
 )
 from models.layers import BaseSpectralModel1D, maybe_fuse_model_for_eval, resolve_model_device
+from models.prediction_metadata import resolve_region_index_mapping
 from models.resnet import ResNet1D, fuse_resnet_hidden_in_place
 from schemas.bundle import SpectralDataBundle
 from schemas.contracts import (
@@ -262,12 +263,7 @@ def _ensure_active_region_index(
     """Populate region_index on active slice only to preserve stage columns."""
     if "region_index" in df_active.columns or "region" not in df_full.columns:
         return df_active
-    raw_map = cfg.get("region_index_mapping")
-    if isinstance(raw_map, Mapping) and raw_map:
-        reg_map = {str(k): int(v) for k, v in raw_map.items()}
-    else:
-        unique_regs = sorted(df_full["region"].dropna().astype(str).unique())
-        reg_map = {r: i for i, r in enumerate(unique_regs)}
+    reg_map = resolve_region_index_mapping(df_full, cfg.get("region_index_mapping"))
     df_out = df_active.copy()
     df_out["region_index"] = df_out["region"].astype(str).map(reg_map)
     return df_out
@@ -637,7 +633,7 @@ def run_stage11_residual_correction(
         "trained_regions": results_2nd.trained_regions,
         "bundle_target": target_bundle,
     }
-    bundle_pred_2nd_model, _ = predict_second_stage_spectra(
+    bundle_pred_2nd_model, ary_residual = predict_second_stage_spectra(
         results_2nd.models,
         pred_1st_model_in,
         config=pred_2nd_cfg,
@@ -661,6 +657,7 @@ def run_stage11_residual_correction(
         enabled=True,
         bundle_predicted_2nd=bundle_pred_2nd,
         training_results_2nd=results_2nd,
+        ary_residual=ary_residual,
     )
 
 

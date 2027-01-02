@@ -287,11 +287,11 @@ class ResNet1D(BaseSpectralModel1D):
             model_name=type(self).__name__,
             halo_bounds=halo_bounds,
         )
-        if self.film_shortcut and not isinstance(cond, dict):
+        if self.film_shortcut and not isinstance(cond, dict) and not isinstance(shortcut_cond, dict):
             got_type = type(cond).__name__ if cond is not None else "None"
             raise ValueError(
                 f"{type(self).__name__} with film_shortcut=True requires a "
-                f"metadata conditioning dictionary 'cond', got {got_type}."
+                f"metadata conditioning dictionary 'cond' or 'shortcut_cond', got {got_type}."
             )
         film_modulations = self._get_film_modulations(cond)
         halo = self.get_context_halo_radius()
